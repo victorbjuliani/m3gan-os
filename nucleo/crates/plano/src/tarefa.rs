@@ -214,9 +214,11 @@ impl Tarefa {
         match (std::mem::replace(&mut self.espera, Espera::Nada), resposta) {
             (Espera::Efeito(mut leituras), _) => {
                 self.tempo_de_espera += leituras.desde_a_ultima(agora);
-                let efeito = &self.passos[0].efeito;
-                let pedida = efeito.troca_de_janela() && efeito.vale(tela);
-                let outra = !pedida && tela.lugar() != (&self.lugar.0, &self.lugar.1);
+                // Abrir um app passa por outras janelas, e uma sem elementos ainda pode estar
+                // se montando. Nos dois casos, quem decide é o prazo.
+                let outra = !matches!(self.passos[0].acao, Acao::Abrir(_))
+                    && !tela.elementos.is_empty()
+                    && tela.lugar() != (&self.lugar.0, &self.lugar.1);
                 let reacao = leituras.ler(tela, agora, self.apareceu(tela), outra);
                 let porque = match reacao {
                     Reacao::LerDeNovo => {

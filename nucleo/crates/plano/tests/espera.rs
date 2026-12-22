@@ -155,6 +155,17 @@ async fn janela_inesperada_em_duas_leituras_encerra_a_espera() {
             );
         }
     }
+    // Sem nenhum elemento, ela ainda pode estar se montando.
+    let mut cena = clicou().await;
+    for _ in 0..3 {
+        assert_eq!(cena.ler(&aviso(&[]), 100, Nenhuma).await, "esperar");
+    }
+    // O mesmo título em apps diferentes são duas janelas.
+    let mut de_outro_app = aviso(&["Ok"]);
+    de_outro_app.app = "Terminal".into();
+    let mut cena = clicou().await;
+    assert_eq!(cena.ler(&aviso(&["Ok"]), 10, Nenhuma).await, "esperar");
+    assert_eq!(cena.ler(&de_outro_app, 10, Nenhuma).await, "esperar");
     // Uma leitura só, uma janela depois da outra ou a janela se montando não encerram.
     let mut cena = clicou().await;
     for tela in [
@@ -179,8 +190,14 @@ async fn janela_esperada_tambem_precisa_assentar() {
     // A janela pedida que ainda carrega não é uma surpresa.
     let mut cena = depois_de_agir(r#"{"abrir": "Mail"}"#, efeito).await;
     let vazia = tela("Nova", &[], "");
+    let intermediaria = tela("Sem título", &["Cancelar"], "");
+    let vazia_e_outra = tela("Sem título", &[], "");
+    for tela in [&vazia, &vazia, &vazia_e_outra, &vazia_e_outra] {
+        assert_eq!(cena.ler(tela, 500, Nenhuma).await, "esperar");
+    }
+    // Abrir passa por outras janelas até chegar na pedida.
     for _ in 0..3 {
-        assert_eq!(cena.ler(&vazia, 1000, Nenhuma).await, "esperar");
+        assert_eq!(cena.ler(&intermediaria, 500, Nenhuma).await, "esperar");
     }
     assert_eq!(cena.ler(&nova, 1000, Nenhuma).await, "esperar");
     assert_eq!(cena.ler(&nova, 1000, Nenhuma).await, SEGUIU);
@@ -345,6 +362,19 @@ async fn mudar_o_alvo_ou_a_lista_pede_novo_sim() {
     for depois in [trocada, papel] {
         let mut cena = perguntou(&antes).await;
         assert_eq!(cena.ler(&depois, 1000, Sim).await, PERGUNTA);
+    }
+}
+
+#[tokio::test]
+async fn o_sim_nao_vale_com_outro_app_ou_janela_na_frente() {
+    let mut outro_app = caixa("");
+    outro_app.app = "WhatsApp".into();
+    for na_frente in [outro_app, tela("Outra", &["Abrir", "Seguir"], "")] {
+        let mut cena = perguntou(&caixa("")).await;
+        assert_eq!(cena.ler(&na_frente, 1000, Sim).await, "olhar");
+        assert_eq!(cena.planos(), 2);
+        // O plano novo pergunta de novo.
+        assert_eq!(cena.ler(&na_frente, 1000, Nenhuma).await, PERGUNTA);
     }
 }
 
