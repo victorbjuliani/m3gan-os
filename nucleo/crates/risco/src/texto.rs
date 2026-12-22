@@ -64,27 +64,35 @@ impl Lista {
     }
 
     /// Diz se o texto tem algo da lista ou não dá para ler. Junta os pedaços vizinhos, porque
-    /// "E n v i a r" e "En-viar" são a mesma palavra para quem lê.
+    /// "E n v i a r" e "En-viar" são a mesma palavra para quem lê. As marcadas com "~" não
+    /// valem quando a junção começa em "do", como em "do e-mail".
     pub fn suspeita(&self, texto: &str) -> bool {
         let Some(palavras) = palavras(&separar(texto)) else {
             return true;
         };
+        if texto.split_whitespace().any(|trecho| self.inteira(trecho)) {
+            return true;
+        }
         for inicio in 0..palavras.len() {
-            if self.expressoes.contains(&format!("~{}", palavras[inicio])) {
-                return true;
-            }
             let mut junto = String::new();
             for palavra in &palavras[inicio..] {
                 junto.push_str(palavra);
                 if junto.len() > self.maior {
                     break;
                 }
-                if self.expressoes.contains(&junto) {
+                let marcada = palavras[inicio] != "do" && self.inteira(&junto);
+                if marcada || self.expressoes.contains(&junto) {
                     return true;
                 }
             }
         }
         false
+    }
+
+    /// Diz se o trecho todo é uma palavra marcada com "~".
+    fn inteira(&self, trecho: &str) -> bool {
+        let palavra = palavras(trecho).unwrap_or_default().concat();
+        self.expressoes.contains(&format!("~{palavra}"))
     }
 }
 

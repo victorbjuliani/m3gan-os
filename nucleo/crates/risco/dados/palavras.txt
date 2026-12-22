@@ -3,7 +3,7 @@
 # De uma palavra sozinha, o código também aceita o plural e, se for verbo, as outras formas:
 # "encaminhar" vale por "encaminha", "encaminhe" e "encaminhamentos".
 # Com "=" na frente, vale só ela, porque as outras formas são nomes comuns, como "Vendas".
-# Com "~", além disso, ela precisa estar inteira: "Assunto do e-mail" não é "doe".
+# Com "~", além disso, ela não conta quando se junta a partir de "do": "do e-mail" não é "doe".
 #
 # Parte da lista vem do Freefall, em `src/freefall/decide/local.py`, no commit
 # 67d375713405aab12cea4bc5eadab121d822af71 (licença MIT, em `vendor/freefall/LICENSE`):
@@ -448,7 +448,6 @@ liga para
 telefonando
 telefonem
 telefone agora
-telefone para
 
 # Nossas: apagar, descartar e trocar
 apaga
@@ -515,8 +514,8 @@ revert
 reverts
 restore
 deactivate
-não salvar
-sem salvar
+=não salvar
+=sem salvar
 don't save
 without saving
 exclusões
@@ -561,6 +560,7 @@ desfaz
 substitui
 jogue fora
 destruindo
+desfaça
 
 # Nossas: pagar, comprar e contratar
 compras
@@ -693,6 +693,8 @@ vende agora
 ~doam
 vende
 saquem
+transfiram
+invistam
 
 # Nossas: publicar
 publicando
@@ -895,6 +897,8 @@ hang up
 leave
 end all
 leaving
+bloqueiem
+saiam
 
 # Nossas: instalar, rodar ou aceitar sem dizer o quê
 instalar
