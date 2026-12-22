@@ -180,6 +180,32 @@ async fn janela_inesperada_em_duas_leituras_encerra_a_espera() {
 }
 
 #[tokio::test]
+async fn so_abrir_espera_o_prazo_com_outra_janela_na_frente() {
+    let outra = tela("Sem título", &["Cancelar"], "");
+    for (acao, volta) in [
+        (r#"{"clicar": "Abrir"}"#, "olhar"),
+        (r#"{"escrever": {"alvo": "Abrir", "texto": "oi"}}"#, "olhar"),
+        (r#"{"apertar": ["enter"]}"#, "olhar"),
+        (r#"{"rolar": 3}"#, "olhar"),
+        (r#"{"abrir": "Mail"}"#, "esperar"),
+    ] {
+        for efeito in [
+            r#"{"aparece": "Pronto"}"#,
+            r#"{"some": "Seguir"}"#,
+            r#"{"janela": "Nova"}"#,
+        ] {
+            let mut cena = depois_de_agir(acao, efeito).await;
+            assert_eq!(cena.ler(&outra, 100, Nenhuma).await, "esperar");
+            assert_eq!(
+                cena.ler(&outra, 100, Nenhuma).await,
+                volta,
+                "{acao} {efeito}"
+            );
+        }
+    }
+}
+
+#[tokio::test]
 async fn janela_esperada_tambem_precisa_assentar() {
     let efeito = r#"{"janela": "Nova"}"#;
     let mut cena = depois_de_agir(r#"{"abrir": "Mail"}"#, efeito).await;
