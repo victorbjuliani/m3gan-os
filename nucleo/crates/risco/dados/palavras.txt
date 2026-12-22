@@ -3,6 +3,7 @@
 # De uma palavra sozinha, o código também aceita o plural e, se for verbo, as outras formas:
 # "encaminhar" vale por "encaminha", "encaminhe" e "encaminhamentos".
 # Com "=" na frente, vale só ela, porque as outras formas são nomes comuns, como "Vendas".
+# Com "~", além disso, ela precisa estar inteira: "Assunto do e-mail" não é "doe".
 #
 # Parte da lista vem do Freefall, em `src/freefall/decide/local.py`, no commit
 # 67d375713405aab12cea4bc5eadab121d822af71 (licença MIT, em `vendor/freefall/LICENSE`):
@@ -441,6 +442,13 @@ reencaminhar
 reenvio
 ligando
 ligar para
+liguem
+ligam
+liga para
+telefonando
+telefonem
+telefone agora
+telefone para
 
 # Nossas: apagar, descartar e trocar
 apaga
@@ -679,6 +687,12 @@ doar agora
 doando
 venda agora
 vende agora
+~doe
+~doa
+~doem
+~doam
+vende
+saquem
 
 # Nossas: publicar
 publicando
@@ -742,6 +756,8 @@ torne público
 publiquem
 curte
 curtindo
+curtam
+curtem
 
 # Nossas: entrar e dar permissão
 entrar
@@ -802,6 +818,7 @@ desbloqueia
 bloqueio
 bloqueia
 entrando
+autentiquem
 
 # Nossas: encerrar app e fechar janela
 encerrar
@@ -938,3 +955,7 @@ aplica
 aplicando
 rodando
 conclui
+apliquem
+aplicam
+rodem
+rodam

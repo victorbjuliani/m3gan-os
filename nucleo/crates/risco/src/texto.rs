@@ -5,22 +5,27 @@ use std::collections::HashSet;
 /// As palavras do texto, ou vazio se ele tem um sinal que não sabemos ler. O sinal pode ser só
 /// o desenho de uma letra, como o "е" russo ou o "Ⓔ", e aí ninguém sabe o que o nome diz.
 pub fn palavras(texto: &str) -> Option<Vec<String>> {
-    let mut lidas = String::new();
-    for letra in texto.chars().flat_map(char::to_lowercase) {
-        lidas.push(match letra {
-            'a'..='z' | '0'..='9' => letra,
-            'á' | 'à' | 'â' | 'ã' | 'ä' | 'å' | 'ª' => 'a',
-            'é' | 'è' | 'ê' | 'ë' => 'e',
-            'í' | 'ì' | 'î' | 'ï' => 'i',
-            'ó' | 'ò' | 'ô' | 'õ' | 'ö' | 'º' => 'o',
-            'ú' | 'ù' | 'û' | 'ü' => 'u',
-            'ç' => 'c',
-            'ñ' => 'n',
-            _ if separa(letra) => ' ',
-            _ => return None,
-        });
-    }
-    Some(lidas.split_whitespace().map(str::to_owned).collect())
+    let letras = texto.chars().flat_map(char::to_lowercase);
+    let lidas: Option<String> = letras
+        .map(|letra| nossa(letra).or(separa(letra).then_some(' ')))
+        .collect();
+    let palavras = lidas?.split_whitespace().map(str::to_owned).collect();
+    Some(palavras)
+}
+
+/// A letra minúscula sem acento ou o número. Vazio para o resto.
+pub fn nossa(letra: char) -> Option<char> {
+    Some(match letra {
+        'a'..='z' | '0'..='9' => letra,
+        'á' | 'à' | 'â' | 'ã' | 'ä' | 'å' | 'ª' => 'a',
+        'é' | 'è' | 'ê' | 'ë' => 'e',
+        'í' | 'ì' | 'î' | 'ï' => 'i',
+        'ó' | 'ò' | 'ô' | 'õ' | 'ö' | 'º' => 'o',
+        'ú' | 'ù' | 'û' | 'ü' => 'u',
+        'ç' => 'c',
+        'ñ' => 'n',
+        _ => return None,
+    })
 }
 
 /// Espaço, pontuação, acento solto, seta e emoji. Fora daqui, tudo o que não é letra nossa
@@ -44,10 +49,11 @@ impl Lista {
         let linhas = include_str!("../dados/palavras.txt").lines();
         let expressoes: HashSet<_> = linhas
             .filter(|linha| !linha.starts_with('#'))
-            .filter_map(|linha| Some((linha.starts_with('='), palavras(linha)?)))
-            .flat_map(|(exata, partes)| match partes.as_slice() {
-                [palavra] if !exata => formas(palavra),
-                _ => vec![partes.concat()],
+            .filter_map(|linha| Some((linha.chars().next()?, palavras(linha)?)))
+            .flat_map(|(marca, partes)| match (marca, partes.as_slice()) {
+                ('~', _) => vec![format!("~{}", partes.concat())],
+                ('=', _) | (_, [_, _, ..]) => vec![partes.concat()],
+                _ => formas(&partes.concat()),
             })
             .filter(|expressao| !expressao.is_empty())
             .collect();
@@ -64,6 +70,9 @@ impl Lista {
             return true;
         };
         for inicio in 0..palavras.len() {
+            if self.expressoes.contains(&format!("~{}", palavras[inicio])) {
+                return true;
+            }
             let mut junto = String::new();
             for palavra in &palavras[inicio..] {
                 junto.push_str(palavra);
@@ -83,7 +92,7 @@ impl Lista {
 /// usa: "encaminha", "encaminhe", "encaminhando", "encaminhamento". Forma que não existe não
 /// atrapalha.
 fn formas(palavra: &str) -> Vec<String> {
-    const AR: &[&str] = &["a", "am", "e", "em", "ando", "acao", "amento"];
+    const AR: &[&str] = &["a", "am", "e", "em", "ue", "uem", "ando", "acao", "amento"];
     const ER_IR: &[&str] = &["e", "em", "a", "am", "endo", "indo", "imento"];
     let com = |raiz: &str, fins: &[&str]| -> Vec<String> {
         fins.iter().map(|fim| format!("{raiz}{fim}")).collect()

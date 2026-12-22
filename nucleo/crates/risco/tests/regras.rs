@@ -265,6 +265,8 @@ fn letras_separadas_nao_escondem_a_acao() {
         "Item 🈁",
         "Item \u{1fbf0}",
         "Item ⍵",
+        "Item ⌂",
+        "Item ⏻",
         "Item ⏛",
         "Item ⬀",
         "Item ⭕",
@@ -297,6 +299,13 @@ fn formas_do_verbo_e_plural_pedem() {
         "Restaurações",
         // A expressão mais longa da lista, toda colada.
         "cancellingyoursubscriptions",
+        "Apaguem a conta",
+        "Rasgue",
+        "Desliguem",
+        "Doe",
+        "Doe R$ 50",
+        "Doa sangue",
+        "Liga para o Rui",
     ] {
         pede(clicar(nome));
     }
@@ -743,11 +752,12 @@ fn janela_do_proprio_app_e_recusada() {
             "{app}"
         );
     }
-    // Um sinal estranho no nome não o esconde.
-    for acao in acoes() {
-        let na = tela("M3\u{2060}gan OS", "");
-        let resposta = avaliar(PEDIDO, "seguir", acao, Some(&alvo), &na);
-        assert_eq!(resposta, "recusar: mexer nas janelas do próprio M3gan OS");
+    // Um sinal estranho ou um acento no nome não o esconde.
+    for app in ["M3\u{2060}gan OS", "M3gán OS"] {
+        for acao in acoes() {
+            let resposta = avaliar(PEDIDO, "seguir", acao, Some(&alvo), &tela(app, ""));
+            assert_eq!(resposta, "recusar: mexer nas janelas do próprio M3gan OS");
+        }
     }
     // Sair da janela dela para outro app pode, e um site com o nome dela é só um site.
     let sair = avaliar(
