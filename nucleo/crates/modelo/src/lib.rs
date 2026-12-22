@@ -4,10 +4,12 @@
 //! Para cancelar um pedido, solte o que ele devolveu: o futuro ou o [`Plano`]. A conexão
 //! com o provedor é avisada na hora, e a chamada é medida como cancelada.
 
+mod claude;
 mod medicao;
 mod modelos;
 mod provedor;
 
+pub use claude::Claude;
 pub use medicao::{Desfecho, Ficha, Medicao, Medidor, Papel, Preco, Tarifa, Tokens, Uso};
 pub use modelos::{Configuracao, ModeloEscolhido, Modelos, Plano};
 pub use provedor::{Chave, Fluxo, Futuro, Provedor};
@@ -74,7 +76,7 @@ pub enum Falha {
     #[error("O modelo de IA deu uma resposta que não pode ser usada.")]
     RespostaInvalida,
     #[error(
-        "O modelo de IA não aceitou o pedido. Se a sua conta tem um limite de gasto, veja se ele foi atingido."
+        "O modelo de IA não aceitou o pedido. Confira se a conta tem crédito e se não chegou ao limite de gasto."
     )]
     PedidoInvalido,
     #[error("O modelo de IA escolhido não serve para esta tarefa. Confira as configurações.")]

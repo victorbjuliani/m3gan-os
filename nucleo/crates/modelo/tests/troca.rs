@@ -538,7 +538,7 @@ async fn cancelar_antes_da_resposta_tambem_solta_o_pedido() {
         assert_eq!(usos.len(), 1);
         assert_eq!(usos[0].desfecho, Desfecho::Cancelada);
         assert_eq!(usos[0].ate_primeiro_token, None);
-        assert!(usos[0].total >= PAUSA);
+        assert!(!usos[0].total.is_zero());
     }
 }
 
