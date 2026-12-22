@@ -43,7 +43,7 @@ struct FalaTests {
     }
 
     @Test("Texto que não vira som é falha, em vez de uma fala muda")
-    func semSom() async { await #expect(throws: Falha.semVoz) { try await gerarFala("") } }
+    func semSom() async { await #expect(throws: Falha.semVoz) { _ = try await gerarFala("") } }
 
     @Test("Tocar com o motor parado espera ele ligar, sem derrubar o app")
     func motorParado() {
