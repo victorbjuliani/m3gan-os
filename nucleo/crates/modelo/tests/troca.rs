@@ -555,6 +555,8 @@ async fn cancelar_antes_da_resposta_tambem_solta_o_pedido() {
     for escolhendo in [true, false] {
         let provedor = Inventado {
             mudo: true,
+            // Quem cancela no meio não sabe até onde o pedido chegou.
+            sem_cobranca: true,
             ..inventado("teste")
         };
         let aberto = provedor.aberto.clone();
@@ -575,7 +577,7 @@ async fn cancelar_antes_da_resposta_tambem_solta_o_pedido() {
         let usos = usos.lock().unwrap();
         assert_eq!(usos.len(), 1);
         assert_eq!(usos[0].desfecho, Desfecho::Cancelada);
-        assert_eq!(usos[0].ate_primeiro_token, None);
+        assert_eq!((usos[0].ate_primeiro_token, usos[0].custo), (None, None));
         assert!(!usos[0].total.is_zero());
     }
 }

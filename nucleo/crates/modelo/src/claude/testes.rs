@@ -656,6 +656,25 @@ async fn silencio_longo_demais_conta_como_queda() {
     assert_eq!(ler(&mut plano).await, (vec![], Some(Falha::SemRede)));
 }
 
+#[tokio::test]
+async fn pedido_que_saiu_e_ficou_sem_resposta_pode_ter_sido_cobrado() {
+    let mudo = || Resposta {
+        status: 0,
+        fim: Fim::Segura,
+        ..Resposta::ok(vec![])
+    };
+    let servidor = Servidor::novo([mudo(), mudo()]);
+    let (modelos, usos) = ligar_com(&servidor, Duration::from_millis(100), "claude-haiku-5-5");
+    let plano = modelos.planejar(&pedido(Raciocinio::Desligado)).await;
+    assert_eq!(plano.err(), Some(Falha::SemRede));
+    assert_eq!(modelos.escolher(&pergunta(1)).await, Err(Falha::SemRede));
+    // Os dois pedidos chegaram ao servidor.
+    servidor.recebido();
+    servidor.recebido();
+    let custos: Vec<_> = usos.lock().unwrap().iter().map(|uso| uso.custo).collect();
+    assert_eq!(custos, [None, None]);
+}
+
 // Com uma thread só, a espera do teste impediria a conexão de fechar.
 #[tokio::test(flavor = "multi_thread")]
 async fn soltar_o_plano_fecha_o_pedido_e_mede_como_cancelado() {

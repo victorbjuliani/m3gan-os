@@ -1555,6 +1555,10 @@ fn cem_tentativas_sem_internet_nao_mudam_o_gasto() {
         assert!(esperar(ligados.escolher(&pergunta())).is_err());
     }
     assert_eq!(cena.resumo(), antes);
-    // Também não sobra reserva.
+    // A reserva some na hora da falha, com o passo ainda aberto.
+    let passo = cena.passo(Papel::Escolha, BARATO);
+    assert_ne!(cena.depois_da_queda().total, antes.total);
+    let ligados = ligar(&passo, Falha::SemConexao);
+    assert!(esperar(ligados.escolher(&pergunta())).is_err());
     assert_eq!(cena.depois_da_queda(), antes);
 }
