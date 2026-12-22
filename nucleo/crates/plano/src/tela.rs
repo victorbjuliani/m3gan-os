@@ -1,0 +1,102 @@
+//! A tela como lista de botões e campos, e a procura do alvo nela.
+
+use serde::Serialize;
+
+#[derive(Clone, PartialEq, Eq, Serialize)]
+pub struct Elemento {
+    /// A posição na lista. Muda a cada tela e não vai para o modelo.
+    #[serde(skip)]
+    pub numero: u32,
+    /// "botão", "campo", "link".
+    pub papel: String,
+    pub nome: String,
+    /// O que separa dois elementos de mesmo nome, como a linha em que cada um está.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detalhe: Option<String>,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct Tela {
+    pub app: String,
+    pub janela: String,
+    pub elementos: Vec<Elemento>,
+    /// O texto que não é botão nem campo.
+    pub texto: String,
+}
+
+/// Quem pode ser o alvo.
+pub(crate) enum Achado {
+    Unico(Elemento),
+    /// Os de mesmo nome, com `true`, ou, se não houver nenhum, os que têm alguma palavra do alvo.
+    Varios(Vec<Elemento>, bool),
+}
+
+impl Elemento {
+    pub(crate) fn descricao(&self) -> String {
+        let Self { papel, nome, .. } = self;
+        uma_linha(&match &self.detalhe {
+            Some(detalhe) => format!("{papel}: {nome} ({})", detalhe.trim()),
+            None => format!("{papel}: {nome}"),
+        })
+    }
+}
+
+impl Tela {
+    pub(crate) fn procurar(&self, alvo: &str) -> Achado {
+        let nome = sem_caixa(alvo);
+        let mut opcoes = self.filtrar(|elemento| sem_caixa(&elemento.nome) == nome);
+        let iguais = !opcoes.is_empty();
+        if opcoes.len() == 1 {
+            return Achado::Unico(opcoes.remove(0));
+        }
+        if !iguais {
+            let alvo = palavras(alvo);
+            // As de uma ou duas letras, como "de", aparecem em quase todo nome.
+            let longas = alvo
+                .split(' ')
+                .filter(|palavra| palavra.chars().count() > 2);
+            let longas: Vec<_> = longas.map(|palavra| format!(" {palavra} ")).collect();
+            opcoes = self.filtrar(|elemento| {
+                let nome = palavras(&elemento.nome);
+                longas.iter().any(|palavra| nome.contains(palavra))
+            });
+        }
+        Achado::Varios(opcoes, iguais)
+    }
+
+    fn filtrar(&self, serve: impl Fn(&Elemento) -> bool) -> Vec<Elemento> {
+        let servem = self.elementos.iter().filter(|elemento| serve(elemento));
+        servem.cloned().collect()
+    }
+
+    pub(crate) fn mostra(&self, texto: &str) -> bool {
+        let texto = palavras(texto);
+        let tem = |onde: &str| palavras(onde).contains(&texto);
+        let mut elementos = self.elementos.iter();
+        tem(&self.texto) || elementos.any(|elemento| tem(&elemento.descricao()))
+    }
+
+    pub(crate) fn e_de(&self, texto: &str) -> bool {
+        let texto = palavras(texto);
+        palavras(&self.app).contains(&texto) || palavras(&self.janela).contains(&texto)
+    }
+}
+
+/// Só a caixa e os espaços não contam. O acento conta: "avó" e "avô" são pessoas diferentes.
+fn sem_caixa(texto: &str) -> String {
+    uma_linha(texto).to_lowercase()
+}
+
+pub(crate) fn uma_linha(texto: impl AsRef<str>) -> String {
+    let palavras: Vec<_> = texto.as_ref().split_whitespace().collect();
+    palavras.join(" ")
+}
+
+/// As palavras entre espaços, para "Enviado" não ser achado em "Enviados". Sem nenhuma
+/// palavra, sobra só espaço.
+pub(crate) fn palavras(texto: &str) -> String {
+    let texto = texto.to_lowercase();
+    let palavras = texto.split(|letra: char| !letra.is_alphanumeric());
+    let palavras: Vec<_> = palavras.filter(|palavra| !palavra.is_empty()).collect();
+    format!(" {} ", palavras.join(" "))
+}

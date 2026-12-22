@@ -980,6 +980,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b4596b6d070b27117e987119b4dac604f3c58cfb0b191112e24771b2faeac1a6"
 
 [[package]]
+name = "plano"
+version = "0.0.0"
+dependencies = [
+ "modelo",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "ponte"
 version = "0.0.0"
 dependencies = [
