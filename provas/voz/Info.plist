@@ -17,8 +17,8 @@
     <key>LSMinimumSystemVersion</key>
     <string>26.0</string>
     <key>NSMicrophoneUsageDescription</key>
-    <string>A prova escuta enquanto você segura o botão, para medir a transcrição. O áudio é transcrito neste Mac e não é gravado.</string>
+    <string>A prova escuta enquanto você segura o botão. Na medição da interrupção, escuta durante a rodada inteira. O áudio é transcrito neste Mac e não é gravado.</string>
     <key>NSSpeechRecognitionUsageDescription</key>
-    <string>A prova transcreve neste Mac as frases que você lê, para medir os erros e a demora.</string>
+    <string>A prova transcreve neste Mac as frases que você lê e a ordem de parar, para medir os erros e a demora.</string>
 </dict>
 </plist>

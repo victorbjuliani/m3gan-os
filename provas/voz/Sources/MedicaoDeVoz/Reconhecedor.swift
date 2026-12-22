@@ -37,7 +37,7 @@ public struct Consulta: Sendable {
 }
 
 public enum Falha: Error, Hashable, Sendable {
-    case semPermissao, semPortugues, semMicrofone, trocaDeMicrofone, nadaOuvido
+    case semPermissao, semPortugues, semMicrofone, trocaDeMicrofone, nadaOuvido, trocaDeAparelho, semVoz
     case instalacao(String), reconhecimento(String)
 
     public var mensagem: String {
@@ -52,10 +52,14 @@ public enum Falha: Error, Hashable, Sendable {
             "O microfone mudou durante a gravação, e esta tentativa foi descartada. Diga a frase de novo."
         case .nadaOuvido:
             "Nenhuma palavra foi reconhecida. Confira o microfone escolhido em Ajustes do Sistema, Som, e diga a frase de novo."
+        case .trocaDeAparelho:
+            "O microfone ou a saída de som mudou, e esta rodada foi descartada. Comece a rodada de novo."
+        case .semVoz:
+            "Este Mac não tem voz em português do Brasil. Baixe uma em Ajustes do Sistema, Acessibilidade, e comece a rodada de novo."
         case .instalacao(let motivo):
             "Não foi possível instalar o idioma. Confira a internet e o espaço em disco e tente de novo. Detalhe técnico: \(motivo)"
         case .reconhecimento(let motivo):
-            "A transcrição parou por um erro do macOS. Diga a frase de novo. Detalhe técnico: \(motivo)"
+            "A transcrição parou por um erro do macOS. Tente de novo. Detalhe técnico: \(motivo)"
         }
     }
 }

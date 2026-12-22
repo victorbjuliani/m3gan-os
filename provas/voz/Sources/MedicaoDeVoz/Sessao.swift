@@ -48,6 +48,9 @@ public final class Sessao {
     }
     public var podeFalar: Bool { fase == .pronta || fase == .gravando }
 
+    /// Com o idioma instalado, o microfone liberado e nenhuma frase no meio.
+    public var podeConversar: Bool { [.pronta, .medida, .terminada].contains(fase) }
+
     private(set) var tentativas: [Int: Int] = [:]
     private var (finais, provisorio) = ("", "")
     private var (inicio, primeiraPalavra): (ContinuousClock.Instant?, ContinuousClock.Instant?)

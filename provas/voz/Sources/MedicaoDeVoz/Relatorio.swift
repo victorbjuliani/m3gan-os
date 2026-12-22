@@ -1,5 +1,15 @@
 import Foundation
 
+private func emJSON(_ relatorio: some Encodable) throws -> String {
+    let codificador = JSONEncoder()
+    codificador.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+    return String(decoding: try codificador.encode(relatorio), as: UTF8.self)
+}
+
+private func segundos(_ valor: Double) -> String {
+    String(format: "%.2f s", valor).replacing(".", with: ",")
+}
+
 public struct Medida: Codable, Sendable {
     public let reconhecedor: Reconhecedor
     public let palavras: Int
@@ -24,17 +34,10 @@ public struct Relatorio: Codable, Sendable {
     public let erroPorPalavra: Double?
     public let frases: [Linha]
 
-    public func json() throws -> String {
-        let codificador = JSONEncoder()
-        codificador.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-        return String(decoding: try codificador.encode(self), as: UTF8.self)
-    }
+    public func json() throws -> String { try emJSON(self) }
 
     public var tabela: String {
         func porCento(_ taxa: Double) -> String { "\(Int((taxa * 100).rounded()))%" }
-        func segundos(_ valor: Double) -> String {
-            String(format: "%.2f s", valor).replacing(".", with: ",")
-        }
         let linhas = frases.map { linha in
             let inicio = "| \(linha.frase) | \(linha.tentativas) |"
             guard let medida = linha.medida else { return "\(inicio) não medida | | | | |" }
@@ -51,5 +54,57 @@ public struct Relatorio: Codable, Sendable {
             \(linhas.joined(separator: "\n"))
 
             """
+    }
+}
+
+public enum Rodada: String, Codable, Sendable {
+    case ordem = "com a ordem"
+    case silencio = "em silêncio"
+}
+
+/// Quem mede escolhe. O nome do aparelho fica fora do relatório porque pode ter o nome da pessoa.
+public enum Saida: String, Codable, CaseIterable, Sendable {
+    case altoFalante = "alto-falante do Mac"
+    case fone = "fone de ouvido"
+}
+
+public struct ResultadoDaRodada: Codable, Sendable {
+    public let saida: Saida
+    public let rodada: Rodada
+    public let reconhecedor: Reconhecedor
+    public let falas: Int
+    /// Falas que pararam sem ninguém ter dado a ordem.
+    public let paradasSozinha: Int
+    /// Um número por ordem ouvida, do aviso na tela até a fala parar.
+    public let segundosAteParar: [Double]
+
+    fileprivate var linha: String {
+        let ordens = rodada == .ordem ? "\(segundosAteParar.count) de \(falas - paradasSozinha)" : "não se aplica"
+        var tempo = "| |"
+        if let pior = segundosAteParar.max() {
+            let (ordenados, total) = (segundosAteParar.sorted(), segundosAteParar.count)
+            tempo = "| \(segundos((ordenados[(total - 1) / 2] + ordenados[total / 2]) / 2)) | \(segundos(pior))"
+        }
+        return "| \(saida.rawValue) | \(rodada.rawValue) | \(ordens) | \(paradasSozinha) de \(falas) \(tempo) "
+            + "| \(reconhecedor.rawValue) |"
+    }
+}
+
+/// Só números. Nada do que foi ouvido entra aqui.
+public struct RelatorioDaInterrupcao: Codable, Sendable {
+    public let macOS: String
+    public let rodadas: [ResultadoDaRodada]
+
+    public func json() throws -> String { try emJSON(self) }
+
+    public var tabela: String {
+        """
+        macOS \(macOS), falas de 20 segundos.
+
+        | Saída de som | Rodada | Ordens ouvidas | Parou sozinha | Tempo até parar, mediana | Tempo até parar, pior | Reconhecedor |
+        |---|---|---|---|---|---|---|
+        \(rodadas.map(\.linha).joined(separator: "\n"))
+
+        """
     }
 }

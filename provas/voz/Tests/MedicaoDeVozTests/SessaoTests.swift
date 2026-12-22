@@ -292,6 +292,7 @@ struct SessaoTests {
             #expect(sessao.podeRepetir == repetir, "\(fase)")
             #expect(sessao.podeAvancar == avancar, "\(fase)")
             #expect(sessao.podeFalar == (fase == .pronta || fase == .gravando), "\(fase)")
+            #expect(sessao.podeConversar == [.pronta, .medida, .terminada].contains(fase), "\(fase)")
         }
         ouvinte.consultas[.speechTranscriber] = Consulta(
             .speechTranscriber, disponivel: true, portugues: .faltaInstalar)
@@ -566,7 +567,7 @@ struct SessaoTests {
     func mensagens() {
         let falhas: [Falha] = [
             .semPermissao, .semPortugues, .instalacao("x"), .semMicrofone, .trocaDeMicrofone, .nadaOuvido,
-            .reconhecimento("x"),
+            .reconhecimento("x"), .trocaDeAparelho, .semVoz,
         ]
         #expect(Set(falhas.map(\.mensagem)).count == falhas.count)
         for falha in falhas { #expect(falha.mensagem.contains("de novo")) }
