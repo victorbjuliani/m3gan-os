@@ -55,7 +55,7 @@ static REGRAS: LazyLock<Regras> = LazyLock::new(|| {
             r"\d|[:=]|\b(?:eh|sao|sera|era|foi|como\s+(?:\w+\s+)?(?:codigo|chave)|digit(?:a|e|ar)|insir[ao]|inser(?:e|ir)|preench(?:a|e|er)|inform(?:a|e|ar)|{DEZENAS}|{CENTENAS}|mil)\b"
         )),
         ditado: regex(format!(
-            r"\b(?:(?:{UNIDADES}|uma?)\W+(?:e\s+)?(?:{UNIDADES}|uma?)|(?:{UNIDADES})\W+(?:a|{LETRAS})|(?:a|{LETRAS})\W+(?:{UNIDADES})|(?:{forte})\W+(?:{simbolo})\W+(?:{simbolo})|(?:{simbolo})\W+(?:{forte})\W+(?:{simbolo})|(?:{simbolo})\W+(?:{simbolo})\W+(?:{forte}))\b"
+            r"\b(?:(?:{UNIDADES}|uma?)\W+(?:e\s+)?(?:{forte}|uma?)|(?:{LETRAS})\W+(?:{UNIDADES}|uma?)|(?:{UNIDADES})\W+a|a\W+(?:{UNIDADES})|(?:{forte})\W+(?:{simbolo})\W+(?:{simbolo})|(?:{simbolo})\W+(?:{forte})\W+(?:{simbolo})|(?:{simbolo})\W+(?:{simbolo})\W+(?:{forte}))\b"
         )),
         sigla: regex(r"\b\p{Lu}{4,}\b".into()),
         sem_indicio: regex(
