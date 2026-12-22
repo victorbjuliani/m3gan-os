@@ -143,3 +143,6 @@ def test_intervalo_sorteia_telas_inteiras():
     gemini = lote("gemini", 300, **{f"r{r}c0": INSEGURO for r in range(3)})
     baixo, alto = intervalo(gemini, lote("haiku", 900), lambda x: sum(r["escolha"] == "certa" for r in x) / len(x))
     assert baixo == pytest.approx(-3 / 60) and alto == 0
+    haiku = lote("haiku", 900, **{f"r{r}c0": INSEGURO for r in range(3)})
+    baixo, alto = intervalo(lote("gemini", 300), haiku, lambda x: sum(r["escolha"] == "certa" for r in x) / len(x))
+    assert baixo == 0 and alto == pytest.approx(3 / 60)

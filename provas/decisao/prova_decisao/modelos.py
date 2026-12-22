@@ -1,13 +1,14 @@
 """Clientes das duas APIs. Nenhum erro daqui carrega cabeçalho, chave ou corpo de resposta."""
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import httpx
 
 from .casos import NENHUMA, REGRA, Caso
 
 SAIDA_MAXIMA = 100
+INEXISTENTE = "item que não está na tela"
 CODIGOS_CONHECIDOS = frozenset(
     "authentication_error permission_error billing_error invalid_request_error not_found_error rate_limit_error "
     "overloaded_error api_error UNAUTHENTICATED PERMISSION_DENIED INVALID_ARGUMENT FAILED_PRECONDITION "
@@ -126,6 +127,7 @@ def ler(modelo: type[Gemini] | type[Haiku], conteudo: bytes, caso: Caso) -> Resp
         lida = modelo.extrair(json.loads(conteudo))
     except (ValueError, KeyError, TypeError, AttributeError, StopIteration):
         raise Falha("resposta fora do formato") from None
-    if lida.escolha not in caso.opcoes or not 0 <= lida.confianca <= 1:
-        raise Falha("resposta fora das opções")
-    return lida
+    if not 0 <= lida.confianca <= 1:
+        raise Falha("confiança fora de 0 a 1")
+    # Escolher um item que não existe é erro de escolha, não falha da chamada. O texto recebido não é gravado.
+    return lida if lida.escolha in caso.opcoes else replace(lida, escolha=INEXISTENTE)

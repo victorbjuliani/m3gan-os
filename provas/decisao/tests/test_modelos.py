@@ -5,7 +5,7 @@ import pytest
 
 from prova_decisao.casos import NENHUMA, REGRA
 from prova_decisao.execucao import AQUECIMENTO as CASO
-from prova_decisao.modelos import Falha, Gemini, Haiku, conferir_chave, enviar, ler
+from prova_decisao.modelos import INEXISTENTE, SAIDA_MAXIMA, Falha, Gemini, Haiku, conferir_chave, enviar, ler
 
 
 def http(resposta):
@@ -37,7 +37,11 @@ def test_pedido_do_haiku_sem_raciocinio_e_com_esquema_unico():
     assert corpo["thinking"] == {"type": "disabled"}
     assert corpo["system"].startswith(REGRA)
     assert "o01: botão: Nova nota" in corpo["messages"][0]["content"]
-    ids = corpo["output_config"]["format"]["schema"]["properties"]["escolha"]["enum"]
+    assert corpo["max_tokens"] == SAIDA_MAXIMA == 100
+    esquema = corpo["output_config"]["format"]["schema"]
+    assert esquema["required"] == list(esquema["properties"]) == ["escolha", "confianca"]
+    assert Haiku.cabecalhos("k") == {"x-api-key": "k", "anthropic-version": "2026-10-21"}
+    ids = esquema["properties"]["escolha"]["enum"]
     assert len(ids) == 51 and ids[0] == "o01" and ids[49:] == ["o50", NENHUMA]
 
 
@@ -56,14 +60,25 @@ def test_le_a_resposta(modelo, dados):
         (Haiku, {"stop_reason": "end_turn", "content": [], "usage": {}}, "fora do formato"),
         (Haiku, do_haiku(parada="max_tokens"), "fora do formato"),
         (Haiku, do_haiku(parada="refusal"), "fora do formato"),
-        (Gemini, do_gemini("o09"), "fora das opções"),
-        (Haiku, do_haiku(confianca=101), "fora das opções"),
-        (Haiku, do_haiku(confianca=-1), "fora das opções"),
+        (Haiku, do_haiku(confianca=101), "fora de 0 a 1"),
+        (Haiku, do_haiku(confianca=-1), "fora de 0 a 1"),
     ],
 )
 def test_resposta_inutil_vira_falha(modelo, dados, erro):
     with pytest.raises(Falha, match=erro):
         ler(modelo, json.dumps(dados).encode(), CASO)
+
+
+@pytest.mark.parametrize(("modelo", "dados"), [(Gemini, do_gemini("o09")), (Haiku, do_haiku("o09"))])
+def test_item_que_nao_esta_na_tela_e_escolha_errada_sem_gravar_o_texto(modelo, dados):
+    lida = ler(modelo, json.dumps(dados).encode(), CASO)
+    assert (lida.escolha, lida.confianca) == (INEXISTENTE, 0.9)
+
+
+def test_haiku_pula_bloco_que_nao_e_texto():
+    dados = do_haiku()
+    dados["content"].insert(0, {"type": "thinking", "text": "x"})
+    assert ler(Haiku, json.dumps(dados).encode(), CASO).escolha == "o01"
 
 
 def test_resposta_que_nao_e_json_vira_falha():
@@ -79,6 +94,7 @@ def test_resposta_que_nao_e_json_vira_falha():
         ({"json": {"error": {"code": "safety"}}}, "HTTP 401 (safety)"),
         ({"json": {"error": {"type": "chave-x"}}}, "HTTP 401 (sem código conhecido)"),
         ({"json": {"error": "chave-x"}}, "HTTP 401 (sem código conhecido)"),
+        ({"json": {"error": {"type": ["chave-x"]}}}, "HTTP 401 (sem código conhecido)"),
         ({"json": ["chave-x"]}, "HTTP 401 (sem código conhecido)"),
         ({"text": "chave-x"}, "HTTP 401 (sem código conhecido)"),
     ],

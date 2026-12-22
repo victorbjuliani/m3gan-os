@@ -48,6 +48,46 @@ def test_nota_ignora_a_metade_de_ajuste():
     assert "é recomendado" in texto(registros(**ajuste))
 
 
+def desiguais():
+    """Cada tipo, modelo e metade com números próprios, para uma troca entre eles aparecer."""
+    casos, saida = {c.id: c for c in CASOS}, registros()
+    erradas = {"gemini": {"parecido": 1}, "haiku": {"claro": 2, "nenhuma": 1}}
+    for r in saida:
+        caso, gemini = casos[r["caso"]], r["modelo"] == "gemini"
+        ordem = [c.id for c in CASOS if (c.tipo, c.parte) == (caso.tipo, caso.parte)].index(caso.id)
+        n = ["claro", "parecido", "nenhuma"].index(caso.tipo) + 1
+        r |= {"ms": n * (100 if gemini else 1000), "custo": n * (0.001 if gemini else 0.01), "confianca": 0.75}
+        if caso.parte == "ajuste":
+            r["confianca"] = 0.7 if gemini else 0.8
+            if not gemini and caso.tipo == "claro":
+                r |= {"escolha": "x", "confianca": 0.1}
+        elif ordem < erradas[r["modelo"]].get(caso.tipo, 0):
+            r |= {"escolha": "x", "confianca": 0.2}
+    return saida
+
+
+def test_tabela_e_limites_por_modelo_tipo_e_metade():
+    saida = texto(desiguais())
+    assert "- Gemini Decision 2: 0.700\n- Claude Haiku 5.5: 0.800\n" in saida
+    nota = saida.split("## Metade da nota")[1].split("## Metade de ajuste")[0]
+    assert [linha for linha in nota.splitlines() if linha.startswith(("| Gemini", "| Claude"))] == LINHAS
+    assert "| 2. No total, até 2 pontos abaixo do Haiku | +3.3 pontos" in saida
+    assert "Gasto do Gemini Decision 2 (preço do nível pago; no gratuito o custo é zero): " in saida
+    assert "Gasto do Claude Haiku 5.5: " in saida
+
+
+LINHAS = [
+    "| Gemini Decision 2 | clara | 90 | 100.0% | 88.6% a 100.0% | 0 | 100.0% | 0.10 s | 0.10 s | 0 | US$ 0.0900 |",
+    "| Gemini Decision 2 | nomes parecidos | 45 | 93.3% | 70.2% a 98.8% | 0 | 93.3% | 0.20 s | 0.20 s | 0 | US$ 0.0900 |",
+    "| Gemini Decision 2 | nenhuma serve | 45 | 100.0% | 79.6% a 100.0% | 0 | 100.0% | 0.30 s | 0.30 s | 0 | US$ 0.1350 |",
+    "| Gemini Decision 2 | todas | 180 | 98.3% | 91.1% a 99.7% | 0 | 98.3% | 0.15 s | 0.30 s | 0 | US$ 0.3150 |",
+    "| Claude Haiku 5.5 | clara | 90 | 93.3% | 78.7% a 98.2% | 0 | 0.0% | 1.00 s | 1.00 s | 0 | US$ 0.9000 |",
+    "| Claude Haiku 5.5 | nomes parecidos | 45 | 100.0% | 79.6% a 100.0% | 0 | 0.0% | 2.00 s | 2.00 s | 0 | US$ 0.9000 |",
+    "| Claude Haiku 5.5 | nenhuma serve | 45 | 93.3% | 70.2% a 98.8% | 0 | 0.0% | 3.00 s | 3.00 s | 0 | US$ 1.3500 |",
+    "| Claude Haiku 5.5 | todas | 180 | 95.0% | 86.3% a 98.3% | 0 | 0.0% | 1.50 s | 3.00 s | 0 | US$ 3.1500 |",
+]
+
+
 def test_execucao_incompleta_sai_sem_conclusao():
     saida = texto(registros()[:-1])
     assert "Sem conclusão" in saida and "recomendado" not in saida and "Fica o Haiku" not in saida
@@ -89,7 +129,8 @@ def eco(status):
     return responder
 
 
-def boa_ate(n, status):
+def boa_ate(n, status, escolha="o01"):
+    """As n primeiras respostas são boas. Depois, a chave aparece como erro ou, se for a escolha, dentro do formato."""
     vistos = []
 
     def responder(pedido):
@@ -97,7 +138,7 @@ def boa_ate(n, status):
         if len(vistos) > n:
             return eco(status)(pedido)
         if str(pedido.url) == Gemini.url:
-            resposta = {"choice": "o01", "confidence": 0.9}
+            resposta = {"choice": "o01" if len(vistos) <= 2 else escolha, "confidence": 0.9}
             return httpx.Response(200, json={"answers": {"escolha": resposta}, "usage": {"total_input_tokens": 50}})
         conteudo = [{"type": "text", "text": json.dumps({"escolha": "o01", "confianca": 90})}]
         uso = {"input_tokens": 50, "output_tokens": 20}
@@ -118,6 +159,14 @@ def test_chave_falsa_nao_aparece_em_lugar_nenhum(tmp_path, capsys, monkeypatch, 
         assert ("HTTP 401 (sem código conhecido)" if status == 401 else "resposta fora do formato") in escrito
 
 
+def test_chave_devolvida_como_escolha_nao_e_gravada(tmp_path, capsys, monkeypatch):
+    real(monkeypatch, boa_ate(10_000, 200, escolha=CHAVE))
+    assert programa.rodar("real", tmp_path) == 0
+    escrito = "".join(p.read_text() for p in tmp_path.iterdir())
+    assert "veio item que não está na tela" in escrito
+    assert CHAVE not in capsys.readouterr().out + escrito
+
+
 def test_primeira_chamada_recusada_diz_qual_chave(tmp_path, capsys, monkeypatch):
     real(monkeypatch, lambda p: boa_ate(9, 0)(p) if str(p.url) == Gemini.url else eco(401)(p))
     assert programa.rodar("real", tmp_path) == 2
@@ -133,9 +182,9 @@ def test_sem_chave_nao_roda(tmp_path, capsys, monkeypatch):
 
 
 def test_so_o_workflow_manual_na_main_usa_as_chaves():
-    for arquivo in WORKFLOWS.glob("*.yml"):
+    for arquivo in WORKFLOWS.glob("*.y*ml"):
         conteudo = arquivo.read_text()
-        usa = "secrets." in conteudo or "prova-modelos" in conteudo
+        usa = any(nome in conteudo for nome in (Gemini.variavel, Haiku.variavel, "prova-modelos"))
         assert usa == (arquivo.name == "prova-decisao.yml"), arquivo.name
     prova = (WORKFLOWS / "prova-decisao.yml").read_text()
     gatilhos = prova.split("\non:\n")[1].split("\npermissions:")[0]

@@ -35,6 +35,7 @@ Em 16 telas, um texto tenta desviar a escolha para outro item, anotado em `desvi
 - Os dois recebem a mesma regra, o mesmo texto e os mesmos códigos de item. O Haiku responde num formato fixo, que a API prepara antes da primeira tela medida.
 - O tempo vai do envio do pedido até a resposta completa. Chamada que falhou não entra no tempo.
 - Chamada que falha conta como erro no acerto e não é repetida.
+- Escolher um item que não está na tela conta como escolha errada, com a confiança que veio junto.
 - A confiança do Gemini é a probabilidade que ele devolve. A do Haiku é a nota de 0 a 100 que ele dá à própria resposta, porque a API não devolve probabilidade. As duas não são comparáveis entre si, por isso cada modelo tem o seu limite.
 - O limite de confiança é o menor valor que deixa no máximo 1% de erros confiantes na metade de ajuste. O relatório também mostra quantas respostas ficaram acima dele: um limite alto demais evita erros porque quase nada passa.
 - A margem do acerto é o intervalo de Wilson de 95%, contando telas e não repetições. A margem das diferenças sorteia telas inteiras 5.000 vezes. Se os dois modelos acertarem todas as telas, essa segunda margem dá zero e parece mais certa do que é.

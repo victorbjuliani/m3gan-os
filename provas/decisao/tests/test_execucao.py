@@ -1,3 +1,4 @@
+import inspect
 import json
 
 import httpx
@@ -5,7 +6,8 @@ import pytest
 
 from prova_decisao.casos import carregar
 from prova_decisao.ensaio import ARQUIVO, RelogioFalso, gravadas
-from prova_decisao.execucao import AQUECIMENTO, FOLGA_ENTRADA, Conta, Executor, TetoAtingido
+from prova_decisao.__main__ import rodar as programa
+from prova_decisao.execucao import AQUECIMENTO, FOLGA_ENTRADA, TETO_HAIKU, Conta, Executor, TetoAtingido
 from prova_decisao.modelos import SAIDA_MAXIMA, Gemini, Haiku
 
 CHAVES = {"gemini": "k", "haiku": "k"}
@@ -91,6 +93,12 @@ def test_para_antes_de_passar_do_teto():
     assert len(instantes) == len(registros), "nenhuma chamada sai depois do teto"
     assert conta.medido + conta.sem_medida <= 0.002
     assert conta.medido == pytest.approx(sum(r["custo"] for r in registros if r["modelo"] == "haiku"))
+
+
+def test_teto_padrao_e_de_um_dolar():
+    assert TETO_HAIKU == 1
+    assert inspect.signature(programa).parameters["teto_haiku"].default == 1
+    assert inspect.signature(Executor).parameters["teto_haiku"].default == 1
 
 
 def test_teto_vale_so_para_o_haiku():
