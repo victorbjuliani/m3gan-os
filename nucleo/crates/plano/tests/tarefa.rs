@@ -178,6 +178,7 @@ async fn resposta_da_pessoa_que_nao_serve_nao_vira_clique() {
         cena.seguir(&repetidos()).await;
         let volta = cena.proximo(&repetidos(), resposta).await;
         assert_eq!(volta, "perguntar 1 3 4");
+        assert_eq!(cena.escolhas(), 1);
         assert!(cena.regras.vistos.lock().unwrap().is_empty());
     }
 }
@@ -187,8 +188,17 @@ async fn opcoes_que_mudam_depois_da_escolha_pedem_outro_plano() {
     let trocadas = ["Excluir | Rui", "Excluir | Renata", "Excluir | Renato"];
     // Sobrou um só, e não é o escolhido.
     let sobrou = ["Editar", "Excluir | Rui"];
-    let casos = [&trocadas[..], &sobrou[..]].map(|nomes| [(nomes, false), (nomes, true)]);
-    for (nomes, da_pessoa) in casos.into_iter().flatten() {
+    // Com a pergunta aberta, vale para qualquer resposta, e não só para a que escolhe.
+    let respostas = [
+        (false, Nenhuma),
+        (true, Opcao(0)),
+        (true, Opcao(9)),
+        (true, Nenhuma),
+        (true, Sim),
+    ];
+    let casos =
+        [&trocadas[..], &sobrou[..]].map(|nomes| respostas.map(|resposta| (nomes, resposta)));
+    for (nomes, (da_pessoa, resposta)) in casos.into_iter().flatten() {
         let depois = tela("Entrada", nomes, "");
         let planos = vec![
             plano(&[clicar("Excluir", "Pronto")]),
@@ -200,7 +210,6 @@ async fn opcoes_que_mudam_depois_da_escolha_pedem_outro_plano() {
         let mut cena = cena(modelo, regras(livre), true);
         cena.proximo(&repetidos(), Nenhuma).await;
         let volta = cena.proximo(&repetidos(), Nenhuma).await;
-        let resposta = if da_pessoa { Opcao(0) } else { Nenhuma };
         assert_eq!(
             volta,
             if da_pessoa {
@@ -641,6 +650,46 @@ async fn o_sim_so_vale_para_o_que_a_pessoa_viu() {
         let antes = cena.proximo(&com_total("R$ 10"), Sim).await;
         assert_eq!(antes, "confirmar Editar em 1: vai pagar");
         assert_eq!(cena.proximo(&depois, resposta).await, volta);
+    }
+}
+
+#[tokio::test]
+async fn depois_do_sim_o_decisor_ainda_pode_barrar() {
+    let recusa = "parar: Parei porque não posso fazer isto: é proibido.";
+    let sem = "parar: Parei porque não consegui checar o risco do passo.";
+    for (recusar, volta) in [(true, recusa), (false, sem)] {
+        for (rapido, planos, _) in caminhos() {
+            let vezes = Mutex::new(0);
+            let regras = regras(move |_| {
+                *vezes.lock().unwrap() += 1;
+                match (*vezes.lock().unwrap(), recusar) {
+                    (1, _) => Ok(Risco::Confirmar("vai apagar".into())),
+                    (_, true) => Ok(Risco::Recusar("é proibido".into())),
+                    (_, false) => Err(SemAvaliacao),
+                }
+            });
+            let modelo = modelo(planos, |_| opcao(Some(0), 1.0));
+            let mut cena = cena(modelo, regras, rapido);
+            assert!(cena.seguir(&repetidos()).await.starts_with("confirmar"));
+            assert_eq!(cena.proximo(&repetidos(), Sim).await, volta);
+        }
+    }
+}
+
+#[tokio::test]
+async fn resposta_fora_de_hora_nao_dispensa_o_efeito() {
+    for resposta in [Nenhuma, Sim, Opcao(0)] {
+        for (texto, volta, planos) in [("Pronto", "agir Editar em 2", 1), ("", "olhar", 2)] {
+            let linhas = [clicar("Excluir", "Pronto"), clicar("Editar", "Fim")];
+            let planos_do_modelo = vec![plano(&linhas), plano(&linhas[1..])];
+            let modelo = modelo(planos_do_modelo, |_| opcao(Some(1), 1.0));
+            let mut cena = cena(modelo, regras(livre), true);
+            assert_eq!(cena.seguir(&repetidos()).await, "agir Excluir em 3");
+            let mut depois = repetidos();
+            depois.texto = texto.into();
+            assert_eq!(cena.proximo(&depois, resposta).await, volta);
+            assert_eq!(cena.planos(), planos);
+        }
     }
 }
 

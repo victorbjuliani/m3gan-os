@@ -101,7 +101,6 @@ enum Espera {
     Efeito,
     /// A tela e o motivo que a pessoa viu.
     Sim(Tela, String),
-    Opcao(Vec<Elemento>),
 }
 
 /// Um pedido da pessoa. Para interromper, solte a tarefa.
@@ -113,8 +112,8 @@ pub struct Tarefa {
     /// Onde o passo atual vale: o app, a janela e se a lista estava vazia.
     lugar: (String, String, bool),
     espera: Espera,
-    /// O alvo do passo atual e as opções de onde ele saiu.
-    escolhido: Option<(Vec<Elemento>, Elemento)>,
+    /// As opções que o modelo ou a pessoa viu e a escolhida, vazia enquanto a pessoa não diz.
+    escolhido: Option<(Vec<Elemento>, Option<Elemento>)>,
     planos_sem_avanco: u8,
     feitos: Vec<String>,
     /// O último passo que não deu certo e o porquê.
@@ -182,9 +181,10 @@ impl Tarefa {
             (Espera::Sim(vista, motivo), Resposta::Sim) if vista == *tela => {
                 confirmado = Some(motivo);
             }
-            (Espera::Opcao(opcoes), Resposta::Opcao(posicao)) => {
-                let escolhido = opcoes.get(posicao).cloned();
-                self.escolhido = escolhido.map(|elemento| (opcoes, elemento));
+            (_, Resposta::Opcao(posicao)) => {
+                if let Some((vistas, um @ None)) = &mut self.escolhido {
+                    *um = vistas.get(posicao).cloned();
+                }
             }
             _ => {}
         }
@@ -212,7 +212,10 @@ impl Tarefa {
                 Some(achado) => match (achado, &self.escolhido) {
                     (Achado::Unico(elemento), None) => Some(elemento),
                     (Achado::Varios(agora, _), Some((vistas, um))) if *vistas == agora => {
-                        Some(um.clone())
+                        if um.is_none() {
+                            return Ok(Volta::Perguntar(agora));
+                        }
+                        um.clone()
                     }
                     // Vale também se sobrou um só: ele pode não ser o escolhido.
                     (_, Some(_)) => {
@@ -220,12 +223,13 @@ impl Tarefa {
                         continue;
                     }
                     (Achado::Varios(opcoes, iguais), None) => {
-                        if let Some(elemento) = self.escolher(passo, tela, &opcoes).await {
-                            self.escolhido = Some((opcoes, elemento));
+                        let um = self.escolher(passo, tela, &opcoes).await;
+                        if um.is_some() {
+                            self.escolhido = Some((opcoes, um));
                             return Ok(Volta::OlharDeNovo);
                         }
                         if iguais {
-                            self.espera = Espera::Opcao(opcoes.clone());
+                            self.escolhido = Some((opcoes.clone(), None));
                             return Ok(Volta::Perguntar(opcoes));
                         }
                         self.descartar("o alvo não foi achado na tela");
