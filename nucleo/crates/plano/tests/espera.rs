@@ -29,13 +29,37 @@ async fn depois_de_agir(acao: &str, efeito: &str) -> Cena {
         plano(&[rolar]),
     ];
     let mut cena = cena(modelo(planos, sem_escolha), regras(livre), true);
-    let agir = cena.seguir(&caixa("")).await;
+    let agir = cena.seguir(&caixa("Rascunho")).await;
     assert!(agir.starts_with("agir primeiro"), "{agir}");
     cena
 }
 
 async fn clicou() -> Cena {
     depois_de_agir(r#"{"clicar": "Abrir"}"#, r#"{"aparece": "Pronto"}"#).await
+}
+
+/// Toda ação com todo efeito: o prazo da ação e a tela em que o efeito já apareceu.
+fn casos() -> Vec<(&'static str, u64, &'static str, Tela)> {
+    let acoes = [
+        (r#"{"clicar": "Abrir"}"#, 1500),
+        (r#"{"escrever": {"alvo": "Abrir", "texto": "oi"}}"#, 1500),
+        (r#"{"apertar": ["enter"]}"#, 1500),
+        (r#"{"rolar": 3}"#, 1500),
+        (r#"{"abrir": "Mail"}"#, 5000),
+    ];
+    let efeitos = [
+        (r#"{"aparece": "Pronto"}"#, caixa("Rascunho Pronto")),
+        (r#"{"some": "Rascunho"}"#, caixa("")),
+        (
+            r#"{"janela": "Nova"}"#,
+            tela("Nova", &["Abrir", "Seguir"], "Rascunho"),
+        ),
+    ];
+    let casos = acoes.into_iter().flat_map(|(acao, prazo)| {
+        let efeitos = efeitos.clone().into_iter();
+        efeitos.map(move |(efeito, pronta)| (acao, prazo, efeito, pronta))
+    });
+    casos.collect()
 }
 
 const SEGUIU: &str = "agir Seguir em 2";
@@ -73,22 +97,53 @@ async fn lista_que_nunca_para_segue_com_o_efeito_em_tres_leituras() {
 
 #[tokio::test]
 async fn so_o_fim_do_prazo_conta_como_falha() {
-    for (acao, prazo) in [
-        (r#"{"clicar": "Abrir"}"#, 1500),
-        (r#"{"escrever": {"alvo": "Abrir", "texto": "oi"}}"#, 1500),
-        (r#"{"apertar": ["enter"]}"#, 1500),
-        (r#"{"rolar": 3}"#, 1500),
-        (r#"{"abrir": "Mail"}"#, 5000),
-    ] {
-        let mut cena = depois_de_agir(acao, r#"{"aparece": "Pronto"}"#).await;
+    let parada = caixa("Rascunho");
+    for (acao, prazo, efeito, _) in casos() {
+        let mut cena = depois_de_agir(acao, efeito).await;
         // O prazo corre da primeira leitura, porque a ação também leva tempo.
-        assert_eq!(cena.ler(&caixa(""), 60_000, Nenhuma).await, "esperar");
-        let quase = cena.ler(&caixa(""), prazo - 1, Nenhuma).await;
-        assert_eq!((quase.as_str(), cena.planos()), ("esperar", 1), "{acao}");
-        assert_eq!(cena.ler(&caixa(""), 1, Nenhuma).await, "olhar", "{acao}");
+        assert_eq!(cena.ler(&parada, 60_000, Nenhuma).await, "esperar");
+        let quase = cena.ler(&parada, prazo - 1, Nenhuma).await;
+        let caso = format!("{acao} {efeito}");
+        assert_eq!((quase.as_str(), cena.planos()), ("esperar", 1), "{caso}");
+        assert_eq!(cena.ler(&parada, 1, Nenhuma).await, "olhar", "{caso}");
         assert_eq!(cena.planos(), 2);
         let pedidos = cena.modelo.pedidos.lock().unwrap();
         assert!(pedidos[1].1.contains("o efeito esperado não apareceu"));
+    }
+}
+
+#[tokio::test]
+async fn as_regras_valem_para_toda_acao_e_todo_efeito() {
+    for (acao, _, efeito, pronta) in casos() {
+        let caso = format!("{acao} {efeito}");
+        let mut cena = depois_de_agir(acao, efeito).await;
+        assert_eq!(cena.ler(&pronta, 100, Nenhuma).await, "esperar", "{caso}");
+        assert_eq!(cena.ler(&pronta, 100, Nenhuma).await, SEGUIU, "{caso}");
+
+        // A lista que nunca para.
+        let mut cena = depois_de_agir(acao, efeito).await;
+        for (quadro, volta) in [(1, "esperar"), (2, "esperar"), (3, SEGUIU)] {
+            let mut tela = pronta.clone();
+            tela.elementos[0].nome = format!("Quadro {quadro}");
+            assert_eq!(cena.ler(&tela, 100, Nenhuma).await, volta, "{caso}");
+        }
+
+        // Uma janela sem elementos pode estar se montando, seja ela qual for.
+        for janela in ["Aviso", "Entrada", "Nova"] {
+            let vazia = tela(janela, &[], "");
+            let mut cena = depois_de_agir(acao, efeito).await;
+            for _ in 0..3 {
+                assert_eq!(cena.ler(&vazia, 100, Nenhuma).await, "esperar", "{caso}");
+            }
+        }
+
+        // Uma janela inesperada só espera o prazo depois de abrir.
+        let outra = tela("Sem título", &["Cancelar"], "");
+        let mut cena = depois_de_agir(acao, efeito).await;
+        assert_eq!(cena.ler(&outra, 100, Nenhuma).await, "esperar", "{caso}");
+        let abriu = acao.contains("abrir");
+        let volta = if abriu { "esperar" } else { "olhar" };
+        assert_eq!(cena.ler(&outra, 100, Nenhuma).await, volta, "{caso}");
     }
 }
 
@@ -176,32 +231,6 @@ async fn janela_inesperada_em_duas_leituras_encerra_a_espera() {
         aviso(&["Ok"]),
     ] {
         assert_eq!(cena.ler(&tela, 10, Nenhuma).await, "esperar");
-    }
-}
-
-#[tokio::test]
-async fn so_abrir_espera_o_prazo_com_outra_janela_na_frente() {
-    let outra = tela("Sem título", &["Cancelar"], "");
-    for (acao, volta) in [
-        (r#"{"clicar": "Abrir"}"#, "olhar"),
-        (r#"{"escrever": {"alvo": "Abrir", "texto": "oi"}}"#, "olhar"),
-        (r#"{"apertar": ["enter"]}"#, "olhar"),
-        (r#"{"rolar": 3}"#, "olhar"),
-        (r#"{"abrir": "Mail"}"#, "esperar"),
-    ] {
-        for efeito in [
-            r#"{"aparece": "Pronto"}"#,
-            r#"{"some": "Seguir"}"#,
-            r#"{"janela": "Nova"}"#,
-        ] {
-            let mut cena = depois_de_agir(acao, efeito).await;
-            assert_eq!(cena.ler(&outra, 100, Nenhuma).await, "esperar");
-            assert_eq!(
-                cena.ler(&outra, 100, Nenhuma).await,
-                volta,
-                "{acao} {efeito}"
-            );
-        }
     }
 }
 
