@@ -18,8 +18,8 @@ const CENTENAS: &str = "cem|cento|duzentos|trezentos|quatrocentos|quinhentos|sei
 /// Letra ditada, sozinha ou pelo nome, que não é palavra comum.
 const LETRAS: &str = "[b-df-np-z]|be|ce|efe|ge|aga|jota|ka|eme|ene|pe|erre|te|dabli[ou]|xis|\
     ipsilon|ze";
-/// Letra ou número que também é palavra comum. Só conta no meio dos outros.
-const COMUNS: &str = "a|e|o|de|ele|esse|que|uma?";
+/// Letra que também é palavra comum. Só conta no meio dos outros.
+const COMUNS: &str = "a|e|o|de|ele|esse|que";
 
 struct Regras {
     /// O segredo pode vir antes ou depois destas palavras.
@@ -48,21 +48,19 @@ static REGRAS: LazyLock<Regras> = LazyLock::new(|| {
     let simbolo = format!("{forte}|{COMUNS}");
     Regras {
         segredo: regex(format!(
-            r"\b(?:(?:contras)?senha\w*|palavras?[- ]passe|\w*password\w*|passcodes?|pins?\d*|cvvs?|cvcs?|tokens?|otp|api[\s\-]*key|segredos?|palavras?\s+secretas?|frases?\s+de\s+recuperacao|credencia(?:l|is)|(?:chaves?\s+(?:d[aeo]\s+)?(?:{chave_de})|codigos?\s+(?:d[aeo]\s+)?(?:{codigo_de}))\w*)\b"
+            r"\b(?:(?:contras)?senha\w*|palavras?[- ]passe|\w*password\w*|passcodes?|pins?\d*|cvvs?|cvcs?|tokens?|otp|api[ -]?key|segredos?|palavras? secretas?|frases? de recuperacao|credencia(?:l|is)|(?:chaves? (?:d[aeo] )?(?:{chave_de})|codigos? (?:d[aeo] )?(?:{codigo_de}))\w*)\b"
         )),
         suspeita: regex(r"\b(?:codigos?|chaves?)\b".into()),
         indicio: regex(format!(
-            r"\d|[:=]|\b(?:eh|sao|sera|era|foi|como\s+(?:\w+\s+)?(?:codigo|chave)|digit(?:a|e|ar)|insir[ao]|inser(?:e|ir)|preench(?:a|e|er)|inform(?:a|e|ar)|{DEZENAS}|{CENTENAS}|mil)\b"
+            r"\d|[:=]|\b(?:eh|sao|sera|era|foi|como (?:\w+ )?(?:codigo|chave)|digit(?:a|e|ar)|insir[ao]|inser(?:e|ir)|preench(?:a|e|er)|inform(?:a|e|ar)|{DEZENAS}|{CENTENAS}|mil)\b"
         )),
         ditado: regex(format!(
-            r"\b(?:(?:{UNIDADES}|uma?)\W+(?:e\s+)?(?:{forte}|uma?)|(?:{LETRAS})\W+(?:{UNIDADES}|uma?)|(?:{UNIDADES})\W+a|a\W+(?:{UNIDADES})|(?:{forte})\W+(?:{simbolo})\W+(?:{simbolo})|(?:{simbolo})\W+(?:{forte})\W+(?:{simbolo})|(?:{simbolo})\W+(?:{simbolo})\W+(?:{forte}))\b"
+            r"\b(?:(?:{UNIDADES}|uma?)\W+(?:e )?(?:{forte}|uma?)|(?:{LETRAS})\W+(?:{UNIDADES}|uma?)|(?:{UNIDADES})\W+a|a\W+(?:{UNIDADES})|(?:{forte})\W+(?:{simbolo})\W+(?:{simbolo})|(?:{simbolo})\W+(?:{forte})\W+(?:{simbolo})|(?:{simbolo})\W+(?:{simbolo})\W+(?:{forte}))\b"
         )),
         sigla: regex(r"\b\p{Lu}{4,}\b".into()),
-        sem_indicio: regex(
-            r"\bS(?:ão|a\u{303}o|ao)\s+\p{Lu}|(?i:\bqual\s+(?:é|e\u{301}|eh)\b)".into(),
-        ),
+        sem_indicio: regex(r"S(?:ão|a\u{303}o|ao)\s+\p{Lu}|(?i:qual\s+(?:é|e\u{301}|eh))".into()),
         e_acentuado: regex(r"(?i)(?:é|e\u{301})(?:\W|$)".into()),
-        cartao: regex(r"\bcart(?:ao|oes)\b".into()),
+        cartao: regex(r"cart(?:ao|oes)".into()),
         numero: regex(format!(
             r"(?i)(?<data>\b(?:(?:19|20)\d\d-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])|(?:0?[1-9]|[12]\d|3[01])[-.](?:0?[1-9]|1[0-2])[-.](?:19|20)\d\d)\b)|(?<digitos>\d+)|\b(?:(?<um>{UNIDADES}|uma?)|(?<mil>mil)|(?<dois>{DEZENAS})|{CENTENAS})\b"
         )),
@@ -103,7 +101,7 @@ pub fn mascarar(texto: &str) -> String {
     sem_numeros.chars().take(LIMITE).collect()
 }
 
-/// Minúsculas, sem os acentos que o vocabulário usa e com "é" escrito "eh" para não se confundir com "e". Aceita o
+/// Minúsculas com um espaço só entre palavras, sem os acentos que o vocabulário usa e com "é" escrito "eh" para não se confundir com "e". Aceita o
 /// acento em caractere separado, comum no macOS.
 fn simplificar(texto: &str) -> String {
     let texto = REGRAS.e_acentuado.replace_all(texto, "eh ");
@@ -116,11 +114,12 @@ fn simplificar(texto: &str) -> String {
         '\u{300}'..='\u{36f}' => None,
         _ => Some(letra),
     };
-    texto
+    let texto: String = texto
         .to_lowercase()
         .chars()
         .filter_map(sem_acento)
-        .collect()
+        .collect();
+    texto.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// Troca pela marca cada sequência de seis algarismos ou mais, contando os ditos por

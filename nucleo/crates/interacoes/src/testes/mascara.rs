@@ -188,12 +188,29 @@ fn conhece_as_letras_ditadas() {
 
 #[test]
 fn letra_que_e_palavra_comum_conta_no_meio_das_outras() {
-    for nome in "a e o dê ele esse quê um uma".split_whitespace() {
+    for nome in "a e o dê ele esse quê".split_whitespace() {
         for codigo in [
             format!("o código {nome} jota {nome} chegou"),
             format!("o código jota {nome} {nome} chegou"),
             format!("o código {nome} {nome} jota chegou"),
         ] {
+            assert_eq!(mascarar(&codigo), MARCA, "{codigo}");
+        }
+    }
+}
+
+#[test]
+fn codigo_ditado_aceita_qualquer_separador() {
+    for ditado in ["três jota", "jota três", "a três", "três a", "três e três"] {
+        for separador in ["  ", "-", ", ", "/"] {
+            let codigo = format!("o código {} chegou", ditado.replacen(' ', separador, 1));
+            assert_eq!(mascarar(&codigo), MARCA, "{codigo}");
+        }
+    }
+    for ditado in ["jota o e", "o jota e", "o e jota"] {
+        for (um, dois) in [("-", " "), (" ", "-")] {
+            let ditado = ditado.replacen(' ', "#", 1).replacen(' ', dois, 1);
+            let codigo = format!("o código {} chegou", ditado.replace('#', um));
             assert_eq!(mascarar(&codigo), MARCA, "{codigo}");
         }
     }
@@ -230,6 +247,7 @@ fn numero_comprido_sai_sem_palavra_nenhuma() {
             "usa [oculto] e [oculto]",
         ),
         ("usa quatro oito dois nove um E três", "usa [oculto]"),
+        ("usa quatro oito dois nove um e  três", "usa [oculto]"),
         (
             "o número é vinte e três e quarenta e cinco e sessenta e sete",
             "o número é [oculto]",
@@ -295,6 +313,7 @@ fn pedido_comum_passa_sem_mudanca() {
         "marca em 2026-12-15",
         "marca em 2026-12-31",
         "marca em 31-12-2026",
+        "marca em 15-12-2026",
         "marca em 22-05-2026",
         "marca em 22-12-1999",
         "soma alguma 12345",
@@ -324,6 +343,7 @@ fn pedido_comum_passa_sem_mudanca() {
         "qual  é o código",
         "qual é o código e qual é a chave",
         "abre o codigo do cliente Sao Paulo",
+        "abre o código do cliente São  Paulo",
         "abre o código do milho",
         "vê um código de exemplo",
         "vê uma chave de fenda na loja",
