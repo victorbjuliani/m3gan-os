@@ -24,6 +24,14 @@ Valem para pessoas e agentes de IA. O que o produto pretende ser está em [PRODU
 - Enquanto não houver CI, a verificação local colada na PR e repetida pelo revisor no mesmo SHA substitui os checks. A primeira PR com código executável cria a CI.
 - PR de fora precisa do ok do dono do repositório.
 
+## Comandos
+
+O código do app fica em `mac/`, um pacote Swift. O alvo `M3ganNucleo` é Swift puro e compila no Linux e no Mac.
+
+- No Mac: `swift test --package-path mac`.
+- No Linux, na raiz do repositório: `docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD/mac":/w -w /w swift:6.1-noble swift test`.
+- A CI (`.github/workflows/ci.yml`) roda os mesmos testes nos dois sistemas, em toda PR e na `main`.
+
 ## App de Mac
 
 - A CI roda em toda PR, no Linux e no Mac, só nos runners padrão do GitHub.
