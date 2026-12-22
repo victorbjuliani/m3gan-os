@@ -1,0 +1,97 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      mac:
+        description: Máquina do teste no Mac
+        type: choice
+        # `macos-26` é chip Apple, com fila que pode cancelar o job.
+        options: [macos-26-intel, macos-26]
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    name: Testes no Linux
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: nucleo
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets --all-features -- -D warnings
+      - run: cargo test --locked
+      - name: Licenças
+        env:
+          PACOTE: cargo-deny-0.22.3-x86_64-unknown-linux-musl
+          SHA256: f035cdae94653ba549241b4ef9e442b35649e9f7f5c1ee462381571763a9ff8c
+        run: |
+          curl -sSfL "https://github.com/EmbarkStudios/cargo-deny/releases/download/0.22.3/$PACOTE.tar.gz" -o "$RUNNER_TEMP/deny.tar.gz"
+          echo "$SHA256  $RUNNER_TEMP/deny.tar.gz" | sha256sum -c
+          tar xzf "$RUNNER_TEMP/deny.tar.gz" -C "$RUNNER_TEMP"
+          "$RUNNER_TEMP/$PACOTE/cargo-deny" --locked check licenses sources
+      - run: ../mac/ponte.sh
+      # swift:6.1-noble, a mesma imagem do comando local do AGENTS.md
+      - run: >-
+          docker run --rm -v "$PWD/../mac":/w -w /w
+          swift@sha256:2f011429ef0f255f22fab7f0860c613a669b7d770ac69d2477c8d76df724288e
+          swift test
+
+  mac:
+    name: Testes no Mac
+    # Runner padrão e gratuito. A fila do `macos-26` (arm64) está sem capacidade
+    # e cancela jobs: https://github.com/orgs/community/discussions/211885
+    runs-on: ${{ inputs.mac || 'macos-26-intel' }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: mac
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+        working-directory: nucleo
+      - run: cargo test --locked -p estados -p ponte
+        working-directory: nucleo
+      - run: ./ponte.sh
+      - run: swift test
+      - name: Biblioteca final para chip Apple
+        run: |
+          ./ponte.sh aarch64-apple-darwin
+          tamanho=$(stat -f %z Gerado/biblioteca/libm3gan_ponte.a)
+          echo "Biblioteca para arm64: $tamanho bytes, com teto de 12000000." | tee -a "$GITHUB_STEP_SUMMARY"
+          test "$tamanho" -le 12000000
+          if grep -q falhar_de_proposito Gerado/biblioteca/libm3gan_ponte.a; then
+            echo "A falha de teste foi parar na biblioteca final."
+            exit 1
+          fi
+      - name: Executável para chip Apple
+        run: |
+          swift build -c release --arch arm64 --product ProvaDaPonte
+          executavel=$(swift build -c release --arch arm64 --show-bin-path)/ProvaDaPonte
+          test "$(lipo -archs "$executavel")" = arm64
+
+  windows:
+    name: Compila no Windows
+    runs-on: windows-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: nucleo
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - run: cargo check --locked --workspace

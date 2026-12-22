@@ -1,0 +1,19 @@
+[package]
+name = "ponte"
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+estados.workspace = true
+thiserror.workspace = true
+uniffi = { workspace = true, features = ["macro-scaffolding"] }
+
+[features]
+# Só para teste: expõe uma falha proposital, para provar que ela vira erro no Swift.
+prova = []
+
+[lib]
+name = "m3gan_ponte"
+crate-type = ["lib", "staticlib"]

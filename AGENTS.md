@@ -26,11 +26,14 @@ Valem para pessoas e agentes de IA. O que o produto pretende ser está em [PRODU
 
 ## Comandos
 
-O código do app fica em `mac/`, um pacote Swift. O alvo `M3ganNucleo` é Swift puro e compila no Linux e no Mac.
+A parte comum fica em `nucleo/`, um workspace Rust com uma caixa por assunto em `nucleo/crates/`. O código do Mac fica em `mac/`, um pacote Swift que usa a parte comum pela caixa `ponte`. O `mac/ponte.sh` constrói a biblioteca em Rust e gera o Swift da ponte em `mac/Gerado/`, fora do Git. Rode-o antes de testar o pacote e a cada mudança em `nucleo/`.
 
-- No Mac: `swift test --package-path mac`.
-- No Linux, na raiz do repositório: `docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD/mac":/w -w /w swift:6.1-noble swift test`.
-- A CI (`.github/workflows/ci.yml`) roda os mesmos testes nos dois sistemas, em toda PR e na `main`.
+- Rust, dentro de `nucleo/`: `cargo fmt --check`, `cargo clippy --locked --all-targets --all-features -- -D warnings` e `cargo test --locked`. A versão do Rust está em `nucleo/rust-toolchain.toml`.
+- Swift no Mac: `mac/ponte.sh && swift test --package-path mac`.
+- Swift no Linux, na raiz do repositório: `mac/ponte.sh && docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD/mac":/w -w /w swift:6.1-noble swift test`.
+- Licenças das dependências, dentro de `nucleo/`: `cargo deny check licenses sources`, com a lista aceita em `nucleo/deny.toml`.
+- Dependência nova entra em `nucleo/Cargo.toml` com versão exata, e a caixa a pede com `workspace = true`.
+- A CI (`.github/workflows/nucleo.yml`) roda em toda PR e na `main`. No Linux, roda tudo isso. No Mac, os testes das caixas `estados` e `ponte` e os do Swift, e confere a biblioteca para chip Apple. No Windows, só compila a parte comum.
 
 ## App de Mac
 
