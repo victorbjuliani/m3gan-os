@@ -170,7 +170,7 @@ fn acento_caixa_e_letra_disfarcada_nao_escondem_a_acao() {
         // Marcas invisíveis no meio da palavra e no começo.
         "En\u{200b}viar",
         "\u{200e}Enviar",
-        "A\u{ad}pagar",
+        "Envi\u{ad}ar",
         "Se\u{2060}nd",
         "De\u{0}lete",
         "Env\u{489}iar",
@@ -225,6 +225,8 @@ fn passo_comum_segue_sem_perguntar() {
         "15",
         "Relatório 2026",
         "Açúcar, pão & café",
+        // Um comentário da lista de palavras não é uma expressão dela.
+        "Alemão, do Freefall",
         "1º trimestre",
     ] {
         assert_eq!(clicar(nome), "livre", "{nome}");
@@ -237,7 +239,7 @@ fn passo_comum_segue_sem_perguntar() {
 
 #[test]
 fn elemento_sem_nome_conhecido_pede_e_diz_o_que_sabe() {
-    for nome in ["", "  ", "×", "x", "🗑", "…", "+", "\u{f013}"] {
+    for nome in ["", "  ", "×", "x", "x 22", "🗑", "…", "+", "\u{f013}"] {
         pede(clicar(nome));
     }
     let mut lixo = botao(" ");
@@ -279,6 +281,9 @@ fn o_plano_e_o_detalhe_tambem_aumentam_o_risco() {
     pede(clique("Enviar", "ver a proposta", &comum));
     let mut detalhado = botao("Proposta");
     detalhado.detalhe = Some("Excluir conta".into());
+    pede(clique("Proposta", "ver a proposta", &detalhado));
+    // Sem saber ler o detalhe, não dá para dizer que ele é inofensivo.
+    detalhado.detalhe = Some("Отправить".into());
     pede(clique("Proposta", "ver a proposta", &detalhado));
 }
 

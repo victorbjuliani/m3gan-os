@@ -17,7 +17,7 @@ pub fn citado(pedido: &str, alvo: &str) -> bool {
         let parte = parte.trim_start_matches(['"', '\'', '“', '(', '<']);
         let parte =
             parte.trim_end_matches(['"', '\'', '”', ')', '>', '.', ',', ';', ':', '!', '?']);
-        !parte.is_empty() && canonico(parte) == alvo
+        canonico(parte) == alvo
     })
 }
 
