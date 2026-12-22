@@ -96,5 +96,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: vendor/freefall/app/scripts/test.sh
+      # Um de cada vez: há testes com prazo de fração de segundo, que falham
+      # quando os 702 disputam os núcleos do runner.
+      - run: vendor/freefall/app/scripts/test.sh --no-parallel
         timeout-minutes: 25
