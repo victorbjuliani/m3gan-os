@@ -139,6 +139,7 @@ impl Provedor for Claude {
             let mut resposta = self.enviar(&corpo_da_escolha(modelo, pergunta)).await?;
             let mut texto = String::new();
             while let Some(pedaco) = resposta.proximo(medicao).await? {
+                medicao.chegou_texto();
                 texto.push_str(&pedaco);
             }
             ler_escolha(&texto).ok_or(Falha::RespostaInvalida)
@@ -228,10 +229,6 @@ fn ler_escolha(texto: &str) -> Option<Escolha> {
 /// Troca qualquer resposta que não seja de sucesso por uma falha. O texto do erro não sai
 /// daqui, porque pode repetir parte do pedido.
 async fn conferir(resposta: reqwest::Result<Response>) -> Result<Response, Falha> {
-    #[derive(Default, Deserialize)]
-    struct Corpo {
-        error: Erro,
-    }
     let resposta = resposta.map_err(|_| Falha::SemRede)?;
     let status = resposta.status();
     if status.is_success() {
@@ -240,48 +237,32 @@ async fn conferir(resposta: reqwest::Result<Response>) -> Result<Response, Falha
     if status.is_redirection() {
         return Err(Falha::Redirecionada);
     }
-    let corpo: Corpo = resposta.json().await.unwrap_or_default();
-    Err(corpo.error.falha(status.as_u16()))
+    let corpo: Value = resposta.json().await.unwrap_or_default();
+    Err(falha(status.as_u16(), &corpo["error"]))
 }
 
-#[derive(Default, Deserialize)]
-struct Erro {
-    #[serde(rename = "type")]
-    tipo: String,
-    #[serde(default)]
-    details: Option<Detalhes>,
-}
-
-#[derive(Deserialize)]
-struct Detalhes {
-    error_code: Option<String>,
-}
-
-impl Erro {
-    fn falha(&self, status: u16) -> Falha {
-        let codigo = self.details.as_ref().and_then(|d| d.error_code.as_deref());
-        match status {
-            _ if codigo == Some("enforced_spend_limit_reached") => Falha::SemCredito,
-            401 | 403 => Falha::ChaveInvalida,
-            402 => Falha::SemCredito,
-            // A conta não tem acesso ao modelo configurado, ou ele não existe.
-            404 => Falha::Configuracao,
-            429 => Falha::LimiteDeUso,
-            500.. => Falha::ServicoFora,
-            _ => Falha::PedidoInvalido,
-        }
+fn falha(status: u16, erro: &Value) -> Falha {
+    match status {
+        _ if erro["details"]["error_code"] == "enforced_spend_limit_reached" => Falha::SemCredito,
+        401 | 403 => Falha::ChaveInvalida,
+        402 => Falha::SemCredito,
+        // A conta não tem acesso ao modelo configurado, ou ele não existe.
+        404 => Falha::Configuracao,
+        429 => Falha::LimiteDeUso,
+        500.. => Falha::ServicoFora,
+        _ => Falha::PedidoInvalido,
     }
+}
 
-    /// O erro que chega no meio da resposta vem sem o status, só com o tipo.
-    fn status(&self) -> u16 {
-        match self.tipo.as_str() {
-            "invalid_request_error" => 400,
-            "authentication_error" => 401,
-            "billing_error" => 402,
-            "permission_error" => 403,
-            "rate_limit_error" => 429,
-            _ => 500,
-        }
+/// O erro que chega no meio da resposta vem sem o status, só com o tipo.
+fn status_do_tipo(erro: &Value) -> u16 {
+    match erro["type"].as_str().unwrap_or_default() {
+        "invalid_request_error" => 400,
+        "authentication_error" => 401,
+        "billing_error" => 402,
+        "permission_error" => 403,
+        "rate_limit_error" => 429,
+        _ => 500,
     }
 }
 
@@ -310,7 +291,7 @@ enum Evento {
     },
     MessageStop,
     Error {
-        error: Erro,
+        error: Value,
     },
     #[serde(other)]
     Outro,
@@ -359,10 +340,7 @@ impl Resposta {
             ),
             Evento::ContentBlockDelta {
                 delta: Pedaco::TextDelta { text },
-            } => {
-                medicao.chegou_texto();
-                return Ok(Some(text));
-            }
+            } => return Ok(Some(text)),
             Evento::MessageDelta { delta, usage } => {
                 informar(medicao, usage);
                 match delta.stop_reason.as_deref() {
@@ -377,7 +355,7 @@ impl Resposta {
             }
             Evento::MessageStop if self.valeu => self.terminou = true,
             Evento::MessageStop => return Err(Falha::RespostaInvalida),
-            Evento::Error { error } => return Err(error.falha(error.status())),
+            Evento::Error { error } => return Err(falha(status_do_tipo(&error), &error)),
             Evento::ContentBlockDelta { .. } | Evento::Outro => {}
         }
         Ok(None)
