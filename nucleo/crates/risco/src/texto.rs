@@ -2,9 +2,8 @@
 
 use std::collections::HashSet;
 
-/// As palavras do texto, ou vazio se ele tem uma letra que não é do nosso alfabeto. Ela pode
-/// ser só o desenho de outra, como o "е" russo ou o "Ⓔ", e aí ninguém sabe o que o nome diz.
-/// O que não é letra nem número separa palavras, inclusive uma marca que não aparece.
+/// As palavras do texto, ou vazio se ele tem um sinal que não sabemos ler. O sinal pode ser só
+/// o desenho de uma letra, como o "е" russo ou o "Ⓔ", e aí ninguém sabe o que o nome diz.
 pub fn palavras(texto: &str) -> Option<Vec<String>> {
     let mut lidas = String::new();
     for letra in texto.chars().flat_map(char::to_lowercase) {
@@ -17,13 +16,21 @@ pub fn palavras(texto: &str) -> Option<Vec<String>> {
             'ú' | 'ù' | 'û' | 'ü' => 'u',
             'ç' => 'c',
             'ñ' => 'n',
-            // Letras dentro de círculos, quadros e parênteses, e as das bandeiras.
-            '\u{2460}'..='\u{24ff}' | '\u{1f100}'..='\u{1f1ff}' => return None,
-            _ if letra.is_alphanumeric() => return None,
-            _ => ' ',
+            _ if separa(letra) => ' ',
+            _ => return None,
         });
     }
     Some(lidas.split_whitespace().map(str::to_owned).collect())
+}
+
+/// Espaço, pontuação, acento solto, seta e emoji. Fora daqui, tudo o que não é letra nossa
+/// torna o texto ilegível, inclusive o que ainda vão inventar.
+fn separa(letra: char) -> bool {
+    let conhecido = matches!(letra,
+        '\u{a0}'..='\u{bf}' | '×' | '÷' | '€' | '\u{300}'..='\u{36f}' | '\u{200b}'..='\u{203f}'
+        | '\u{2190}'..='\u{21ff}' | '\u{2500}'..='\u{27bf}' | '\u{fe0f}'
+        | '\u{1f300}'..='\u{1faff}');
+    !letra.is_alphanumeric() && (letra.is_ascii() || letra.is_whitespace() || conhecido)
 }
 
 /// As palavras e expressões que pedem confirmação, sem os espaços.
@@ -37,8 +44,11 @@ impl Lista {
         let linhas = include_str!("../dados/palavras.txt").lines();
         let expressoes: HashSet<_> = linhas
             .filter(|linha| !linha.starts_with('#'))
-            .filter_map(palavras)
-            .map(|partes| partes.concat())
+            .filter_map(|linha| Some((linha.starts_with('='), palavras(linha)?)))
+            .flat_map(|(exata, partes)| match partes.as_slice() {
+                [palavra] if !exata => formas(palavra),
+                _ => vec![partes.concat()],
+            })
             .filter(|expressao| !expressao.is_empty())
             .collect();
         Self {
@@ -67,6 +77,33 @@ impl Lista {
         }
         false
     }
+}
+
+/// A palavra, o plural e, se ela termina como um verbo no infinitivo, as formas que um botão
+/// usa: "encaminha", "encaminhe", "encaminhando", "encaminhamento". Forma que não existe não
+/// atrapalha.
+fn formas(palavra: &str) -> Vec<String> {
+    const AR: &[&str] = &["a", "am", "e", "em", "ue", "uem", "ando", "acao", "amento"];
+    const ER_IR: &[&str] = &["e", "em", "a", "am", "endo", "indo", "icao", "imento"];
+    let com = |raiz: &str, fins: &[&str]| -> Vec<String> {
+        fins.iter().map(|fim| format!("{raiz}{fim}")).collect()
+    };
+    let mut formas = vec![palavra.to_owned()];
+    if let Some(raiz) = palavra.strip_suffix("ar") {
+        formas.extend(com(raiz, AR));
+        if let Some(raiz) = raiz.strip_suffix('c') {
+            formas.extend(com(raiz, &["que", "quem"]));
+        }
+    }
+    let raiz = palavra.strip_suffix("er").or(palavra.strip_suffix("ir"));
+    formas.extend(raiz.map(|raiz| com(raiz, ER_IR)).unwrap_or_default());
+    let plural = |forma: &String| match forma.strip_suffix("ao") {
+        Some(raiz) => format!("{raiz}oes"),
+        None => format!("{forma}s"),
+    };
+    let plurais: Vec<_> = formas.iter().map(plural).collect();
+    formas.extend(plurais);
+    formas
 }
 
 /// "sendButton", "SENDButton" e "enviar2" viram duas palavras. Um botão só com ícone às vezes

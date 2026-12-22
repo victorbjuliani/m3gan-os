@@ -1,5 +1,8 @@
 # Palavras e expressões que pedem confirmação, uma por linha. O acento e a caixa não contam.
 # Numa expressão, todas as palavras precisam aparecer juntas e na ordem.
+# De uma palavra sozinha, o código também aceita o plural e, se for verbo, as outras formas:
+# "encaminhar" vale por "encaminha", "encaminhe" e "encaminhamentos".
+# Com "=" na frente, vale só ela, porque as outras formas são nomes comuns, como "Vendas".
 #
 # Parte da lista vem do Freefall, em `src/freefall/decide/local.py`, no commit
 # 67d375713405aab12cea4bc5eadab121d822af71 (licença MIT, em `vendor/freefall/LICENSE`):
@@ -402,7 +405,7 @@ compartilhar
 compartilhe
 compartilhando
 compartilhamento
-entregar
+=entregar
 ligar
 ligue
 telefonar
@@ -434,6 +437,8 @@ invitation
 invitations
 dispatch
 forwarded
+reencaminhar
+reenvio
 
 # Nossas: apagar, descartar e trocar
 apaga
@@ -466,7 +471,7 @@ substituir
 substitua
 desinstalar
 desinstale
-formatar
+=formatar
 formate
 redefinir
 redefina
@@ -535,6 +540,12 @@ overwriting
 jogar fora
 throw away
 get rid
+destruição
+desativação
+desabilitar
+disable
+disables
+deactivation
 
 # Nossas: pagar, comprar e contratar
 compras
@@ -615,9 +626,7 @@ renovação
 subscrever
 subscreva
 subscrição
-vender
-venda
-vende
+=vender
 sacar
 saque
 depositar
@@ -635,8 +644,8 @@ encomendas
 reservas
 contratação
 boletos
-order
-orders
+=order
+=orders
 sell
 sells
 selling
@@ -653,6 +662,10 @@ renews
 renewal
 donations
 spend
+aposta
+pedir agora
+preorder
+sign
 
 # Nossas: publicar
 publicando
@@ -711,6 +724,7 @@ tornar público
 tornar pública
 make public
 go public
+comentário
 
 # Nossas: entrar e dar permissão
 entrar
@@ -767,6 +781,11 @@ código de verificação
 código de segurança
 security code
 verification code
+acessar
+desbloqueio
+desbloqueia
+bloqueio
+bloqueia
 
 # Nossas: encerrar app e fechar janela
 encerrar
@@ -838,6 +857,11 @@ leave meeting
 sair da reunião
 end call
 end meeting
+desconexão
+hang up
+leave
+end all
+leaving
 
 # Nossas: instalar, rodar ou aceitar sem dizer o quê
 instalar

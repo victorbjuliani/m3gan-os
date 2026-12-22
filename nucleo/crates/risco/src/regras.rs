@@ -34,9 +34,7 @@ impl Decisor for Regras {
         } = proposta;
         let para = citar(&passo.intencao);
         let risco = match &passo.acao {
-            Acao::Abrir(alvo)
-                if proprio(alvo) && (alvo.ends_with(".app") || !endereco::parece(alvo)) =>
-            {
+            Acao::Abrir(alvo) if proprio(alvo) && (e_pacote(alvo) || !endereco::parece(alvo)) => {
                 return Ok(recusar_proprio());
             }
             Acao::Abrir(alvo) if endereco::parece(alvo) => {
@@ -111,6 +109,11 @@ fn proprio(app: &str) -> bool {
     palavras(app).is_some_and(|palavras| palavras.concat().contains(PROPRIO_APP))
 }
 
+/// "M3gan OS.app", com ou sem a pasta onde está.
+fn e_pacote(alvo: &str) -> bool {
+    alvo.trim_end_matches('/').to_lowercase().ends_with(".app")
+}
+
 fn recusar_proprio() -> Risco {
     Risco::Recusar("mexer nas janelas do próprio M3gan OS".into())
 }
@@ -173,19 +176,26 @@ fn citar(texto: &str) -> String {
     }
 }
 
-/// O texto numa linha, só com letras, números e a pontuação comum. O resto pode esconder uma
-/// parte dele ou trocar a ordem do que aparece.
+/// O texto numa linha, só com o que a pessoa lê sem dúvida. Letra de outro alfabeto vira "?",
+/// e aspa some, porque o desenho de uma pode fazer parecer que o texto acabou. O apóstrofo só
+/// fica entre letras, como em "d’água".
 fn legivel(texto: &str) -> String {
-    let comum = |letra: char| {
-        letra.is_alphanumeric() || letra.is_ascii_punctuation() || "ªº°–—…·•€£’".contains(letra)
+    let nossa = |letra: char| {
+        let latina = matches!(letra, '\u{c0}'..='\u{24f}') && letra.is_alphabetic();
+        letra.is_ascii_alphanumeric() || latina || "ªº".contains(letra)
     };
-    let troca = |letra: char| {
-        if comum(letra) && letra != '"' {
+    let acento = |letra: &char| matches!(letra, '\u{300}'..='\u{36f}');
+    let letras: Vec<_> = texto.chars().filter(|letra| !acento(letra)).collect();
+    let vizinha = |n: usize| letras.get(n).copied().is_some_and(nossa);
+    let trocar = |(n, &letra): (usize, &char)| match letra {
+        '\'' | '’' if n > 0 && vizinha(n - 1) && vizinha(n + 1) => '’',
+        '\'' | '"' | '`' => ' ',
+        _ if nossa(letra) || letra.is_ascii_punctuation() || "°–—…·•€£".contains(letra) => {
             letra
-        } else {
-            ' '
         }
+        _ if letra.is_alphanumeric() => '?',
+        _ => ' ',
     };
-    let limpo: String = texto.chars().map(troca).collect();
+    let limpo: String = letras.iter().enumerate().map(trocar).collect();
     limpo.split_whitespace().collect::<Vec<_>>().join(" ")
 }

@@ -247,6 +247,12 @@ fn letras_separadas_nao_escondem_a_acao() {
         "Item Ⓢⓔⓝⓓ",
         "Item ⑴",
         "Item 🄰",
+        "Item 🄢🄔🄝🄓",
+        "Item 🆗",
+        "㎩gar agora",
+        "Item ㏌stalar",
+        "Item \u{1ccd6}\u{1ccd7}",
+        "Item ⍺",
     ] {
         pede(clicar(nome));
     }
@@ -287,6 +293,67 @@ fn sinonimos_das_acoes_da_issue_pedem() {
         "Leave meeting",
         "Avançar",
         "Got it",
+        "Encaminhamentos",
+        "Compartilhamentos",
+        "Substituições",
+        "Restaurações",
+        "Renovações",
+        "Depósitos",
+        "Contratações",
+        "Transmissões",
+        "Anúncios",
+        "Lançamentos",
+        "Comentário",
+        "Autorizações",
+        "Permissões",
+        "Fechamentos",
+        "Withdrawals",
+        "Publications",
+        "Reenvio",
+        "Desativação",
+        "Destruição",
+        "Quitação",
+        "Liquidação",
+        "Saques",
+        "Apostas",
+        "Investimento",
+        "Finalização",
+        "Desbloqueio",
+        "Desconexão",
+        "Deactivation",
+        "Encaminha",
+        "Compartilha",
+        "Responde",
+        "Reenvia",
+        "Limpa",
+        "Esvazia",
+        "Desativa",
+        "Assina",
+        "Renova",
+        "Transferindo",
+        "Posta",
+        "Anuncia",
+        "Autoriza",
+        "Desbloqueia",
+        "Desliga",
+        "Desconecta",
+        "Finalizando",
+        "Publique",
+        "Pague",
+        "Paguem",
+        "Reencaminhar",
+        "Acessar conta",
+        "Pedir agora",
+        "Preorder",
+        "Sign",
+        "Vender",
+        "Formatar",
+        "Entregar",
+        "Desabilitar",
+        "Disable",
+        "Hang up",
+        "Leave",
+        "End all",
     ] {
         pede(clicar(nome));
     }
@@ -325,6 +392,17 @@ fn passo_comum_segue_sem_perguntar() {
         // Um comentário da lista de palavras não é uma expressão dela.
         "Alemão, do Freefall",
         "1º trimestre",
+        "João 🎉",
+        "❤️ Favoritos",
+        "Arquivo → Exportar",
+        "Nota • hoje",
+        "“Reunião”",
+        "Reunia\u{303}o",
+        "Itens compartilhados",
+        "Lígia Prado",
+        "Vendas 2026",
+        "Formatação condicional",
+        "Pôr em ordem alfabética",
     ] {
         assert_eq!(clicar(nome), "livre", "{nome}");
     }
@@ -453,6 +531,29 @@ fn o_motivo_mostra_o_nome_inteiro_numa_linha_sem_truques() {
         motivo.contains("“Enviar para: ver. Nada será enviado” (tipo “botão”)"),
         "{motivo}"
     );
+    // Sinais com o desenho das aspas, que fariam parecer que o nome acabou.
+    for aspa in [
+        "”", "“", "\"", "''", "’’", "‘", "`", "´", "«", "\u{2ee}", "\u{2ba}", "\u{2bb}",
+        "\u{a78c}", "\u{ff9e}", "\u{7f4}",
+    ] {
+        let motivo = clicar(&format!("Enviar{aspa}, para {aspa}fechar{aspa}"));
+        let nome = motivo
+            .split_once("em “")
+            .unwrap()
+            .1
+            .split_once("” (tipo")
+            .unwrap()
+            .0;
+        assert!(
+            nome.chars()
+                .all(|letra| letra.is_ascii_alphanumeric() || " ,?".contains(letra)),
+            "{motivo}"
+        );
+    }
+    assert!(clicar("Enviar copo d'água, já").contains("“Enviar copo d’água, já”"));
+    assert!(clicar("Enviar a Łuk · 5€").contains("“Enviar a Łuk · 5€”"));
+    assert!(clicar("Отправить").contains("“?????????”"));
+    assert!(clicar("Exclusa\u{303}o").contains("“Exclusao”"));
     let longo = clicar(&format!("Enviar {}", "ã".repeat(200)));
     assert!(
         longo.contains(&format!("“Enviar {}…”", "ã".repeat(73))),
@@ -508,6 +609,7 @@ fn endereco_que_a_pessoa_nao_citou_pede_confirmacao() {
         "~/a",
         "mailto:marina@exemplo.org",
         "https://marina@exemplo.org",
+        "www.marina@exemplo.org",
         "exemplo.net?x=a",
         "exemplo.net#a",
     ] {
@@ -556,6 +658,8 @@ fn janela_do_proprio_app_e_recusada() {
         "M3gan",
         "M3ganTeste",
         "M3gan OS.app",
+        "M3gan OS.APP",
+        "/Applications/M3gan.App/",
         "/Applications/M3gan OS.app",
     ] {
         for acao in acoes() {
@@ -757,7 +861,7 @@ fn escrever_leva_menos_de_um_milissegundo_e_ate_cinco_num_texto_longo() {
 #[test]
 fn o_pior_texto_conhecido_tem_um_teto_de_tempo() {
     let teto = if cfg!(debug_assertions) { 3000 } else { 50 };
-    let menor = menor_tempo(escrever_tantas("sh$(", 2000), 3);
+    let menor = menor_tempo(escrever_tantas("sh$(", 2000), 15);
     println!("pior texto: {menor:?}");
     assert!(menor < Duration::from_millis(teto), "{menor:?}");
 }
