@@ -448,6 +448,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "gasto"
+version = "0.0.0"
+dependencies = [
+ "modelo",
+ "rusqlite",
+ "thiserror",
+]
+
+[[package]]
 name = "gerador"
 version = "0.0.0"
 dependencies = [
