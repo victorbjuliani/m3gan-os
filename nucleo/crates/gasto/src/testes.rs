@@ -901,7 +901,10 @@ impl Cena {
     }
 
     fn recusa(&self, papel: Papel, modelo: &str) -> Erro {
-        self.gasto.comecar_passo(papel, modelo).err().expect("o passo foi aceito")
+        self.gasto
+            .comecar_passo(papel, modelo)
+            .err()
+            .expect("o passo foi aceito")
     }
 }
 
@@ -927,7 +930,10 @@ fn limite_e_renovacao_fora_do_possivel_sao_recusados() {
     let cena = Cena::com_limite(20 * DOLAR, 0);
     for (limite, renovacao) in [(0, 1), (TETO + 1, 1), (DOLAR, 0), (DOLAR, 32)] {
         let recusa = cena.gasto.definir_limite(limite, renovacao);
-        assert!(matches!(recusa, Err(Erro::AjusteInvalido)), "{limite} {renovacao}");
+        assert!(
+            matches!(recusa, Err(Erro::AjusteInvalido)),
+            "{limite} {renovacao}"
+        );
     }
     assert_eq!(cena.resumo().limite, Some(20 * DOLAR));
     for (limite, renovacao) in [(1, 1), (TETO, 31)] {
@@ -988,7 +994,10 @@ fn em_90_por_cento_o_modelo_mais_caro_sai() {
     let cena = Cena::com_limite(limite, ate_90);
     for modelo in [CARO, SEM_PRECO, NOVO] {
         let recusa = cena.recusa(Papel::Plano, modelo);
-        assert!(matches!(recusa, Erro::ModeloCaro { percentual: 89 }), "{modelo}");
+        assert!(
+            matches!(recusa, Erro::ModeloCaro { percentual: 89 }),
+            "{modelo}"
+        );
         assert_eq!(
             recusa.to_string(),
             "Você já usou 89% do limite deste mês. Para não passar dele, parei de usar o modelo de IA mais caro."
@@ -998,7 +1007,10 @@ fn em_90_por_cento_o_modelo_mais_caro_sai() {
 
     // Perto do fim, quem pediu o mais caro ainda ouve que há outro modelo.
     let cena = Cena::com_limite(limite, limite - PLANO_BARATO);
-    assert!(matches!(cena.recusa(Papel::Plano, CARO), Erro::ModeloCaro { .. }));
+    assert!(matches!(
+        cena.recusa(Papel::Plano, CARO),
+        Erro::ModeloCaro { .. }
+    ));
     drop(cena.passo(Papel::Plano, BARATO));
 }
 
@@ -1039,11 +1051,20 @@ fn o_passo_em_andamento_termina_e_a_tarefa_diz_o_que_falta() {
     // O limite acabou no meio do passo, que ainda precisa de outra chamada.
     passo.mais_uma(Papel::Escolha, BARATO).unwrap();
     let mais_caro = passo.mais_uma(Papel::Escolha, CARO);
-    assert!(matches!(mais_caro, Err(Erro::ModeloCaro { percentual: 100 })));
+    assert!(matches!(
+        mais_caro,
+        Err(Erro::ModeloCaro { percentual: 100 })
+    ));
     drop(passo);
 
     let recusa = cena.recusa(Papel::Plano, BARATO);
-    assert!(matches!(recusa, Erro::LimiteAtingido { percentual: 100, .. }));
+    assert!(matches!(
+        recusa,
+        Erro::LimiteAtingido {
+            percentual: 100,
+            ..
+        }
+    ));
     let texto = recusa.com_o_que_falta(&["salvar a planilha", "fechar o Excel"]);
     assert_eq!(
         texto,
@@ -1086,6 +1107,35 @@ fn avisa_uma_vez_em_70_por_cento() {
 }
 
 #[test]
+fn sem_gravar_o_limite_e_o_aviso_dao_erro() {
+    let cena = Cena::com_limite(100 * DOLAR, 80 * DOLAR);
+    disco_falha(&cena.gasto, true);
+    let novo = cena.gasto.definir_limite(200 * DOLAR, 1);
+    assert!(matches!(novo, Err(Erro::Banco(_))));
+    assert!(matches!(cena.gasto.aviso(), Err(Erro::Banco(_))));
+    // O limite antigo continua valendo, e o aviso sai quando o disco volta.
+    disco_falha(&cena.gasto, false);
+    assert_eq!(cena.resumo().limite, Some(100 * DOLAR));
+    assert!(cena.gasto.aviso().unwrap().is_some());
+}
+
+#[test]
+fn gasto_que_o_disco_nao_aceitou_conta_no_limite() {
+    let cena = Cena::com_limite(100 * DOLAR, 0);
+    let passo = cena.passo(Papel::Plano, BARATO);
+    disco_falha(&cena.gasto, true);
+    passo.medidor()(medida(BARATO, 100 * DOLAR));
+    let recusa = cena.recusa(Papel::Plano, BARATO);
+    assert!(matches!(
+        recusa,
+        Erro::LimiteAtingido {
+            percentual: 100,
+            ..
+        }
+    ));
+}
+
+#[test]
 fn o_mes_vira_na_renovacao_escolhida() {
     let pasta = Pasta::nova();
     let mut livro = Livro::abrir(&pasta.0, PASSOS).unwrap();
@@ -1115,12 +1165,18 @@ fn a_renovacao_libera_o_limite() {
     let antigo = cena.passo(Papel::Plano, BARATO);
     cena.gastar(BARATO, PLANO_BARATO);
     cena.recusa(Papel::Plano, BARATO);
-    // A reserva e o gasto do passo que começou antes ficam no mês anterior.
+    // A reserva e o gasto do passo que começou antes ficam no mês anterior, que está cheio.
     cena.mudar_dia("2026-12-23");
-    let novo = cena.passo(Papel::Plano, BARATO);
+    let novos = [(); 2].map(|()| cena.passo(Papel::Plano, BARATO));
+    cena.recusa(Papel::Plano, BARATO);
+    drop(novos);
+    let mais_caro = antigo.mais_uma(Papel::Escolha, CARO);
+    assert!(matches!(
+        mais_caro,
+        Err(Erro::ModeloCaro { percentual: 50 })
+    ));
     antigo.medidor()(medida(BARATO, PLANO_BARATO));
     assert_eq!(cena.resumo().total.mes, parcela(0, 0));
-    drop((cena.passo(Papel::Plano, BARATO), novo));
 }
 
 #[test]
