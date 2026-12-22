@@ -291,3 +291,64 @@ fn commit_recusado_ao_vencer_nao_conta_nem_apaga() {
     assert_eq!(pedidos(&canal), ["nova"]);
     assert!(canal.falhas() > 0);
 }
+
+#[test]
+fn total_que_nao_da_para_ler_e_erro_na_lista_e_na_exportacao() {
+    let pasta = Pasta::nova();
+    let canal = pasta.abrir();
+    canal.registrar(Meio::Voz, "velha".into(), dados_de(91));
+    assert_eq!(canal.totais().unwrap().len(), 1);
+    drop(canal);
+    let direto = Connection::open(pasta.arquivo()).unwrap();
+    let sql = "UPDATE totais SET resultado = 'outro'";
+    direto.execute(sql, []).unwrap();
+    drop(direto);
+    let canal = pasta.abrir();
+    assert!(canal.totais().is_err());
+    assert!(canal.exportar().is_err());
+}
+
+#[test]
+fn prazo_que_nao_grava_e_erro() {
+    let pasta = Pasta::nova();
+    let canal = pasta.abrir();
+    let rodar = |sql: &'static str| {
+        let feito = canal
+            .porta
+            .pedir(move |banco| Ok(banco.conexao.execute_batch(sql)?));
+        feito.unwrap();
+    };
+    rodar("CREATE TEMP TRIGGER u BEFORE UPDATE ON ajustes BEGIN SELECT RAISE(ABORT, 'u'); END;");
+    assert!(matches!(canal.definir_prazo(5), Err(Erro::Banco(_))));
+    assert_eq!(canal.ajustes().unwrap().prazo_em_dias, 90);
+}
+
+#[test]
+fn sem_somar_nos_totais_nao_apaga() {
+    let pasta = Pasta::nova();
+    let canal = pasta.abrir();
+    canal.registrar(Meio::Voz, "x".into(), dados_de(10));
+    let feito = canal.porta.pedir(|banco| {
+        let sql = "CREATE TEMP TRIGGER i BEFORE INSERT ON totais
+            BEGIN SELECT RAISE(ABORT, 'i'); END;";
+        Ok(banco.conexao.execute_batch(sql)?)
+    });
+    feito.unwrap();
+    assert!(matches!(canal.definir_prazo(5), Err(Erro::Banco(_))));
+    assert_eq!(pedidos(&canal), ["x"]);
+}
+
+#[test]
+fn sem_apagar_nao_soma_nos_totais() {
+    let pasta = Pasta::nova();
+    let canal = pasta.abrir();
+    canal.registrar(Meio::Voz, "x".into(), dados_de(10));
+    let feito = canal.porta.pedir(|banco| {
+        let sql = "CREATE TEMP TRIGGER d BEFORE DELETE ON interacoes
+            BEGIN SELECT RAISE(ABORT, 'd'); END;";
+        Ok(banco.conexao.execute_batch(sql)?)
+    });
+    feito.unwrap();
+    assert!(matches!(canal.definir_prazo(5), Err(Erro::Banco(_))));
+    assert!(canal.totais().unwrap().is_empty());
+}

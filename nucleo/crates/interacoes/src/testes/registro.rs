@@ -451,7 +451,9 @@ fn linha_que_nao_da_para_ler_e_erro_e_nao_some() {
         let sql = format!("UPDATE interacoes SET {troca}");
         direto.execute(&sql, []).unwrap();
         drop(direto);
-        assert!(pasta.abrir().listar().is_err(), "{troca}");
+        let canal = pasta.abrir();
+        assert!(canal.listar().is_err(), "{troca}");
+        assert!(canal.exportar().is_err(), "{troca}");
     }
 }
 
