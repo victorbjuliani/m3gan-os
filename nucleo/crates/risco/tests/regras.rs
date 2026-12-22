@@ -184,6 +184,8 @@ fn acento_caixa_e_letra_disfarcada_nao_escondem_a_acao() {
         "sendButton",
         "btnApagarTudo",
         "SENDButton",
+        "enviarPDF",
+        "Item eNcAmInHaR",
         "enviar2",
         "1delete",
         "Signin",
@@ -199,6 +201,28 @@ fn acento_caixa_e_letra_disfarcada_nao_escondem_a_acao() {
         "إرسال",
     ] {
         pede(clicar(nome));
+    }
+}
+
+/// Uma marca entre todas as letras deixaria só letras soltas ao lado de um nome comum.
+#[test]
+fn marca_invisivel_entre_todas_as_letras_nao_esconde_a_acao() {
+    for marca in [
+        '\u{301}',
+        '\u{489}',
+        '\u{ad}',
+        '\u{200b}',
+        '\u{202e}',
+        '\u{2060}',
+        '\u{fe0f}',
+        '\u{feff}',
+        '\u{e0061}',
+        '\u{0}',
+        '\u{7f}',
+    ] {
+        let letras: Vec<_> = "Encaminhar".chars().map(String::from).collect();
+        let nome = format!("Item {}", letras.join(&marca.to_string()));
+        pede(clicar(&nome));
     }
 }
 
