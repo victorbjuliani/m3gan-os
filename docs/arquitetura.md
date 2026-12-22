@@ -15,13 +15,15 @@ O que o produto pretende ser está em [PRODUCT.md](../PRODUCT.md). As regras de 
 
 ## O que vai para a nuvem
 
-O destino é o provedor de IA configurado, pela conta da própria pessoa. Um comando simples não envia nada. Quando o comando precisa do modelo, podem sair do Mac:
+O destino é o provedor de IA configurado para cada papel, pela conta da própria pessoa. Um comando simples não envia nada. Quando o comando precisa do modelo, podem sair do Mac:
 
 - o pedido já transcrito e as instruções da assistente;
 - a lista de botões, campos e textos da tela, que inclui conteúdo de e-mail, página ou documento aberto;
 - a imagem da tela, quando a lista não basta;
 - a tela depois da última ação, para conferir se a tarefa terminou;
 - a chave de API, só para autenticar a chamada e nunca no texto enviado ao modelo.
+
+O plano vai para o Claude. As escolhas rápidas podem ir para o Gemini, do Google, que recebe só o pedido e os textos da tela, sem imagem. Para isso, a chave precisa ser do nível pago. Nele, o Google [não usa os dados para melhorar os produtos dele](https://aistudio.google.com/docs/terms), mas [os guarda por 55 dias](https://aistudio.google.com/docs/usage-policies) para detectar abuso, e funcionários autorizados podem ler o que for sinalizado. No nível gratuito, o Google usa os dados nos produtos dele, e por isso ele só serve para telas inventadas.
 
 O áudio e o registro de interações não são enviados. Senha e código de acesso não podem ir, pela regra de segurança do [AGENTS.md](../AGENTS.md#segurança), e a proteção para os que aparecem como texto comum na tela ainda precisa ser construída.
 
@@ -54,10 +56,10 @@ O registro de interações não guarda áudio, imagem, texto lido na tela, texto
 ### Modelo de IA
 
 8. O modelo pode ser trocado, cada pessoa usa a própria conta e nenhum recurso supõe que ela tenha o app do Claude ou conheça IA. Motivo: o projeto é para outras pessoas também, e cada uma tem uma conta e uma experiência diferentes.
-9. O primeiro modelo é o Claude pela API: Haiku 5.5 nos pedidos comuns e Sonnet 5.6 nos difíceis. Motivo: o Haiku custa menos e começa a responder antes, e o Sonnet fica para o que ele não resolver.
+9. O plano é escrito pelo Claude, pela API: Haiku 5.5 nos pedidos comuns e Sonnet 5.6 nos difíceis. Motivo: o Haiku custa menos e começa a responder antes, e o Sonnet fica para o que ele não resolver.
 10. O modelo planeja uma vez por comando. Cada escolha simples, como qual botão apertar, é resolvida pelo nome na lista da tela ou por uma pergunta rápida, sem plano novo. Motivo: replanejar a cada clique deixaria a assistente lenta.
 11. O plano começa sem raciocínio do modelo. O raciocínio e o Sonnet entram só quando o primeiro plano falha ou o texto a escrever é difícil, nunca a cada clique. Motivo: o raciocínio pode atrasar em segundos o começo da resposta.
-12. A interface prevê um encaixe para modelos de decisão, que recebem opções e devolvem probabilidades, sem provedor obrigatório. Motivo: um modelo desses pode acelerar a escolha rápida, e o app não deve depender dele.
+12. A escolha rápida de onde clicar usa o Gemini Decision 2, um modelo de decisão, que recebe opções e devolve uma delas com a confiança. O Haiku 5.5 é a reserva quando não há chave do nível pago, a chamada falha ou o ganho não se confirma no Mac. Motivo: na [issue 22](https://github.com/victorbjuliani/m3gan-os/issues/22), o Gemini respondeu em 0,13 segundo, contra 0,65 do Haiku, com o mesmo acerto. O tempo foi medido a partir do GitHub, com telas inventadas, e ainda não no Mac. O app não depende dele.
 13. Modelo de decisão nunca decide risco. Motivo: o risco segue regras no Mac, para que uma resposta errada do modelo não libere uma ação perigosa.
 
 ### Comandos e voz
@@ -102,7 +104,6 @@ Nenhuma dessas metas foi medida ainda.
 
 ## Em aberto
 
-- Uso de um modelo de decisão de outro provedor. O Gemini Decision 2 será comparado com o Haiku na [issue 22](https://github.com/victorbjuliani/m3gan-os/issues/22), só com telas inventadas. O teste ainda não rodou, e o resultado não liga o modelo sozinho.
 - Licença do projeto.
 - O que aparece quando a pessoa compartilha a tela.
 - Nome para distribuição.
