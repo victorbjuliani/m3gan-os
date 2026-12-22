@@ -69,7 +69,7 @@ def test_resposta_inutil_vira_falha(modelo, dados, erro):
         ler(modelo, json.dumps(dados).encode(), CASO)
 
 
-@pytest.mark.parametrize(("modelo", "dados"), [(Gemini, do_gemini("o09")), (Haiku, do_haiku("o09"))])
+@pytest.mark.parametrize(("modelo", "dados"), [(Gemini, do_gemini("o09")), (Gemini, do_gemini(["o01"])), (Haiku, do_haiku("o09"))])
 def test_item_que_nao_esta_na_tela_e_escolha_errada_sem_gravar_o_texto(modelo, dados):
     lida = ler(modelo, json.dumps(dados).encode(), CASO)
     assert (lida.escolha, lida.confianca) == (INEXISTENTE, 0.9)

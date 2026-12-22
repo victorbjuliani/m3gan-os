@@ -65,7 +65,7 @@ class Gemini:
     @staticmethod
     def extrair(dados: dict) -> Resposta:
         r = dados["answers"]["escolha"]
-        return Resposta(r["choice"], float(r["confidence"]), int(dados["usage"]["total_input_tokens"]), 0)
+        return Resposta(str(r["choice"]), float(r["confidence"]), int(dados["usage"]["total_input_tokens"]), 0)
 
 
 class Haiku:

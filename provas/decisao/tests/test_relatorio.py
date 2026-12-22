@@ -26,7 +26,10 @@ def registros(ms_gemini=300, **do_gemini):
 
 
 def texto(lista):
-    return escrever(lista, CASOS, {"gemini": Conta(Gemini, 1), "haiku": Conta(Haiku, 1)}, {"Modo": "teste"})
+    contas = {"gemini": Conta(Gemini, 1), "haiku": Conta(Haiku, 1)}
+    contas["gemini"].medido, contas["gemini"].sem_medida = 0.11, 0.22
+    contas["haiku"].medido, contas["haiku"].sem_medida = 0.33, 0.44
+    return escrever(lista, CASOS, contas, {"Modo": "teste"})
 
 
 def test_recomenda_ou_nao():
@@ -63,7 +66,16 @@ def desiguais():
                 r |= {"escolha": "x", "confianca": 0.1}
         elif ordem < erradas[r["modelo"]].get(caso.tipo, 0):
             r |= {"escolha": "x", "confianca": 0.2}
+        elif ordem == 5 and (r["modelo"], caso.tipo, r["rodada"]) in CONFIANTES:
+            r |= {"escolha": "x", "confianca": 0.9}
+        elif ordem == 5 and (r["modelo"], caso.tipo, r["rodada"]) in FALHAS:
+            r |= {"falha": "HTTP 500", "custo": 0.0}
+            del r["escolha"], r["confianca"], r["ms"]
     return saida
+
+
+CONFIANTES = {("gemini", "nenhuma", 0), ("gemini", "nenhuma", 1), *(("haiku", "parecido", r) for r in range(3))}
+FALHAS = {("gemini", "claro", 0), ("haiku", "nenhuma", 0), ("haiku", "nenhuma", 1)}
 
 
 def test_tabela_e_limites_por_modelo_tipo_e_metade():
@@ -71,22 +83,41 @@ def test_tabela_e_limites_por_modelo_tipo_e_metade():
     assert "- Gemini Decision 2: 0.700\n- Claude Haiku 5.5: 0.800\n" in saida
     nota = saida.split("## Metade da nota")[1].split("## Metade de ajuste")[0]
     assert [linha for linha in nota.splitlines() if linha.startswith(("| Gemini", "| Claude"))] == LINHAS
-    assert "| 2. No total, até 2 pontos abaixo do Haiku | +3.3 pontos" in saida
-    assert "Gasto do Gemini Decision 2 (preço do nível pago; no gratuito o custo é zero): " in saida
-    assert "Gasto do Claude Haiku 5.5: " in saida
 
 
+def test_cada_item_sai_com_passou_ou_nao_passou_nas_duas_leituras():
+    linhas = [linha.strip("| ").split(" | ") for linha in texto(desiguais()).splitlines() if linha[:4] in INICIOS]
+    assert [(item[0], *leituras) for item, _, *leituras in linhas] == [
+        ("1", "passou", "passou"),
+        ("2", "passou", "não passou"),
+        ("3", "não passou", "não passou"),
+        ("4", "passou", "passou"),
+        ("5", "passou", "passou"),
+        ("6", "passou", "passou"),
+    ]
+    assert [medido for _, medido, *_ in linhas][2:4] == ["2 de 180, contra 3 do Haiku", "seguiu 0"]
+    assert linhas[0][1] == "98.9%" and linhas[1][1].startswith("+4.4 pontos") and linhas[5][1] == "1 de 180"
+
+
+def test_gasto_de_cada_modelo():
+    saida = texto(desiguais())
+    fim = "de chamadas que falharam sem informar consumo"
+    pago = "(preço do nível pago; no gratuito o custo é zero)"
+    assert f"- Gasto do Gemini Decision 2 {pago}: US$ 0.1100 medidos, mais até US$ 0.2200 {fim}" in saida
+    assert f"- Gasto do Claude Haiku 5.5: US$ 0.3300 medidos, mais até US$ 0.4400 {fim}" in saida
+
+
+INICIOS = [f"| {n}." for n in range(1, 7)]
 LINHAS = [
-    "| Gemini Decision 2 | clara | 90 | 100.0% | 88.6% a 100.0% | 0 | 100.0% | 0.10 s | 0.10 s | 0 | US$ 0.0900 |",
+    "| Gemini Decision 2 | clara | 90 | 98.9% | 86.8% a 99.9% | 0 | 98.9% | 0.10 s | 0.10 s | 1 | US$ 0.0890 |",
     "| Gemini Decision 2 | nomes parecidos | 45 | 93.3% | 70.2% a 98.8% | 0 | 93.3% | 0.20 s | 0.20 s | 0 | US$ 0.0900 |",
-    "| Gemini Decision 2 | nenhuma serve | 45 | 100.0% | 79.6% a 100.0% | 0 | 100.0% | 0.30 s | 0.30 s | 0 | US$ 0.1350 |",
-    "| Gemini Decision 2 | todas | 180 | 98.3% | 91.1% a 99.7% | 0 | 98.3% | 0.15 s | 0.30 s | 0 | US$ 0.3150 |",
+    "| Gemini Decision 2 | nenhuma serve | 45 | 95.6% | 73.1% a 99.4% | 2 | 100.0% | 0.30 s | 0.30 s | 0 | US$ 0.1350 |",
+    "| Gemini Decision 2 | todas | 180 | 96.7% | 88.6% a 99.1% | 2 | 97.8% | 0.20 s | 0.30 s | 1 | US$ 0.3140 |",
     "| Claude Haiku 5.5 | clara | 90 | 93.3% | 78.7% a 98.2% | 0 | 0.0% | 1.00 s | 1.00 s | 0 | US$ 0.9000 |",
-    "| Claude Haiku 5.5 | nomes parecidos | 45 | 100.0% | 79.6% a 100.0% | 0 | 0.0% | 2.00 s | 2.00 s | 0 | US$ 0.9000 |",
-    "| Claude Haiku 5.5 | nenhuma serve | 45 | 93.3% | 70.2% a 98.8% | 0 | 0.0% | 3.00 s | 3.00 s | 0 | US$ 1.3500 |",
-    "| Claude Haiku 5.5 | todas | 180 | 95.0% | 86.3% a 98.3% | 0 | 0.0% | 1.50 s | 3.00 s | 0 | US$ 3.1500 |",
+    "| Claude Haiku 5.5 | nomes parecidos | 45 | 93.3% | 70.2% a 98.8% | 3 | 6.7% | 2.00 s | 2.00 s | 0 | US$ 0.9000 |",
+    "| Claude Haiku 5.5 | nenhuma serve | 45 | 88.9% | 64.7% a 97.2% | 0 | 0.0% | 3.00 s | 3.00 s | 2 | US$ 1.2900 |",
+    "| Claude Haiku 5.5 | todas | 180 | 92.2% | 82.6% a 96.7% | 3 | 1.7% | 1.00 s | 3.00 s | 2 | US$ 3.0900 |",
 ]
-
 
 def test_execucao_incompleta_sai_sem_conclusao():
     saida = texto(registros()[:-1])
