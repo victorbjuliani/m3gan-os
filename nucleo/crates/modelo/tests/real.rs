@@ -11,8 +11,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use modelo::{
-    Chave, Claude, Configuracao, Desfecho, Escolha, Falha, Ficha, Fluxo, Futuro, Medicao, Modelos,
-    Papel, Pedido, Pergunta, Preco, Provedor, Raciocinio, Tarifa, Tokens, Uso,
+    Chave, Claude, Configuracao, Desfecho, Escolha, Falha, Ficha, Fluxo, Futuro, Medicao,
+    ModeloEscolhido, Modelos, Papel, Pedido, Pergunta, Preco, Provedor, Raciocinio, Tarifa, Tokens,
+    Uso,
 };
 use serde_json::{Value, json};
 
@@ -23,6 +24,7 @@ const EXECUCOES: u64 = 3;
 /// O teto de uma execução.
 const TETO: u64 = 160_000_000;
 
+const MODELO: &str = "claude-haiku-5-5";
 /// O maior preço normal do Haiku por token, com a entrada gravada no cache.
 const ENTRADA: u64 = 125;
 const SAIDA: u64 = 500;
@@ -123,6 +125,16 @@ fn liberar(execucao: Option<&str>, tentativa: Option<&str>) -> Result<(), &'stat
         return Err("execução repetida: dispare uma nova");
     }
     Ok(())
+}
+
+/// Confere a execução antes de pedir a chave. Devolve a chave e a pasta do resultado.
+fn autorizar(ler: impl Fn(&str) -> Option<String>) -> Result<(Chave, PathBuf), &'static str> {
+    let (execucao, tentativa) = (ler("GITHUB_RUN_NUMBER"), ler("GITHUB_RUN_ATTEMPT"));
+    liberar(execucao.as_deref(), tentativa.as_deref())?;
+    let pasta = ler("SAIDA").ok_or("SAIDA ausente")?;
+    let chave = Chave::nova(&ler("ANTHROPIC_API_KEY").unwrap_or_default());
+    let chave = chave.map_err(|_| "ANTHROPIC_API_KEY ausente ou com formato inválido")?;
+    Ok((chave, pasta.into()))
 }
 
 /// O gasto desta execução. Só libera a chamada se o pior caso dela couber no teto.
@@ -322,7 +334,16 @@ async fn provar(
 fn ligar(provedor: impl Provedor + 'static, conta: &Conta) -> Modelos {
     let usos = conta.usos.clone();
     let medidor = Arc::new(move |uso| usos.lock().unwrap().push(uso));
-    Modelos::ligar(Configuracao::default(), &[Arc::new(provedor)], medidor).unwrap()
+    // O modelo é fixo aqui, porque o pior caso da conta usa o preço dele.
+    let haiku = ModeloEscolhido {
+        provedor: "claude".into(),
+        modelo: MODELO.into(),
+    };
+    let configuracao = Configuracao {
+        plano: haiku.clone(),
+        escolha: haiku,
+    };
+    Modelos::ligar(configuracao, &[Arc::new(provedor)], medidor).unwrap()
 }
 
 /// A ligação não conta a versão do HTTP que usou. Este cliente tem as mesmas opções de
@@ -346,15 +367,9 @@ async fn versao_do_http() -> String {
 #[tokio::test]
 #[ignore = "chama a API de verdade e gasta: só pelo workflow prova-modelo.yml"]
 async fn api_de_verdade() {
-    let ler = |nome: &str| std::env::var(nome).ok();
-    let (execucao, tentativa) = (ler("GITHUB_RUN_NUMBER"), ler("GITHUB_RUN_ATTEMPT"));
-    if let Err(motivo) = liberar(execucao.as_deref(), tentativa.as_deref()) {
-        panic!("Não rodou: {motivo}.");
-    }
-    let chave = Chave::nova(&ler("ANTHROPIC_API_KEY").unwrap_or_default());
-    let chave = chave.expect("ANTHROPIC_API_KEY ausente ou com formato inválido");
+    let autorizada = autorizar(|nome| std::env::var(nome).ok());
+    let (chave, pasta) = autorizada.unwrap_or_else(|motivo| panic!("Não rodou: {motivo}."));
     let inventada = Chave::nova("chave-errada-de-proposito").unwrap();
-    let pasta = PathBuf::from(ler("SAIDA").expect("SAIDA ausente"));
     std::fs::create_dir_all(&pasta).unwrap();
     let mut chamadas = File::create(pasta.join("chamadas.jsonl")).unwrap();
 
@@ -390,6 +405,8 @@ async fn api_de_verdade() {
 
 #[derive(Clone)]
 struct Inventado {
+    /// Quantos planos e escolhas foram pedidos.
+    chamadas: Arc<AtomicU32>,
     /// O que cada chamada informa de consumo.
     tokens: Tokens,
     escolha: Result<Escolha, Falha>,
@@ -446,6 +463,7 @@ impl Provedor for Inventado {
     }
 
     fn planejar<'a>(&'a self, _: &'a str, _: &'a Pedido) -> Futuro<'a, Box<dyn Fluxo>> {
+        self.chamadas.fetch_add(1, Ordering::Relaxed);
         Box::pin(async { Ok(Box::new(Linhas(self.linhas, self.clone())) as Box<dyn Fluxo>) })
     }
 
@@ -455,6 +473,7 @@ impl Provedor for Inventado {
         _: &'a Pergunta,
         medicao: &'a mut Medicao,
     ) -> Futuro<'a, Escolha> {
+        self.chamadas.fetch_add(1, Ordering::Relaxed);
         Box::pin(async {
             medicao.tokens = self.tokens;
             let restam = |n: u32| n.checked_sub(1);
@@ -474,6 +493,7 @@ fn inventado(custo: u64) -> Inventado {
         ..Default::default()
     };
     Inventado {
+        chamadas: Arc::default(),
         tokens,
         escolha: Ok(Escolha {
             opcao: Some(0),
@@ -504,11 +524,14 @@ struct Ensaio {
 }
 
 async fn ensaiar(provedor: Inventado, errado: Inventado) -> Ensaio {
+    ensaiar_com(provedor, errado, Duration::ZERO).await
+}
+
+async fn ensaiar_com(provedor: Inventado, errado: Inventado, ritmo: Duration) -> Ensaio {
     let mut conta = Conta::default();
     let (modelos, errada) = (ligar(provedor, &conta), ligar(errado, &conta));
     let (mut registros, mut vistas) = (Vec::new(), Vec::new());
     let mut gravar = |registro| registros.push(registro);
-    let ritmo = Duration::ZERO;
     let fim = provar(
         &modelos,
         &errada,
@@ -533,7 +556,13 @@ fn reprovadas(ensaio: &Ensaio) -> Vec<&str> {
 
 #[tokio::test]
 async fn o_roteiro_inteiro_mede_cada_tela_tres_vezes() {
-    let ensaio = ensaiar(inventado(100_000), recusado()).await;
+    let ritmo = Duration::from_millis(5);
+    let inicio = Instant::now();
+    let ensaio = ensaiar_com(inventado(100_000), recusado(), ritmo).await;
+    assert!(
+        inicio.elapsed() >= 360 * ritmo,
+        "as chamadas respeitam o ritmo"
+    );
     assert!(!ensaio.parou_no_teto);
     assert_eq!(ensaio.vistas.len(), 5);
     assert_eq!(reprovadas(&ensaio), [""; 0]);
@@ -574,12 +603,89 @@ async fn chamada_sem_consumo_conta_pelo_pior_caso() {
     let modelos = ligar(recusado(), &conta);
     let pergunta = aquecimento();
     let mut chamadas = 0;
-    while conta.escolher(&modelos, &pergunta).await.is_ok() {
+    // Com a reserva quebrada, o limite de voltas faz o teste falhar em vez de não acabar.
+    while chamadas < 100 && conta.escolher(&modelos, &pergunta).await.is_ok() {
         chamadas += 1;
         assert!(conta.sem_medida >= chamadas * SAIDA_MAXIMA * SAIDA);
     }
     // Nada foi medido, e mesmo assim a conta para.
     assert_eq!((chamadas, conta.medido), (18, 0));
+}
+
+#[test]
+fn o_pior_caso_soma_o_pedido_as_opcoes_e_a_saida() {
+    let opcoes = ["a".repeat(100), "b".repeat(200)];
+    let pedido = pedido(&"c".repeat(1_000), &"d".repeat(2_000));
+    // 3.000 bytes de pedido, 300 de opções, 12 dos códigos e 4.000 de folga, a 125 cada, e
+    // 16.000 tokens de saída a 500 cada.
+    let pior = Conta::default().reservar(&pedido, &opcoes).unwrap();
+    assert_eq!(pior, 7_312 * 125 + 8_000_000);
+}
+
+#[test]
+fn o_preco_da_conta_e_o_da_ligacao() {
+    let claude = Claude::novo(&Chave::nova("chave-inventada").unwrap()).unwrap();
+    let Tarifa {
+        entrada,
+        cache_gravado,
+        cache_lido,
+        saida,
+    } = claude.ficha(MODELO).unwrap().preco.normal;
+    assert_eq!(entrada.max(cache_gravado).max(cache_lido), ENTRADA);
+    assert_eq!(saida, SAIDA);
+}
+
+#[tokio::test]
+async fn sem_saldo_nenhuma_conferencia_chama() {
+    let mut conta = Conta {
+        medido: TETO,
+        ..Default::default()
+    };
+    let provedor = inventado(1);
+    let modelos = ligar(provedor.clone(), &conta);
+    assert!(conferir_escolha(&modelos, &mut conta).await.is_err());
+    assert!(conferir_plano(&modelos, &mut conta).await.is_err());
+    assert!(conferir_cancelamento(&modelos, &mut conta).await.is_err());
+    assert!(conferir_chave_errada(&modelos, &mut conta).await.is_err());
+    assert_eq!(provedor.chamadas.load(Ordering::Relaxed), 0);
+}
+
+#[tokio::test]
+async fn plano_e_cancelamento_sem_consumo_contam_pelo_pior_caso() {
+    let mut conta = Conta::default();
+    let calado = Inventado {
+        fim: Ok(Tokens::default()),
+        ..inventado(1)
+    };
+    let modelos = ligar(calado, &conta);
+    let pior = conta.reservar(&passos(8), &[]).unwrap();
+    conferir_plano(&modelos, &mut conta).await.unwrap();
+    assert_eq!((conta.medido, conta.sem_medida), (0, pior));
+    let mais = conta.reservar(&passos(60), &[]).unwrap();
+    conferir_cancelamento(&modelos, &mut conta).await.unwrap();
+    assert_eq!((conta.medido, conta.sem_medida), (1, pior + mais));
+}
+
+#[test]
+fn a_chave_so_e_lida_depois_de_liberar() {
+    let ambiente = |execucao: &'static str, chave: &'static str| {
+        move |nome: &str| match nome {
+            "GITHUB_RUN_NUMBER" => Some(execucao.to_owned()),
+            "GITHUB_RUN_ATTEMPT" => Some("1".into()),
+            "SAIDA" => Some("saida".into()),
+            _ => Some(chave.to_owned()),
+        }
+    };
+    assert_eq!(
+        autorizar(ambiente("3", "chave-inventada")).unwrap().1,
+        PathBuf::from("saida")
+    );
+    assert!(autorizar(ambiente("3", "")).is_err());
+    let recusada = autorizar(|nome| {
+        assert_ne!(nome, "ANTHROPIC_API_KEY", "a chave foi lida");
+        ambiente("4", "chave-inventada")(nome)
+    });
+    assert!(recusada.is_err());
 }
 
 #[tokio::test]
