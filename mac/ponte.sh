@@ -27,7 +27,8 @@ gerar "$mac/Gerado/cabecalho" --modulemap --module-name m3gan_ponteFFI \
 
 # Tira a depuração e o bitcode da biblioteca padrão, que nunca entram no app. Só depois
 # de gerar a ponte, que lê a biblioteca inteira.
-LD_LIBRARY_PATH="$(rustc --print sysroot)/lib" "$(rustc --print target-libdir)/../bin/rust-objcopy" \
+libs=$(rustc --print sysroot)/lib
+DYLD_LIBRARY_PATH=$libs LD_LIBRARY_PATH=$libs "$(rustc --print target-libdir)/../bin/rust-objcopy" \
     --strip-debug \
     --remove-section=__LLVM,__bitcode --remove-section=__LLVM,__cmdline \
     --remove-section=.llvmbc --remove-section=.llvmcmd \
