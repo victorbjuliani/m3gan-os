@@ -432,3 +432,21 @@ fn pasta_fechada_diz_que_falta_permissao() {
     };
     assert_eq!(erro.kind(), ErrorKind::PermissionDenied);
 }
+
+#[test]
+fn fechar_espera_o_que_esta_na_fila() {
+    let pasta = Pasta::nova();
+    let canal = pasta.abrir();
+    let (soltar, preso) = mpsc::channel::<()>();
+    let segurar = move |_: &mut Banco| {
+        let _ = preso.recv();
+    };
+    canal.porta.mandar(Ordem::Controlar(Box::new(segurar)));
+    canal.registrar(Meio::Voz, "girassol".into(), dados());
+    let fechar = thread::spawn(move || drop(canal));
+    thread::sleep(Duration::from_millis(300));
+    assert!(!fechar.is_finished(), "fechou sem esperar a fila");
+    soltar.send(()).unwrap();
+    fechar.join().unwrap();
+    assert!(pasta.contem("girassol"));
+}
