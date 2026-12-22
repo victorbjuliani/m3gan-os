@@ -43,9 +43,15 @@ struct EscutaTests {
     func depoisDaPausa() {
         #expect(ordens([(0, "abre o Word", false), (1.1, "abre o Word para", false)]) == [1])
         #expect(ordens([(0, "abre o Word", true), (1.1, "Para", false)]) == [1])
-        // Repetir ou corrigir o texto não conta como palavra nova, e a pausa continua valendo.
+        // Repetir o mesmo texto como final não conta como mudança, e a pausa continua valendo.
         #expect(ordens([(0, "abre o Word", false), (0.9, "Abre o Word.", true), (1.5, "para", false)]) == [2])
-        #expect(ordens([(0, "abre o wor", false), (0.9, "Abre o Word.", true), (1.5, "para", false)]) == [2])
+    }
+
+    @Test("Texto corrigido renova a pausa, com a mesma quantidade de palavras ou com menos")
+    func correcao() {
+        #expect(ordens([(0, "abre o wor", false), (0.9, "Abre o Word.", true), (1.5, "para", false)]).isEmpty)
+        #expect(ordens([(0, "abre o wor d", false), (0.9, "Abre o Word.", true), (1.5, "para", false)]).isEmpty)
+        #expect(ordens([(0, "abre o word", false), (0.6, "abro word já", false), (1.2, "abro word já para", false)]).isEmpty)
     }
 
     @Test("O provisório que vira final não repete a ordem")
@@ -60,6 +66,8 @@ struct EscutaTests {
     func palavraRetirada() {
         #expect(ordens([(0, "hum", false), (1.5, "", false), (1.8, "para", false)]) == [2])
         #expect(ordens([(0, "hum", false), (1.5, "hum ah", false), (1.7, "", false), (1.9, "para", false)]) == [3])
+        // Correção tardia, sem ordem antes, também não vira ordem.
+        #expect(ordens([(0, "pão", false), (2, "Para.", true)]).isEmpty)
     }
 
     @Test("A fala da medição tem as palavras da lista e, transcrita inteira, não interrompe")

@@ -47,7 +47,7 @@ Esc duas vezes, em até meio segundo, interrompe a fala em qualquer momento e de
 | Parou sozinha | Falas que pararam sem aviso na tela, sobre o total |
 | Tempo até parar | Do aviso na tela até o app calar a voz. Inclui o tempo que a pessoa leva para começar a falar |
 
-As ordens aceitas são "para", "pare", "parar", "chega" e "cancela". A fala para quando a frase ouvida tem só palavras dessa lista. "Vai para o slide catorze" não interrompe. Uma frase nova começa quando passa mais de 1 segundo sem chegar palavra.
+As ordens aceitas são "para", "pare", "parar", "chega" e "cancela". A fala para quando a frase ouvida tem só palavras dessa lista. "Vai para o slide catorze" não interrompe. Uma frase nova começa quando o texto ouvido passa mais de 1 segundo sem mudar. Se o macOS corrige as palavras anteriores logo antes da ordem, ela conta como parte da frase e não interrompe.
 
 A decisão sai com o texto provisório, para não atrasar a parada, e isso tem um custo. "Para" como preposição também interrompe quando é a primeira palavra da frase e o macOS a entrega antes das outras, ou quando vem depois de uma hesitação de mais de 1 segundo ("vai", pausa, "para o slide"). Se o macOS corrigir o texto muito depois da ordem, a fala seguinte pode contar como "parou sozinha".
 

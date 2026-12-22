@@ -55,7 +55,7 @@ public final class Interrupcao {
         switch fase {
         case .livre where !pronta: "Termine a preparação na aba Transcrição antes de medir."
         case .livre: "Escolha a saída de som e comece uma rodada."
-        case .preparando: "Preparando a voz e a escuta. Esc duas vezes cancela."
+        case .preparando: "Preparando a voz e a escuta. Com esta janela na frente, Esc duas vezes cancela."
         case .intervalo: "A próxima fala já vai começar."
         case .falando where plano?.rodada == .silencio:
             "Fique em silêncio até o fim da rodada. Com esta janela na frente, Esc duas vezes interrompe a fala."
