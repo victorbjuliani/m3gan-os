@@ -25,12 +25,23 @@ const CARA: Tarifa = Tarifa {
     saida: 110,
 };
 
+const TOKENS: Tokens = Tokens {
+    entrada: Some(4),
+    cache_gravado: Some(3),
+    cache_lido: Some(2),
+    saida: Some(1),
+};
+/// Os tokens acima pela [`TARIFA`]: 4 × 7 + 3 × 5 + 2 × 3 + 1 × 11.
+const CUSTO: u64 = 60;
+
 /// Um provedor sem rede, que responde o que o teste mandar.
 struct Inventado {
     nome: &'static str,
     plano: Result<Vec<Result<&'static str, Falha>>, Falha>,
     escolha: Result<Escolha, Falha>,
     tokens: Tokens,
+    /// O papel, o modelo e o raciocínio de cada chamada que chegou.
+    recebidos: Mutex<Vec<(Papel, String, Raciocinio)>>,
     /// Para sempre sem responder.
     mudo: bool,
     preparo: Result<(), Falha>,
@@ -50,17 +61,15 @@ impl Fluxo for Pedacos {
         Box::pin(async {
             tokio::time::sleep(PAUSA).await;
             medicao.tokens = self.tokens;
-            let pedaco = self.pedacos.next().transpose()?;
-            if pedaco.is_some() {
-                medicao.chegou_texto();
-            }
-            Ok(pedaco.map(Into::into))
+            Ok(self.pedacos.next().transpose()?.map(Into::into))
         })
     }
 }
 
 impl Inventado {
-    async fn atender(&self) -> Arc<()> {
+    async fn atender(&self, papel: Papel, modelo: &str, pedido: &Pedido) -> Arc<()> {
+        let recebido = (papel, modelo.to_owned(), pedido.raciocinio);
+        self.recebidos.lock().unwrap().push(recebido);
         let aberto = self.aberto.clone();
         if self.mudo {
             std::future::pending::<()>().await;
@@ -76,9 +85,9 @@ impl Provedor for Inventado {
 
     fn ficha(&self, modelo: &str) -> Option<Ficha> {
         (modelo != "desconhecido").then_some(Ficha {
-            desliga_raciocinio: modelo == "rapido",
+            desliga_raciocinio: modelo != "lento",
             preco: Preco {
-                normal: TARIFA,
+                normal: if modelo == "caro" { CARA } else { TARIFA },
                 longo: Some((100, CARA)),
             },
         })
@@ -89,9 +98,9 @@ impl Provedor for Inventado {
         Box::pin(async { self.preparo })
     }
 
-    fn planejar<'a>(&'a self, _: &'a str, _: &'a Pedido) -> Futuro<'a, Box<dyn Fluxo>> {
-        Box::pin(async {
-            let _aberto = self.atender().await;
+    fn planejar<'a>(&'a self, modelo: &'a str, pedido: &'a Pedido) -> Futuro<'a, Box<dyn Fluxo>> {
+        Box::pin(async move {
+            let _aberto = self.atender(Papel::Plano, modelo, pedido).await;
             Ok(Box::new(Pedacos {
                 pedacos: self.plano.clone()?.into_iter(),
                 tokens: self.tokens,
@@ -102,13 +111,13 @@ impl Provedor for Inventado {
 
     fn escolher<'a>(
         &'a self,
-        _: &'a str,
-        _: &'a Pergunta,
+        modelo: &'a str,
+        pergunta: &'a Pergunta,
         medicao: &'a mut Medicao,
     ) -> Futuro<'a, Escolha> {
-        Box::pin(async {
+        Box::pin(async move {
             medicao.tokens = self.tokens;
-            self.atender().await;
+            self.atender(Papel::Escolha, modelo, &pergunta.pedido).await;
             self.escolha
         })
     }
@@ -117,12 +126,13 @@ impl Provedor for Inventado {
 fn inventado(nome: &'static str) -> Inventado {
     Inventado {
         nome,
-        plano: Ok(vec![Ok("um\nd"), Ok("ois")]),
+        plano: Ok(vec![Ok(""), Ok("um\nd"), Ok("ois")]),
         escolha: Ok(Escolha {
             opcao: Some(0),
             confianca: 0.5,
         }),
         tokens: Tokens::default(),
+        recebidos: Mutex::default(),
         mudo: false,
         preparo: Ok(()),
         preparos: Mutex::default(),
@@ -292,6 +302,53 @@ async fn cada_papel_pode_ter_o_seu_provedor() {
 }
 
 #[tokio::test]
+async fn cada_papel_usa_o_provedor_o_modelo_e_o_nivel_pedidos() {
+    let provedor = |nome| {
+        Arc::new(Inventado {
+            tokens: TOKENS,
+            ..inventado(nome)
+        })
+    };
+    let (teste, outro) = (provedor("teste"), provedor("outro"));
+    let configuracao = configuracao(
+        r#"{"plano": {"provedor": "teste", "modelo": "rapido"},
+            "escolha": {"provedor": "outro", "modelo": "caro"}}"#,
+    );
+    let (medidor, usos) = medidor();
+    let provedores: [Arc<dyn Provedor>; 2] = [outro.clone(), teste.clone()];
+    let modelos = Modelos::ligar(configuracao, &provedores, medidor).unwrap();
+
+    let pedido = Pedido {
+        raciocinio: Raciocinio::Baixo,
+        ..pedido()
+    };
+    let mut plano = modelos.planejar(&pedido).await.unwrap();
+    while plano.proxima_linha().await.is_some() {}
+    let mut pergunta = pergunta();
+    pergunta.pedido.raciocinio = Raciocinio::Medio;
+    modelos.escolher(&pergunta).await.unwrap();
+
+    let esperados = [
+        (&teste, Papel::Plano, "rapido", Raciocinio::Baixo, CUSTO),
+        (
+            &outro,
+            Papel::Escolha,
+            "caro",
+            Raciocinio::Medio,
+            10 * CUSTO,
+        ),
+    ];
+    let usos = usos.lock().unwrap();
+    assert_eq!(usos.len(), 2);
+    for (uso, (provedor, papel, modelo, raciocinio, custo)) in usos.iter().zip(esperados) {
+        let recebidos = provedor.recebidos.lock().unwrap();
+        assert_eq!(*recebidos, [(papel, modelo.to_owned(), raciocinio)]);
+        assert_eq!((uso.papel, uso.modelo.as_str()), (papel, modelo));
+        assert_eq!((uso.raciocinio, uso.custo), (raciocinio, Some(custo)));
+    }
+}
+
+#[tokio::test]
 async fn configuracao_que_nao_serve_e_recusada_antes_de_qualquer_chamada() {
     let provedores: [Arc<dyn Provedor>; 1] = [Arc::new(inventado("teste"))];
     let ligar = |configuracao| Modelos::ligar(configuracao, &provedores, medidor().0);
@@ -370,8 +427,8 @@ async fn a_medicao_separa_o_primeiro_token_do_tempo_total() {
     while plano.proxima_linha().await.is_some() {}
     let uso = usos.lock().unwrap()[0].clone();
     let primeiro = uso.ate_primeiro_token.unwrap();
-    // Dois pedaços e o fim: três pausas, e o primeiro pedaço vem depois da primeira.
-    assert!(primeiro >= PAUSA, "{uso:?}");
+    // Um pedaço vazio, dois com texto e o fim: quatro pausas, e o texto vem na segunda.
+    assert!(primeiro >= 2 * PAUSA, "{uso:?}");
     assert!(uso.total >= primeiro + 2 * PAUSA, "{uso:?}");
 }
 
@@ -381,10 +438,7 @@ async fn falha_do_provedor_chega_a_quem_pediu_e_e_medida_uma_vez() {
     let (modelos, usos) = ligar(Inventado {
         plano: Err(falha),
         escolha: Err(falha),
-        tokens: Tokens {
-            entrada: Some(3),
-            ..Tokens::default()
-        },
+        tokens: TOKENS,
         ..inventado("teste")
     });
     assert_eq!(modelos.planejar(&pedido()).await.err(), Some(falha));
@@ -392,7 +446,10 @@ async fn falha_do_provedor_chega_a_quem_pediu_e_e_medida_uma_vez() {
     let usos = usos.lock().unwrap();
     let desfechos: Vec<_> = usos.iter().map(|uso| uso.desfecho).collect();
     assert_eq!(desfechos, [Desfecho::Falhou(falha); 2]);
-    assert_eq!(usos[1].tokens.entrada, Some(3), "o que foi gasto aparece");
+    assert!(usos.iter().all(|uso| !uso.total.is_zero()));
+    // O plano falhou antes de informar qualquer uso.
+    assert_eq!((usos[0].tokens, usos[0].custo), (Tokens::default(), None));
+    assert_eq!((usos[1].tokens, usos[1].custo), (TOKENS, Some(CUSTO)));
 }
 
 #[tokio::test]
@@ -414,6 +471,7 @@ async fn erro_no_meio_do_plano_descarta_a_linha_pela_metade_e_encerra() {
     let falha = Falha::SemRede;
     let provedor = Inventado {
         plano: Ok(vec![Ok("um\ndo"), Err(falha), Ok("is\n")]),
+        tokens: TOKENS,
         ..inventado("teste")
     };
     let aberto = provedor.aberto.clone();
@@ -425,12 +483,15 @@ async fn erro_no_meio_do_plano_descarta_a_linha_pela_metade_e_encerra() {
     assert_eq!(Arc::strong_count(&aberto), 2, "o pedido fecha na hora");
     let usos = usos.lock().unwrap();
     assert_eq!(usos.len(), 1);
-    assert_eq!(usos[0].desfecho, Desfecho::Falhou(falha));
+    conferir_interrompida(&usos[0], Desfecho::Falhou(falha));
 }
 
 #[tokio::test]
 async fn soltar_no_meio_cancela_o_pedido_e_mede_uma_vez() {
-    let provedor = inventado("teste");
+    let provedor = Inventado {
+        tokens: TOKENS,
+        ..inventado("teste")
+    };
     let aberto = provedor.aberto.clone();
     let (modelos, usos) = ligar(provedor);
     let mut plano = modelos.planejar(&pedido()).await.unwrap();
@@ -440,7 +501,15 @@ async fn soltar_no_meio_cancela_o_pedido_e_mede_uma_vez() {
     drop(plano);
     assert_eq!(Arc::strong_count(&aberto), 2);
     assert_eq!(usos.lock().unwrap().len(), 1);
-    assert_eq!(usos.lock().unwrap()[0].desfecho, Desfecho::Cancelada);
+    conferir_interrompida(&usos.lock().unwrap()[0], Desfecho::Cancelada);
+}
+
+/// Uma chamada que parou depois do primeiro pedaço é medida como as outras.
+fn conferir_interrompida(uso: &Uso, desfecho: Desfecho) {
+    assert_eq!(uso.desfecho, desfecho);
+    assert_eq!((uso.tokens, uso.custo), (TOKENS, Some(CUSTO)));
+    let primeiro = uso.ate_primeiro_token.unwrap();
+    assert!(primeiro >= PAUSA && uso.total >= primeiro, "{uso:?}");
 }
 
 #[tokio::test]
@@ -465,7 +534,11 @@ async fn cancelar_antes_da_resposta_tambem_solta_o_pedido() {
         tarefa.abort();
         assert!(tarefa.await.unwrap_err().is_cancelled());
         assert_eq!(Arc::strong_count(&aberto), 1);
-        assert_eq!(usos.lock().unwrap()[0].desfecho, Desfecho::Cancelada);
+        let usos = usos.lock().unwrap();
+        assert_eq!(usos.len(), 1);
+        assert_eq!(usos[0].desfecho, Desfecho::Cancelada);
+        assert_eq!(usos[0].ate_primeiro_token, None);
+        assert!(usos[0].total >= PAUSA);
     }
 }
 

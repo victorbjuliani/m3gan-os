@@ -41,9 +41,10 @@ pub struct Uso {
     pub desfecho: Desfecho,
     pub tokens: Tokens,
     pub ate_primeiro_token: Option<Duration>,
+    /// Vai do pedido até quem lê receber o fim, falhar ou cancelar.
     pub total: Duration,
     /// Estimativa em bilionésimos de dólar. Vazia sem o preço ou sem os tokens de entrada
-    /// e de saída.
+    /// e de saída. Se o provedor não informa o cache, a estimativa não inclui essa parte.
     pub custo: Option<u64>,
 }
 
@@ -131,7 +132,8 @@ impl Medicao {
         }
     }
 
-    /// O provedor avisa a cada pedaço de texto. Só o primeiro conta.
+    /// Marca a chegada do primeiro pedaço de texto. No plano, isso já é feito por quem junta
+    /// as linhas. Na escolha, o provedor avisa a cada pedaço, e só o primeiro conta.
     pub fn chegou_texto(&mut self) {
         let agora = self.inicio.elapsed();
         self.uso.ate_primeiro_token.get_or_insert(agora);

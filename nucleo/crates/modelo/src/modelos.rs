@@ -153,6 +153,9 @@ pub struct Plano {
 impl Plano {
     /// A próxima linha inteira, assim que chega, ou `None` no fim. Depois de um erro não vem
     /// mais nada, e a linha que ficou pela metade é descartada.
+    ///
+    /// Leia as linhas sem esperar a execução de cada uma, porque essa demora entraria na
+    /// medição. Soltar só este futuro mantém o pedido aberto: para cancelar, solte o plano.
     pub async fn proxima_linha(&mut self) -> Option<Result<String, Falha>> {
         loop {
             if let Some((linha, resto)) = self.texto.split_once('\n') {
@@ -162,7 +165,12 @@ impl Plano {
             }
             let (fluxo, medicao) = self.aberto.as_mut()?;
             match fluxo.proximo(medicao).await {
-                Ok(Some(pedaco)) => self.texto.push_str(&pedaco),
+                Ok(Some(pedaco)) => {
+                    if !pedaco.is_empty() {
+                        medicao.chegou_texto();
+                    }
+                    self.texto.push_str(&pedaco);
+                }
                 Ok(None) => {
                     self.encerrar(Desfecho::Concluida);
                     let ultima = std::mem::take(&mut self.texto);
