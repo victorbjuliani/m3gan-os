@@ -366,6 +366,21 @@ fn chamada_que_falhou_ou_foi_cancelada_vira_estimativa() {
 }
 
 #[test]
+fn chamada_que_nao_foi_cobrada_nao_custa_nada() {
+    let falhas = [Falha::SemConexao, Falha::LimiteDeUso].map(Desfecho::Falhou);
+    let nada = Tokens::default();
+    for (modelo, papel) in [(BARATO, Papel::Plano), (NOVO, Papel::Escolha)] {
+        for desfecho in falhas {
+            let achado = valor(uso(modelo, papel, desfecho, nada, Some(0)));
+            assert_eq!(achado, parcela(0, 0), "{modelo} {desfecho:?}");
+        }
+    }
+    // Com uso informado, a falha continua sendo uma estimativa.
+    let zerados = uso(BARATO, Papel::Plano, falhas[1], tokens(0, 0), Some(0));
+    assert_eq!(valor(zerados), parcela(4_000 * 500, 4_000 * 500));
+}
+
+#[test]
 fn preco_desconhecido_vale_o_do_modelo_mais_caro() {
     for modelo in [SEM_PRECO, NOVO] {
         let concluida = Desfecho::Concluida;
@@ -1412,8 +1427,8 @@ fn nenhum_texto_fala_em_token() {
 
 // Com a interface de verdade
 
-/// Um provedor sem rede, que responde na hora.
-struct Inventado;
+/// Um provedor sem rede, que responde na hora. A escolha sempre falha.
+struct Inventado(Falha);
 
 struct UmaLinha(Option<String>);
 
@@ -1451,7 +1466,7 @@ impl Provedor for Inventado {
         _: &'a Pergunta,
         _: &'a mut Medicao,
     ) -> Futuro<'a, Escolha> {
-        Box::pin(async { Err(Falha::SemRede) })
+        Box::pin(async { Err(self.0) })
     }
 }
 
@@ -1463,9 +1478,7 @@ fn esperar<T>(futuro: impl Future<Output = T>) -> T {
     }
 }
 
-#[test]
-fn o_medidor_do_passo_serve_aos_modelos() {
-    let cena = Cena::nova();
+fn ligar(passo: &Passo, falha: Falha) -> Modelos {
     let escolhido = ModeloEscolhido {
         provedor: "um".into(),
         modelo: BARATO.into(),
@@ -1474,15 +1487,31 @@ fn o_medidor_do_passo_serve_aos_modelos() {
         plano: escolhido.clone(),
         escolha: escolhido,
     };
-    let pedido = || Pedido {
+    Modelos::ligar(configuracao, &[Arc::new(Inventado(falha))], passo.medidor()).unwrap()
+}
+
+fn pedido_vazio() -> Pedido {
+    Pedido {
         instrucoes: String::new(),
         conteudo: String::new(),
         raciocinio: Raciocinio::Desligado,
-    };
-    let passo = cena.passo(Papel::Plano, BARATO);
-    let ligados = Modelos::ligar(configuracao, &[Arc::new(Inventado)], passo.medidor()).unwrap();
+    }
+}
 
-    let mut plano = esperar(ligados.planejar(&pedido())).unwrap();
+fn pergunta() -> Pergunta {
+    Pergunta {
+        pedido: pedido_vazio(),
+        opcoes: vec!["a".into(), "b".into()],
+    }
+}
+
+#[test]
+fn o_medidor_do_passo_serve_aos_modelos() {
+    let cena = Cena::nova();
+    let passo = cena.passo(Papel::Plano, BARATO);
+    let ligados = ligar(&passo, Falha::SemRede);
+
+    let mut plano = esperar(ligados.planejar(&pedido_vazio())).unwrap();
     while let Some(linha) = esperar(plano.proxima_linha()) {
         assert_eq!(linha.unwrap(), "abrir");
     }
@@ -1490,16 +1519,12 @@ fn o_medidor_do_passo_serve_aos_modelos() {
     assert_eq!(cena.resumo().total.mes, parcela(custo, 0));
 
     passo.mais_uma(Papel::Plano, BARATO).unwrap();
-    drop(esperar(ligados.planejar(&pedido())).unwrap());
+    drop(esperar(ligados.planejar(&pedido_vazio())).unwrap());
     let mut total = parcela(custo + PLANO_BARATO, PLANO_BARATO);
     assert_eq!(cena.resumo().total.mes, total);
 
     passo.mais_uma(Papel::Escolha, BARATO).unwrap();
-    let pergunta = Pergunta {
-        pedido: pedido(),
-        opcoes: vec!["a".into(), "b".into()],
-    };
-    assert!(esperar(ligados.escolher(&pergunta)).is_err());
+    assert!(esperar(ligados.escolher(&pergunta())).is_err());
     total = parcela(
         total.total + ESCOLHA_BARATA,
         total.estimado + ESCOLHA_BARATA,
@@ -1518,4 +1543,18 @@ fn tempo_de_um_passo() {
         cena.gastar(BARATO, 1);
     }
     println!("por passo: {:?}", inicio.elapsed() / 200);
+}
+
+#[test]
+fn cem_tentativas_sem_internet_nao_mudam_o_gasto() {
+    let cena = Cena::com_limite(20 * DOLAR, 15 * DOLAR);
+    let antes = cena.resumo();
+    for _ in 0..100 {
+        let passo = cena.passo(Papel::Escolha, BARATO);
+        let ligados = ligar(&passo, Falha::SemConexao);
+        assert!(esperar(ligados.escolher(&pergunta())).is_err());
+    }
+    assert_eq!(cena.resumo(), antes);
+    // Também não sobra reserva.
+    assert_eq!(cena.depois_da_queda(), antes);
 }

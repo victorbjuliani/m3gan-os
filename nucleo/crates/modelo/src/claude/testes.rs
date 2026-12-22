@@ -316,9 +316,11 @@ async fn escolha_cortada_e_erro_mesmo_com_json_inteiro() {
 async fn lista_vazia_ou_longa_demais_nao_gera_chamada() {
     for opcoes in [0, 51] {
         let servidor = Servidor::novo([]);
-        let escolha = ligar(&servidor).0.escolher(&pergunta(opcoes)).await;
+        let (modelos, usos) = ligar(&servidor);
+        let escolha = modelos.escolher(&pergunta(opcoes)).await;
         assert_eq!(escolha, Err(Falha::PedidoInvalido));
         assert_eq!(servidor.conexoes(), 0);
+        assert_eq!(unico(&usos).custo, Some(0));
     }
     let servidor = Servidor::novo([completa(r#"{"escolha":"o50","confianca":90}"#)]);
     let escolha = ligar(&servidor).0.escolher(&pergunta(50)).await.unwrap();
@@ -590,12 +592,53 @@ async fn rede_que_cai_e_erro_em_qualquer_momento() {
         ..completa("um\ndois")
     };
     assert_eq!(planejar(inteira).await.1, None);
+}
 
+#[tokio::test]
+async fn pedido_que_nao_conecta_nao_custa_nada() {
     let servidor = Servidor::novo([]);
-    let (modelos, _) = ligar(&servidor);
+    let (modelos, usos) = ligar(&servidor);
     servidor.desligar();
-    assert_eq!(modelos.preparar().await, Err(Falha::SemRede));
+    let falha = Falha::SemConexao;
+    assert_eq!(modelos.preparar().await, Err(falha));
+    let plano = modelos.planejar(&pedido(Raciocinio::Desligado)).await;
+    assert_eq!(plano.err(), Some(falha));
+    assert_eq!(modelos.escolher(&pergunta(1)).await, Err(falha));
+    let usos = usos.lock().unwrap();
+    assert_eq!(usos.len(), 2);
+    for uso in usos.iter() {
+        assert_eq!(uso.desfecho, Desfecho::Falhou(falha));
+        assert_eq!((uso.tokens, uso.custo), (Tokens::default(), Some(0)));
+    }
+}
+
+#[tokio::test]
+async fn pedido_que_saiu_pode_ter_sido_cobrado() {
+    // O servidor recebe o pedido e derruba a conexão sem responder.
+    let sem_resposta = || Resposta {
+        status: 0,
+        fim: Fim::Derruba,
+        ..Resposta::ok(vec![])
+    };
+    let servidor = Servidor::novo([sem_resposta(), sem_resposta()]);
+    let (modelos, usos) = ligar(&servidor);
+    let plano = modelos.planejar(&pedido(Raciocinio::Desligado)).await;
+    assert_eq!(plano.err(), Some(Falha::SemRede));
     assert_eq!(modelos.escolher(&pergunta(1)).await, Err(Falha::SemRede));
+
+    // A documentação do Claude não diz se um erro da API é cobrado.
+    for status in [400, 401, 402, 403, 404, 429, 500, 529] {
+        let servidor = Servidor::novo([Resposta {
+            status,
+            ..Resposta::ok(vec![])
+        }]);
+        let (modelos, outros) = ligar(&servidor);
+        modelos.escolher(&pergunta(1)).await.unwrap_err();
+        usos.lock().unwrap().push(unico(&outros));
+    }
+    let usos = usos.lock().unwrap();
+    assert_eq!(usos.len(), 10);
+    assert!(usos.iter().all(|uso| uso.custo.is_none()), "{usos:?}");
 }
 
 #[tokio::test]
