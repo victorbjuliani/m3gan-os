@@ -4,6 +4,7 @@ use rusqlite::Connection;
 
 use super::registro::{Pasta, dados, encher, pedidos};
 use crate::banco::migrar;
+use crate::canal::INTERVALO;
 use crate::*;
 
 const DIA: Duration = Duration::from_secs(24 * 60 * 60);
@@ -98,19 +99,57 @@ fn vencida_vira_so_numero_no_mes() {
     assert_eq!(primeiro.len(), 1);
     assert_eq!(primeiro[0].custo_em_microdolares, None);
     registrar(2, Some(5));
-    let depois = registrar(4, None);
+    registrar(4, None);
+    let depois = registrar(8, Some(6));
     let esperado = Total {
         mes: "2025-03".into(),
         origem: Origem::Voz,
         resultado: Resultado::Concluido,
-        quantidade: 3,
-        passos: 7,
-        duracao_em_ms: 4500,
-        custo_em_microdolares: Some(5),
+        quantidade: 4,
+        passos: 15,
+        duracao_em_ms: 6000,
+        custo_em_microdolares: Some(11),
     };
     assert_eq!(depois, [esperado]);
     assert_eq!(pedidos(&canal), ["dentro do prazo"]);
     assert!(!pasta.contem("girassol"));
+}
+
+#[test]
+fn totais_separam_mes_origem_e_resultado() {
+    let pasta = Pasta::nova();
+    let canal = pasta.abrir();
+    canal.definir_prazo(u16::MAX).unwrap();
+    let marco = SystemTime::UNIX_EPOCH + Duration::from_secs(1_741_608_000);
+    let em = |quando, resultado| Dados {
+        quando,
+        resultado,
+        ..dados()
+    };
+    canal.registrar(Meio::Voz, "a".into(), em(marco, Resultado::Concluido));
+    canal.registrar(Meio::Voz, "b".into(), em(marco, Resultado::Concluido));
+    canal.registrar(Meio::Voz, "c".into(), em(marco, Resultado::Travou));
+    canal.registrar(Meio::Texto, "d".into(), em(marco, Resultado::Concluido));
+    let abril = marco + DIA * 31;
+    canal.registrar(Meio::Voz, "e".into(), em(abril, Resultado::Concluido));
+    assert_eq!(canal.listar().unwrap().len(), 5);
+    canal.definir_prazo(90).unwrap();
+    let totais = canal.totais().unwrap();
+    assert_eq!(totais[0].mes, "2025-04", "o mês mais novo vem primeiro");
+    let mut grupos: Vec<_> = totais
+        .iter()
+        .map(|t| (t.mes.as_str(), t.origem, t.resultado, t.quantidade))
+        .collect();
+    grupos.sort_by_key(|(mes, origem, _, quantidade)| (*mes, *origem as u8, -quantidade));
+    assert_eq!(
+        grupos,
+        [
+            ("2025-03", Origem::Voz, Resultado::Concluido, 2),
+            ("2025-03", Origem::Voz, Resultado::Travou, 1),
+            ("2025-03", Origem::Texto, Resultado::Concluido, 1),
+            ("2025-04", Origem::Voz, Resultado::Concluido, 1),
+        ]
+    );
 }
 
 #[test]
@@ -140,6 +179,7 @@ fn vence_ao_abrir_e_ao_encurtar_o_prazo() {
 
 #[test]
 fn vence_com_o_app_parado() {
+    assert!(INTERVALO <= Duration::from_secs(60 * 60));
     let pasta = Pasta::nova();
     let canal = CanalDaPessoa::abrir_com(&pasta.0, Duration::from_millis(20)).unwrap();
     let quase = Dados {

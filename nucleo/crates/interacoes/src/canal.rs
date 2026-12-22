@@ -13,7 +13,7 @@ use crate::banco::Banco;
 use crate::dados::{Ajustes, Avaliacao, Dados, Id, Interacao, Meio, Origem, Total};
 
 /// Com o app parado, de quanto em quanto tempo o prazo é conferido.
-const INTERVALO: Duration = Duration::from_secs(60 * 60);
+pub(crate) const INTERVALO: Duration = Duration::from_secs(60 * 60);
 
 /// As mensagens não levam o conteúdo do registro.
 #[derive(Debug, thiserror::Error)]
