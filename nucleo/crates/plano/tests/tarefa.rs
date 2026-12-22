@@ -124,6 +124,18 @@ async fn cada_dado_da_escolha_fica_numa_linha_so() {
 }
 
 #[tokio::test]
+async fn resposta_sem_pergunta_nao_troca_a_escolha_do_modelo() {
+    let modelo = modelo(vec![plano(&[clicar("Excluir", "Pronto")])], |_| {
+        opcao(Some(1), 1.0)
+    });
+    let mut cena = cena(modelo, regras(livre), true);
+    cena.proximo(&repetidos(), Nenhuma).await;
+    assert_eq!(cena.proximo(&repetidos(), Nenhuma).await, "olhar");
+    let volta = cena.proximo(&repetidos(), Opcao(0)).await;
+    assert_eq!(volta, "agir Excluir em 3");
+}
+
+#[tokio::test]
 async fn a_escolha_rapida_aceita_ate_cinquenta_opcoes() {
     for (quantas, nome, volta, escolhas) in [
         (50, "Item", "agir Item em 50", 1),
