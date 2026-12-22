@@ -28,8 +28,8 @@ pub fn palavras(texto: &str) -> Option<Vec<String>> {
 fn separa(letra: char) -> bool {
     letra.is_ascii()
         || matches!(letra,
-            '\u{a0}'..='\u{b4}' | '\u{b6}'..='\u{bf}' | '×' | '÷' | '€' | '\u{300}'..='\u{36f}'
-            | '\u{2000}'..='\u{203f}' | '\u{2190}'..='\u{21ff}' | '\u{2500}'..='\u{27bf}'
+            '\u{a0}'..='\u{b4}' | '\u{b6}'..='\u{bf}' | '×' | '÷' | '€' | '\u{300}'..='\u{362}'
+            | '\u{2000}'..='\u{203f}' | '\u{20e3}' | '\u{2190}'..='\u{21ff}' | '⌘' | '\u{23e9}'..='\u{23fa}' | '\u{2500}'..='\u{27bf}' | '\u{2b05}'..='\u{2b50}'
             | '\u{fe0f}' | '\u{1f300}'..='\u{1faff}')
 }
 
@@ -83,8 +83,8 @@ impl Lista {
 /// usa: "encaminha", "encaminhe", "encaminhando", "encaminhamento". Forma que não existe não
 /// atrapalha.
 fn formas(palavra: &str) -> Vec<String> {
-    const AR: &[&str] = &["a", "am", "e", "em", "ue", "uem", "ando", "acao", "amento"];
-    const ER_IR: &[&str] = &["e", "em", "a", "am", "endo", "indo", "icao", "imento"];
+    const AR: &[&str] = &["a", "am", "e", "em", "ando", "acao", "amento"];
+    const ER_IR: &[&str] = &["e", "em", "a", "am", "endo", "indo", "imento"];
     let com = |raiz: &str, fins: &[&str]| -> Vec<String> {
         fins.iter().map(|fim| format!("{raiz}{fim}")).collect()
     };
@@ -94,9 +94,14 @@ fn formas(palavra: &str) -> Vec<String> {
     }
     let raiz = palavra.strip_suffix("er").or(palavra.strip_suffix("ir"));
     formas.extend(raiz.map(|raiz| com(raiz, ER_IR)).unwrap_or_default());
-    let plural = |forma: &String| match forma.strip_suffix("ao") {
-        Some(raiz) => format!("{raiz}oes"),
-        None => format!("{forma}s"),
+    let plural = |forma: &String| {
+        if let Some(raiz) = forma.strip_suffix("ao") {
+            format!("{raiz}oes")
+        } else if let Some(raiz) = forma.strip_suffix('m') {
+            format!("{raiz}ns")
+        } else {
+            format!("{forma}s")
+        }
     };
     let plurais: Vec<_> = formas.iter().map(plural).collect();
     formas.extend(plurais);

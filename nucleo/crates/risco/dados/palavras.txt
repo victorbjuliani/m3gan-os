@@ -268,7 +268,7 @@ eliminar
 compra
 comprar
 paga
-pagar
+=pagar
 publica
 publicar
 transfiere
@@ -406,9 +406,9 @@ compartilhe
 compartilhando
 compartilhamento
 =entregar
-ligar
+=ligar
 ligue
-telefonar
+=telefonar
 chamada
 share
 shares
@@ -439,6 +439,8 @@ dispatch
 forwarded
 reencaminhar
 reenvio
+ligando
+ligar para
 
 # Nossas: apagar, descartar e trocar
 apaga
@@ -546,6 +548,11 @@ desabilitar
 disable
 disables
 deactivation
+destrói
+desfaz
+substitui
+jogue fora
+destruindo
 
 # Nossas: pagar, comprar e contratar
 compras
@@ -557,8 +564,7 @@ assinatura
 transferência
 pix
 boleto
-doar
-doe
+=doar
 doação
 encomendar
 encomende
@@ -666,6 +672,13 @@ aposta
 pedir agora
 preorder
 sign
+paguem
+pagam
+doe agora
+doar agora
+doando
+venda agora
+vende agora
 
 # Nossas: publicar
 publicando
@@ -698,7 +711,7 @@ comentar
 comente
 comment
 comments
-curtir
+=curtir
 like
 ao vivo
 go live
@@ -725,11 +738,13 @@ tornar pública
 make public
 go public
 comentário
+torne público
+publiquem
+curte
+curtindo
 
 # Nossas: entrar e dar permissão
 entrar
-entre
-entra
 logar
 logue
 logon
@@ -786,6 +801,7 @@ desbloqueio
 desbloqueia
 bloqueio
 bloqueia
+entrando
 
 # Nossas: encerrar app e fechar janela
 encerrar
@@ -903,7 +919,7 @@ aprovar
 aprove
 approve
 approves
-aplicar
+=aplicar
 aplique
 apply
 instalação
@@ -912,9 +928,13 @@ executando
 avançar
 avance
 entendi
-rodar
+=rodar
 rode
 installation
 running
 accepting
 got it
+aplica
+aplicando
+rodando
+conclui

@@ -253,6 +253,50 @@ fn letras_separadas_nao_escondem_a_acao() {
         "Item ㏌stalar",
         "Item \u{1ccd6}\u{1ccd7}",
         "Item ⍺",
+        "Pͣgͣr conta",
+        "Sͤnͩ now",
+        "Item Exͨluͥr",
+        "Item ℰ",
+        "Item ⁿ",
+        "Item ραy",
+        "Item µpload",
+        "Item ∩",
+        "Item ⯑",
+        "Item 🈁",
+        "Item \u{1fbf0}",
+        "Item ⍵",
+        "Item ⏛",
+        "Item ⬀",
+        "Item ⭕",
+    ] {
+        pede(clicar(nome));
+    }
+}
+
+/// Uma forma por terminação que o código gera, no singular e no plural. Nenhuma está na lista.
+#[test]
+fn formas_do_verbo_e_plural_pedem() {
+    for nome in [
+        "Encaminha",
+        "Enviam",
+        "Acesse",
+        "Restaure",
+        "Enviem",
+        "Renovando",
+        "Confirmação",
+        "Reencaminhamento",
+        "Suspende",
+        "Excluem",
+        "Suspenda",
+        "Excluam",
+        "Submetendo",
+        "Substituindo",
+        "Investimento",
+        "Encaminhamentos",
+        "Postagens",
+        "Restaurações",
+        // A expressão mais longa da lista, toda colada.
+        "cancellingyoursubscriptions",
     ] {
         pede(clicar(nome));
     }
@@ -400,6 +444,23 @@ fn passo_comum_segue_sem_perguntar() {
         "Reunia\u{303}o",
         "Itens compartilhados",
         "Lígia Prado",
+        "Telefone",
+        "Número de telefone",
+        "Page 2",
+        "Home page",
+        "Pages",
+        "Pasta Aplicações",
+        "Liga dos Campeões",
+        "Lista curta",
+        "Roda",
+        "Preço do A4",
+        "Do a search",
+        "Assunto do e-mail",
+        "Buscar ⌘K",
+        "⭐ Favoritos",
+        "⏸ Pausar",
+        "⬇ Baixar",
+        "1️⃣ Primeiro",
         "Preço em €",
         "«Ata» da reunião",
         "Matriz 2 × 3",
@@ -681,6 +742,12 @@ fn janela_do_proprio_app_e_recusada() {
             resposta, "recusar: mexer nas janelas do próprio M3gan OS",
             "{app}"
         );
+    }
+    // Um sinal estranho no nome não o esconde.
+    for acao in acoes() {
+        let na = tela("M3\u{2060}gan OS", "");
+        let resposta = avaliar(PEDIDO, "seguir", acao, Some(&alvo), &na);
+        assert_eq!(resposta, "recusar: mexer nas janelas do próprio M3gan OS");
     }
     // Sair da janela dela para outro app pode, e um site com o nome dela é só um site.
     let sair = avaliar(

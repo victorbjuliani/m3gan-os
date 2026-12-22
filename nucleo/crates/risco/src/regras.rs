@@ -3,7 +3,7 @@
 use plano::{Acao, Decisor, Elemento, Proposta, Risco, SemAvaliacao, Tela};
 
 use crate::gate::Veto;
-use crate::texto::{Lista, conhecido, palavras};
+use crate::texto::{Lista, conhecido};
 use crate::{endereco, gate};
 
 /// Está no nome do app e no do pacote de teste.
@@ -106,7 +106,9 @@ impl Regras {
 }
 
 fn proprio(app: &str) -> bool {
-    palavras(app).is_some_and(|palavras| palavras.concat().contains(PROPRIO_APP))
+    let letras = app.chars().filter(char::is_ascii_alphanumeric);
+    let letras: String = letras.collect();
+    letras.to_lowercase().contains(PROPRIO_APP)
 }
 
 /// "M3gan OS.app", com ou sem a pasta onde está.
