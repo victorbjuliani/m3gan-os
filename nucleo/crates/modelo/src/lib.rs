@@ -76,7 +76,7 @@ pub enum Falha {
     #[error("O modelo de IA deu uma resposta que não pode ser usada.")]
     RespostaInvalida,
     #[error(
-        "O modelo de IA não aceitou o pedido. Se a sua conta tem um limite de gasto, veja se ele foi atingido."
+        "O modelo de IA não aceitou o pedido. Confira se a conta tem crédito e se não chegou ao limite de gasto."
     )]
     PedidoInvalido,
     #[error("O modelo de IA escolhido não serve para esta tarefa. Confira as configurações.")]
