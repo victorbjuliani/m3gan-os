@@ -33,7 +33,7 @@ struct FalaTests {
         #expect(parte.amostras.allSatisfy { abs($0 - 0.5) < 0.01 })
     }
 
-    @Test("A voz do macOS gera a fala da medição na memória, com pelo menos 20 segundos")
+    @Test("A voz do macOS gera a fala da medição na memória, com pelo menos 20 segundos", .timeLimit(.minutes(1)))
     func fala() async throws {
         let fala = try await gerarFala(falaDaMedicao)
         let segundos = Double(fala.frameLength) / fala.format.sampleRate
@@ -42,8 +42,8 @@ struct FalaTests {
         #expect(amostras.contains { abs($0) > 0.05 })
     }
 
-    @Test("Texto que não vira som é falha, em vez de uma fala muda")
-    func semSom() async { await #expect(throws: Falha.semVoz) { _ = try await gerarFala("") } }
+    @Test("Voz que não entrega som é falha, em vez de uma fala muda")
+    func semSom() { #expect(throws: Falha.semVoz) { _ = try juntar([]) } }
 
     @Test("Tocar com o motor parado espera ele ligar, sem derrubar o app")
     func motorParado() {

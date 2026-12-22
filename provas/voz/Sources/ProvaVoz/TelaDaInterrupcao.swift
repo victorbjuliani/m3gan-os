@@ -50,7 +50,7 @@ struct TelaDaInterrupcao: View {
         switch medicao.fase {
         case .livre where !sessao.podeConversar: "Termine a preparação na aba Transcrição antes de medir."
         case .livre: "Escolha por onde o som sai e comece uma rodada. Esc duas vezes para a fala."
-        case .preparando: "Preparando a voz e a escuta."
+        case .preparando: "Preparando a voz e a escuta. Esc duas vezes cancela."
         case .intervalo: "A próxima fala já vai começar."
         case .falando: "Fique em silêncio até o aviso. Esc duas vezes para a fala."
         case .digaPara: "Diga a ordem agora, na sua voz normal."

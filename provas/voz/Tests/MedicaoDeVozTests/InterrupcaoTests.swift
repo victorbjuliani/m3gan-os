@@ -52,6 +52,7 @@ struct EscutaTests {
         #expect(ordens([(0, "para", false), (1.5, "Para.", true)]) == [0])
         #expect(ordens([(0, "para", false), (0.2, "Para.", true), (3, "para", false)]) == [0, 2])
         #expect(ordens([(0, "para", false), (0.2, "Para.", true), (0.5, "a música", false)]) == [0])
+        #expect(ordens([(0, "para", false), (0.2, "para a", false), (0.4, "Para.", true)]) == [0])
     }
 
     @Test("Palavra que o reconhecedor retira não esconde a ordem seguinte")
@@ -164,7 +165,7 @@ struct InterrupcaoTests {
             }
             passar(4)
             if fala == 1 { passar(16); continue }
-            relogio.agora += .milliseconds(fala * 100)
+            relogio.agora += .milliseconds(fala * 300 % 1000)
             dizer("para")
             dizer("para")
         }
@@ -175,7 +176,7 @@ struct InterrupcaoTests {
         let resultado = try #require(medicao.resultados.first)
         #expect(resultado.falas == 10)
         #expect(resultado.paradasSozinha == 1)
-        #expect(resultado.segundosAteParar == [0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0])
+        #expect(resultado.segundosAteParar == [0.7, 1.0, 0.3, 0.6, 0.9, 0.2, 0.5, 0.8])
         #expect(
             medicao.relatorio(macOS: "26.1.0").tabela.contains(
                 "| fone de ouvido | com a ordem | 8 de 9 | 1 de 10 | 0,65 s | 1,00 s | DictationTranscriber |"))

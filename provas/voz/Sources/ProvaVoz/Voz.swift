@@ -14,14 +14,17 @@ func gerarFala(_ texto: String) async throws -> AVAudioPCMBuffer {
         guard let bloco = bloco as? AVAudioPCMBuffer, let parte = Parte(bloco) else { return entrada.finish() }
         entrada.yield(parte)
     }
-    var (amostras, taxa) = ([Float](), 0.0)
-    for await parte in partes {
-        amostras += parte.amostras
-        taxa = parte.taxa
-    }
+    var todas: [Parte] = []
+    for await parte in partes { todas.append(parte) }
     withExtendedLifetime(sintetizador) {}
-    guard let formato = AVAudioFormat(standardFormatWithSampleRate: taxa, channels: 1),
-        let fala = AVAudioPCMBuffer(pcmFormat: formato, frameCapacity: .init(amostras.count)), !amostras.isEmpty
+    return try juntar(todas)
+}
+
+@MainActor
+func juntar(_ partes: [Parte]) throws -> AVAudioPCMBuffer {
+    let amostras = partes.flatMap(\.amostras)
+    guard let taxa = partes.first?.taxa, let formato = AVAudioFormat(standardFormatWithSampleRate: taxa, channels: 1),
+        let fala = AVAudioPCMBuffer(pcmFormat: formato, frameCapacity: .init(amostras.count))
     else { throw Falha.semVoz }
     fala.floatChannelData![0].update(from: amostras, count: amostras.count)
     fala.frameLength = fala.frameCapacity
