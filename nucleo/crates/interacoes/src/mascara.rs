@@ -16,10 +16,10 @@ const DEZENAS: &str = "dez|onze|doze|treze|quatorze|catorze|quinze|dezesseis|dez
 const CENTENAS: &str = "cem|cento|duzentos|trezentos|quatrocentos|quinhentos|seiscentos|\
     setecentos|oitocentos|novecentos";
 /// Letra ditada, sozinha ou pelo nome, que não é palavra comum.
-const LETRAS: &str = "[b-df-np-z]|be|ce|efe|ge|aga|jota|ka|eme|ene|pe|erre|te|dabli[ou]|xis|\
-    ipsilon|ze";
+const LETRAS: &str = "[b-df-np-z]|be|ce|efe|ge|aga|jota|ka|eme|ene|pe|erre|dabli[ou]|xis|ipsilon|\
+    ze";
 /// Letra que também é palavra comum. Só conta no meio dos outros.
-const COMUNS: &str = "a|e|o|de|ele|esse|que";
+const COMUNS: &str = "a|e|o|de|ele|esse|que|te|ve";
 
 struct Regras {
     /// O segredo pode vir antes ou depois destas palavras.
@@ -33,6 +33,7 @@ struct Regras {
     /// "São Paulo" e "qual é o código", que não são indício.
     sem_indicio: Regex,
     e_acentuado: Regex,
+    t_ditado: Regex,
     cartao: Regex,
     numero: Regex,
     entre_numeros: Regex,
@@ -52,14 +53,17 @@ static REGRAS: LazyLock<Regras> = LazyLock::new(|| {
         )),
         suspeita: regex(r"\b(?:codigos?|chaves?)\b".into()),
         indicio: regex(format!(
-            r"\d|[:=]|\b(?:eh|sao|sera|era|foi|como (?:\w+ )?(?:codigo|chave)|digit(?:a|e|ar)|insir[ao]|inser(?:e|ir)|preench(?:a|e|er)|inform(?:a|e|ar)|{DEZENAS}|{CENTENAS}|mil)\b"
+            r"\d|[:=]|\b(?:eh|sao|sera|era|foi|como (?:\w+ )?(?:codigo|chave)|(?:digit|inform)(?:a|e|o|ar|ei|ou|ando)|insir[ao]|inser(?:e|ir|i|iu|indo)|preench(?:a|e|o|er|i|eu|endo)|{DEZENAS}|{CENTENAS}|mil)\b"
         )),
         ditado: regex(format!(
-            r"\b(?:(?:{UNIDADES}|uma?)\W+(?:e )?(?:{forte}|uma?)|(?:{LETRAS})\W+(?:{UNIDADES}|uma?)|(?:{UNIDADES})\W+a|a\W+(?:{UNIDADES})|(?:{forte})\W+(?:{simbolo})\W+(?:{simbolo})|(?:{simbolo})\W+(?:{forte})\W+(?:{simbolo})|(?:{simbolo})\W+(?:{simbolo})\W+(?:{forte}))\b"
+            r"\b(?:(?:{UNIDADES}|uma?)\W+(?:e )?(?:{forte}|uma?)|(?:{LETRAS})\W+(?:{UNIDADES}|uma?)|(?:{UNIDADES})\W+(?:a|te)|(?:a|te)\W+(?:{UNIDADES})|(?:{forte})\W+(?:{simbolo})\W+(?:{simbolo})|(?:{simbolo})\W+(?:{forte})\W+(?:{simbolo})|(?:{simbolo})\W+(?:{simbolo})\W+(?:{forte}))\b"
         )),
         sigla: regex(r"\b\p{Lu}{4,}\b".into()),
-        sem_indicio: regex(r"S(?:ão|a\u{303}o|ao)\s+\p{Lu}|(?i:qual\s+(?:é|e\u{301}|eh))".into()),
+        sem_indicio: regex(
+            r"S(?:ão|a\u{303}o|ao)\s+\p{Lu}|(?i:qual\s+(?:é|e\u{301}|eh)\s+[oa]\s)".into(),
+        ),
         e_acentuado: regex(r"(?i)(?:é|e\u{301})(?:\W|$)".into()),
+        t_ditado: regex(r"(?i)t(?:ê|e\u{302})(?:\W|$)".into()),
         cartao: regex(r"cart(?:ao|oes)".into()),
         numero: regex(format!(
             r"(?i)(?<data>\b(?:(?:19|20)\d\d-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])|(?:0?[1-9]|[12]\d|3[01])[-.](?:0?[1-9]|1[0-2])[-.](?:19|20)\d\d)\b)|(?<digitos>\d+)|\b(?:(?<um>{UNIDADES}|uma?)|(?<mil>mil)|(?<dois>{DEZENAS})|{CENTENAS})\b"
@@ -105,6 +109,8 @@ pub fn mascarar(texto: &str) -> String {
 /// acento em caractere separado, comum no macOS.
 fn simplificar(texto: &str) -> String {
     let texto = REGRAS.e_acentuado.replace_all(texto, "eh ");
+    // "tê" é a letra, e "te", o pronome.
+    let texto = REGRAS.t_ditado.replace_all(&texto, "t ");
     let sem_acento = |letra| match letra {
         'á' | 'ã' => Some('a'),
         'ê' => Some('e'),
@@ -141,8 +147,10 @@ fn trocar_numeros(texto: &str, perto_de_cartao: bool) -> String {
         let numero = achado.get_match();
         let tem = |nome| achado.name(nome).is_some();
         // Data grudada em outro número não é data.
-        let solta = !texto[..numero.start()].ends_with(['-', '.'])
-            && !texto[numero.end()..].starts_with('-');
+        let antes = &texto.as_bytes()[..numero.start()];
+        let depois = &texto.as_bytes()[numero.end()..];
+        let solta = !matches!(antes, [.., b'0'..=b'9', b'-' | b'.'])
+            && !matches!(depois, [b'-' | b'.', b'0'..=b'9', ..]);
         let algarismos = match () {
             _ if tem("data") && solta => 0,
             _ if tem("data") || tem("digitos") => numero.len(),

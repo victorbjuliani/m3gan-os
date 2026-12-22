@@ -145,6 +145,13 @@ fn codigo_ou_chave_com_indicio_tira_o_pedido_inteiro() {
         "o código esse nove ele quatro chegou",
         "o código dê três quê cinco chegou",
         "o código e um x chegou",
+        "o código jota vê xis chegou",
+        "o código três vê oito chegou",
+        "o código jota te xis chegou",
+        "o código Tê um chegou",
+        "o código um tê",
+        "na tecla tê, usa o código tê um aí",
+        "o código qual é? margarida",
         "o código XKQZ chegou",
     ] {
         assert_eq!(mascarar(pedido), MARCA, "{pedido}");
@@ -173,8 +180,8 @@ fn conhece_os_numeros_por_extenso() {
 
 #[test]
 fn conhece_as_letras_ditadas() {
-    let nomes =
-        "b d f n p z bê cê efe gê agá jota ka eme ene pê erre tê dáblio dabliu xis ípsilon zê";
+    let nomes = "b c d f g h i j k l m n p q r s t u v w x y z bê cê efe gê agá jota ka eme ene pê \
+        erre tê te\u{302} dáblio dabliu xis ípsilon zê";
     for nome in nomes.split_whitespace() {
         for codigo in [
             format!("o código {nome} três chegou"),
@@ -187,8 +194,19 @@ fn conhece_as_letras_ditadas() {
 }
 
 #[test]
+fn verbo_de_preencher_e_indicio() {
+    let verbos = "digita digite digito digitar digitei digitou digitando informa informe informo \
+        informar informei informou informando insira insiro insere inserir inseri inseriu \
+        inserindo preencha preenche preencho preencher preenchi preencheu preenchendo";
+    for verbo in verbos.split_whitespace() {
+        let pedido = format!("{verbo} margarida no código");
+        assert_eq!(mascarar(&pedido), MARCA, "{pedido}");
+    }
+}
+
+#[test]
 fn letra_que_e_palavra_comum_conta_no_meio_das_outras() {
-    for nome in "a e o dê ele esse quê".split_whitespace() {
+    for nome in "a e o dê ele esse quê te vê".split_whitespace() {
         for codigo in [
             format!("o código {nome} jota {nome} chegou"),
             format!("o código jota {nome} {nome} chegou"),
@@ -201,7 +219,15 @@ fn letra_que_e_palavra_comum_conta_no_meio_das_outras() {
 
 #[test]
 fn codigo_ditado_aceita_qualquer_separador() {
-    for ditado in ["três jota", "jota três", "a três", "três a", "três e três"] {
+    for ditado in [
+        "três jota",
+        "jota três",
+        "a três",
+        "três a",
+        "te três",
+        "três te",
+        "três e três",
+    ] {
         for separador in ["  ", "-", ", ", "/"] {
             let codigo = format!("o código {} chegou", ditado.replacen(' ', separador, 1));
             assert_eq!(mascarar(&codigo), MARCA, "{codigo}");
@@ -257,6 +283,7 @@ fn numero_comprido_sai_sem_palavra_nenhuma() {
         ("usa 4829-12-12-2026", "usa [oculto]"),
         ("usa 12-12-2026-4829", "usa [oculto]"),
         ("usa 4829.12.12.2026", "usa [oculto]"),
+        ("usa 22.12.2026.4829", "usa [oculto]"),
         ("usa 2026-12-2299", "usa [oculto]"),
         ("usa 22-12-4826", "usa [oculto]"),
         ("usa A2026-12-22", "usa A[oculto]"),
@@ -308,6 +335,9 @@ fn pedido_comum_passa_sem_mudanca() {
         "abre o relatório de 2026-12-22",
         "marca em 22-12-2026 14:30",
         "marca em 1.2.2026",
+        "marca em 22-12-2026.",
+        "abre nota-22-12-2026",
+        "marca em 22.12.2026-feira",
         "marca em 1999-12-22",
         "marca em 2026-05-22",
         "marca em 2026-12-15",
@@ -322,6 +352,8 @@ fn pedido_comum_passa_sem_mudanca() {
         "soma 12345 com um",
         "soma vinte e cinco mil",
         "procura voos entre 100 e 200 reais",
+        "procura entre 1500 e 50 reais",
+        "procura entre 50 e 1500 reais",
         "procura voos entre cem e duzentos reais",
         "compra dois cafés e três pães",
         "conta um, dois, três, quatro, cinco",
@@ -341,6 +373,7 @@ fn pedido_comum_passa_sem_mudanca() {
         "qual eh o código",
         "qual e\u{301} o código",
         "qual  é o código",
+        "qual é  o código",
         "qual é o código e qual é a chave",
         "abre o codigo do cliente Sao Paulo",
         "abre o código do cliente São  Paulo",
@@ -352,6 +385,11 @@ fn pedido_comum_passa_sem_mudanca() {
         "abre o código do certificado digital",
         "digitaliza o código de conduta",
         "revisa o código e o e-mail",
+        "abre o código que ele te mandou",
+        "usa a chave que ele te deu",
+        "diz que ele te entrega a chave",
+        "pede a ele que te dê a chave",
+        "põe a chave e o que te pedi na lista",
         "revisa o código e a que ele mandou",
         "o código do café azul",
         "o código de ética da empresa",
