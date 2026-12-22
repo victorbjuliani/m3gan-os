@@ -306,6 +306,7 @@ fn formas_do_verbo_e_plural_pedem() {
         "Doe R$ 50",
         "Doa sangue",
         "Clique e doe",
+        "Clique e Do\u{200b}e",
         "Do\u{200b}e R$ 50",
         "D\u{200b}oe para a campanha",
         "Do\u{301}e R$ 50",
