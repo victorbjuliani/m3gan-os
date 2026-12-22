@@ -21,6 +21,8 @@ pub struct Periodos {
 pub struct Resumo {
     pub total: Periodos,
     pub provedores: BTreeMap<String, Periodos>,
+    /// O limite do mês, para a soma dos provedores. Vazio até a pessoa escolher.
+    pub limite: Option<u64>,
 }
 
 impl Resumo {

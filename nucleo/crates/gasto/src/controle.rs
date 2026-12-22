@@ -8,8 +8,17 @@ use modelo::{Medidor, Papel, Uso};
 use rusqlite::Connection;
 
 use crate::livro::{Chamada, Erro, Livro, PASSOS, Pendencia};
-use crate::precos::{ModeloConhecido, Precos};
+use crate::precos::{ModeloConhecido, Precos, TETO};
 use crate::resumo::Resumo;
+use crate::texto::{aviso, percentual};
+
+/// A porcentagem do limite em que a pessoa é avisada e a em que o modelo mais caro sai.
+const AVISO: u128 = 70;
+const SEM_O_MAIS_CARO: u128 = 90;
+
+fn chegou(valor: u64, porcentagem: u128, limite: u64) -> bool {
+    u128::from(valor) * 100 >= u128::from(limite) * porcentagem
+}
 
 /// Diz o dia de hoje no horário do computador, como 2026-12-22.
 pub(crate) type Relogio = Box<dyn Fn(&Connection) -> rusqlite::Result<String> + Send + Sync>;
@@ -55,16 +64,41 @@ impl Gasto {
         })))
     }
 
-    /// O gasto de hoje e o do mês, que por enquanto começa no dia 1.
+    /// `limite` vale para a soma dos provedores. `renovacao` é o dia em que o mês vira. Num
+    /// mês que não tem esse dia, ele vira no último.
+    pub fn definir_limite(&self, limite: u64, renovacao: u8) -> Result<(), Erro> {
+        if !(1..=TETO).contains(&limite) || !(1..=31).contains(&renovacao) {
+            return Err(Erro::AjusteInvalido);
+        }
+        self.0.livro().definir_limite(limite, renovacao)
+    }
+
+    /// O aviso de 70%, uma vez por mês e por limite escolhido. Chame no fim de cada tarefa e
+    /// mostre o que vier.
+    pub fn aviso(&self) -> Result<Option<String>, Erro> {
+        let mut livro = self.0.livro();
+        let hoje = (self.0.hoje)(&livro.conexao)?;
+        let mes = livro.mes(&hoje)?;
+        let gasto = mes.resumo.total.mes.total;
+        match mes.resumo.limite {
+            Some(limite) if !mes.avisado && chegou(gasto, AVISO, limite) => {
+                livro.marcar_aviso(&mes.inicio)?;
+                Ok(Some(aviso(gasto, limite)))
+            }
+            _ => Ok(None),
+        }
+    }
+
+    /// O gasto de hoje e o do mês, que começa na renovação.
     pub fn resumo(&self) -> Result<Resumo, Erro> {
         let mut livro = self.0.livro();
         let hoje = (self.0.hoje)(&livro.conexao)?;
-        let inicio = format!("{}-01", &hoje[..7]);
-        livro.resumo(&hoje, &inicio)
+        Ok(livro.mes(&hoje)?.resumo)
     }
 
-    /// Começa um passo da tarefa e reserva o valor previsto da primeira chamada dele. Antes de
-    /// cada uma das outras, chame [`Passo::mais_uma`].
+    /// Começa um passo da tarefa, se ele couber no limite, e reserva o valor previsto da
+    /// primeira chamada. Depois disso o passo vai até o fim: o limite só é conferido de novo
+    /// no passo seguinte. Antes de cada uma das outras chamadas, use [`Passo::mais_uma`].
     pub fn comecar_passo(&self, papel: Papel, modelo: &str) -> Result<Passo, Erro> {
         let dia = (self.0.hoje)(&self.0.livro().conexao)?;
         let passo = Passo(Arc::new(Aberto {
@@ -72,7 +106,7 @@ impl Gasto {
             id: self.0.proximo_passo.fetch_add(1, Ordering::Relaxed),
             dia,
         }));
-        passo.mais_uma(papel, modelo)?;
+        passo.0.reservar(papel, modelo, true)?;
         Ok(passo)
     }
 }
@@ -91,9 +125,11 @@ struct Aberto {
 impl Passo {
     /// Reserva mais uma chamada no mesmo passo. Sem reserva própria, a chamada se perde se o
     /// app fechar no meio dela.
+    ///
+    /// O limite do mês não a impede, mas o modelo mais caro pode ser recusado, e aí um mais
+    /// barato termina o passo.
     pub fn mais_uma(&self, papel: Papel, modelo: &str) -> Result<(), Erro> {
-        let chamada = self.0.chamada(papel, modelo);
-        self.0.conta.livro().reservar(&chamada)
+        self.0.reservar(papel, modelo, false)
     }
 
     /// Recebe o uso das chamadas deste passo. Entregue a [`modelo::Modelos::ligar`].
@@ -112,6 +148,29 @@ impl Aberto {
             modelo: modelo.into(),
             previsto: self.conta.precos.previsto(papel, modelo),
         }
+    }
+
+    fn reservar(&self, papel: Papel, modelo: &str, primeira: bool) -> Result<(), Erro> {
+        let chamada = self.chamada(papel, modelo);
+        // A trava vai da conferência até a reserva, e as reservas entram na conta: passos ao
+        // mesmo tempo não passam juntos do limite.
+        let mut livro = self.conta.livro();
+        let mes = livro.mes(&self.dia)?;
+        let limite = mes.resumo.limite.ok_or(Erro::SemLimite)?;
+        let gasto = mes.resumo.total.mes.total;
+        let antes = gasto + mes.reservado;
+        let depois = antes + chamada.previsto;
+        let percentual = percentual(gasto, limite);
+        let dispensavel = self.conta.precos.dispensavel(papel, modelo);
+        // Com o limite esgotado, trocar de modelo não adianta.
+        let esgotado = primeira && antes >= limite;
+        if dispensavel && !esgotado && chegou(depois, SEM_O_MAIS_CARO, limite) {
+            return Err(Erro::ModeloCaro { percentual });
+        }
+        if primeira && depois > limite {
+            return Err(Erro::LimiteAtingido { percentual, limite });
+        }
+        livro.reservar(&chamada)
     }
 
     fn medir(&self, uso: &Uso) {

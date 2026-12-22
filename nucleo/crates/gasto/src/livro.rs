@@ -8,10 +8,27 @@ use rusqlite::{Connection, TransactionBehavior, params};
 
 use crate::precos::TETO;
 use crate::resumo::Resumo;
+use crate::texto::dinheiro;
 
-/// Por que o gasto não foi registrado, com o texto que a pessoa lê.
+/// Por que a IA paga não pode ser usada, com o texto que a pessoa lê.
 #[derive(Debug, thiserror::Error)]
 pub enum Erro {
+    #[error("Antes de usar a IA paga, preciso saber quanto você quer gastar por mês, em dólares.")]
+    SemLimite,
+    #[error(
+        "Você já usou {percentual}% do limite de {} deste mês, e este pedido passaria dele. Até o mês virar, só faço o que não precisa da IA, como abrir um app. Para continuar agora, aumente o limite nas configurações de gasto.",
+        dinheiro(*limite)
+    )]
+    LimiteAtingido { percentual: u64, limite: u64 },
+    /// Um modelo mais barato ainda pode fazer o passo.
+    #[error(
+        "Você já usou {percentual}% do limite deste mês. Para não passar dele, parei de usar o modelo de IA mais caro."
+    )]
+    ModeloCaro { percentual: u64 },
+    #[error(
+        "O limite precisa ser maior que zero e de até um milhão de dólares, e o dia de renovação, de 1 a 31."
+    )]
+    AjusteInvalido,
     #[error("Não sei o preço de nenhum modelo de IA. Sem isso, não consigo controlar o gasto.")]
     SemPreco,
     #[error("O registro de gasto foi criado por uma versão mais nova do app. Atualize o app.")]
@@ -25,7 +42,7 @@ pub enum Erro {
 pub(crate) const ARQUIVO: &str = "gasto.sqlite3";
 
 /// Um passo por versão do esquema. Passo publicado não muda: a mudança é um passo novo.
-pub(crate) const PASSOS: &[&str] = &[include_str!("esquema_1.sql")];
+pub(crate) const PASSOS: &[&str] = &[include_str!("esquema_1.sql"), include_str!("esquema_2.sql")];
 
 pub(crate) struct Livro {
     pub(crate) conexao: Connection,
@@ -48,6 +65,15 @@ pub(crate) enum Pendencia {
     Medida(Chamada, u64, bool),
     /// Desfaz as reservas do passo que não viraram chamada.
     FimDoPasso(i64),
+}
+
+/// O mês que está valendo.
+pub(crate) struct Mes {
+    pub(crate) inicio: String,
+    pub(crate) avisado: bool,
+    /// O que foi autorizado e ainda não foi medido.
+    pub(crate) reservado: u64,
+    pub(crate) resumo: Resumo,
 }
 
 impl Livro {
@@ -85,10 +111,50 @@ impl Livro {
         })
     }
 
-    /// O gasto de hoje e desde `inicio`. Data à frente, de quando o relógio estava adiantado,
-    /// também entra no mês.
-    pub(crate) fn resumo(&mut self, hoje: &str, inicio: &str) -> Result<Resumo, Erro> {
+    pub(crate) fn definir_limite(&self, limite: u64, renovacao: u8) -> Result<(), Erro> {
+        let sql = "UPDATE ajustes SET limite = ?1, renovacao = ?2, avisado = ''";
+        self.conexao
+            .execute(sql, params![limite as i64, renovacao])?;
+        Ok(())
+    }
+
+    pub(crate) fn marcar_aviso(&self, inicio: &str) -> Result<(), Erro> {
+        let sql = "UPDATE ajustes SET avisado = ?1";
+        self.conexao.execute(sql, [inicio])?;
+        Ok(())
+    }
+
+    /// O mês que contém `hoje`. Data à frente, de quando o relógio estava adiantado, também
+    /// entra na soma.
+    pub(crate) fn mes(&mut self, hoje: &str) -> Result<Mes, Erro> {
         let _ = self.gravar_pendentes();
+        // Se o mês não tem o dia da renovação, ele vira no último dia.
+        let sql = "WITH meses (dia_1) AS (
+                VALUES (date(?1, 'start of month')), (date(?1, 'start of month', '-1 month'))
+            ), viradas (dia) AS (
+                SELECT min(date(dia_1, (renovacao - 1) || ' days'),
+                    date(dia_1, '+1 month', '-1 day')) FROM meses, ajustes
+            )
+            SELECT max(dia), limite, avisado FROM viradas, ajustes WHERE dia <= ?1";
+        let ajustes = self.conexao.query_row(sql, [hoje], |linha| {
+            Ok((linha.get(0)?, linha.get(1)?, linha.get(2)?))
+        })?;
+        let (inicio, limite, avisado): (String, Option<i64>, String) = ajustes;
+        let sql = "SELECT coalesce(sum(valor), 0) FROM reservas WHERE dia >= ?1";
+        let reservado: i64 = self
+            .conexao
+            .query_row(sql, [&inicio], |linha| linha.get(0))?;
+        let mut resumo = self.somar(hoje, &inicio)?;
+        resumo.limite = limite.map(|limite| limite as u64);
+        Ok(Mes {
+            avisado: avisado == inicio,
+            inicio,
+            reservado: reservado as u64,
+            resumo,
+        })
+    }
+
+    fn somar(&self, hoje: &str, inicio: &str) -> Result<Resumo, Erro> {
         let sql = "SELECT provedor, dia = ?1, estimado, valor FROM gastos WHERE dia >= ?2";
         let mut consulta = self.conexao.prepare(sql)?;
         let mut linhas = consulta.query([hoje, inicio])?;

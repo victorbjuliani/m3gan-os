@@ -12,6 +12,8 @@ pub struct ModeloConhecido {
     pub provedor: String,
     /// Não pode se repetir na lista, nem em provedores diferentes: o uso medido só traz o nome.
     pub nome: String,
+    /// O que ele faz na assistente.
+    pub papeis: Vec<Papel>,
     /// Sem preço, ele custa como o mais caro da lista.
     pub preco: Option<Preco>,
 }
@@ -82,6 +84,18 @@ impl Precos {
 
     pub(crate) fn previsto(&self, papel: Papel, nome: &str) -> u64 {
         self.custo(nome, previsao(papel))
+    }
+
+    /// Se é o mais caro do papel e há outro mais barato. Sem substituto, tirar o mais caro
+    /// pararia a assistente antes do limite.
+    pub(crate) fn dispensavel(&self, papel: Papel, nome: &str) -> bool {
+        let este = self.previsto(papel, nome);
+        let do_papel = self
+            .0
+            .iter()
+            .filter(|modelo| modelo.papeis.contains(&papel));
+        let mut custos = do_papel.map(|modelo| self.previsto(papel, &modelo.nome));
+        custos.clone().all(|custo| custo <= este) && custos.any(|custo| custo < este)
     }
 
     /// O valor da chamada e se ele é uma estimativa.
