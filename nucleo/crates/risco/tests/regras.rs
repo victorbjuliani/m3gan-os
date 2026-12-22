@@ -934,8 +934,12 @@ fn escrever_leva_menos_de_um_milissegundo_e_ate_cinco_num_texto_longo() {
 /// otimização, então ali o teto só pega uma piora grande.
 #[test]
 fn o_pior_texto_conhecido_tem_um_teto_de_tempo() {
-    let teto = if cfg!(debug_assertions) { 3000 } else { 50 };
-    let menor = menor_tempo(escrever_tantas("sh$(", 2000), 15);
+    let (teto, vezes) = if cfg!(debug_assertions) {
+        (3000, 2)
+    } else {
+        (50, 15)
+    };
+    let menor = menor_tempo(escrever_tantas("sh$(", 2000), vezes);
     println!("pior texto: {menor:?}");
     assert!(menor < Duration::from_millis(teto), "{menor:?}");
 }
