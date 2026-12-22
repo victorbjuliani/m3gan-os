@@ -1,0 +1,834 @@
+use std::fs;
+use std::path::PathBuf;
+use std::pin::pin;
+use std::process::Command;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
+use std::task::{Context, Poll, Waker};
+use std::thread;
+use std::time::Duration;
+
+use modelo::{
+    Configuracao, Desfecho, Escolha, Falha, Ficha, Fluxo, Futuro, Medicao, ModeloEscolhido,
+    Modelos, Papel, Pedido, Pergunta, Preco, Provedor, Raciocinio, Tarifa, Tokens, Uso,
+};
+use rusqlite::Connection;
+
+use crate::controle::dia_local;
+use crate::livro::{ARQUIVO, Livro, PASSOS};
+use crate::precos::TETO;
+use crate::{Erro, Gasto, ModeloConhecido, Parcela, Passo, Resumo};
+
+const BARATO: &str = "barato";
+const CARO: &str = "caro";
+const SEM_PRECO: &str = "sem-preco";
+const NOVO: &str = "nunca-visto";
+
+const fn tarifa(entrada: u64, cache_gravado: u64, cache_lido: u64, saida: u64) -> Tarifa {
+    Tarifa {
+        entrada,
+        cache_gravado,
+        cache_lido,
+        saida,
+    }
+}
+
+/// O preço do barato muda acima de 100 mil tokens de entrada.
+const PRECO_BARATO: Preco = Preco {
+    normal: tarifa(100, 125, 10, 500),
+    longo: Some((100_000, tarifa(500, 625, 50, 2_500))),
+};
+const PRECO_CARO: Preco = Preco {
+    normal: tarifa(2_000, 2_500, 100, 10_000),
+    longo: None,
+};
+
+/// A previsão é de 20.000 tokens de entrada e 4.000 de saída no plano, 2.000 e 100 na escolha.
+const PLANO_BARATO: u64 = 20_000 * 100 + 4_000 * 500;
+const PLANO_CARO: u64 = 20_000 * 2_000 + 4_000 * 10_000;
+const ESCOLHA_BARATA: u64 = 2_000 * 100 + 100 * 500;
+
+fn conhecido(provedor: &str, nome: &str, preco: Option<Preco>) -> ModeloConhecido {
+    ModeloConhecido {
+        provedor: provedor.into(),
+        nome: nome.into(),
+        preco,
+    }
+}
+
+fn modelos() -> Vec<ModeloConhecido> {
+    vec![
+        conhecido("um", BARATO, Some(PRECO_BARATO)),
+        conhecido("dois", CARO, Some(PRECO_CARO)),
+        conhecido("dois", SEM_PRECO, None),
+    ]
+}
+
+/// Uma pasta vazia, apagada no fim do teste.
+struct Pasta(PathBuf);
+
+impl Pasta {
+    fn nova() -> Self {
+        static PROXIMA: AtomicU32 = AtomicU32::new(0);
+        let numero = PROXIMA.fetch_add(1, Ordering::Relaxed);
+        let nome = format!("m3gan-gasto-{}-{numero}", std::process::id());
+        let pasta = std::env::temp_dir().join(nome);
+        fs::create_dir(&pasta).unwrap();
+        Self(pasta)
+    }
+
+    fn arquivo(&self) -> PathBuf {
+        self.0.join(ARQUIVO)
+    }
+
+    /// Copia o banco e o diário dele, como estão no disco com o app aberto.
+    fn copiar_para(&self, outra: &Self) {
+        for item in fs::read_dir(&self.0).unwrap() {
+            let item = item.unwrap();
+            fs::copy(item.path(), outra.0.join(item.file_name())).unwrap();
+        }
+    }
+}
+
+impl Drop for Pasta {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+type Dia = Arc<Mutex<String>>;
+
+fn abrir_no_dia(pasta: &Pasta, dia: &Dia) -> Gasto {
+    let dia = dia.clone();
+    let hoje = Box::new(move |_: &Connection| Ok(dia.lock().unwrap().clone()));
+    Gasto::abrir_com(&pasta.0, modelos(), hoje).unwrap()
+}
+
+/// Um gasto aberto num dia que o teste muda.
+struct Cena {
+    gasto: Gasto,
+    dia: Dia,
+    pasta: Pasta,
+}
+
+impl Cena {
+    fn nova() -> Self {
+        let (pasta, dia) = (Pasta::nova(), Dia::default());
+        *dia.lock().unwrap() = "2026-12-22".into();
+        let gasto = abrir_no_dia(&pasta, &dia);
+        Self { gasto, dia, pasta }
+    }
+
+    fn mudar_dia(&self, dia: &str) {
+        *self.dia.lock().unwrap() = dia.into();
+    }
+
+    fn passo(&self, papel: Papel, modelo: &str) -> Passo {
+        self.gasto.comecar_passo(papel, modelo).unwrap()
+    }
+
+    /// Uma chamada concluída com este custo.
+    fn gastar(&self, modelo: &str, custo: u64) {
+        let passo = self.passo(Papel::Plano, modelo);
+        passo.medidor()(medida(modelo, custo));
+    }
+
+    fn resumo(&self) -> Resumo {
+        self.gasto.resumo().unwrap()
+    }
+
+    /// O que o app encontra ao abrir de novo, se tivesse caído agora.
+    fn depois_da_queda(&self) -> Resumo {
+        let pasta = Pasta::nova();
+        self.pasta.copiar_para(&pasta);
+        drop(abrir_no_dia(&pasta, &self.dia));
+        // A segunda abertura não pode contar a mesma reserva de novo.
+        abrir_no_dia(&pasta, &self.dia).resumo().unwrap()
+    }
+}
+
+fn uso(modelo: &str, papel: Papel, desfecho: Desfecho, tokens: Tokens, custo: Option<u64>) -> Uso {
+    Uso {
+        modelo: modelo.into(),
+        papel,
+        raciocinio: Raciocinio::Desligado,
+        desfecho,
+        tokens,
+        ate_primeiro_token: None,
+        total: Duration::ZERO,
+        custo,
+    }
+}
+
+fn medida(modelo: &str, custo: u64) -> Uso {
+    let concluida = Desfecho::Concluida;
+    uso(modelo, Papel::Plano, concluida, tokens(1, 1), Some(custo))
+}
+
+fn tokens(entrada: u64, saida: u64) -> Tokens {
+    Tokens {
+        entrada: Some(entrada),
+        saida: Some(saida),
+        ..Tokens::default()
+    }
+}
+
+fn parcela(total: u64, estimado: u64) -> Parcela {
+    Parcela { total, estimado }
+}
+
+// Soma
+
+#[test]
+fn soma_o_dia_e_o_mes_no_total_e_por_provedor() {
+    let cena = Cena::nova();
+    cena.mudar_dia("2026-12-01");
+    cena.gastar(BARATO, 100);
+    cena.mudar_dia("2026-12-22");
+    cena.gastar(BARATO, 20);
+    cena.gastar(BARATO, 3);
+    cena.gastar(CARO, 4_000);
+
+    let resumo = cena.resumo();
+    assert_eq!(resumo.total.hoje, parcela(4_023, 0));
+    assert_eq!(resumo.total.mes, parcela(4_123, 0));
+    assert_eq!(resumo.provedores.len(), 2);
+    assert_eq!(resumo.provedores["um"].hoje, parcela(23, 0));
+    assert_eq!(resumo.provedores["um"].mes, parcela(123, 0));
+    assert_eq!(resumo.provedores["dois"].hoje, parcela(4_000, 0));
+    assert_eq!(resumo.provedores["dois"].mes, parcela(4_000, 0));
+}
+
+#[test]
+fn o_mes_vira_no_dia_1() {
+    let cena = Cena::nova();
+    for (ultimo, primeiro) in [("2026-11-30", "2026-12-01"), ("2026-12-31", "2027-01-01")] {
+        cena.mudar_dia(ultimo);
+        cena.gastar(BARATO, 5);
+        cena.mudar_dia(primeiro);
+        assert_eq!(cena.resumo(), Resumo::default());
+        cena.gastar(BARATO, 7);
+        assert_eq!(cena.resumo().total.mes, parcela(7, 0));
+    }
+}
+
+#[test]
+fn passo_que_atravessa_a_virada_conta_no_dia_em_que_comecou() {
+    let cena = Cena::nova();
+    cena.mudar_dia("2026-12-31");
+    let passo = cena.passo(Papel::Plano, BARATO);
+    cena.mudar_dia("2027-01-01");
+    passo.medidor()(medida(BARATO, 9));
+    assert_eq!(cena.resumo().total.mes, parcela(0, 0));
+    cena.mudar_dia("2026-12-31");
+    assert_eq!(cena.resumo().total.hoje, parcela(9, 0));
+}
+
+#[test]
+fn relogio_que_volta_nao_esconde_o_gasto() {
+    let cena = Cena::nova();
+    cena.mudar_dia("2027-02-10");
+    cena.gastar(BARATO, 8);
+    cena.mudar_dia("2026-12-22");
+    assert_eq!(cena.resumo().total.mes, parcela(8, 0));
+    assert_eq!(cena.resumo().total.hoje, parcela(0, 0));
+}
+
+#[test]
+fn o_dia_e_o_do_fuso_do_computador() {
+    const FILHO: &str = "M3GAN_GASTO_MOSTRAR_DIA";
+    if std::env::var_os(FILHO).is_some() {
+        println!(
+            "dia={}",
+            dia_local(&Connection::open_in_memory().unwrap()).unwrap()
+        );
+        return;
+    }
+    // Entre estes dois fusos há sempre pelo menos um dia de diferença.
+    let [leste, oeste] = ["XXX-14", "XXX+12"].map(|fuso| {
+        let teste = "testes::o_dia_e_o_do_fuso_do_computador";
+        let saida = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", teste, "--nocapture"])
+            .env(FILHO, "1")
+            .env("TZ", fuso)
+            .output()
+            .unwrap();
+        let saida = String::from_utf8(saida.stdout).unwrap();
+        let (_, resto) = saida.split_once("dia=").expect(&saida);
+        resto[..10].to_owned()
+    });
+    assert!(leste > oeste, "{leste} e {oeste}");
+}
+
+#[test]
+fn abre_com_o_relogio_de_verdade() {
+    let pasta = Pasta::nova();
+    let gasto = Gasto::abrir(&pasta.0, modelos()).unwrap();
+    let passo = gasto.comecar_passo(Papel::Plano, BARATO).unwrap();
+    passo.medidor()(medida(BARATO, 6));
+    assert_eq!(gasto.resumo().unwrap().total.mes, parcela(6, 0));
+}
+
+// Estimativa e preço
+
+/// O valor lançado para uma chamada só.
+fn valor(uso: Uso) -> Parcela {
+    let cena = Cena::nova();
+    let passo = cena.passo(uso.papel, &uso.modelo);
+    passo.medidor()(uso);
+    cena.resumo().total.mes
+}
+
+#[test]
+fn chamada_sem_uso_informado_vira_estimativa() {
+    let concluida = Desfecho::Concluida;
+    let nada = Tokens::default();
+    for (papel, modelo, previsto) in [
+        (Papel::Plano, BARATO, PLANO_BARATO),
+        (Papel::Plano, CARO, PLANO_CARO),
+        (Papel::Escolha, BARATO, ESCOLHA_BARATA),
+    ] {
+        let achado = valor(uso(modelo, papel, concluida, nada, None));
+        assert_eq!(achado, parcela(previsto, previsto), "{papel:?} {modelo}");
+    }
+    // O que foi informado vale, e só o resto é suposto.
+    let so_entrada = Tokens {
+        entrada: Some(50_000),
+        ..nada
+    };
+    let so_saida = Tokens {
+        saida: Some(10),
+        ..nada
+    };
+    for (informado, previsto) in [
+        (so_entrada, 50_000 * 100 + 4_000 * 500),
+        (so_saida, 20_000 * 100 + 10 * 500),
+    ] {
+        let achado = valor(uso(BARATO, Papel::Plano, concluida, informado, None));
+        assert_eq!(achado, parcela(previsto, previsto));
+    }
+}
+
+#[test]
+fn chamada_que_falhou_ou_foi_cancelada_vira_estimativa() {
+    for desfecho in [Desfecho::Cancelada, Desfecho::Falhou(Falha::SemRede)] {
+        let sem_uso = uso(BARATO, Papel::Plano, desfecho, Tokens::default(), None);
+        assert_eq!(valor(sem_uso), parcela(PLANO_BARATO, PLANO_BARATO));
+
+        // Interrompida depois de a entrada chegar e antes de a saída ser conhecida.
+        let so_entrada = Tokens {
+            entrada: Some(30_000),
+            ..Tokens::default()
+        };
+        let previsto = 30_000 * 100 + 4_000 * 500;
+        let sem_saida = uso(BARATO, Papel::Plano, desfecho, so_entrada, None);
+        assert_eq!(valor(sem_saida), parcela(previsto, previsto));
+
+        // A saída contada até a interrupção pode ser menor que a cobrada.
+        let pouca = uso(BARATO, Papel::Plano, desfecho, tokens(30_000, 1), Some(1));
+        let previsto = 30_000 * 100 + 4_000 * 500;
+        assert_eq!(valor(pouca), parcela(previsto, previsto));
+
+        let muita = uso(
+            BARATO,
+            Papel::Plano,
+            desfecho,
+            tokens(30_000, 9_000),
+            Some(1),
+        );
+        let previsto = 30_000 * 100 + 9_000 * 500;
+        assert_eq!(valor(muita), parcela(previsto, previsto));
+    }
+}
+
+#[test]
+fn preco_desconhecido_vale_o_do_modelo_mais_caro() {
+    for modelo in [SEM_PRECO, NOVO] {
+        let concluida = Desfecho::Concluida;
+        let achado = valor(uso(modelo, Papel::Plano, concluida, tokens(10, 20), None));
+        let previsto = 10 * 2_000 + 20 * 10_000;
+        assert_eq!(achado, parcela(previsto, previsto), "{modelo}");
+    }
+}
+
+#[test]
+fn modelo_fora_da_lista_tambem_e_somado() {
+    let cena = Cena::nova();
+    cena.gastar(NOVO, 11);
+    assert_eq!(cena.resumo().provedores["desconhecido"].mes, parcela(11, 0));
+    cena.gastar(SEM_PRECO, 12);
+    assert_eq!(cena.resumo().provedores["dois"].mes, parcela(12, 0));
+}
+
+#[test]
+fn a_estimativa_usa_o_cache_e_a_tarifa_de_pedido_longo() {
+    let cancelada = Desfecho::Cancelada;
+    let com_cache = |entrada| Tokens {
+        cache_gravado: Some(30_000),
+        cache_lido: Some(60_000),
+        ..tokens(entrada, 5_000)
+    };
+    // Com 10.000 de entrada, o pedido tem os 100.000 da tarifa normal. Com mais um, passa.
+    for (entrada, previsto) in [
+        (
+            10_000,
+            10_000 * 100 + 30_000 * 125 + 60_000 * 10 + 5_000 * 500,
+        ),
+        (
+            10_001,
+            10_001 * 500 + 30_000 * 625 + 60_000 * 50 + 5_000 * 2_500,
+        ),
+    ] {
+        let achado = valor(uso(
+            BARATO,
+            Papel::Plano,
+            cancelada,
+            com_cache(entrada),
+            None,
+        ));
+        assert_eq!(achado, parcela(previsto, previsto));
+    }
+}
+
+#[test]
+fn sem_nenhum_preco_nao_abre() {
+    let de_graca = Preco {
+        normal: tarifa(0, 0, 0, 0),
+        longo: None,
+    };
+    for preco in [None, Some(de_graca)] {
+        let pasta = Pasta::nova();
+        let aberto = Gasto::abrir(&pasta.0, vec![conhecido("um", BARATO, preco)]);
+        assert!(matches!(aberto, Err(Erro::SemPreco)));
+    }
+}
+
+#[test]
+fn uso_absurdo_para_no_teto() {
+    let cena = Cena::nova();
+    let tudo = u64::MAX;
+    let absurdos = Tokens {
+        cache_gravado: Some(tudo),
+        cache_lido: Some(tudo),
+        ..tokens(tudo, tudo)
+    };
+    let absurdo = || uso(CARO, Papel::Plano, Desfecho::Cancelada, absurdos, None);
+    let passo = cena.passo(Papel::Plano, CARO);
+    passo.medidor()(absurdo());
+    passo.medidor()(absurdo());
+    assert_eq!(cena.resumo().total.mes, parcela(TETO, TETO));
+    passo.medidor()(medida(CARO, tudo));
+    assert_eq!(cena.resumo().total.mes, parcela(2 * TETO, TETO));
+}
+
+#[test]
+fn reserva_absurda_para_no_teto() {
+    let pasta = Pasta::nova();
+    let enorme = Preco {
+        normal: tarifa(u64::MAX, 0, 0, 0),
+        longo: None,
+    };
+    let lista = || vec![conhecido("um", BARATO, Some(enorme))];
+    let gasto = Gasto::abrir(&pasta.0, lista()).unwrap();
+    let passo = gasto.comecar_passo(Papel::Plano, BARATO).unwrap();
+    passo.mais_uma(Papel::Plano, BARATO).unwrap();
+    passo.mais_uma(Papel::Plano, BARATO).unwrap();
+    passo.medidor()(medida(BARATO, 1));
+
+    // Sobram duas reservas no teto, somadas a uma estimativa que já existia.
+    for _ in 0..2 {
+        let copia = Pasta::nova();
+        pasta.copiar_para(&copia);
+        let depois = Gasto::abrir(&copia.0, lista()).unwrap();
+        let mes = depois.resumo().unwrap().total.mes;
+        assert_eq!(mes, parcela(TETO + 1, TETO));
+        let cancelada = uso(
+            BARATO,
+            Papel::Plano,
+            Desfecho::Cancelada,
+            tokens(1, 1),
+            None,
+        );
+        passo.medidor()(cancelada);
+        passo.mais_uma(Papel::Plano, BARATO).unwrap();
+    }
+}
+
+// Reserva, queda e reinício
+
+#[test]
+fn sobrevive_ao_reinicio() {
+    let Cena { gasto, dia, pasta } = Cena::nova();
+    let passo = gasto.comecar_passo(Papel::Plano, BARATO).unwrap();
+    passo.medidor()(medida(BARATO, 40));
+    let nada = Tokens::default();
+    passo.medidor()(uso(BARATO, Papel::Escolha, Desfecho::Cancelada, nada, None));
+    let antes = gasto.resumo().unwrap();
+    drop((passo, gasto));
+    let depois = abrir_no_dia(&pasta, &dia).resumo().unwrap();
+    assert_eq!(depois, antes);
+    assert_eq!(
+        depois.total.mes,
+        parcela(40 + ESCOLHA_BARATA, ESCOLHA_BARATA)
+    );
+}
+
+#[test]
+fn queda_no_meio_da_chamada_vira_estimativa() {
+    let cena = Cena::nova();
+    cena.gastar(BARATO, 1);
+    let cancelada = Desfecho::Cancelada;
+    let interrompida = uso(BARATO, Papel::Escolha, cancelada, tokens(0, 100), None);
+    let passo = cena.passo(Papel::Escolha, BARATO);
+    passo.medidor()(interrompida);
+
+    let _aberto = cena.passo(Papel::Plano, BARATO);
+    passo.mais_uma(Papel::Escolha, BARATO).unwrap();
+    passo.mais_uma(Papel::Plano, CARO).unwrap();
+    // Em andamento, ainda não aparece no resumo.
+    assert_eq!(cena.resumo().total.mes, parcela(1 + 50_000, 50_000));
+
+    let resumo = cena.depois_da_queda();
+    let do_um = 50_000 + PLANO_BARATO + ESCOLHA_BARATA;
+    assert_eq!(resumo.provedores["um"].mes, parcela(1 + do_um, do_um));
+    assert_eq!(
+        resumo.provedores["dois"].mes,
+        parcela(PLANO_CARO, PLANO_CARO)
+    );
+}
+
+#[test]
+fn a_reserva_da_queda_fica_no_dia_do_passo() {
+    let cena = Cena::nova();
+    let _passo = cena.passo(Papel::Plano, BARATO);
+    cena.mudar_dia("2026-12-23");
+    let resumo = cena.depois_da_queda();
+    assert_eq!(resumo.total.hoje, parcela(0, 0));
+    assert_eq!(resumo.total.mes, parcela(PLANO_BARATO, PLANO_BARATO));
+}
+
+#[test]
+fn chamada_medida_nao_conta_de_novo_na_queda() {
+    let cena = Cena::nova();
+    let passo = cena.passo(Papel::Plano, BARATO);
+    passo.medidor()(medida(BARATO, 40));
+    assert_eq!(cena.depois_da_queda().total.mes, parcela(40, 0));
+}
+
+#[test]
+fn cada_medida_desfaz_so_a_reserva_dela() {
+    let cena = Cena::nova();
+    let outro = cena.passo(Papel::Plano, BARATO);
+    let passo = cena.passo(Papel::Plano, BARATO);
+    passo.mais_uma(Papel::Plano, BARATO).unwrap();
+    passo.mais_uma(Papel::Escolha, BARATO).unwrap();
+    passo.mais_uma(Papel::Plano, CARO).unwrap();
+    let estimado = |cena: &Cena| cena.depois_da_queda().total.mes.estimado;
+    let todas = 3 * PLANO_BARATO + ESCOLHA_BARATA + PLANO_CARO;
+    assert_eq!(estimado(&cena), todas);
+
+    let escolha = uso(
+        BARATO,
+        Papel::Escolha,
+        Desfecho::Concluida,
+        tokens(1, 1),
+        Some(1),
+    );
+    passo.medidor()(escolha);
+    let todas = todas - ESCOLHA_BARATA;
+    assert_eq!(estimado(&cena), todas);
+    // Uma das duas iguais.
+    passo.medidor()(medida(BARATO, 1));
+    assert_eq!(estimado(&cena), todas - PLANO_BARATO);
+    passo.medidor()(medida(CARO, 1));
+    assert_eq!(estimado(&cena), todas - PLANO_BARATO - PLANO_CARO);
+    // Sem reserva, o valor entra do mesmo jeito.
+    passo.medidor()(medida(CARO, 1));
+    assert_eq!(estimado(&cena), todas - PLANO_BARATO - PLANO_CARO);
+    assert_eq!(cena.resumo().provedores["dois"].mes, parcela(2, 0));
+
+    // O fim de um passo não mexe no outro.
+    drop(passo);
+    assert_eq!(estimado(&cena), PLANO_BARATO);
+    drop(outro);
+    assert_eq!(estimado(&cena), 0);
+}
+
+#[test]
+fn modelos_de_mesmo_preco_nao_trocam_de_reserva() {
+    let pasta = Pasta::nova();
+    let lista = vec![
+        conhecido("um", BARATO, Some(PRECO_CARO)),
+        conhecido("dois", CARO, Some(PRECO_CARO)),
+    ];
+    let gasto = Gasto::abrir(&pasta.0, lista.clone()).unwrap();
+    let passo = gasto.comecar_passo(Papel::Plano, BARATO).unwrap();
+    passo.mais_uma(Papel::Plano, CARO).unwrap();
+    passo.medidor()(medida(CARO, 1));
+    let copia = Pasta::nova();
+    pasta.copiar_para(&copia);
+    let resumo = Gasto::abrir(&copia.0, lista).unwrap().resumo().unwrap();
+    assert_eq!(resumo.provedores["um"].mes, parcela(PLANO_CARO, PLANO_CARO));
+    assert_eq!(resumo.provedores["dois"].mes, parcela(1, 0));
+}
+
+#[test]
+fn a_reserva_vale_enquanto_houver_medidor() {
+    let cena = Cena::nova();
+    let passo = cena.passo(Papel::Plano, BARATO);
+    let medidor = passo.medidor();
+    drop(passo);
+    let mes = cena.depois_da_queda().total.mes;
+    assert_eq!(mes, parcela(PLANO_BARATO, PLANO_BARATO));
+    drop(medidor);
+    assert_eq!(cena.depois_da_queda().total.mes, parcela(0, 0));
+}
+
+#[test]
+fn chamadas_simultaneas_sao_todas_somadas() {
+    let cena = Cena::nova();
+    let passo = cena.passo(Papel::Plano, BARATO);
+    thread::scope(|tarefas| {
+        for _ in 0..8 {
+            tarefas.spawn(|| {
+                for _ in 0..10 {
+                    passo.mais_uma(Papel::Plano, BARATO).unwrap();
+                    passo.medidor()(medida(BARATO, 3));
+                    cena.gastar(CARO, 1);
+                }
+            });
+        }
+    });
+    let resumo = cena.depois_da_queda();
+    let sobra = PLANO_BARATO; // a primeira reserva do passo, que ninguém usou
+    assert_eq!(resumo.provedores["um"].mes, parcela(240 + sobra, sobra));
+    assert_eq!(resumo.provedores["dois"].mes, parcela(80, 0));
+}
+
+#[test]
+fn valor_que_nao_foi_gravado_deixa_a_reserva_no_lugar() {
+    let Cena { gasto, dia, pasta } = Cena::nova();
+    let mexer = |sql: &str| gasto.0.livro().conexao.execute_batch(sql).unwrap();
+    let passo = gasto.comecar_passo(Papel::Plano, BARATO).unwrap();
+    mexer("ALTER TABLE gastos RENAME TO longe");
+    passo.medidor()(medida(BARATO, 40));
+    mexer("ALTER TABLE longe RENAME TO gastos");
+    drop((passo, gasto));
+    let mes = abrir_no_dia(&pasta, &dia).resumo().unwrap().total.mes;
+    assert_eq!(mes, parcela(PLANO_BARATO, PLANO_BARATO));
+}
+
+#[test]
+fn sem_gravar_a_reserva_o_passo_nao_comeca() {
+    let cena = Cena::nova();
+    let sql = "DROP TABLE reservas";
+    cena.gasto.0.livro().conexao.execute_batch(sql).unwrap();
+    let passo = cena.gasto.comecar_passo(Papel::Plano, BARATO);
+    assert!(matches!(passo, Err(Erro::Banco(_))));
+}
+
+#[test]
+fn panico_em_outra_thread_nao_derruba_a_medicao() {
+    let cena = Cena::nova();
+    let passo = cena.passo(Papel::Plano, BARATO);
+    thread::scope(|tarefas| {
+        let quebrar = tarefas.spawn(|| {
+            let _livro = cena.gasto.0.livro();
+            panic!("de propósito");
+        });
+        assert!(quebrar.join().is_err());
+    });
+    passo.medidor()(medida(BARATO, 40));
+    assert_eq!(cena.resumo().total.mes, parcela(40, 0));
+}
+
+// Arquivo
+
+#[test]
+fn troca_de_versao_guarda_o_gasto() {
+    let Cena { gasto, dia, pasta } = Cena::nova();
+    let passo = gasto.comecar_passo(Papel::Plano, BARATO).unwrap();
+    passo.medidor()(medida(BARATO, 40));
+    drop((passo, gasto));
+
+    let mais_novo = [PASSOS, &["CREATE TABLE extra (a INTEGER) STRICT"]].concat();
+    for _ in 0..2 {
+        let livro = Livro::abrir(&pasta.0, &mais_novo).unwrap();
+        let resumo = livro.resumo("2026-12-22", "2026-12-01").unwrap();
+        assert_eq!(resumo.total.mes, parcela(40, 0));
+        livro.conexao.prepare("SELECT a FROM extra").unwrap();
+    }
+
+    // O app antigo não mexe no arquivo do novo.
+    let antes = fs::read(pasta.arquivo()).unwrap();
+    let hoje = Box::new(dia_local);
+    let antigo = Gasto::abrir_com(&pasta.0, modelos(), hoje);
+    assert!(matches!(antigo, Err(Erro::VersaoMaisNova)));
+    assert_eq!(fs::read(pasta.arquivo()).unwrap(), antes);
+    drop(dia);
+}
+
+#[test]
+fn atualizacao_que_falha_nao_muda_nada() {
+    let pasta = Pasta::nova();
+    let quebrado = [PASSOS, &["CREATE TABLE extra (a INTEGER) STRICT; ERRO"]].concat();
+    assert!(Livro::abrir(&pasta.0, &quebrado).is_err());
+    let livro = Livro::abrir(&pasta.0, PASSOS).unwrap();
+    assert!(livro.conexao.prepare("SELECT a FROM extra").is_err());
+}
+
+#[test]
+fn segunda_copia_do_app_nao_abre() {
+    let cena = Cena::nova();
+    let _passo = cena.passo(Papel::Plano, BARATO);
+    let segunda = Gasto::abrir(&cena.pasta.0, modelos());
+    assert!(matches!(segunda, Err(Erro::Banco(_))));
+}
+
+#[test]
+fn espera_a_outra_copia_do_app_fechar() {
+    let Cena { gasto, pasta, .. } = Cena::nova();
+    thread::scope(|tarefas| {
+        tarefas.spawn(move || {
+            thread::sleep(Duration::from_millis(300));
+            drop(gasto);
+        });
+        assert!(Gasto::abrir(&pasta.0, modelos()).is_ok());
+    });
+}
+
+#[test]
+fn gravar_nao_espera_o_disco() {
+    let cena = Cena::nova();
+    let livro = cena.gasto.0.livro();
+    let ler = |nome| livro.conexao.pragma_query_value(None, nome, |l| l.get(0));
+    assert_eq!(
+        ler("journal_mode"),
+        Ok(rusqlite::types::Value::Text("wal".into()))
+    );
+    assert_eq!(ler("synchronous"), Ok(rusqlite::types::Value::Integer(1)));
+}
+
+#[cfg(unix)]
+#[test]
+fn so_o_dono_le_o_arquivo() {
+    use std::os::unix::fs::PermissionsExt;
+    let cena = Cena::nova();
+    let _passo = cena.passo(Papel::Plano, BARATO);
+    let arquivos: Vec<_> = fs::read_dir(&cena.pasta.0).unwrap().collect();
+    assert_eq!(arquivos.len(), 2, "o banco e o diário");
+    for arquivo in arquivos {
+        let modo = arquivo.unwrap().metadata().unwrap().permissions().mode();
+        assert_eq!(modo & 0o777, 0o600);
+    }
+}
+
+// Com a interface de verdade
+
+/// Um provedor sem rede, que responde na hora.
+struct Inventado;
+
+struct UmaLinha(Option<String>);
+
+impl Fluxo for UmaLinha {
+    fn proximo<'a>(&'a mut self, medicao: &'a mut Medicao) -> Futuro<'a, Option<String>> {
+        medicao.tokens = tokens(10, 20);
+        let linha = self.0.take();
+        Box::pin(async { Ok(linha) })
+    }
+}
+
+impl Provedor for Inventado {
+    fn nome(&self) -> &'static str {
+        "um"
+    }
+
+    fn ficha(&self, _: &str) -> Option<Ficha> {
+        Some(Ficha {
+            desliga_raciocinio: true,
+            preco: PRECO_BARATO,
+        })
+    }
+
+    fn preparar(&self) -> Futuro<'_, ()> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn planejar<'a>(&'a self, _: &'a str, _: &'a Pedido) -> Futuro<'a, Box<dyn Fluxo>> {
+        Box::pin(async { Ok(Box::new(UmaLinha(Some("abrir\n".into()))) as Box<dyn Fluxo>) })
+    }
+
+    fn escolher<'a>(
+        &'a self,
+        _: &'a str,
+        _: &'a Pergunta,
+        _: &'a mut Medicao,
+    ) -> Futuro<'a, Escolha> {
+        Box::pin(async { Err(Falha::SemRede) })
+    }
+}
+
+/// O provedor responde na hora, então uma volta basta.
+fn esperar<T>(futuro: impl Future<Output = T>) -> T {
+    match pin!(futuro).poll(&mut Context::from_waker(Waker::noop())) {
+        Poll::Ready(valor) => valor,
+        Poll::Pending => panic!("o provedor de teste não espera"),
+    }
+}
+
+#[test]
+fn o_medidor_do_passo_serve_aos_modelos() {
+    let cena = Cena::nova();
+    let escolhido = ModeloEscolhido {
+        provedor: "um".into(),
+        modelo: BARATO.into(),
+    };
+    let configuracao = Configuracao {
+        plano: escolhido.clone(),
+        escolha: escolhido,
+    };
+    let pedido = || Pedido {
+        instrucoes: String::new(),
+        conteudo: String::new(),
+        raciocinio: Raciocinio::Desligado,
+    };
+    let passo = cena.passo(Papel::Plano, BARATO);
+    let ligados = Modelos::ligar(configuracao, &[Arc::new(Inventado)], passo.medidor()).unwrap();
+
+    let mut plano = esperar(ligados.planejar(&pedido())).unwrap();
+    while let Some(linha) = esperar(plano.proxima_linha()) {
+        assert_eq!(linha.unwrap(), "abrir");
+    }
+    let custo = 10 * 100 + 20 * 500;
+    assert_eq!(cena.resumo().total.mes, parcela(custo, 0));
+
+    passo.mais_uma(Papel::Plano, BARATO).unwrap();
+    drop(esperar(ligados.planejar(&pedido())).unwrap());
+    let mut total = parcela(custo + PLANO_BARATO, PLANO_BARATO);
+    assert_eq!(cena.resumo().total.mes, total);
+
+    passo.mais_uma(Papel::Escolha, BARATO).unwrap();
+    let pergunta = Pergunta {
+        pedido: pedido(),
+        opcoes: vec!["a".into(), "b".into()],
+    };
+    assert!(esperar(ligados.escolher(&pergunta)).is_err());
+    total = parcela(
+        total.total + ESCOLHA_BARATA,
+        total.estimado + ESCOLHA_BARATA,
+    );
+    assert_eq!(cena.resumo().total.mes, total);
+    // As três chamadas foram medidas: não sobra reserva.
+    assert_eq!(cena.depois_da_queda().total.mes, total);
+}
+
+#[test]
+#[ignore = "mede o disco"]
+fn tempo_de_um_passo() {
+    let cena = Cena::nova();
+    let inicio = std::time::Instant::now();
+    for _ in 0..200 {
+        cena.gastar(BARATO, 1);
+    }
+    println!("por passo: {:?}", inicio.elapsed() / 200);
+}
