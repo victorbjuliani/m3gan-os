@@ -1,0 +1,110 @@
+name: Freefall
+
+on:
+  pull_request:
+    paths: &caminhos
+      - vendor/**
+      - ferramentas/**
+      - .github/workflows/freefall.yml
+  push:
+    branches: [main]
+    paths: *caminhos
+  workflow_dispatch:
+    inputs:
+      mac:
+        description: Runner de Mac
+        type: choice
+        options: [macos-26-intel, macos-26]
+
+permissions:
+  contents: read
+
+jobs:
+  copia:
+    name: Cópia igual à lista da origem
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: python3 ferramentas/test_conferir_vendor.py
+      - run: python3 ferramentas/conferir_vendor.py
+
+  rust:
+    name: Partes em Rust no Linux
+    needs: copia
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      RUSTUP_TOOLCHAIN: 1.98.1 # a mesma versão da CI do Freefall
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --no-self-update
+      # O workspace original cita os clientes que ficaram fora. Os testes rodam
+      # numa cópia temporária, com a lista de membros reduzida às quatro partes.
+      - name: Montar o workspace temporário
+        run: |
+          cp -r vendor/freefall "$RUNNER_TEMP/freefall"
+          cd "$RUNNER_TEMP/freefall/clients"
+          cp Cargo.lock "$RUNNER_TEMP/original.lock"
+          sed -i 's/^members = .*/members = ["protocol", "brain\/pycompat", "brain\/gate", "brain\/lines"]/' Cargo.toml
+          cargo metadata --format-version 1 > /dev/null
+          # O lock só pode perder pacotes: checksum novo derruba o job.
+          novos=$(comm -13 <(grep '^checksum' "$RUNNER_TEMP/original.lock" | sort) <(grep '^checksum' Cargo.lock | sort))
+          test -z "$novos"
+      - run: cargo test --locked --workspace
+        working-directory: ${{ runner.temp }}/freefall/clients
+      # O teste de tempo da trava é pulado em modo debug.
+      - run: cargo test --locked --release -p freefall-gate --test backtracking
+        working-directory: ${{ runner.temp }}/freefall/clients
+
+  uso:
+    name: Uso da biblioteca no Mac
+    needs: copia
+    # Só runners padrão e gratuitos. O arm64 é escolhido à mão enquanto a fila
+    # estiver sem capacidade: https://github.com/orgs/community/discussions/211885
+    runs-on: &mac ${{ inputs.mac == 'macos-26' && 'macos-26' || 'macos-26-intel' }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Compilar um pacote que importa o FreefallClient
+        run: swift build --package-path vendor/prova-de-uso
+        timeout-minutes: 8
+      - name: Chamar a biblioteca sem o app dela
+        run: vendor/prova-de-uso/.build/debug/ProvaDeUso
+        timeout-minutes: 1
+      - name: Compilar o mesmo pacote para arm64
+        timeout-minutes: 8
+        run: |
+          swift build --package-path vendor/prova-de-uso --arch arm64
+          pasta=$(swift build --package-path vendor/prova-de-uso --arch arm64 --show-bin-path)
+          arquitetura=$(lipo -archs "$pasta/ProvaDeUso")
+          echo "Arquitetura: $arquitetura"
+          test "$arquitetura" = arm64
+
+  testes:
+    name: Testes do Freefall no Mac
+    needs: copia
+    runs-on: *mac
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Um de cada vez: há testes com prazo de fração de segundo, que falham
+      # quando os 702 disputam os núcleos do runner.
+      - name: Rodar o test.sh do Freefall
+        timeout-minutes: 25
+        shell: bash
+        run: vendor/freefall/app/scripts/test.sh --no-parallel 2>&1 | tee "$RUNNER_TEMP/testes.log"
+      # O `swift test` já saiu com sucesso sem a linha final no log. Sem ela, a
+      # suíte não terminou.
+      - name: Conferir que a suíte chegou ao fim
+        run: |
+          tail -n 5 "$RUNNER_TEMP/testes.log"
+          grep -E '✔ Test run with [1-9][0-9]* tests' "$RUNNER_TEMP/testes.log"
