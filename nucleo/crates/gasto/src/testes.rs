@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use std::pin::pin;
 use std::process::Command;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Barrier, Mutex};
 use std::task::{Context, Poll, Waker};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -1085,7 +1085,7 @@ fn avisa_uma_vez_em_70_por_cento() {
     assert_eq!(
         cena.gasto.aviso().unwrap().as_deref(),
         Some(
-            "Você já usou 70% do limite de US$ 100,00 deste mês. Em 90%, paro de usar o modelo de IA mais caro. Em 100%, só faço o que não precisa da IA."
+            "Você já usou 70% do limite de US$ 100,00 deste mês. Em 90%, troco o modelo de IA mais caro por um mais barato, se houver. Em 100%, só faço o que não precisa da IA."
         )
     );
     assert_eq!(cena.gasto.aviso().unwrap(), None);
@@ -1104,6 +1104,143 @@ fn avisa_uma_vez_em_70_por_cento() {
     let passo = gasto.comecar_passo(Papel::Plano, BARATO).unwrap();
     passo.medidor()(medida(BARATO, 60 * DOLAR));
     assert!(gasto.aviso().unwrap().unwrap().contains("75%"));
+}
+
+/// O mês com US$ 60 em cada provedor, em dias diferentes, metade como estimativa.
+fn mes_espalhado() -> Cena {
+    let cena = Cena::nova();
+    let estimar = |modelo, entrada| {
+        let passo = cena.passo(Papel::Plano, modelo);
+        let interrompida = uso(
+            modelo,
+            Papel::Plano,
+            Desfecho::Cancelada,
+            tokens(entrada, 0),
+            None,
+        );
+        passo.medidor()(interrompida);
+    };
+    cena.mudar_dia("2026-12-10");
+    // 4.000 tokens de saída supostos completam os US$ 30.
+    estimar(CARO, (30 * DOLAR - 4_000 * 10_000) / 2_000);
+    cena.gastar(CARO, 30 * DOLAR);
+    cena.mudar_dia("2026-12-11");
+    estimar(BARATO, (30 * DOLAR - 4_000 * 2_500) / 500);
+    cena.gastar(BARATO, 30 * DOLAR);
+    cena.mudar_dia("2026-12-22");
+    assert_eq!(cena.resumo().total.hoje, parcela(0, 0));
+    assert_eq!(cena.resumo().total.mes, parcela(120 * DOLAR, 60 * DOLAR));
+    cena
+}
+
+#[test]
+fn o_limite_e_o_aviso_contam_o_mes_todo_com_estimativa_e_todos_os_provedores() {
+    let cena = mes_espalhado();
+    let limite = 120 * DOLAR;
+    cena.gasto.definir_limite(limite, 1).unwrap();
+    let recusa = cena.recusa(Papel::Escolha, BARATO);
+    assert!(matches!(
+        recusa,
+        Erro::LimiteAtingido {
+            percentual: 100,
+            ..
+        }
+    ));
+    assert!(
+        cena.resumo()
+            .texto()
+            .contains("Gasto do mês: US$ 120,00, 100% do limite")
+    );
+    // Sem uma das partes, o gasto ficaria abaixo dos 70%.
+    cena.gasto.definir_limite(170 * DOLAR, 1).unwrap();
+    assert!(cena.gasto.aviso().unwrap().unwrap().contains("70%"));
+    // E abaixo dos 90%.
+    cena.gasto.definir_limite(133 * DOLAR, 1).unwrap();
+    let recusa = cena.recusa(Papel::Plano, CARO);
+    assert!(matches!(recusa, Erro::ModeloCaro { percentual: 90 }));
+}
+
+#[test]
+fn passos_caros_ao_mesmo_tempo_nao_passam_juntos_dos_90_por_cento() {
+    let cena = Cena::com_limite(10 * PLANO_CARO, 0);
+    // O nono chegaria aos 90%.
+    let abertos: Vec<_> = (0..8).map(|_| cena.passo(Papel::Plano, CARO)).collect();
+    let recusa = cena.recusa(Papel::Plano, CARO);
+    assert!(matches!(recusa, Erro::ModeloCaro { percentual: 0 }));
+    let recusa = abertos[0].mais_uma(Papel::Plano, CARO);
+    assert!(matches!(recusa, Err(Erro::ModeloCaro { percentual: 0 })));
+    drop(cena.passo(Papel::Plano, BARATO));
+}
+
+#[test]
+fn com_o_limite_esgotado_o_modelo_caro_tambem_ouve_como_aumentar() {
+    for gasto in [100 * DOLAR, 105 * DOLAR] {
+        let cena = Cena::com_limite(100 * DOLAR, gasto);
+        let recusa = cena.recusa(Papel::Plano, CARO);
+        assert!(matches!(recusa, Erro::LimiteAtingido { .. }));
+        assert!(recusa.to_string().contains("aumente o limite"));
+    }
+    // Falta pouco para acabar, mas um modelo mais barato ainda cabe.
+    let cena = Cena::com_limite(100 * DOLAR, 100 * DOLAR - PLANO_BARATO);
+    assert!(matches!(
+        cena.recusa(Papel::Plano, CARO),
+        Erro::ModeloCaro { .. }
+    ));
+    // Com o resto já reservado por outro passo, não cabe.
+    let _aberto = cena.passo(Papel::Plano, BARATO);
+    assert!(matches!(
+        cena.recusa(Papel::Plano, CARO),
+        Erro::LimiteAtingido { .. }
+    ));
+}
+
+#[test]
+fn o_aviso_diz_o_que_ja_mudou() {
+    for (gasto, texto) in [
+        (
+            89,
+            "Você já usou 89% do limite de US$ 100,00 deste mês. Em 90%, troco o modelo de IA mais caro por um mais barato, se houver. Em 100%, só faço o que não precisa da IA.",
+        ),
+        (
+            90,
+            "Você já usou 90% do limite de US$ 100,00 deste mês. Daqui até 100%, uso só os modelos de IA mais baratos, se houver. Depois, só faço o que não precisa da IA.",
+        ),
+        (
+            99,
+            "Você já usou 99% do limite de US$ 100,00 deste mês. Daqui até 100%, uso só os modelos de IA mais baratos, se houver. Depois, só faço o que não precisa da IA.",
+        ),
+        (
+            100,
+            "Você já usou 100% do limite de US$ 100,00 deste mês. Até o mês virar, só faço o que não precisa da IA, como abrir um app. Para continuar agora, aumente o limite nas configurações de gasto.",
+        ),
+        (
+            130,
+            "Você já usou 130% do limite de US$ 100,00 deste mês. Até o mês virar, só faço o que não precisa da IA, como abrir um app. Para continuar agora, aumente o limite nas configurações de gasto.",
+        ),
+    ] {
+        let cena = Cena::com_limite(100 * DOLAR, gasto * DOLAR);
+        assert_eq!(cena.gasto.aviso().unwrap().as_deref(), Some(texto));
+    }
+}
+
+#[test]
+fn avisos_pedidos_ao_mesmo_tempo_saem_uma_vez() {
+    for _ in 0..20 {
+        let cena = Cena::com_limite(100 * DOLAR, 80 * DOLAR);
+        let largada = Barrier::new(8);
+        let avisos: usize = thread::scope(|tarefas| {
+            let pedir = || {
+                largada.wait();
+                usize::from(cena.gasto.aviso().unwrap().is_some())
+            };
+            let pedidos: Vec<_> = (0..8).map(|_| tarefas.spawn(pedir)).collect();
+            pedidos
+                .into_iter()
+                .map(|pedido| pedido.join().unwrap())
+                .sum()
+        });
+        assert_eq!(avisos, 1);
+    }
 }
 
 #[test]
