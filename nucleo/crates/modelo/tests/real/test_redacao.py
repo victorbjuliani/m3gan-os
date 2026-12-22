@@ -50,7 +50,7 @@ class Redacao(unittest.TestCase):
                 r |= {"escolha": "o99", "confianca": 0.94}
         nota = [r | {"confianca": 0.9} for r in registros("nota", 1)]
         nota[0] |= {"escolha": "o98"}
-        ajuste += registros("ajuste", 2, 0.85)
+        ajuste += registros("ajuste", 2, 0.89)
         texto = escrever(resumo([0.95, 0.9], 1, aprovada=True), ajuste + nota)
         self.assertIn("| ajuste | 2 | 0.900 | 180 | 100.0%", texto)
         self.assertIn("| nota | 1 | 0.950 | 180 | 99.4% | 93.0% a 100.0% | 0 | 0.0% |", texto)

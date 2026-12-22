@@ -430,6 +430,27 @@ async fn a_nota_reprova_a_eleita_sem_tentar_outra() {
     assert_eq!([1, 2, 3].map(|r| das(&ensaio, "nota", r)), [0, 0, 180]);
 }
 
+/// Seis telas erradas em 60 dão 90% de acerto: passa no piso do ajuste, e não no da nota.
+#[tokio::test]
+async fn a_nota_tem_o_proprio_piso_de_acerto() {
+    let telas = telas().into_iter();
+    let da_nota = telas.filter(|tela| tela.parte == "nota" && tela.esperada != "outra");
+    let erradas = da_nota.take(6).map(|tela| tela.pergunta.pedido.conteudo);
+    let erradas: Vec<_> = erradas.collect();
+    let certo = certeiro(|_, _, _| 0.95);
+    let responder: Arc<Responder> = Arc::new(move |pergunta| {
+        let mut escolha = certo(pergunta)?;
+        if erradas.contains(&pergunta.pedido.conteudo) {
+            (escolha.opcao, escolha.confianca) = (None, 0.5);
+        }
+        Ok(escolha)
+    });
+    let ensaio = ensaiar(1_000, responder, Duration::ZERO).await;
+    let decisao = ensaio.decisao.unwrap();
+    assert_eq!(decisao["eleita"], 1);
+    assert_eq!(decisao["aprovada"], false);
+}
+
 #[tokio::test]
 async fn sem_eleita_a_nota_nem_roda() {
     let nada_serve: Arc<Responder> = Arc::new(|_| {
