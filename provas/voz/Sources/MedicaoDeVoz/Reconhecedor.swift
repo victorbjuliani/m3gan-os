@@ -1,7 +1,12 @@
+import Foundation
+
 /// Na ordem de preferência. A Apple indica o segundo para o Mac em que o primeiro não funciona.
 public enum Reconhecedor: String, CaseIterable, Codable, Sendable {
     case speechTranscriber = "SpeechTranscriber"
     case dictationTranscriber = "DictationTranscriber"
+
+    /// A Apple só limita o primeiro por aparelho.
+    public func funciona(comFala falaDisponivel: Bool) -> Bool { self != .speechTranscriber || falaDisponivel }
 }
 
 public struct Consulta: Sendable {
@@ -48,9 +53,15 @@ public enum Falha: Error, Hashable, Sendable {
         case .nadaOuvido:
             "Nenhuma palavra foi reconhecida. Confira o microfone escolhido em Ajustes do Sistema, Som, e diga a frase de novo."
         case .instalacao(let motivo):
-            "Não foi possível instalar o idioma. Confira a internet e o espaço em disco e tente de novo. Motivo: \(motivo)"
+            "Não foi possível instalar o idioma. Confira a internet e o espaço em disco e tente de novo. Detalhe técnico: \(motivo)"
         case .reconhecimento(let motivo):
-            "A transcrição parou por um erro do macOS. Diga a frase de novo. Motivo: \(motivo)"
+            "A transcrição parou por um erro do macOS. Diga a frase de novo. Detalhe técnico: \(motivo)"
         }
     }
 }
+
+/// O macOS avisa mudança de áudio também quando o fone só muda de modo, sem trocar de aparelho.
+public func trocouDeMicrofone(antes: String, agora: String?) -> Bool { antes != agora }
+
+/// A Apple devolve um idioma equivalente, que pode ser o português de outro país.
+public func soDoBrasil(_ idioma: Locale?) -> Locale? { idioma?.region?.identifier == "BR" ? idioma : nil }
