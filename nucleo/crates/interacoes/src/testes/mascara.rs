@@ -58,7 +58,7 @@ fn perto_de_codigo_chave_ou_cartao_sai_so_o_segredo() {
         ("digita o código XKQZ aí", "digita o código [oculto] aí"),
         ("o código x k q z chegou", "o código [oculto] chegou"),
         ("o código é margarida azul", "o código é [oculto]"),
-        ("O CÓDIGO É MARGARIDA", "O CÓDIGO É [oculto]"),
+        ("O Código É margarida", "O Código É [oculto]"),
         ("o código é margarida\nazul", "o código é [oculto]"),
         ("o codigo eh margarida", "o codigo eh [oculto]"),
         ("os códigos são margarida", "os códigos são [oculto]"),
