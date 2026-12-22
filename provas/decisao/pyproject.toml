@@ -1,0 +1,16 @@
+[project]
+name = "prova-decisao"
+version = "0.1.0"
+description = "Compara o Gemini Decision 2 com o Claude Haiku 5.5 na escolha de botões em telas inventadas"
+requires-python = ">=3.12"
+dependencies = ["httpx>=0.28,<0.29"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8,<10"]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
