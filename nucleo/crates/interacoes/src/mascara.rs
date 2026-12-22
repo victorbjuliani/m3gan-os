@@ -32,8 +32,6 @@ struct Regras {
     sigla: Regex,
     /// "São Paulo", "dígito" e "qual é o código", que não são indício.
     sem_indicio: Regex,
-    e_acentuado: Regex,
-    t_ditado: Regex,
     cartao: Regex,
     numero: Regex,
     entre_numeros: Regex,
@@ -60,11 +58,9 @@ static REGRAS: LazyLock<Regras> = LazyLock::new(|| {
         )),
         sigla: regex(r"\b\p{Lu}{4,}\b".into()),
         sem_indicio: regex(
-            r"S(?:ão|a\u{303}o|ao)\s+\p{Lu}|(?i:d(?:í|i\u{301})gitos?|qua(?:l\s+(?:é|e\u{301}|eh)|is\s+s(?:ão|a\u{303}o|ao))(?:\s+(?:[oa]s?|mesmo|meus?|minhas?|seus?|suas?|noss[oa]s?|ess[ea]s?|est[ea]s?|aquel[ea]s?)\s|\W*$))"
+            r"S(?:ão|a\u{303}o|ao)\s+\p{Lu}|(?i:d(?:í|i\u{301})gito\b|qua(?:l\s+(?:é|e\u{301}|eh)|is\s+s(?:ão|a\u{303}o|ao))(?:\s+(?:[oa]s?|mesmo|meus?|minhas?|seus?|suas?|noss[oa]s?|ess[ea]s?|est[ea]s?|aquel[ea]s?)\s|\W*$))"
                 .into(),
         ),
-        e_acentuado: regex(r"(?i)(?:é|e\u{301})(\W|$)".into()),
-        t_ditado: regex(r"(?i)t(?:ê|e\u{302})(\W|$)".into()),
         cartao: regex(r"cart(?:ao|oes)".into()),
         numero: regex(format!(
             r"(?i)(?<data>\b(?:(?:19|20)\d\d-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])|(?:0?[1-9]|[12]\d|3[01])[-.](?:0?[1-9]|1[0-2])[-.](?:19|20)\d\d)\b)|(?<digitos>\d+)|\b(?:(?<um>{UNIDADES}|uma?)|(?<mil>mil)|(?<dois>{DEZENAS})|{CENTENAS})\b"
@@ -106,13 +102,16 @@ pub fn mascarar(texto: &str) -> String {
     sem_numeros.chars().take(LIMITE).collect()
 }
 
-/// Minúsculas com um espaço só entre palavras, sem os acentos que o vocabulário usa. O "é"
-/// vira "eh", para não se confundir com "e". Aceita o acento em caractere separado, comum
-/// no macOS.
+/// Minúsculas com um espaço só entre palavras, sem os acentos que o vocabulário usa. Aceita
+/// o acento em caractere separado, comum no macOS.
 fn simplificar(texto: &str) -> String {
-    let texto = REGRAS.e_acentuado.replace_all(texto, "eh$1");
-    // "tê" é a letra, e "te", o pronome.
-    let texto = REGRAS.t_ditado.replace_all(&texto, "t$1");
+    let texto = texto
+        .to_lowercase()
+        .replace("e\u{301}", "é")
+        .replace("e\u{302}", "ê")
+        // Para não confundir "é" com "e", nem a letra "tê" com o pronome "te".
+        .replace('é', "eh")
+        .replace("tê", "t");
     let sem_acento = |letra| match letra {
         'á' | 'ã' => Some('a'),
         'ê' => Some('e'),
@@ -122,11 +121,7 @@ fn simplificar(texto: &str) -> String {
         '\u{300}'..='\u{36f}' => None,
         _ => Some(letra),
     };
-    let texto: String = texto
-        .to_lowercase()
-        .chars()
-        .filter_map(sem_acento)
-        .collect();
+    let texto: String = texto.chars().filter_map(sem_acento).collect();
     texto.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
