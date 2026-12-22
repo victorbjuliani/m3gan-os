@@ -15,6 +15,8 @@ private final class OuvinteFalso: Ouvinte, Gravacao {
     var erroAoPreparar: (any Error)?
     var erroAoAbrir: (any Error)?
     var erroAoFechar: (any Error)?
+    var antesDeInstalar: () async -> Void = {}
+    var aoAbrir: () -> Void = {}
     var antesDePedir: () async -> Void = {}
     var antesDePreparar: () async -> Void = {}
     var antesDeFechar: () async -> Void = {}
@@ -27,6 +29,7 @@ private final class OuvinteFalso: Ouvinte, Gravacao {
     func consultar(_ reconhecedor: Reconhecedor) async -> Consulta { consultas[reconhecedor]! }
     func instalar(_ reconhecedor: Reconhecedor) async throws {
         instalados.append(reconhecedor)
+        await antesDeInstalar()
         if let erroAoInstalar { throw erroAoInstalar }
     }
     func pedirMicrofone() async -> Bool {
@@ -43,7 +46,10 @@ private final class OuvinteFalso: Ouvinte, Gravacao {
         if let erroAoPreparar { throw erroAoPreparar }
         return self
     }
-    func abrirMicrofone() throws { if let erroAoAbrir { throw erroAoAbrir } }
+    func abrirMicrofone() throws {
+        aoAbrir()
+        if let erroAoAbrir { throw erroAoAbrir }
+    }
     func fecharMicrofone() async throws {
         await antesDeFechar()
         if let erroAoFechar { throw erroAoFechar }
@@ -70,9 +76,9 @@ struct SessaoTests {
     private func passar(_ tempo: Duration) { relogio.agora += tempo }
 
     /// Diz a frase atual: 0,4 s até a primeira palavra e 0,25 s entre soltar o botão e o texto final.
-    private func dizer(_ texto: String) async {
+    private func dizer(_ texto: String, primeira: Duration = .milliseconds(400)) async {
         sessao.apertar()
-        passar(.milliseconds(400))
+        passar(primeira)
         ouvinte.receber(.trecho(texto, final: false))
         passar(.seconds(2))
         ouvinte.antesDeFechar = { [ouvinte, relogio] in
@@ -102,7 +108,8 @@ struct SessaoTests {
         await sessao.abrir()
         #expect(sessao.escolhido == .dictationTranscriber)
         #expect(ouvinte.preparados == [.dictationTranscriber])
-        #expect(sessao.relatorio(macOS: "26.0.0", picoDeMemoriaMB: 1).reconhecedor == .dictationTranscriber)
+        await dizer(sessao.frase)
+        #expect(sessao.medidas[0]?.reconhecedor == .dictationTranscriber)
     }
 
     @Test("Modelo por instalar não troca o reconhecedor: oferece instalar")
@@ -168,7 +175,33 @@ struct SessaoTests {
         #expect(medida.segundosAteTextoFinal == 0.25)
         #expect(medida.erroPorPalavra == 0)
         #expect(!medida.mudaOComando)
-        #expect(medida.tentativas == 1)
+        #expect(medida.reconhecedor == .speechTranscriber)
+    }
+
+    @Test("Cada frase e cada repetição contam o tempo do zero")
+    func temposDepoisDaPrimeira() async throws {
+        await sessao.abrir()
+        await dizer(sessao.frase)
+        await sessao.avancar()
+        await dizer(sessao.frase, primeira: .milliseconds(700))
+        #expect(try #require(sessao.medidas[1]).segundosAtePrimeiraPalavra == 0.7)
+        await sessao.abrir()
+        await dizer(sessao.frase, primeira: .milliseconds(900))
+        #expect(try #require(sessao.medidas[1]).segundosAtePrimeiraPalavra == 0.9)
+        await sessao.avancar()
+        await dizer("")
+        #expect(sessao.fase == .falhou(.nadaOuvido))
+    }
+
+    @Test("O que chega depois da medida não muda a tela nem a conta")
+    func avisoDepoisDaMedida() async {
+        await sessao.abrir()
+        await dizer(sessao.frase)
+        ouvinte.receber(.trecho(" extra", final: true))
+        ouvinte.receber(.falha(.trocaDeMicrofone))
+        #expect(sessao.fase == .medida)
+        #expect(sessao.texto == sessao.frase)
+        #expect(ouvinte.descartes == 1)
     }
 
     @Test("Trecho vazio não conta como primeira palavra")
@@ -207,6 +240,16 @@ struct SessaoTests {
         #expect(try #require(sessao.medidas[0]).erros == 0)
     }
 
+    @Test("Só provisório, sem nenhum final, é falha e não erro de 100%")
+    func soProvisorio() async {
+        await sessao.abrir()
+        sessao.apertar()
+        ouvinte.receber(.trecho("abre o Excel", final: false))
+        await sessao.soltar()
+        #expect(sessao.fase == .falhou(.nadaOuvido))
+        #expect(sessao.medidas[0] == nil)
+    }
+
     @Test("Repetir a frase troca a medida e conta a tentativa")
     func repetirFrase() async throws {
         await sessao.abrir()
@@ -216,9 +259,46 @@ struct SessaoTests {
         #expect(sessao.fase == .pronta)
         #expect(sessao.texto.isEmpty)
         await dizer(sessao.frase)
-        let medida = try #require(sessao.medidas[0])
-        #expect(!medida.mudaOComando)
-        #expect(medida.tentativas == 2)
+        #expect(try #require(sessao.medidas[0]).mudaOComando == false)
+        // A repetição que falha mantém a medida e entra na contagem.
+        await sessao.abrir()
+        await dizer("")
+        let linha = sessao.relatorio(macOS: "26.1.0", picoDeMemoriaMB: 1).frases[0]
+        #expect(linha.medida != nil)
+        #expect(linha.tentativas == 3)
+    }
+
+    @Test("Repetir e Próxima só ficam ligados quando fazem sentido")
+    func botoesPorFase() async {
+        func conferir(_ fase: Sessao.Fase, repetir: Bool, avancar: Bool) {
+            #expect(sessao.fase == fase)
+            #expect(sessao.podeRepetir == repetir, "\(fase)")
+            #expect(sessao.podeAvancar == avancar, "\(fase)")
+        }
+        ouvinte.consultas[.speechTranscriber] = Consulta(
+            .speechTranscriber, disponivel: true, portugues: .faltaInstalar)
+        ouvinte.antesDePedir = { conferir(.verificando, repetir: false, avancar: false) }
+        ouvinte.antesDeInstalar = { conferir(.instalando, repetir: false, avancar: false) }
+        ouvinte.antesDePreparar = { conferir(.preparando, repetir: false, avancar: false) }
+        ouvinte.antesDeFechar = { [ouvinte] in
+            conferir(.transcrevendo, repetir: true, avancar: false)
+            ouvinte.receber(.trecho("abre", final: true))
+        }
+        await sessao.abrir()
+        conferir(.faltaModelo, repetir: false, avancar: false)
+        await sessao.instalar()
+        conferir(.pronta, repetir: false, avancar: false)
+        sessao.apertar()
+        conferir(.gravando, repetir: false, avancar: false)
+        await sessao.soltar()
+        conferir(.medida, repetir: true, avancar: true)
+        ouvinte.antesDeFechar = {}
+        while sessao.fase != .terminada, sessao.podeAvancar {
+            await sessao.avancar()
+            sessao.apertar()
+            await sessao.soltar()
+        }
+        conferir(.terminada, repetir: false, avancar: false)
     }
 
     @Test("Passa pelas dez frases e termina")
@@ -247,14 +327,18 @@ struct SessaoTests {
         sessao.apertar()
         #expect(sessao.tentativas[0] == 1)
         ouvinte.receber(.trecho(sessao.frase, final: true))
-        passar(.seconds(1))
+        var fechamentos = 0
+        ouvinte.antesDeFechar = { [ouvinte, sessao] in
+            fechamentos += 1
+            ouvinte.antesDeFechar = { fechamentos += 1 }
+            await sessao.soltar()
+            sessao.apertar()
+        }
         await sessao.soltar()
-        passar(.seconds(9))
-        ouvinte.antesDeFechar = { [relogio] in relogio.agora += .seconds(5) }
         await sessao.soltar()
         sessao.apertar()
+        #expect(fechamentos == 1)
         #expect(sessao.fase == .medida)
-        #expect(sessao.medidas[0]?.segundosAteTextoFinal == 0)
         #expect(sessao.tentativas[0] == 1)
     }
 
@@ -387,6 +471,31 @@ struct SessaoTests {
         #expect(ouvinte.preparados.count == 1)
     }
 
+    @Test("Instalação antiga que termina ou falha depois não derruba a gravação nova", arguments: [false, true])
+    func instalacaoAtrasada(comErro: Bool) async {
+        let instalado = ouvinte.consultas[.speechTranscriber]
+        ouvinte.consultas[.speechTranscriber] = Consulta(
+            .speechTranscriber, disponivel: true, portugues: .faltaInstalar)
+        ouvinte.antesDeInstalar = { [ouvinte, sessao] in
+            ouvinte.consultas[.speechTranscriber] = instalado
+            await sessao.abrir()
+            sessao.apertar()
+            if comErro { ouvinte.erroAoInstalar = ErroQualquer() }
+        }
+        await sessao.abrir()
+        await sessao.instalar()
+        #expect(sessao.fase == .gravando)
+        #expect(ouvinte.descartes == 0)
+    }
+
+    @Test("Falha avisada enquanto o microfone abre não é coberta pela gravação")
+    func falhaAoAbrir() async {
+        await sessao.abrir()
+        ouvinte.aoAbrir = { [ouvinte] in ouvinte.receber(.falha(.semMicrofone)) }
+        sessao.apertar()
+        #expect(sessao.fase == .falhou(.semMicrofone))
+    }
+
     @Test("Preparo antigo que termina ou falha depois não mexe na tentativa nova", arguments: [false, true])
     func preparoAtrasado(comErro: Bool) async {
         ouvinte.antesDePreparar = { [ouvinte, sessao] in
@@ -455,21 +564,31 @@ struct SessaoTests {
         let json = try relatorio.json()
         #expect(!json.contains("segredo"))
         let lido = try JSONSerialization.jsonObject(with: Data(json.utf8)) as! [String: Any]
-        #expect(Set(lido.keys) == ["reconhecedor", "macOS", "picoDeMemoriaMB", "erroPorPalavra", "frases"])
-        #expect(lido["reconhecedor"] as? String == "SpeechTranscriber")
+        #expect(Set(lido.keys) == ["macOS", "picoDeMemoriaMB", "erroPorPalavra", "frases"])
         #expect(lido["picoDeMemoriaMB"] as? Int == 87)
         let frase = (lido["frases"] as! [[String: Any]])[0]
-        #expect(Set(frase.keys) == ["frase", "medida"])
-        #expect(Set((frase["medida"] as! [String: Any]).keys) == [
-            "palavras", "erros", "erroPorPalavra", "palavrasErradas", "mudaOComando",
-            "segundosAtePrimeiraPalavra", "segundosAteTextoFinal", "tentativas",
+        #expect(Set(frase.keys) == ["frase", "tentativas", "medida"])
+        let medida = frase["medida"] as! [String: Any]
+        #expect(medida["reconhecedor"] as? String == "SpeechTranscriber")
+        #expect(Set(medida.keys) == [
+            "reconhecedor", "palavras", "erros", "erroPorPalavra", "palavrasErradas", "mudaOComando",
+            "segundosAtePrimeiraPalavra", "segundosAteTextoFinal",
         ])
 
         let tabela = relatorio.tabela
         #expect(!tabela.contains("segredo"))
-        #expect(tabela.contains("SpeechTranscriber, macOS 26.1.0, pico de memória do app de 87 MB"))
-        #expect(tabela.contains("| Abre o Excel | 67% | sim | 0,40 s | 0,25 s | 1 |"))
-        #expect(tabela.contains("| \(roteiro[1]) | não medida | | | | |"))
+        #expect(tabela.contains("macOS 26.1.0, pico de memória do app de 87 MB.\nErro por palavra no total: 67%."))
+        #expect(tabela.contains("| Abre o Excel | 1 | 67% | sim | 0,40 s | 0,25 s | SpeechTranscriber |"))
+        #expect(tabela.contains("| \(roteiro[1]) | 0 | não medida | | | | |"))
+    }
+
+    @Test("O erro total soma as palavras de todas as frases medidas")
+    func erroTotal() async {
+        await sessao.abrir()
+        await dizer("fecha o segredo")
+        await sessao.avancar()
+        await dizer("abre o Claude e cola a planilha")
+        #expect(sessao.relatorio(macOS: "26.1.0", picoDeMemoriaMB: 1).erroPorPalavra == 0.3)
     }
 
     @Test("Erro que não muda o comando sai como não na tabela")

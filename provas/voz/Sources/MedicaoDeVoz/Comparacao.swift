@@ -47,7 +47,7 @@ private let semSentido: Set = [
     "a", "o", "as", "os", "à", "às", "ao", "aos", "e", "de", "da", "do", "das", "dos", "no", "na", "em",
 ]
 private let mesmaOrdem = [
-    "abra": "abre", "cole": "cola", "feche": "fecha", "procure": "procura", "vá": "vai", "pra": "para",
+    "abra": "abre", "cole": "cola", "feche": "fecha", "procure": "procura", "vá": "vai", "pra": "para", "pro": "para",
     "aumente": "aumenta", "role": "rola", "responda": "responde", "apague": "apaga", "salve": "salva",
 ]
 

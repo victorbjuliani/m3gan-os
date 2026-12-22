@@ -77,25 +77,24 @@ public final class Sessao {
 
     public func instalar() async {
         guard fase == .faltaModelo, let escolhido else { return }
+        let vez = vez
         fase = .instalando
-        do { try await ouvinte.instalar(escolhido) } catch {
-            return fase = .falhou(.instalacao(error.localizedDescription))
-        }
-        await preparar(escolhido)
+        do {
+            try await ouvinte.instalar(escolhido)
+            if vez == self.vez { await preparar(escolhido) }
+        } catch { if vez == self.vez { falhar(Falha.instalacao(error.localizedDescription)) } }
     }
 
     public func apertar() {
         guard fase == .pronta, let gravacao else { return }
         tentativas[indice, default: 0] += 1
         inicio = agora()
-        do {
-            try gravacao.abrirMicrofone()
-            fase = .gravando
-        } catch { falhar(error) }
+        fase = .gravando
+        do { try gravacao.abrirMicrofone() } catch { falhar(error) }
     }
 
     public func soltar() async {
-        guard fase == .gravando, let gravacao, let inicio else { return }
+        guard fase == .gravando, let gravacao, let inicio, let escolhido else { return }
         let (fimDaFala, vez) = (agora(), vez)
         fase = .transcrevendo
         do { try await gravacao.fecharMicrofone() } catch {
@@ -103,14 +102,15 @@ public final class Sessao {
             return
         }
         guard vez == self.vez else { return }
-        guard let primeiraPalavra else { return falhar(Falha.nadaOuvido) }
+        guard let primeiraPalavra, !palavras(de: finais).isEmpty else { return falhar(Falha.nadaOuvido) }
         let comparacao = Comparacao(roteiro: frase, ouvido: finais)
         medidas[indice] = Medida(
-            palavras: comparacao.palavras, erros: comparacao.erros, erroPorPalavra: comparacao.erroPorPalavra,
-            palavrasErradas: comparacao.palavrasErradas, mudaOComando: comparacao.mudaOComando,
+            reconhecedor: escolhido, palavras: comparacao.palavras, erros: comparacao.erros,
+            erroPorPalavra: comparacao.erroPorPalavra, palavrasErradas: comparacao.palavrasErradas,
+            mudaOComando: comparacao.mudaOComando,
             segundosAtePrimeiraPalavra: (primeiraPalavra - inicio) / .seconds(1),
-            segundosAteTextoFinal: (agora() - fimDaFala) / .seconds(1),
-            tentativas: tentativas[indice, default: 1])
+            segundosAteTextoFinal: (agora() - fimDaFala) / .seconds(1))
+        encerrar()
         fase = .medida
     }
 
@@ -132,10 +132,7 @@ public final class Sessao {
 
     public func avancar() async {
         guard podeAvancar, let escolhido else { return }
-        guard indice + 1 < roteiro.count else {
-            encerrar()
-            return fase = .terminada
-        }
+        guard indice + 1 < roteiro.count else { return fase = .terminada }
         indice += 1
         await preparar(escolhido)
     }
@@ -144,9 +141,11 @@ public final class Sessao {
         let palavras = medidas.values.reduce(0) { $0 + $1.palavras }
         let erros = medidas.values.reduce(0) { $0 + $1.erros }
         return Relatorio(
-            reconhecedor: escolhido, macOS: macOS, picoDeMemoriaMB: picoDeMemoriaMB,
+            macOS: macOS, picoDeMemoriaMB: picoDeMemoriaMB,
             erroPorPalavra: palavras == 0 ? nil : Double(erros) / Double(palavras),
-            frases: roteiro.enumerated().map { .init(frase: $1, medida: medidas[$0]) })
+            frases: roteiro.enumerated().map {
+                .init(frase: $1, tentativas: tentativas[$0, default: 0], medida: medidas[$0])
+            })
     }
 
     private func preparar(_ reconhecedor: Reconhecedor) async {

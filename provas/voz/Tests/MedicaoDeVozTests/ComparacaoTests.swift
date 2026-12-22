@@ -79,6 +79,7 @@ struct ComparacaoTests {
         ("Abre o Excel", "abre Excel", false),
         ("Abre o Excel", "abra o Excel", false),
         ("Rola a página para baixo", "rola a página pra baixo", false),
+        ("Vai para o slide catorze", "vai pro slide 14", false),
         ("Abre o Excel", "fecha o Excel", true),
         ("Abre o Excel", "não abre o Excel", true),
         ("Abre o Excel", "abre", true),
@@ -87,6 +88,16 @@ struct ComparacaoTests {
     ])
     func mudaOComando(roteiro: String, ouvido: String, muda: Bool) {
         #expect(Comparacao(roteiro: roteiro, ouvido: ouvido).mudaOComando == muda)
+    }
+
+    @Test("Outra forma do mesmo verbo não muda o comando, e outro verbo muda", arguments: [
+        ("abre", "abra"), ("cola", "cole"), ("fecha", "feche"), ("procura", "procure"), ("vai", "vá"),
+        ("aumenta", "aumente"), ("rola", "role"), ("responde", "responda"), ("apaga", "apague"),
+        ("salva", "salve"),
+    ])
+    func mesmoVerbo(roteiro: String, ouvido: String) {
+        #expect(!Comparacao(roteiro: roteiro, ouvido: ouvido).mudaOComando)
+        #expect(Comparacao(roteiro: roteiro, ouvido: "copia").mudaOComando)
     }
 
     @Test("O roteiro tem dez frases diferentes")
