@@ -10,3 +10,10 @@ let package = Package(
         .testTarget(name: "MedicaoDeVozTests", dependencies: ["MedicaoDeVoz"]),
     ]
 )
+
+#if os(macOS)
+    package.targets += [
+        .executableTarget(name: "ProvaVoz", dependencies: ["MedicaoDeVoz"]),
+        .testTarget(name: "ProvaVozTests", dependencies: ["ProvaVoz"]),
+    ]
+#endif

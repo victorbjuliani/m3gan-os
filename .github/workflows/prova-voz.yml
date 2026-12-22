@@ -34,7 +34,8 @@ jobs:
       - run: swift test
 
   mac:
-    name: Cálculo no Mac
+    name: App no Mac
+    # Os testes rodam na arquitetura do runner. O app é compilado para arm64 e não é aberto.
     runs-on: ${{ inputs.mac || 'macos-26-intel' }}
     timeout-minutes: 15
     steps:
@@ -42,3 +43,10 @@ jobs:
         with:
           persist-credentials: false
       - run: swift test
+      - run: ./montar-app.sh
+      - name: O app é só arm64 e tem os textos de permissão
+        run: |
+          app=.build/ProvaVoz.app
+          test "$(lipo -archs "$app/Contents/MacOS/ProvaVoz")" = arm64
+          codesign --verify --strict "$app"
+          plutil -extract NSMicrophoneUsageDescription raw "$app/Contents/Info.plist"

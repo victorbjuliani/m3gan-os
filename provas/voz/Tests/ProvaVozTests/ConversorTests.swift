@@ -1,0 +1,67 @@
+import AVFoundation
+import MedicaoDeVoz
+import Speech
+import Testing
+
+@testable import ProvaVoz
+
+/// Usa áudio sintético, sem microfone e sem reconhecedor.
+@Suite("Conversor de áudio")
+struct ConversorTests {
+    private let destino = AVAudioFormat(
+        commonFormat: .pcmFormatInt16, sampleRate: 16_000, channels: 1, interleaved: true)!
+
+    private func tom(
+        taxa: Double, canais: AVAudioChannelCount, blocos: Int, quadros: AVAudioFrameCount
+    ) -> [AVAudioPCMBuffer] {
+        let formato = AVAudioFormat(standardFormatWithSampleRate: taxa, channels: canais)!
+        return (0..<blocos).map { _ in
+            let bloco = AVAudioPCMBuffer(pcmFormat: formato, frameCapacity: quadros)!
+            bloco.frameLength = bloco.frameCapacity
+            for canal in 0..<Int(canais) {
+                for quadro in 0..<Int(bloco.frameLength) {
+                    bloco.floatChannelData![canal][quadro] = sin(Float(quadro) * 0.05) * 0.5
+                }
+            }
+            return bloco
+        }
+    }
+
+    @Test("Entrega tudo no formato do reconhecedor, mesmo com o fone mudando de modo no meio")
+    @MainActor
+    func mudancaDeModo() async {
+        let (audio, entrada) = AsyncStream.makeStream(of: AnalyzerInput.self)
+        var avisos = 0
+        let conversor = Conversor(destino: destino, entrada: entrada) { _ in avisos += 1 }
+        let umSegundo = tom(taxa: 48_000, canais: 2, blocos: 10, quadros: 4_800)
+        let outroSegundo = tom(taxa: 24_000, canais: 1, blocos: 10, quadros: 2_400)
+        for bloco in umSegundo + outroSegundo { conversor.receber(bloco) }
+        entrada.finish()
+
+        var quadros = 0
+        var blocosComSom = 0
+        for await parte in audio {
+            let bloco = parte.buffer
+            #expect(bloco.format == destino)
+            quadros += Int(bloco.frameLength)
+            let amostras = UnsafeBufferPointer(start: bloco.int16ChannelData![0], count: Int(bloco.frameLength))
+            if amostras.contains(where: { abs(Int($0)) > 8_000 }) { blocosComSom += 1 }
+        }
+        #expect(abs(quadros - 32_000) < 200)
+        #expect(blocosComSom == 20)
+        await Task.yield()
+        #expect(avisos == 0)
+    }
+
+    @Test("Não repete áudio quando o bloco não vira um número inteiro de quadros")
+    func contaQuebrada() async {
+        let (audio, entrada) = AsyncStream.makeStream(of: AnalyzerInput.self)
+        let conversor = Conversor(destino: destino, entrada: entrada) { _ in }
+        // Cada bloco vale 362,8 quadros. Arredondar todos para 363 passaria do total em 38.
+        for bloco in tom(taxa: 44_100, canais: 1, blocos: 200, quadros: 1_000) { conversor.receber(bloco) }
+        entrada.finish()
+        var quadros = 0
+        for await parte in audio { quadros += Int(parte.buffer.frameLength) }
+        #expect((72_500...72_563).contains(quadros))
+    }
+}

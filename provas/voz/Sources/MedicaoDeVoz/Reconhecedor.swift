@@ -1,3 +1,5 @@
+import Foundation
+
 /// Na ordem de preferência. A Apple indica o segundo para o Mac em que o primeiro não funciona.
 public enum Reconhecedor: String, CaseIterable, Codable, Sendable {
     case speechTranscriber = "SpeechTranscriber"
@@ -54,3 +56,9 @@ public enum Falha: Error, Hashable, Sendable {
         }
     }
 }
+
+/// O macOS avisa mudança de áudio também quando o fone só muda de modo, sem trocar de aparelho.
+public func trocouDeMicrofone(antes: String, agora: String?) -> Bool { antes != agora }
+
+/// A Apple devolve um idioma equivalente, que pode ser o português de outro país.
+public func soDoBrasil(_ idioma: Locale?) -> Locale? { idioma?.region?.identifier == "BR" ? idioma : nil }

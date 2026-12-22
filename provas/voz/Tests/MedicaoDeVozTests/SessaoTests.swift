@@ -368,6 +368,9 @@ struct SessaoTests {
         await sessao.abrir()
         #expect(sessao.fase == .pronta)
         #expect(sessao.frase == roteiro[0])
+        let relatorio = sessao.relatorio(macOS: "26.1.0", picoDeMemoriaMB: 1)
+        #expect(relatorio.frases[0].tentativas == 1)
+        #expect(relatorio.tabela.contains("| Abre o Excel | 1 | não medida |"))
     }
 
     @Test("Troca durante a transcrição também não vira medida")
