@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc;
 use std::thread;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use rusqlite::Connection;
 
@@ -319,10 +319,11 @@ fn so_o_dono_le_o_banco_e_o_diario() {
 fn segunda_copia_do_app_nao_abre_o_mesmo_banco() {
     let pasta = Pasta::nova();
     let canal = pasta.abrir();
-    assert!(matches!(
-        CanalDaPessoa::abrir(&pasta.0),
-        Err(Erro::Banco(_))
-    ));
+    let inicio = Instant::now();
+    let segunda = CanalDaPessoa::abrir(&pasta.0);
+    assert!(matches!(segunda, Err(Erro::Banco(_))));
+    // O SQLite espera 5 segundos se ninguém disser quanto.
+    assert!(inicio.elapsed() < Duration::from_secs(4));
     canal.registrar(Meio::Voz, "x".into(), dados());
     assert_eq!(pedidos(&canal), ["x"]);
 }
@@ -344,6 +345,12 @@ fn migracao_leva_os_dados_e_desfaz_se_falhar() {
     assert!(migrar(&mut conexao, &[v1, v2, "NADA"]).is_err());
     assert_eq!(versao(&conexao), 1);
     assert!(conexao.prepare("SELECT b FROM t").is_err());
+
+    // Aqui só o COMMIT falha.
+    let orfa = "CREATE TABLE f (a INTEGER REFERENCES p (a) DEFERRABLE INITIALLY DEFERRED);
+        CREATE TABLE p (a INTEGER PRIMARY KEY); INSERT INTO f VALUES (9);";
+    assert!(migrar(&mut conexao, &[v1, orfa]).is_err());
+    assert_eq!(versao(&conexao), 1);
 
     for _ in 0..2 {
         migrar(&mut conexao, &[v1, v2]).unwrap();
