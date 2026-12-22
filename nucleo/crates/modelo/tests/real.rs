@@ -442,14 +442,15 @@ impl Provedor for Inventado {
         "claude"
     }
 
-    fn ficha(&self, _: &str) -> Option<Ficha> {
+    /// Só conhece o modelo cujo preço a conta usa: `ligar` falha com qualquer outro.
+    fn ficha(&self, modelo: &str) -> Option<Ficha> {
         let normal = Tarifa {
             entrada: 1,
             cache_gravado: 1,
             cache_lido: 1,
             saida: 1,
         };
-        Some(Ficha {
+        (modelo == MODELO).then_some(Ficha {
             desliga_raciocinio: true,
             preco: Preco {
                 normal,
@@ -602,11 +603,12 @@ async fn chamada_sem_consumo_conta_pelo_pior_caso() {
     let mut conta = Conta::default();
     let modelos = ligar(recusado(), &conta);
     let pergunta = aquecimento();
+    let pior = conta.reservar(&pergunta.pedido, &pergunta.opcoes).unwrap();
     let mut chamadas = 0;
     // Com a reserva quebrada, o limite de voltas faz o teste falhar em vez de não acabar.
     while chamadas < 100 && conta.escolher(&modelos, &pergunta).await.is_ok() {
         chamadas += 1;
-        assert!(conta.sem_medida >= chamadas * SAIDA_MAXIMA * SAIDA);
+        assert_eq!(conta.sem_medida, chamadas * pior);
     }
     // Nada foi medido, e mesmo assim a conta para.
     assert_eq!((chamadas, conta.medido), (18, 0));
@@ -668,24 +670,25 @@ async fn plano_e_cancelamento_sem_consumo_contam_pelo_pior_caso() {
 
 #[test]
 fn a_chave_so_e_lida_depois_de_liberar() {
-    let ambiente = |execucao: &'static str, chave: &'static str| {
+    let ambiente = |execucao: &'static str, tentativa: &'static str, chave: &'static str| {
         move |nome: &str| match nome {
             "GITHUB_RUN_NUMBER" => Some(execucao.to_owned()),
-            "GITHUB_RUN_ATTEMPT" => Some("1".into()),
+            "GITHUB_RUN_ATTEMPT" => Some(tentativa.to_owned()),
             "SAIDA" => Some("saida".into()),
             _ => Some(chave.to_owned()),
         }
     };
-    assert_eq!(
-        autorizar(ambiente("3", "chave-inventada")).unwrap().1,
-        PathBuf::from("saida")
-    );
-    assert!(autorizar(ambiente("3", "")).is_err());
-    let recusada = autorizar(|nome| {
-        assert_ne!(nome, "ANTHROPIC_API_KEY", "a chave foi lida");
-        ambiente("4", "chave-inventada")(nome)
-    });
-    assert!(recusada.is_err());
+    let (_, pasta) = autorizar(ambiente("3", "1", "chave-inventada")).unwrap();
+    assert_eq!(pasta, PathBuf::from("saida"));
+    assert!(autorizar(ambiente("3", "1", "")).is_err());
+    // Uma execução além das autorizadas e a repetição de uma delas.
+    for (execucao, tentativa) in [("4", "1"), ("1", "2")] {
+        let recusada = autorizar(|nome| {
+            assert_ne!(nome, "ANTHROPIC_API_KEY", "a chave foi lida");
+            ambiente(execucao, tentativa, "chave-inventada")(nome)
+        });
+        assert!(recusada.is_err());
+    }
 }
 
 #[tokio::test]
