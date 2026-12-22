@@ -77,9 +77,10 @@ pub struct Id(pub(crate) i64);
 pub struct App(String);
 
 const EXTENSOES: &[&str] = &[
-    "csv", "doc", "docm", "docx", "eml", "gif", "heic", "htm", "html", "jpeg", "jpg", "json",
-    "key", "md", "msg", "numbers", "odp", "ods", "odt", "pages", "pdf", "png", "ppt", "pptm",
-    "pptx", "rtf", "txt", "xls", "xlsm", "xlsx", "xml", "zip",
+    "csv", "doc", "docm", "docx", "dotx", "eml", "epub", "gif", "heic", "htm", "html", "jpeg",
+    "jpg", "json", "key", "md", "mov", "mp4", "msg", "numbers", "odp", "ods", "odt", "pages",
+    "pdf", "png", "pps", "ppsx", "ppt", "pptm", "pptx", "rtf", "tif", "tiff", "txt", "xls", "xlsb",
+    "xlsm", "xlsx", "xml", "zip",
 ];
 
 impl App {

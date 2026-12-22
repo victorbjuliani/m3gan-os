@@ -47,8 +47,9 @@ fn app_e_identificador_e_nao_titulo_de_janela() {
 
 #[test]
 fn nome_de_documento_nao_e_app() {
-    let extensoes = "csv doc docm docx eml gif heic htm html jpeg jpg json key md msg numbers odp \
-        ods odt pages pdf png ppt pptm pptx rtf txt xls xlsm xlsx xml zip";
+    let extensoes = "csv doc docm docx dotx eml epub gif heic htm html jpeg jpg json key md mov \
+        mp4 msg numbers odp ods odt pages pdf png pps ppsx ppt pptm pptx rtf tif tiff txt xls \
+        xlsb xlsm xlsx xml zip";
     for extensao in extensoes.split_whitespace() {
         let nome = format!("Contrato-Ana.{extensao}");
         assert!(App::novo(&nome).is_none(), "{nome}");

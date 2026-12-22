@@ -10,14 +10,16 @@ pub const MARCA: &str = "[oculto]";
 /// Em caracteres. Segura um e-mail ou documento colado no pedido.
 pub const LIMITE: usize = 500;
 
-const UNIDADES: &str = "zero|uma?|dois|duas|tr[eê]\\p{M}*s|quatro|cinco|seis|meia|sete|oito|nove";
+const UNIDADES: &str = "zero|dois|duas|tr[eê]\\p{M}*s|quatro|cinco|seis|meia|sete|oito|nove";
 const DEZENAS: &str = "dez|onze|doze|treze|quatorze|catorze|quinze|dezesseis|dezessete|dezoito|\
     dezenove|vinte|trinta|quarenta|cinquenta|sessenta|setenta|oitenta|noventa";
 const CENTENAS: &str = "cem|cento|duzentos|trezentos|quatrocentos|quinhentos|seiscentos|\
     setecentos|oitocentos|novecentos";
-/// Letra ditada, sozinha ou pelo nome. Ficam de fora as que também são palavra comum.
-const LETRAS: &str = "[a-df-np-z]|be|ce|efe|ge|aga|jota|ka|eme|ene|pe|erre|te|ve|dabli[ou]|\
-    xis|ipsilon|ze";
+/// Letra ditada, sozinha ou pelo nome, que não é palavra comum.
+const LETRAS: &str = "[b-df-np-z]|be|ce|efe|ge|aga|jota|ka|eme|ene|pe|erre|te|dabli[ou]|xis|\
+    ipsilon|ze";
+/// Letra ou número que também é palavra comum. Só conta no meio dos outros.
+const COMUNS: &str = "a|e|o|de|ele|esse|que|uma?";
 
 struct Regras {
     /// O segredo pode vir antes ou depois destas palavras.
@@ -25,6 +27,8 @@ struct Regras {
     /// Palavras comuns, que só contam com um indício de que o segredo está no pedido.
     suspeita: Regex,
     indicio: Regex,
+    /// Código ditado: dois números, um número ao lado de uma letra, ou três símbolos.
+    ditado: Regex,
     sigla: Regex,
     /// "São Paulo" e "qual é o código", que não são indício.
     sem_indicio: Regex,
@@ -40,22 +44,27 @@ static REGRAS: LazyLock<Regras> = LazyLock::new(|| {
     let regex = |texto: String| Regex::new(&texto).expect("regra fixa, coberta pelos testes");
     let codigo_de = "acesso|seguran|verifica|confirma|autentica|ativa|desbloqueio|sms|whatsapp";
     let chave_de = "api|acesso|seguran|secreta|privada|pix";
+    let forte = format!("{UNIDADES}|{LETRAS}");
+    let simbolo = format!("{forte}|{COMUNS}");
     Regras {
         segredo: regex(format!(
-            r"\b(?:(?:contras)?senha\w*|palavras?[- ]passe|passwords?|passcodes?|pins?\d*|cvvs?|cvcs?|tokens?|otp|api\s+key|segredos?|palavras?\s+secretas?|frases?\s+de\s+recuperacao|credencia(?:l|is)|(?:chaves?\s+(?:d[aeo]\s+)?(?:{chave_de})|codigos?\s+(?:d[aeo]\s+)?(?:{codigo_de}))\w*)\b"
+            r"\b(?:(?:contras)?senha\w*|palavras?[- ]passe|\w*password\w*|passcodes?|pins?\d*|cvvs?|cvcs?|tokens?|otp|api[\s\-]*key|segredos?|palavras?\s+secretas?|frases?\s+de\s+recuperacao|credencia(?:l|is)|(?:chaves?\s+(?:d[aeo]\s+)?(?:{chave_de})|codigos?\s+(?:d[aeo]\s+)?(?:{codigo_de}))\w*)\b"
         )),
         suspeita: regex(r"\b(?:codigos?|chaves?)\b".into()),
         indicio: regex(format!(
-            r"\d|[:=]|\b(?:(?:eh|sao|era|foi)\b|como\s+(?:\w+\s+)?(?:codigo|chave)|(?:digit|insir|inser|preench|inform)[aeo]|(?:{DEZENAS}|{CENTENAS}|mil)\b|(?:{UNIDADES})\W+(?:e\s+)?(?:{UNIDADES}|{LETRAS})\b|(?:{LETRAS})\W+(?:{UNIDADES})\b|(?:{LETRAS})(?:\W+(?:{LETRAS})\b){{2}})"
+            r"\d|[:=]|\b(?:eh|sao|sera|era|foi|como\s+(?:\w+\s+)?(?:codigo|chave)|digit(?:a|e|ar)|insir[ao]|inser(?:e|ir)|preench(?:a|e|er)|inform(?:a|e|ar)|{DEZENAS}|{CENTENAS}|mil)\b"
+        )),
+        ditado: regex(format!(
+            r"\b(?:(?:{UNIDADES}|uma?)\W+(?:e\s+)?(?:{UNIDADES}|uma?)|(?:{UNIDADES})\W+(?:a|{LETRAS})|(?:a|{LETRAS})\W+(?:{UNIDADES})|(?:{forte})\W+(?:{simbolo})\W+(?:{simbolo})|(?:{simbolo})\W+(?:{forte})\W+(?:{simbolo})|(?:{simbolo})\W+(?:{simbolo})\W+(?:{forte}))\b"
         )),
         sigla: regex(r"\b\p{Lu}{4,}\b".into()),
         sem_indicio: regex(
-            r"\bS(?:ão|a\u{303}o)\s+\p{Lu}|(?i:\bqual\s+(?:é|e\u{301}|eh)\b)".into(),
+            r"\bS(?:ão|a\u{303}o|ao)\s+\p{Lu}|(?i:\bqual\s+(?:é|e\u{301}|eh)\b)".into(),
         ),
         e_acentuado: regex(r"(?i)(?:é|e\u{301})(?:\W|$)".into()),
         cartao: regex(r"\bcart(?:ao|oes)\b".into()),
         numero: regex(format!(
-            r"(?i)(?<data>\b(?:(?:19|20)\d\d-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])|(?:0?[1-9]|[12]\d|3[01])[-.](?:0?[1-9]|1[0-2])[-.](?:19|20)\d\d)\b)|(?<digitos>\d+)|\b(?:(?<um>{UNIDADES}|mil)|(?<dois>{DEZENAS})|{CENTENAS})\b"
+            r"(?i)(?<data>\b(?:(?:19|20)\d\d-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])|(?:0?[1-9]|[12]\d|3[01])[-.](?:0?[1-9]|1[0-2])[-.](?:19|20)\d\d)\b)|(?<digitos>\d+)|\b(?:(?<um>{UNIDADES}|uma?)|(?<mil>mil)|(?<dois>{DEZENAS})|{CENTENAS})\b"
         )),
         entre_numeros: regex(r"(?i)^[\s,;.\-]*(e\s+)?$".into()),
         longa: regex(r"[\w\-]{20,}".into()),
@@ -66,41 +75,38 @@ static REGRAS: LazyLock<Regras> = LazyLock::new(|| {
 /// Devolve o texto sem os segredos e com até [`LIMITE`] caracteres.
 ///
 /// Só reconhece o que tem jeito de segredo. Passam uma palavra comum ao lado de "código",
-/// sem outro indício, e um número curto sem nada que o anuncie.
+/// sem outro indício, um símbolo só ditado perto dela e um número curto sem nada que o
+/// anuncie.
 pub fn mascarar(texto: &str) -> String {
     let regras = &*REGRAS;
     let simples = simplificar(texto);
-    let suspeito = regras.suspeita.is_match(&simples)
-        && (regras.indicio.is_match(&simples) || regras.sigla.is_match(texto));
-    if suspeito || regras.segredo.is_match(&simples) {
+    if regras.segredo.is_match(&simples) {
         return MARCA.into();
     }
-    // Perto de "cartão", os quatro dígitos finais e o código de três também saem.
-    let minimo = if regras.cartao.is_match(&simples) {
-        3
-    } else {
-        6
-    };
-    let sem_numeros = trocar_numeros(texto, minimo);
-    let sem_chaves = regras
-        .longa
-        .replace_all(&sem_numeros, |achado: &Captures<'_>| {
-            // "otorrinolaringologista" também passa de 20 letras.
-            let comum = regras.palavra_comum.is_match(&achado[0]);
-            if comum {
-                achado[0].to_owned()
-            } else {
-                MARCA.to_owned()
-            }
-        });
-    sem_chaves.chars().take(LIMITE).collect()
+    if regras.suspeita.is_match(&simples) {
+        let resto = simplificar(&regras.sem_indicio.replace_all(texto, " "));
+        let indicios = [&regras.indicio, &regras.ditado];
+        if indicios.iter().any(|regra| regra.is_match(&resto)) || regras.sigla.is_match(texto) {
+            return MARCA.into();
+        }
+    }
+    let sem_chaves = regras.longa.replace_all(texto, |achado: &Captures<'_>| {
+        // "otorrinolaringologista" também passa de 20 letras.
+        let comum = regras.palavra_comum.is_match(&achado[0]);
+        if comum {
+            achado[0].to_owned()
+        } else {
+            MARCA.to_owned()
+        }
+    });
+    let sem_numeros = trocar_numeros(&sem_chaves, regras.cartao.is_match(&simples));
+    sem_numeros.chars().take(LIMITE).collect()
 }
 
 /// Minúsculas, sem os acentos que o vocabulário usa e com "é" escrito "eh" para não se confundir com "e". Aceita o
 /// acento em caractere separado, comum no macOS.
 fn simplificar(texto: &str) -> String {
-    let texto = REGRAS.sem_indicio.replace_all(texto, "");
-    let texto = REGRAS.e_acentuado.replace_all(&texto, "eh ");
+    let texto = REGRAS.e_acentuado.replace_all(texto, "eh ");
     let sem_acento = |letra| match letra {
         'á' | 'ã' => Some('a'),
         'ê' => Some('e'),
@@ -117,9 +123,10 @@ fn simplificar(texto: &str) -> String {
         .collect()
 }
 
-/// Troca pela marca cada sequência de números, em algarismo ou por extenso, que soma pelo
-/// menos `minimo` algarismos.
-fn trocar_numeros(texto: &str, minimo: usize) -> String {
+/// Troca pela marca cada sequência de seis algarismos ou mais, contando os ditos por
+/// extenso. Perto de "cartão" bastam três, para pegar o final do número e o código de trás.
+fn trocar_numeros(texto: &str, perto_de_cartao: bool) -> String {
+    let (minimo, mil) = if perto_de_cartao { (3, 3) } else { (6, 1) };
     let mut saida = String::new();
     let mut copiado = 0;
     // Início, fim, algarismos da sequência e algarismos do último número dela.
@@ -133,20 +140,25 @@ fn trocar_numeros(texto: &str, minimo: usize) -> String {
     };
     for achado in REGRAS.numero.captures_iter(texto) {
         let numero = achado.get_match();
+        let tem = |nome| achado.name(nome).is_some();
+        // Data grudada em outro número não é data.
+        let solta = !texto[..numero.start()].ends_with(['-', '.'])
+            && !texto[numero.end()..].starts_with('-');
         let algarismos = match () {
-            _ if achado.name("data").is_some() => 0,
-            _ if achado.name("digitos").is_some() => numero.len(),
-            _ if achado.name("um").is_some() => 1,
-            _ if achado.name("dois").is_some() => 2,
+            _ if tem("data") && solta => 0,
+            _ if tem("data") || tem("digitos") => numero.len(),
+            _ if tem("um") => 1,
+            _ if tem("mil") => mil,
+            _ if tem("dois") => 2,
             _ => 3,
         };
         let (inicio, fim, soma, ultimo) = atual;
         let entre = REGRAS.entre_numeros.captures(&texto[fim..numero.start()]);
         let com_e = entre.as_ref().is_some_and(|entre| entre.get(1).is_some());
         // "vinte e três" são dois algarismos, e "cem e duzentos", dois números.
-        let composto = com_e && ultimo > algarismos;
-        let segue = entre.is_some() && (!com_e || composto || (ultimo, algarismos) == (1, 1));
-        atual = if soma > 0 && algarismos > 0 && segue {
+        let composto = com_e && ultimo > algarismos && !tem("digitos");
+        let junta = !com_e || composto || perto_de_cartao || ultimo.max(algarismos) < 3;
+        atual = if soma > 0 && algarismos > 0 && entre.is_some() && junta {
             let mais = if composto { 0 } else { algarismos };
             (inicio, numero.end(), soma + mais, algarismos)
         } else {

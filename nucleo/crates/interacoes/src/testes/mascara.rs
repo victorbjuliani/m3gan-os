@@ -25,6 +25,10 @@ fn pedido_que_fala_de_segredo_sai_inteiro() {
         "tokens",
         "OTP",
         "API key",
+        "api-key",
+        "apikey",
+        "DB_PASSWORD",
+        "palavras São Senhas",
         "segredo",
         "segredos",
         "palavra secreta",
@@ -87,12 +91,24 @@ fn codigo_ou_chave_com_indicio_tira_o_pedido_inteiro() {
         "o código margarida é esse",
         "usa margarida como código",
         "usa margarida como minha chave",
+        "os códigos SÃO margarida",
+        "o código será margarida",
+        "o código do café é margarida",
+        "qual é o código? é margarida",
+        "usa margarida como  código",
         "digita margarida no código",
+        "manda digitar margarida no código",
         "digite o código margarida",
         "insere margarida no código",
         "insira margarida no código",
+        "insiro margarida no código",
+        "manda inserir margarida no código",
         "preenche o código com margarida",
+        "preencha o código com margarida",
+        "manda preencher o código com margarida",
         "informa o código margarida",
+        "informe o código margarida",
+        "manda informar o código margarida",
         // Algarismo, sozinho ou com letra.
         "o código 48 29 chegou",
         "o código 7 chegou",
@@ -118,6 +134,14 @@ fn codigo_ou_chave_com_indicio_tira_o_pedido_inteiro() {
         "código três bê",
         "o código x k q chegou",
         "o código jota xis agá chegou",
+        "código a-dois",
+        "código um dois",
+        "o código K O Q chegou",
+        "o código A E I O chegou",
+        "o código E sete O nove chegou",
+        "o código esse nove ele quatro chegou",
+        "o código dê três quê cinco chegou",
+        "o código e um x chegou",
         "o código XKQZ chegou",
     ] {
         assert_eq!(mascarar(pedido), MARCA, "{pedido}");
@@ -146,12 +170,26 @@ fn conhece_os_numeros_por_extenso() {
 
 #[test]
 fn conhece_as_letras_ditadas() {
-    let nomes = "a z bê cê efe gê agá jota ka eme ene pê erre tê vê dáblio dabliu xis ípsilon zê";
+    let nomes =
+        "b d f n p z bê cê efe gê agá jota ka eme ene pê erre tê dáblio dabliu xis ípsilon zê";
     for nome in nomes.split_whitespace() {
         for codigo in [
             format!("o código {nome} três chegou"),
             format!("o código três {nome} chegou"),
             format!("o código {nome} {nome} {nome} chegou"),
+        ] {
+            assert_eq!(mascarar(&codigo), MARCA, "{codigo}");
+        }
+    }
+}
+
+#[test]
+fn letra_que_e_palavra_comum_conta_no_meio_das_outras() {
+    for nome in "a e o dê ele esse quê um uma".split_whitespace() {
+        for codigo in [
+            format!("o código {nome} jota {nome} chegou"),
+            format!("o código jota {nome} {nome} chegou"),
+            format!("o código {nome} {nome} jota chegou"),
         ] {
             assert_eq!(mascarar(&codigo), MARCA, "{codigo}");
         }
@@ -182,6 +220,25 @@ fn numero_comprido_sai_sem_palavra_nenhuma() {
         ("usa 482913 em 2026-12-22", "usa [oculto] em 2026-12-22"),
         ("usa sk-ABCDEFGHIJKLMNOPQ", "usa [oculto]"),
         ("usa abcdefghij-klmnopqrs", "usa [oculto]"),
+        ("usa sk-abcdef482913ghijklmnop aí", "usa [oculto] aí"),
+        ("usa ghp_ABcd123456EFghIJkl aí", "usa [oculto] aí"),
+        (
+            "usa ABCDEFGHIJKLMNOPQRST e TSRQPONMLKJIHGFEDCBA",
+            "usa [oculto] e [oculto]",
+        ),
+        ("usa quatro oito dois nove um E três", "usa [oculto]"),
+        (
+            "o número é vinte e três e quarenta e cinco e sessenta e sete",
+            "o número é [oculto]",
+        ),
+        ("usa 48 e 29 e 13", "usa [oculto]"),
+        ("usa 10 e 2 e 10 e 2", "usa [oculto]"),
+        ("usa 4829-12-12-2026", "usa [oculto]"),
+        ("usa 12-12-2026-4829", "usa [oculto]"),
+        ("usa 4829.12.12.2026", "usa [oculto]"),
+        ("usa 2026-12-2299", "usa [oculto]"),
+        ("usa 22-12-4826", "usa [oculto]"),
+        ("usa A2026-12-22", "usa A[oculto]"),
         ("usa ABCDEFGHIJKLMNOPQRST", "usa [oculto]"),
     ] {
         assert_eq!(mascarar(pedido), esperado, "{pedido}");
@@ -196,6 +253,22 @@ fn perto_de_cartao_saem_tres_algarismos() {
         (
             "o carta\u{303}o tre\u{302}s um meia",
             "o carta\u{303}o [oculto]",
+        ),
+        (
+            "paga no cartão final quarenta e oito e vinte e nove",
+            "paga no cartão final [oculto]",
+        ),
+        (
+            "o cartão termina em 48 e 29",
+            "o cartão termina em [oculto]",
+        ),
+        (
+            "o cartão termina em 482 e 913",
+            "o cartão termina em [oculto]",
+        ),
+        (
+            "paga no cartão final mil e dois",
+            "paga no cartão final [oculto]",
         ),
         ("dos cartões, o 4829", "dos cartões, o [oculto]"),
         (
@@ -214,6 +287,15 @@ fn pedido_comum_passa_sem_mudanca() {
         "abre o relatório de 2026-12-22",
         "marca em 22-12-2026 14:30",
         "marca em 1.2.2026",
+        "marca em 1999-12-22",
+        "marca em 2026-05-22",
+        "marca em 2026-12-15",
+        "marca em 2026-12-31",
+        "marca em 31-12-2026",
+        "marca em 22-05-2026",
+        "marca em 22-12-1999",
+        "soma alguma 12345",
+        "abre a planilha de cem mil reais",
         "desenha uma resenha em 22/12/2026",
         "soma 12345 com um",
         "soma vinte e cinco mil",
@@ -233,6 +315,21 @@ fn pedido_comum_passa_sem_mudanca() {
         "abre o código do cliente São Paulo",
         "abre o co\u{301}digo do cliente Sa\u{303}o Paulo",
         "qual é o código do produto",
+        "Qual é o código do produto",
+        "qual eh o código",
+        "qual e\u{301} o código",
+        "qual  é o código",
+        "qual é o código e qual é a chave",
+        "abre o codigo do cliente Sao Paulo",
+        "abre o código do milho",
+        "vê um código de exemplo",
+        "vê uma chave de fenda na loja",
+        "entrega a chave a uma colega",
+        "abre as informações do código do consumidor",
+        "abre o código do certificado digital",
+        "digitaliza o código de conduta",
+        "revisa o código e o e-mail",
+        "revisa o código e a que ele mandou",
         "o código do café azul",
         "o código de ética da empresa",
         "o código x k chegou",
