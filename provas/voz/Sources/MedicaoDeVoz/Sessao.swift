@@ -43,7 +43,10 @@ public final class Sessao {
     public private(set) var medidas: [Int: Medida] = [:]
     public var escolhido: Reconhecedor? { consultas.first(where: \.serve)?.reconhecedor }
     public var frase: String { roteiro[indice] }
-    public var texto: String { finais + provisorio }
+    public var texto: String {
+        (finais + " " + provisorio).split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    }
+    public var podeFalar: Bool { fase == .pronta || fase == .gravando }
 
     private(set) var tentativas: [Int: Int] = [:]
     private var (finais, provisorio) = ("", "")
@@ -81,7 +84,7 @@ public final class Sessao {
         fase = .instalando
         do {
             try await ouvinte.instalar(escolhido)
-            if vez == self.vez { await preparar(escolhido) }
+            if vez == self.vez { await abrir() }
         } catch { if vez == self.vez { falhar(Falha.instalacao(error.localizedDescription)) } }
     }
 
@@ -168,7 +171,7 @@ public final class Sessao {
         case .falha(let falha): falhar(falha)
         case .trecho(let trecho, let final):
             provisorio = final ? "" : trecho
-            if final { finais += trecho }
+            if final { finais += " " + trecho }
             if primeiraPalavra == nil, !palavras(de: trecho).isEmpty { primeiraPalavra = agora() }
         }
     }

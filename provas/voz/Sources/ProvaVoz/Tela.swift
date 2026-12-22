@@ -39,7 +39,7 @@ private struct Tela: View {
             } else {
                 Button("Segure para falar") {}
                     .buttonStyle(Segurar { $0 ? sessao.apertar() : soltar() })
-                    .disabled(sessao.fase != .pronta && sessao.fase != .gravando)
+                    .disabled(!sessao.podeFalar)
             }
             Button("Repetir") { Task { await sessao.abrir() } }.disabled(!sessao.podeRepetir)
             Button("Próxima") { Task { await sessao.avancar() } }.disabled(!sessao.podeAvancar)

@@ -12,6 +12,13 @@ struct AparelhoTests {
         #expect(trocouDeMicrofone(antes: antes, agora: agora) == esperado)
     }
 
+    @Test("Só o SpeechTranscriber depende do aparelho")
+    func funciona() {
+        #expect(Reconhecedor.speechTranscriber.funciona(comFala: true))
+        #expect(!Reconhecedor.speechTranscriber.funciona(comFala: false))
+        #expect(Reconhecedor.dictationTranscriber.funciona(comFala: false))
+    }
+
     @Test("Só aceita o português do Brasil", arguments: [
         ("pt-BR", true), ("pt_BR", true), ("pt-PT", false), ("pt", false),
     ])

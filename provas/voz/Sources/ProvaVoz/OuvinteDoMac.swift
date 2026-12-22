@@ -43,18 +43,23 @@ private enum Transcritor {
     }
 }
 
+extension Consulta.Portugues {
+    init(_ status: AssetInventory.Status) {
+        self =
+            switch status {
+            case .installed: .instalado
+            case .unsupported: .naoAceito
+            default: .faltaInstalar
+            }
+    }
+}
+
 final class OuvinteDoMac: Ouvinte {
     func consultar(_ reconhecedor: Reconhecedor) async -> Consulta {
-        // A Apple só limita o SpeechTranscriber por hardware.
-        let disponivel = reconhecedor != .speechTranscriber || SpeechTranscriber.isAvailable
+        let disponivel = reconhecedor.funciona(comFala: SpeechTranscriber.isAvailable)
         var portugues = Consulta.Portugues.naoAceito
         if let transcritor = await Transcritor(reconhecedor) {
-            portugues =
-                switch await AssetInventory.status(forModules: [transcritor.modulo]) {
-                case .installed: .instalado
-                case .unsupported: .naoAceito
-                default: .faltaInstalar
-                }
+            portugues = .init(await AssetInventory.status(forModules: [transcritor.modulo]))
         }
         return Consulta(reconhecedor, disponivel: disponivel, portugues: portugues)
     }
@@ -87,7 +92,7 @@ final class OuvinteDoMac: Ouvinte {
     }
 }
 
-private final class GravacaoDoMac: Gravacao {
+final class GravacaoDoMac: Gravacao {
     private let motor = AVAudioEngine()
     private let analisador: SpeechAnalyzer
     private let conversor: Conversor
@@ -109,8 +114,11 @@ private final class GravacaoDoMac: Gravacao {
         guard let atual = microfoneAtual else { throw Falha.semMicrofone }
         aparelho = atual
         observador = NotificationCenter.default.addObserver(
-            forName: .AVAudioEngineConfigurationChange, object: motor, queue: .main
-        ) { [weak self] _ in MainActor.assumeIsolated { self?.mudouOAudio() } }
+            forName: .AVAudioEngineConfigurationChange, object: motor, queue: nil
+        ) { [weak self] _ in
+            // Só depois que o aviso retorna: a Apple proíbe liberar o motor dentro dele.
+            Task { @MainActor in self?.mudouOAudio() }
+        }
         try ligar()
     }
 
@@ -123,7 +131,8 @@ private final class GravacaoDoMac: Gravacao {
     }
 
     /// O motor para sozinho quando o áudio muda. Com o mesmo aparelho, a gravação continua.
-    private func mudouOAudio() {
+    func mudouOAudio() {
+        guard observador != nil else { return }
         if trocouDeMicrofone(antes: aparelho, agora: microfoneAtual) { return avisar(.falha(.trocaDeMicrofone)) }
         do { try ligar() } catch { avisar(.falha(.reconhecimento(error.localizedDescription))) }
     }
@@ -144,6 +153,7 @@ private final class GravacaoDoMac: Gravacao {
 
     private func desligar() {
         if let observador { NotificationCenter.default.removeObserver(observador) }
+        observador = nil
         motor.stop()
         conversor.entrada.finish()
     }

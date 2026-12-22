@@ -53,6 +53,25 @@ struct ConversorTests {
         #expect(avisos == 0)
     }
 
+    @Test("Áudio que não dá para converter vira falha na tela", arguments: [false, true])
+    @MainActor
+    func semConversao(blocoVazio: Bool) async throws {
+        let (audio, entrada) = AsyncStream.makeStream(of: AnalyzerInput.self)
+        // O macOS não codifica MP3, então o conversor não chega a existir. O bloco vazio dá erro na conversão.
+        let mp3 = AVAudioFormat(settings: [
+            AVFormatIDKey: kAudioFormatMPEGLayer3, AVSampleRateKey: 16_000, AVNumberOfChannelsKey: 1,
+        ])!
+        var falha: Falha?
+        let conversor = Conversor(destino: blocoVazio ? destino : mp3, entrada: entrada) { aviso in
+            if case .falha(let recebida) = aviso { falha = recebida }
+        }
+        conversor.receber(tom(taxa: 48_000, canais: 1, blocos: 1, quadros: blocoVazio ? 0 : 4_800)[0])
+        for _ in 0..<200 where falha == nil { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(falha == .reconhecimento("o áudio do microfone não pôde ser convertido."))
+        entrada.finish()
+        for await _ in audio { Issue.record("bloco não convertido chegou ao reconhecedor") }
+    }
+
     @Test("Não repete áudio quando o bloco não vira um número inteiro de quadros")
     func contaQuebrada() async {
         let (audio, entrada) = AsyncStream.makeStream(of: AnalyzerInput.self)

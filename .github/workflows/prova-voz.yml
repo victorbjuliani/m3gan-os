@@ -49,4 +49,6 @@ jobs:
           app=.build/ProvaVoz.app
           test "$(lipo -archs "$app/Contents/MacOS/ProvaVoz")" = arm64
           codesign --verify --strict "$app"
-          plutil -extract NSMicrophoneUsageDescription raw "$app/Contents/Info.plist"
+          for texto in NSMicrophoneUsageDescription NSSpeechRecognitionUsageDescription; do
+            plutil -extract "$texto" raw "$app/Contents/Info.plist"
+          done

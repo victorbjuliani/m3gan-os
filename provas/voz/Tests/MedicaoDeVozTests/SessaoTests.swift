@@ -26,6 +26,10 @@ private final class OuvinteFalso: Ouvinte, Gravacao {
     var pedidos = 0
     var receber: @MainActor (Aviso) -> Void = { _ in }
 
+    func instalarIdioma() {
+        consultas[.speechTranscriber] = Consulta(.speechTranscriber, disponivel: true, portugues: .instalado)
+    }
+
     func consultar(_ reconhecedor: Reconhecedor) async -> Consulta { consultas[reconhecedor]! }
     func instalar(_ reconhecedor: Reconhecedor) async throws {
         instalados.append(reconhecedor)
@@ -119,9 +123,11 @@ struct SessaoTests {
         await sessao.abrir()
         #expect(sessao.fase == .faltaModelo)
         #expect(ouvinte.preparados.isEmpty)
+        ouvinte.antesDeInstalar = { [ouvinte] in ouvinte.instalarIdioma() }
         await sessao.instalar()
         #expect(ouvinte.instalados == [.speechTranscriber])
         #expect(sessao.fase == .pronta)
+        #expect(sessao.consultas[0].descricao.hasSuffix("idioma instalado"))
     }
 
     @Test("Sem nenhum reconhecedor em português, explica e deixa tentar de novo")
@@ -230,6 +236,17 @@ struct SessaoTests {
         #expect(sessao.texto == "abre o Excel")
     }
 
+    @Test("Trechos finais colados viram palavras separadas")
+    func trechosColados() async throws {
+        await sessao.abrir()
+        sessao.apertar()
+        ouvinte.receber(.trecho("Abre", final: true))
+        ouvinte.receber(.trecho("o Excel", final: true))
+        #expect(sessao.texto == "Abre o Excel")
+        await sessao.soltar()
+        #expect(try #require(sessao.medidas[0]).erros == 0)
+    }
+
     @Test("Provisório que não virou final fica fora da conta")
     func provisorioSemFinal() async throws {
         await sessao.abrir()
@@ -274,11 +291,15 @@ struct SessaoTests {
             #expect(sessao.fase == fase)
             #expect(sessao.podeRepetir == repetir, "\(fase)")
             #expect(sessao.podeAvancar == avancar, "\(fase)")
+            #expect(sessao.podeFalar == (fase == .pronta || fase == .gravando), "\(fase)")
         }
         ouvinte.consultas[.speechTranscriber] = Consulta(
             .speechTranscriber, disponivel: true, portugues: .faltaInstalar)
         ouvinte.antesDePedir = { conferir(.verificando, repetir: false, avancar: false) }
-        ouvinte.antesDeInstalar = { conferir(.instalando, repetir: false, avancar: false) }
+        ouvinte.antesDeInstalar = { [ouvinte] in
+            conferir(.instalando, repetir: false, avancar: false)
+            ouvinte.instalarIdioma()
+        }
         ouvinte.antesDePreparar = { conferir(.preparando, repetir: false, avancar: false) }
         ouvinte.antesDeFechar = { [ouvinte] in
             conferir(.transcrevendo, repetir: true, avancar: false)
