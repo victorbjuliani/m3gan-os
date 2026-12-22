@@ -23,7 +23,7 @@ O destino é o provedor de IA configurado para cada papel, pela conta da própri
 - a tela depois da última ação, para conferir se a tarefa terminou;
 - a chave de API, só para autenticar a chamada e nunca no texto enviado ao modelo.
 
-O plano vai para o Claude. As escolhas rápidas podem ir para o Gemini, do Google, que recebe só o pedido e os textos da tela, sem imagem. Para isso, a chave precisa ser do nível pago. Nele, o Google [não usa os dados para melhorar os produtos dele](https://aistudio.google.com/docs/terms), mas [os guarda por 55 dias](https://aistudio.google.com/docs/usage-policies) para detectar abuso, e funcionários autorizados podem ler o que for sinalizado. No nível gratuito, o Google usa os dados nos produtos dele, e por isso ele só serve para telas inventadas.
+O plano e a conferência do fim vão para o Claude. As escolhas rápidas podem ir para o Gemini, do Google, que recebe só o pedido e os textos da tela, sem imagem. Para isso, a chave precisa ser do nível pago. Nele, o Google [não usa os dados para melhorar os produtos dele](https://aistudio.google.com/docs/terms), mas [os guarda por 55 dias](https://aistudio.google.com/docs/usage-policies) para detectar abuso, e funcionários autorizados podem ler o que for sinalizado. Os dados podem passar por qualquer país em que o Google opera. No nível gratuito, o Google usa os dados nos produtos dele, e pessoas podem ler o conteúdo. Por isso, ele só serve para telas inventadas.
 
 O áudio e o registro de interações não são enviados. Senha e código de acesso não podem ir, pela regra de segurança do [AGENTS.md](../AGENTS.md#segurança), e a proteção para os que aparecem como texto comum na tela ainda precisa ser construída.
 
@@ -59,7 +59,7 @@ O registro de interações não guarda áudio, imagem, texto lido na tela, texto
 9. O plano é escrito pelo Claude, pela API: Haiku 5.5 nos pedidos comuns e Sonnet 5.6 nos difíceis. Motivo: o Haiku custa menos e começa a responder antes, e o Sonnet fica para o que ele não resolver.
 10. O modelo planeja uma vez por comando. Cada escolha simples, como qual botão apertar, é resolvida pelo nome na lista da tela ou por uma pergunta rápida, sem plano novo. Motivo: replanejar a cada clique deixaria a assistente lenta.
 11. O plano começa sem raciocínio do modelo. O raciocínio e o Sonnet entram só quando o primeiro plano falha ou o texto a escrever é difícil, nunca a cada clique. Motivo: o raciocínio pode atrasar em segundos o começo da resposta.
-12. A escolha rápida de onde clicar usa o Gemini Decision 2, um modelo de decisão, que recebe opções e devolve uma delas com a confiança. O Haiku 5.5 é a reserva quando não há chave do nível pago, a chamada falha ou o ganho não se confirma no Mac. Motivo: na [issue 22](https://github.com/victorbjuliani/m3gan-os/issues/22), o Gemini respondeu em 0,13 segundo, contra 0,65 do Haiku, com o mesmo acerto. O tempo foi medido a partir do GitHub, com telas inventadas, e ainda não no Mac. O app não depende dele.
+12. A escolha rápida de onde clicar usa o Gemini Decision 2, um modelo de decisão, que recebe opções e devolve uma delas com a confiança. O Haiku 5.5 é a reserva quando não há chave do nível pago, a chamada falha ou o ganho não se confirma no Mac. Motivo: na [issue 22](https://github.com/victorbjuliani/m3gan-os/issues/22), o Gemini respondeu em 0,13 segundo na mediana, contra 0,65 do Haiku. Os dois acertaram todas as telas da nota, que eram fáceis demais para mostrar diferença de acerto. O tempo foi medido a partir do GitHub, com telas inventadas, e ainda não no Mac. O app não depende dele.
 13. Modelo de decisão nunca decide risco. Motivo: o risco segue regras no Mac, para que uma resposta errada do modelo não libere uma ação perigosa.
 
 ### Comandos e voz
@@ -107,5 +107,6 @@ Nenhuma dessas metas foi medida ainda.
 - Licença do projeto.
 - O que aparece quando a pessoa compartilha a tela.
 - Nome para distribuição.
+- Gemini no app distribuído a outras pessoas. Os [termos do Google](https://aistudio.google.com/docs/terms) reservam a API a desenvolvedores, para uso profissional ou de negócios, e a maiores de 18 anos.
 - Envio de trechos do que ela aprendeu ao provedor de IA, junto do pedido. Até essa decisão, nada do aprendizado sai do Mac.
 - Voz de resposta. A prevista é a do macOS, que não envia o texto falado. Uma voz de nuvem enviaria.
