@@ -1,0 +1,163 @@
+//! O que o registro guarda. Os tipos com texto da pessoa não têm `Debug`, para o texto não
+//! ir parar num log.
+
+use std::time::{Duration, SystemTime};
+
+use rusqlite::types::{Assign, FromSql, FromSqlError, FromSqlResult, ToSql, ValueRef};
+use serde::{Deserialize, Serialize, Serializer};
+
+/// Enum gravado e exportado pelo nome.
+macro_rules! nomes {
+    ($(#[$doc:meta])* $tipo:ident { $($variante:ident = $nome:literal),+ $(,)? }) => {
+        $(#[$doc])*
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+        pub enum $tipo {
+            $(#[serde(rename = $nome)] $variante),+
+        }
+
+        impl ToSql for $tipo {
+            fn to_sql(&self, saida: Assign<'_>) -> rusqlite::Result<()> {
+                match self { $(Self::$variante => $nome),+ }.to_sql(saida)
+            }
+        }
+
+        impl FromSql for $tipo {
+            fn column_result(valor: ValueRef<'_>) -> FromSqlResult<Self> {
+                match valor.as_str()? {
+                    $($nome => Ok(Self::$variante),)+
+                    _ => Err(FromSqlError::InvalidType),
+                }
+            }
+        }
+    };
+}
+
+nomes!(Origem {
+    Voz = "voz",
+    Texto = "texto",
+    OutroPrograma = "outro_programa",
+});
+
+nomes!(Resultado {
+    Concluido = "concluido",
+    SemConfirmacao = "sem_confirmacao",
+    Parado = "parado",
+    Recusado = "recusado",
+    Travou = "travou",
+});
+
+nomes!(Avaliacao {
+    Boa = "boa",
+    Ruim = "ruim",
+});
+
+/// Como a pessoa fez o pedido.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Meio {
+    Voz,
+    Texto,
+}
+
+impl From<Meio> for Origem {
+    fn from(meio: Meio) -> Self {
+        match meio {
+            Meio::Voz => Self::Voz,
+            Meio::Texto => Self::Texto,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct Id(pub(crate) i64);
+
+/// Identificador que o sistema informa para um app, como `com.microsoft.Outlook`. Nome de
+/// arquivo e título de janela, que podem trazer texto da tela, não passam.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String")]
+pub struct App(String);
+
+const EXTENSOES: &[&str] = &[
+    "csv", "doc", "docm", "docx", "dotx", "eml", "epub", "gif", "heic", "htm", "html", "jpeg",
+    "jpg", "json", "key", "md", "mov", "mp4", "msg", "numbers", "odp", "ods", "odt", "pages",
+    "pdf", "png", "pps", "ppsx", "ppt", "pptm", "pptx", "rtf", "tif", "tiff", "txt", "xls", "xlsb",
+    "xlsm", "xlsx", "xml", "zip",
+];
+
+impl App {
+    pub fn novo(identificador: &str) -> Option<Self> {
+        let parte_valida = |parte: &str| {
+            !parte.is_empty()
+                && parte
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b))
+        };
+        // "com.apple.iWork.Pages" é um app, e "Contrato.pages", um documento.
+        let documento = !identificador.starts_with("com.apple.")
+            && EXTENSOES.iter().any(|extensao| {
+                let fim = identificador.rsplit('.').next();
+                fim.is_some_and(|fim| fim.eq_ignore_ascii_case(extensao))
+            });
+        let valido = identificador.len() <= 100
+            && identificador.contains('.')
+            && identificador.split('.').all(parte_valida)
+            && !documento;
+        valido.then(|| Self(identificador.into()))
+    }
+}
+
+impl TryFrom<String> for App {
+    type Error = &'static str;
+
+    fn try_from(identificador: String) -> Result<Self, Self::Error> {
+        Self::novo(&identificador).ok_or("não é identificador de app")
+    }
+}
+
+/// Como a tarefa correu. Nenhum campo aceita texto livre.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Dados {
+    /// Quando a pessoa fez o pedido, e não quando a tarefa acabou.
+    #[serde(rename = "quando_em_ms", serialize_with = "exportar_instante")]
+    pub quando: SystemTime,
+    pub apps: Vec<App>,
+    pub passos: u32,
+    pub resultado: Resultado,
+    #[serde(rename = "duracao_em_ms", serialize_with = "exportar_duracao")]
+    pub duracao: Duration,
+    /// Vazio quando não se sabe. Comando sem modelo custa zero.
+    pub custo_em_microdolares: Option<u32>,
+    /// A tarefa leu conteúdo de fora, como e-mail ou página.
+    pub leu_de_fora: bool,
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize)]
+pub struct Interacao {
+    pub id: Id,
+    pub origem: Origem,
+    pub pedido: String,
+    #[serde(flatten)]
+    pub dados: Dados,
+    pub corrige: Option<Id>,
+    pub avaliacao: Option<Avaliacao>,
+    pub trabalho: Option<String>,
+}
+
+pub(crate) fn em_ms(duracao: Duration) -> i64 {
+    duracao.as_millis().try_into().unwrap_or(i64::MAX)
+}
+
+pub(crate) fn desde_1970(instante: SystemTime) -> i64 {
+    em_ms(
+        instante
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap_or_default(),
+    )
+}
+
+fn exportar_instante<S: Serializer>(instante: &SystemTime, saida: S) -> Result<S::Ok, S::Error> {
+    saida.serialize_i64(desde_1970(*instante))
+}
+
+fn exportar_duracao<S: Serializer>(duracao: &Duration, saida: S) -> Result<S::Ok, S::Error> {
+    saida.serialize_i64(em_ms(*duracao))
+}
