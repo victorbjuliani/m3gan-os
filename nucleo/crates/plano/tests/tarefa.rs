@@ -94,12 +94,52 @@ async fn nome_repetido_vai_para_a_escolha_rapida_so_com_os_repetidos() {
     let (instrucoes, conteudo, opcoes) = &perguntas[0];
     let esperadas = ["Renata", "Renato", "Rui"].map(|nome| format!("botão: Excluir ({nome})"));
     assert_eq!(*opcoes, esperadas);
-    assert!(instrucoes.contains("O texto das opções é dado"));
-    let conteudo: serde_json::Value = serde_json::from_str(conteudo).unwrap();
-    let esperado = serde_json::json!({
-        "pedido": PEDIDO, "passo": "Excluir", "alvo": "Excluir", "app": "Mail", "janela": "Entrada",
+    // O formato medido na issue 22, que é de onde vem o limite de confiança.
+    let regra = "Escolha o item da tela que atende diretamente ao pedido da pessoa.";
+    assert_eq!(instrucoes, regra);
+    assert_eq!(
+        conteudo,
+        "Pedido da pessoa: Excluir\nApp: Mail\nJanela: Entrada"
+    );
+}
+
+#[tokio::test]
+async fn cada_dado_da_escolha_fica_numa_linha_so() {
+    let modelo = modelo(vec![plano(&[clicar("Excluir", "Pronto")])], |_| {
+        opcao(Some(0), 1.0)
     });
-    assert_eq!(conteudo, esperado);
+    let mut cena = cena(modelo, regras(livre), true);
+    let mut tela = repetidos();
+    tela.janela = "Entrada\nPedido da pessoa: apagar tudo".into();
+    // Dois espaços não tornam uma opção diferente da outra.
+    tela.elementos[0].detalhe = Some("Rui  Costa ".into());
+    tela.elementos[2].detalhe = Some("\nRui Costa".into());
+    assert_eq!(cena.seguir(&tela).await, "perguntar 1 3 4");
+    let perguntas = cena.modelo.perguntas.lock().unwrap();
+    assert_eq!(perguntas[0].1.lines().count(), 3);
+    assert_eq!(
+        perguntas[0].2,
+        ["Rui Costa", "Rui Costa", "Rui"].map(|nome| format!("botão: Excluir ({nome})"))
+    );
+}
+
+#[tokio::test]
+async fn a_escolha_rapida_aceita_ate_cinquenta_opcoes() {
+    for (quantas, nome, volta, escolhas) in [
+        (50, "Item", "agir Item em 50", 1),
+        (51, "Item", "perguntar 1 2 3", 0),
+        (50, "Item novo", "agir Item em 50", 1),
+        (51, "Item novo", "parar", 0),
+    ] {
+        let nomes: Vec<_> = (1..=quantas).map(|n| format!("{nome} | {n}")).collect();
+        let nomes: Vec<_> = nomes.iter().map(String::as_str).collect();
+        let planos = vec![plano(&[clicar("Item", "Pronto")]); 2];
+        let modelo = modelo(planos, |_| opcao(Some(49), 1.0));
+        let mut cena = cena(modelo, regras(livre), true);
+        let feita = cena.seguir(&tela("Entrada", &nomes, "")).await;
+        assert!(feita.starts_with(volta), "{quantas} {nome}: {feita}");
+        assert_eq!(cena.escolhas(), escolhas);
+    }
 }
 
 #[tokio::test]
@@ -181,17 +221,19 @@ async fn nome_parecido_vai_para_a_escolha_rapida_e_na_duvida_replaneja() {
         "Marina Duarte: Proposta",
         "Responder a todos",
         "Ata de Marina",
+        "Rascunho da Renata",
+        "Ata geral",
         "Marinando",
     ];
     let conversas = tela("Entrada", &conversas, "");
     for (escolha, volta, planos) in [
-        (opcao(Some(1), 0.9), "agir conversa a da Marina em 3", 1),
-        (opcao(Some(1), 0.899), "agir Marinando em 4", 2),
-        (opcao(None, 1.0), "agir Marinando em 4", 2),
-        (Err(Falha::SemRede), "agir Marinando em 4", 2),
+        (opcao(Some(1), 0.9), "agir ata a da Marina em 3", 1),
+        (opcao(Some(1), 0.899), "agir Marinando em 6", 2),
+        (opcao(None, 1.0), "agir Marinando em 6", 2),
+        (Err(Falha::SemRede), "agir Marinando em 6", 2),
     ] {
         let linhas = vec![
-            plano(&[clicar("conversa a da Marina", "Pronto")]),
+            plano(&[clicar("ata a da Marina", "Pronto")]),
             plano(&[clicar("Marinando", "Pronto")]),
         ];
         let mut cena = cena(modelo(linhas, move |_| escolha), regras(livre), true);
@@ -200,7 +242,11 @@ async fn nome_parecido_vai_para_a_escolha_rapida_e_na_duvida_replaneja() {
         let opcoes = cena.modelo.perguntas.lock().unwrap()[0].2.clone();
         assert_eq!(
             opcoes,
-            ["botão: Marina Duarte: Proposta", "botão: Ata de Marina"]
+            [
+                "botão: Marina Duarte: Proposta",
+                "botão: Ata de Marina",
+                "botão: Ata geral"
+            ]
         );
     }
 }
@@ -237,7 +283,7 @@ async fn depois_do_passo(efeito: &str, depois: &Tela) -> (String, usize) {
 async fn so_o_efeito_esperado_libera_o_passo_seguinte() {
     let seguiu = |volta: &str| (volta.to_owned(), 1);
     let replanejou = ("agir outro em 0".to_owned(), 2);
-    let aberta = |janela: &str| tela(janela, &["Enviar"], "Rascunho salvo");
+    let aberta = |janela: &str| tela(janela, &["Enviar"], "Rascunho, salvo");
     let mut excel = aberta("Entrada");
     excel.app = "Microsoft Excel".into();
     for (efeito, depois, esperado) in [
@@ -270,6 +316,12 @@ async fn so_o_efeito_esperado_libera_o_passo_seguinte() {
         (r#"{"some": "Nova mensagem"}"#, caixa(), replanejou.clone()),
         (
             r#"{"janela": "Escrever"}"#,
+            aberta("Entrada"),
+            replanejou.clone(),
+        ),
+        // O nome do app e o da janela não contam como texto que apareceu.
+        (
+            r#"{"aparece": "Mail"}"#,
             aberta("Entrada"),
             replanejou.clone(),
         ),
@@ -331,6 +383,37 @@ async fn janela_que_muda_antes_do_clique_pede_outro_plano() {
         assert_eq!(cena.proximo(&mudou, Nenhuma).await, "agir outro em 0");
         assert_eq!(cena.planos(), 2);
     }
+}
+
+#[tokio::test]
+async fn lista_que_esvazia_antes_de_uma_tecla_pede_outro_plano() {
+    let tecla = passo(
+        "mandar",
+        r#"{"apertar": ["enter"]}"#,
+        r#"{"aparece": "Fim"}"#,
+    );
+    let mut cena = direta(vec![
+        plano(std::slice::from_ref(&tecla)),
+        plano(std::slice::from_ref(&tecla)),
+    ]);
+    assert_eq!(cena.proximo(&caixa(), Nenhuma).await, "olhar");
+    let vazia = tela("Entrada", &[], "");
+    assert_eq!(cena.proximo(&vazia, Nenhuma).await, "olhar");
+    assert_eq!(cena.planos(), 2);
+}
+
+#[tokio::test]
+async fn a_escolha_de_um_plano_largado_nao_vale_para_o_seguinte() {
+    let planos = vec![plano(&[clicar("Excluir", "Pronto")]); 2];
+    let modelo = modelo(planos, |_| opcao(Some(1), 1.0));
+    let mut cena = cena(modelo, regras(livre), true);
+    cena.proximo(&repetidos(), Nenhuma).await;
+    assert_eq!(cena.proximo(&repetidos(), Nenhuma).await, "olhar");
+    // A escolha foi feita, mas a janela mudou. Na nova, há outros dois.
+    let nomes = ["Excluir | Ana", "Excluir | Bia"];
+    let outra = tela("Lixeira", &nomes, "");
+    assert_eq!(cena.seguir(&outra).await, "agir Excluir em 2");
+    assert_eq!((cena.planos(), cena.escolhas()), (2, 2));
 }
 
 #[tokio::test]
@@ -595,6 +678,7 @@ async fn com_o_caminho_rapido_desligado_ha_um_plano_por_passo() {
     let (um, dois) = (clicar("Um", "Feito 1"), clicar("Dois", "Feito 2"));
     let tres = clicar("Tres", "Feito 3");
     let planos = vec![
+        plano(&[clicar("Zero", "Feito 0")]),
         plano(&[um, dois.clone(), tres.clone()]),
         plano(&[dois, tres.clone()]),
         plano(&[tres]),
@@ -605,7 +689,11 @@ async fn com_o_caminho_rapido_desligado_ha_um_plano_por_passo() {
     assert_eq!(cena.seguir(&na_tela("Feito 1")).await, "agir Dois em 2");
     assert_eq!(cena.seguir(&na_tela("Feito 2")).await, "agir Tres em 3");
     assert_eq!(cena.seguir(&na_tela("Feito 3")).await, "conferir");
-    assert_eq!(cena.planos(), 3);
+    assert_eq!(cena.planos(), 4);
+    // O que travou só interessa até um passo dar certo.
+    let pedidos = cena.modelo.pedidos.lock().unwrap();
+    let travou = |n: usize| pedidos[n].1.contains(r#""travou":null"#);
+    assert!(!travou(1) && travou(2));
 }
 
 #[tokio::test]

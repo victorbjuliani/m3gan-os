@@ -37,10 +37,10 @@ pub(crate) enum Achado {
 impl Elemento {
     pub(crate) fn descricao(&self) -> String {
         let Self { papel, nome, .. } = self;
-        match &self.detalhe {
-            Some(detalhe) => format!("{papel}: {nome} ({detalhe})"),
+        uma_linha(&match &self.detalhe {
+            Some(detalhe) => format!("{papel}: {nome} ({})", detalhe.trim()),
             None => format!("{papel}: {nome}"),
-        }
+        })
     }
 }
 
@@ -87,8 +87,12 @@ impl Tela {
 
 /// Só a caixa e os espaços não contam. O acento conta: "avó" e "avô" são pessoas diferentes.
 fn sem_caixa(texto: &str) -> String {
-    let palavras: Vec<_> = texto.split_whitespace().collect();
-    palavras.join(" ").to_lowercase()
+    uma_linha(texto).to_lowercase()
+}
+
+pub(crate) fn uma_linha(texto: impl AsRef<str>) -> String {
+    let palavras: Vec<_> = texto.as_ref().split_whitespace().collect();
+    palavras.join(" ")
 }
 
 /// As palavras entre espaços, para "Enviado" não ser achado em "Enviados". Sem nenhuma
