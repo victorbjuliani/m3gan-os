@@ -30,6 +30,7 @@ class Relatorio(unittest.TestCase):
         for trecho in (
             "HTTP/2.0", "| Escolha | PASS | certa |", "| Plano em linhas | FAIL | de uma vez |",
             "Haiku: **0.800**. Na issue 22 era 0.900", "Erros: nenhum",
+            "| clara | agora | 90 |", "| nenhuma serve | agora | 45 |",
             "| todas | issue 22 | 180 | 98.3%", "| todas | agora | 180 | 100.0% | 94.0% a 100.0% | 0 | 100.0% | 0.50 s",
         ):  # fmt: skip
             self.assertIn(trecho, texto)

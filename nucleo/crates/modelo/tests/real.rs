@@ -6,6 +6,7 @@
 use std::fs::File;
 use std::io::Write;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -234,20 +235,20 @@ async fn conferir_plano(modelos: &Modelos, conta: &mut Conta) -> Result<Conferen
     Ok(("Plano em linhas", certo, visto))
 }
 
-/// Solta um plano longo depois da primeira linha e usa a mesma ligação de novo.
+/// Solta um plano longo depois da primeira linha e usa a mesma ligação de novo. Se a linha
+/// não viesse, o plano teria falhado ou acabado, e não contaria como cancelado.
 async fn conferir_cancelamento(
     modelos: &Modelos,
     conta: &mut Conta,
 ) -> Result<Conferencia, TetoAtingido> {
     let pedido = passos(60);
     let pior = conta.reservar(&pedido, &[])?;
-    let mut linha = None;
     if let Ok(mut plano) = modelos.planejar(&pedido).await {
-        linha = plano.proxima_linha().await;
+        plano.proxima_linha().await;
     }
     let uso = conta.fechar(pior);
     let (seguinte, depois) = conta.escolher(modelos, &aquecimento()).await?;
-    let cancelou = matches!(linha, Some(Ok(_))) && uso.desfecho == Desfecho::Cancelada;
+    let cancelou = uso.desfecho == Desfecho::Cancelada;
     let visto = format!(
         "{:?} em {}, e a escolha seguinte levou {} ({:?})",
         uso.desfecho,
@@ -391,9 +392,14 @@ struct Inventado {
     /// O que cada chamada informa de consumo.
     tokens: Tokens,
     escolha: Result<Escolha, Falha>,
+    /// Quantas escolhas dão certo antes de a rede cair.
+    escolhas: Arc<AtomicU32>,
     preparo: Result<(), Falha>,
+    linhas: u32,
     /// Quanto cada linha do plano demora.
     pausa: Duration,
+    /// Como o plano acaba, e com que consumo.
+    fim: Result<Tokens, Falha>,
 }
 
 struct Linhas(u32, Inventado);
@@ -404,6 +410,7 @@ impl Fluxo for Linhas {
             tokio::time::sleep(self.1.pausa).await;
             if self.0 == 0 {
                 medicao.tokens = self.1.tokens;
+                medicao.tokens = self.1.fim?;
                 return Ok(None);
             }
             self.0 -= 1;
@@ -438,7 +445,7 @@ impl Provedor for Inventado {
     }
 
     fn planejar<'a>(&'a self, _: &'a str, _: &'a Pedido) -> Futuro<'a, Box<dyn Fluxo>> {
-        Box::pin(async { Ok(Box::new(Linhas(4, self.clone())) as Box<dyn Fluxo>) })
+        Box::pin(async { Ok(Box::new(Linhas(self.linhas, self.clone())) as Box<dyn Fluxo>) })
     }
 
     fn escolher<'a>(
@@ -449,6 +456,10 @@ impl Provedor for Inventado {
     ) -> Futuro<'a, Escolha> {
         Box::pin(async {
             medicao.tokens = self.tokens;
+            let restam = |n: u32| n.checked_sub(1);
+            let ordem = Ordering::Relaxed;
+            let resta = self.escolhas.try_update(ordem, ordem, restam);
+            resta.map_err(|_| Falha::SemRede)?;
             self.escolha
         })
     }
@@ -456,18 +467,22 @@ impl Provedor for Inventado {
 
 /// Um provedor que passa em tudo. Cada chamada custa o que for pedido.
 fn inventado(custo: u64) -> Inventado {
+    let tokens = Tokens {
+        entrada: Some(custo),
+        saida: Some(0),
+        ..Default::default()
+    };
     Inventado {
-        tokens: Tokens {
-            entrada: Some(custo),
-            saida: Some(0),
-            ..Default::default()
-        },
+        tokens,
         escolha: Ok(Escolha {
             opcao: Some(0),
             confianca: 0.9,
         }),
+        escolhas: Arc::new(AtomicU32::new(u32::MAX)),
         preparo: Ok(()),
+        linhas: 4,
         pausa: Duration::from_millis(20),
+        fim: Ok(tokens),
     }
 }
 
@@ -549,7 +564,7 @@ async fn para_antes_de_passar_do_teto() {
     assert!((100..360).contains(&ensaio.registros.len()));
     let gasto = ensaio.conta.medido + ensaio.conta.sem_medida;
     assert!(gasto <= TETO, "gastou {gasto}");
-    assert!(TETO * EXECUCOES <= TETO_TOTAL);
+    const { assert!(TETO * EXECUCOES <= TETO_TOTAL) };
 }
 
 #[tokio::test]
@@ -575,21 +590,85 @@ async fn sem_o_basico_nao_mede() {
 
 #[tokio::test]
 async fn conferencia_que_nao_se_confirma_reprova() {
-    // O plano chega de uma vez, e a chave errada é aceita.
-    let de_uma_vez = Inventado {
-        pausa: Duration::ZERO,
-        ..inventado(1)
+    let bom = || inventado(1);
+    let outra = Escolha {
+        opcao: Some(1),
+        confianca: 0.9,
     };
-    let ensaio = ensaiar(de_uma_vez, inventado(1)).await;
-    assert_eq!(reprovadas(&ensaio), ["Plano em linhas", "Chave errada"]);
-
-    // A ligação não informa o consumo.
-    let calado = Inventado {
-        tokens: Tokens::default(),
-        ..inventado(1)
+    let casos = [
+        // O plano chega de uma vez, tem só duas linhas, cai no fim ou não informa o consumo.
+        (
+            Inventado {
+                pausa: Duration::ZERO,
+                ..bom()
+            },
+            vec!["Plano em linhas"],
+        ),
+        (
+            Inventado {
+                linhas: 2,
+                pausa: Duration::from_millis(60),
+                ..bom()
+            },
+            vec!["Plano em linhas"],
+        ),
+        (
+            Inventado {
+                fim: Err(Falha::SemRede),
+                ..bom()
+            },
+            vec!["Plano em linhas"],
+        ),
+        (
+            Inventado {
+                fim: Ok(Tokens::default()),
+                ..bom()
+            },
+            vec!["Plano em linhas"],
+        ),
+        // O plano acaba antes de ser cancelado, ou a ligação não serve mais depois disso.
+        (
+            Inventado { linhas: 0, ..bom() },
+            vec!["Plano em linhas", "Cancelamento no meio"],
+        ),
+        (
+            Inventado {
+                escolhas: Arc::new(AtomicU32::new(1)),
+                ..bom()
+            },
+            vec!["Cancelamento no meio"],
+        ),
+        // A escolha é a errada, ou vem sem o consumo.
+        (
+            Inventado {
+                escolha: Ok(outra),
+                ..bom()
+            },
+            vec!["Escolha"],
+        ),
+        (
+            Inventado {
+                tokens: Tokens::default(),
+                ..bom()
+            },
+            vec!["Escolha"],
+        ),
+    ];
+    for (provedor, esperadas) in casos {
+        assert_eq!(reprovadas(&ensaiar(provedor, recusado()).await), esperadas);
+    }
+    // A chave errada passa no preparo ou na escolha.
+    let no_preparo = Inventado {
+        preparo: Ok(()),
+        ..recusado()
     };
-    let ensaio = ensaiar(calado, recusado()).await;
-    assert_eq!(reprovadas(&ensaio), ["Escolha"]);
+    let na_escolha = Inventado {
+        preparo: recusado().preparo,
+        ..bom()
+    };
+    for errado in [no_preparo, na_escolha] {
+        assert_eq!(reprovadas(&ensaiar(bom(), errado).await), ["Chave errada"]);
+    }
 }
 
 #[test]
