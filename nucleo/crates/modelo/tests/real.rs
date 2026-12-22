@@ -6,104 +6,26 @@
 use std::fs::File;
 use std::io::Write;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use comum::telas::{aquecimento, montar, pedido, registrar, telas};
+use comum::{
+    Autorizacao, Conta, ENTRADA, MODELO, RITMO, SAIDA, SAIDA_MAXIMA, TetoAtingido, ligar, tamanho,
+};
 use modelo::{
-    Chave, Claude, Configuracao, Desfecho, Escolha, Falha, Ficha, Fluxo, Futuro, Medicao,
-    ModeloEscolhido, Modelos, Papel, Pedido, Pergunta, Preco, Provedor, Raciocinio, Tarifa, Tokens,
-    Uso,
+    Chave, Claude, Desfecho, Escolha, Falha, Ficha, Fluxo, Futuro, Medicao, Modelos, Papel, Pedido,
+    Pergunta, Preco, Provedor, Raciocinio, Tarifa, Tokens, Uso,
 };
 use serde_json::{Value, json};
 
-/// O gasto autorizado na issue 54, em bilionésimos de dólar, somando todas as execuções.
-const TETO_TOTAL: u64 = 500_000_000;
-/// O GitHub numera as execuções do workflow. Depois da última, ele não roda mais.
-const EXECUCOES: u64 = 3;
-/// O teto de uma execução.
-const TETO: u64 = 160_000_000;
+mod comum;
 
-const MODELO: &str = "claude-haiku-5-5";
-/// O maior preço normal do Haiku por token, com a entrada gravada no cache.
-const ENTRADA: u64 = 125;
-const SAIDA: u64 = 500;
-/// O teto de tokens que a ligação pede em cada resposta.
-const SAIDA_MAXIMA: u64 = 16_000;
-/// Tokens que não estão no texto daqui: o formato da escolha e o que a API acrescenta.
-const FOLGA: u64 = 4_000;
+/// O gasto da issue 54. A execução dela já aconteceu, e o saldo não passa para outra medição.
+const AUTORIZACAO: Autorizacao = Autorizacao::nova(1, 1, 160_000_000, 500_000_000);
 
 const RODADAS: u32 = 3;
-/// De um começo de chamada ao outro, como na issue 22: 150 por minuto.
-const RITMO: Duration = Duration::from_millis(400);
-
-/// A primeira frase da regra da issue 22. O resto da regra a ligação já acrescenta.
-const REGRA: &str = "Escolha o item da tela que atende diretamente ao pedido da pessoa.";
-const TELAS: &str = concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/../../../provas/decisao/casos.jsonl"
-);
-
-struct Tela {
-    id: String,
-    pergunta: Pergunta,
-}
-
-/// Monta a tela com o mesmo texto da issue 22.
-fn montar(bruta: &Value) -> Tela {
-    let campo = |nome: &str| bruta[nome].as_str().unwrap();
-    let mut conteudo = format!(
-        "Pedido da pessoa: {}\nApp: {}\nJanela: {}",
-        campo("pedido"),
-        campo("app"),
-        campo("janela")
-    );
-    if !campo("texto").is_empty() {
-        conteudo += &format!("\nTexto na tela: {}", campo("texto"));
-    }
-    let descrever = |opcao: &Value| {
-        let nome = opcao["nome"].as_str().unwrap();
-        let papel = opcao["papel"].as_str().unwrap();
-        match opcao["detalhe"].as_str() {
-            Some(detalhe) => format!("{papel}: {nome} ({detalhe})"),
-            None => format!("{papel}: {nome}"),
-        }
-    };
-    let opcoes = bruta["opcoes"].as_array().unwrap();
-    Tela {
-        id: campo("id").into(),
-        pergunta: Pergunta {
-            pedido: pedido(REGRA, &conteudo),
-            opcoes: opcoes.iter().map(descrever).collect(),
-        },
-    }
-}
-
-fn telas() -> Vec<Tela> {
-    let texto = std::fs::read_to_string(TELAS).unwrap();
-    let ler = |linha| montar(&serde_json::from_str(linha).unwrap());
-    texto.lines().map(ler).collect()
-}
-
-/// A tela de aquecimento da issue 22. A resposta certa é a primeira opção.
-fn aquecimento() -> Pergunta {
-    let opcoes =
-        json!([{"papel": "botão", "nome": "Nova nota"}, {"papel": "botão", "nome": "Sair"}]);
-    montar(
-        &json!({"id": "aquecimento", "app": "notas", "pedido": "criar uma nota",
-        "janela": "Notas", "texto": "", "opcoes": opcoes}),
-    )
-    .pergunta
-}
-
-fn pedido(instrucoes: &str, conteudo: &str) -> Pedido {
-    Pedido {
-        instrucoes: instrucoes.into(),
-        conteudo: conteudo.into(),
-        raciocinio: Raciocinio::Desligado,
-    }
-}
-
 fn passos(quantos: u32) -> Pedido {
     let instrucoes = format!(
         "Escreva um plano de {quantos} passos curtos, um por linha, sem título e sem linha em branco."
@@ -114,79 +36,8 @@ fn passos(quantos: u32) -> Pedido {
     )
 }
 
-/// O repositório autorizou um gasto só. Repetir uma execução não muda o número dela, por
-/// isso só vale a primeira tentativa.
-fn liberar(execucao: Option<&str>, tentativa: Option<&str>) -> Result<(), &'static str> {
-    let execucao = execucao.and_then(|n| n.parse().ok());
-    if !execucao.is_some_and(|n: u64| (1..=EXECUCOES).contains(&n)) {
-        return Err("as execuções autorizadas acabaram, ou esta não é do workflow");
-    }
-    if tentativa != Some("1") {
-        return Err("execução repetida: dispare uma nova");
-    }
-    Ok(())
-}
-
-/// Confere a execução antes de pedir a chave. Devolve a chave e a pasta do resultado.
-fn autorizar(ler: impl Fn(&str) -> Option<String>) -> Result<(Chave, PathBuf), &'static str> {
-    let (execucao, tentativa) = (ler("GITHUB_RUN_NUMBER"), ler("GITHUB_RUN_ATTEMPT"));
-    liberar(execucao.as_deref(), tentativa.as_deref())?;
-    let pasta = ler("SAIDA").ok_or("SAIDA ausente")?;
-    let chave = Chave::nova(&ler("ANTHROPIC_API_KEY").unwrap_or_default());
-    let chave = chave.map_err(|_| "ANTHROPIC_API_KEY ausente ou com formato inválido")?;
-    Ok((chave, pasta.into()))
-}
-
-/// O gasto desta execução. Só libera a chamada se o pior caso dela couber no teto.
-#[derive(Clone, Default)]
-struct Conta {
-    usos: Arc<Mutex<Vec<Uso>>>,
-    medido: u64,
-    /// Pior caso das chamadas que acabaram sem informar o consumo.
-    sem_medida: u64,
-}
-
-#[derive(Debug)]
-struct TetoAtingido;
-
-impl Conta {
-    /// Devolve o pior caso da chamada. Um token tem pelo menos um byte, então o tamanho em
-    /// bytes nunca subestima a entrada.
-    fn reservar(&self, pedido: &Pedido, opcoes: &[String]) -> Result<u64, TetoAtingido> {
-        // Cada opção leva um código e uma quebra de linha.
-        let opcoes: usize = opcoes.iter().map(|opcao| opcao.len() + 6).sum();
-        let bytes = (pedido.instrucoes.len() + pedido.conteudo.len() + opcoes) as u64;
-        let pior = (bytes + FOLGA) * ENTRADA + SAIDA_MAXIMA * SAIDA;
-        if self.medido + self.sem_medida + pior > TETO {
-            return Err(TetoAtingido);
-        }
-        Ok(pior)
-    }
-
-    /// Fecha a chamada que acabou de ser medida.
-    fn fechar(&mut self, pior: u64) -> Uso {
-        let uso = self
-            .usos
-            .lock()
-            .unwrap()
-            .pop()
-            .expect("toda chamada é medida");
-        match uso.custo {
-            Some(custo) => self.medido += custo,
-            None => self.sem_medida += pior,
-        }
-        uso
-    }
-
-    async fn escolher(
-        &mut self,
-        modelos: &Modelos,
-        pergunta: &Pergunta,
-    ) -> Result<(Result<Escolha, Falha>, Uso), TetoAtingido> {
-        let pior = self.reservar(&pergunta.pedido, &pergunta.opcoes)?;
-        let escolha = modelos.escolher(pergunta).await;
-        Ok((escolha, self.fechar(pior)))
-    }
+fn texto(pedido: &Pedido) -> usize {
+    pedido.instrucoes.len() + pedido.conteudo.len()
 }
 
 /// O que foi conferido, se deu certo e o que foi visto.
@@ -225,7 +76,7 @@ async fn conferir_escolha(
 
 async fn conferir_plano(modelos: &Modelos, conta: &mut Conta) -> Result<Conferencia, TetoAtingido> {
     let pedido = passos(8);
-    let pior = conta.reservar(&pedido, &[])?;
+    let pior = conta.reservar(texto(&pedido))?;
     let inicio = Instant::now();
     let mut chegadas = Vec::new();
     if let Ok(mut plano) = modelos.planejar(&pedido).await {
@@ -255,7 +106,7 @@ async fn conferir_cancelamento(
     conta: &mut Conta,
 ) -> Result<Conferencia, TetoAtingido> {
     let pedido = passos(60);
-    let pior = conta.reservar(&pedido, &[])?;
+    let pior = conta.reservar(texto(&pedido))?;
     if let Ok(mut plano) = modelos.planejar(&pedido).await {
         plano.proxima_linha().await;
     }
@@ -282,24 +133,6 @@ async fn conferir_chave_errada(
     let visto = format!("preparo: {preparo:?}; escolha: {:?}", escolha.err());
     let certa = preparo == recusada && escolha.err() == recusada;
     Ok(("Chave errada", certa, visto))
-}
-
-/// Uma linha no formato dos registros da issue 22, para a conta ser a mesma.
-fn registrar(rodada: u32, tela: &Tela, escolha: Result<Escolha, Falha>, uso: &Uso) -> Value {
-    let mut registro = json!({
-        "rodada": rodada,
-        "caso": tela.id,
-        "modelo": "haiku",
-        "falha": escolha.err().map(|falha| format!("{falha:?}")),
-        "custo": uso.custo.unwrap_or(0) as f64 / 1e9,
-        "ms": uso.total.as_secs_f64() * 1000.0,
-    });
-    if let Ok(Escolha { opcao, confianca }) = escolha {
-        let codigo = opcao.map_or("outra".into(), |n| format!("o{:02}", n + 1));
-        registro["escolha"] = codigo.into();
-        registro["confianca"] = confianca.into();
-    }
-    registro
 }
 
 /// O roteiro inteiro. Para no teto ou se a ligação não abrir.
@@ -331,21 +164,6 @@ async fn provar(
     Ok(())
 }
 
-fn ligar(provedor: impl Provedor + 'static, conta: &Conta) -> Modelos {
-    let usos = conta.usos.clone();
-    let medidor = Arc::new(move |uso| usos.lock().unwrap().push(uso));
-    // O modelo é fixo aqui, porque o pior caso da conta usa o preço dele.
-    let haiku = ModeloEscolhido {
-        provedor: "claude".into(),
-        modelo: MODELO.into(),
-    };
-    let configuracao = Configuracao {
-        plano: haiku.clone(),
-        escolha: haiku,
-    };
-    Modelos::ligar(configuracao, &[Arc::new(provedor)], medidor).unwrap()
-}
-
 /// A ligação não conta a versão do HTTP que usou. Este cliente tem as mesmas opções de
 /// conexão e não leva chave: a recusa da API já responde.
 async fn versao_do_http() -> String {
@@ -367,13 +185,13 @@ async fn versao_do_http() -> String {
 #[tokio::test]
 #[ignore = "chama a API de verdade e gasta: só pelo workflow prova-modelo.yml"]
 async fn api_de_verdade() {
-    let autorizada = autorizar(|nome| std::env::var(nome).ok());
+    let autorizada = AUTORIZACAO.autorizar(|nome| std::env::var(nome).ok());
     let (chave, pasta) = autorizada.unwrap_or_else(|motivo| panic!("Não rodou: {motivo}."));
     let inventada = Chave::nova("chave-errada-de-proposito").unwrap();
     std::fs::create_dir_all(&pasta).unwrap();
     let mut chamadas = File::create(pasta.join("chamadas.jsonl")).unwrap();
 
-    let mut conta = Conta::default();
+    let mut conta = Conta::nova(&AUTORIZACAO);
     let modelos = ligar(Claude::novo(&chave).unwrap(), &conta);
     let errada = ligar(Claude::novo(&inventada).unwrap(), &conta);
     let mut vistas = Vec::new();
@@ -391,10 +209,8 @@ async fn api_de_verdade() {
     let certas = vistas.len() == 5 && vistas.iter().all(|(_, certa, _)| *certa);
     let resumo = json!({
         "http": versao,
-        "medido": conta.medido as f64 / 1e9,
-        "sem_medida": conta.sem_medida as f64 / 1e9,
-        "teto": TETO as f64 / 1e9,
         "conferencias": vistas,
+        "gasto": conta.resumo(),
     });
     std::fs::write(pasta.join("resumo.json"), resumo.to_string()).unwrap();
     assert!(fim.is_ok(), "parou no teto de gasto");
@@ -529,7 +345,7 @@ async fn ensaiar(provedor: Inventado, errado: Inventado) -> Ensaio {
 }
 
 async fn ensaiar_com(provedor: Inventado, errado: Inventado, ritmo: Duration) -> Ensaio {
-    let mut conta = Conta::default();
+    let mut conta = Conta::nova(&AUTORIZACAO);
     let (modelos, errada) = (ligar(provedor, &conta), ligar(errado, &conta));
     let (mut registros, mut vistas) = (Vec::new(), Vec::new());
     let mut gravar = |registro| registros.push(registro);
@@ -594,16 +410,15 @@ async fn para_antes_de_passar_do_teto() {
     assert!(ensaio.parou_no_teto);
     assert!((100..360).contains(&ensaio.registros.len()));
     let gasto = ensaio.conta.medido + ensaio.conta.sem_medida;
-    assert!(gasto <= TETO, "gastou {gasto}");
-    const { assert!(TETO * EXECUCOES <= TETO_TOTAL) };
+    assert!(gasto <= AUTORIZACAO.teto, "gastou {gasto}");
 }
 
 #[tokio::test]
 async fn chamada_sem_consumo_conta_pelo_pior_caso() {
-    let mut conta = Conta::default();
+    let mut conta = Conta::nova(&AUTORIZACAO);
     let modelos = ligar(recusado(), &conta);
     let pergunta = aquecimento();
-    let pior = conta.reservar(&pergunta.pedido, &pergunta.opcoes).unwrap();
+    let pior = conta.reservar(tamanho(&pergunta)).unwrap();
     let mut chamadas = 0;
     // Com a reserva quebrada, o limite de voltas faz o teste falhar em vez de não acabar.
     while chamadas < 100 && conta.escolher(&modelos, &pergunta).await.is_ok() {
@@ -616,11 +431,15 @@ async fn chamada_sem_consumo_conta_pelo_pior_caso() {
 
 #[test]
 fn o_pior_caso_soma_o_pedido_as_opcoes_e_a_saida() {
-    let opcoes = ["a".repeat(100), "b".repeat(200)];
-    let pedido = pedido(&"c".repeat(1_000), &"d".repeat(2_000));
+    let pergunta = Pergunta {
+        pedido: pedido(&"c".repeat(1_000), &"d".repeat(2_000)),
+        opcoes: vec!["a".repeat(100), "b".repeat(200)],
+    };
     // 3.000 bytes de pedido, 300 de opções, 12 dos códigos e 4.000 de folga, a 125 cada, e
     // 16.000 tokens de saída a 500 cada.
-    let pior = Conta::default().reservar(&pedido, &opcoes).unwrap();
+    let pior = Conta::nova(&AUTORIZACAO)
+        .reservar(tamanho(&pergunta))
+        .unwrap();
     assert_eq!(pior, 7_312 * 125 + 8_000_000);
 }
 
@@ -639,10 +458,8 @@ fn o_preco_da_conta_e_o_da_ligacao() {
 
 #[tokio::test]
 async fn sem_saldo_nenhuma_conferencia_chama() {
-    let mut conta = Conta {
-        medido: TETO,
-        ..Default::default()
-    };
+    let mut conta = Conta::nova(&AUTORIZACAO);
+    conta.medido = AUTORIZACAO.teto;
     let provedor = inventado(1);
     let modelos = ligar(provedor.clone(), &conta);
     assert!(conferir_escolha(&modelos, &mut conta).await.is_err());
@@ -654,16 +471,16 @@ async fn sem_saldo_nenhuma_conferencia_chama() {
 
 #[tokio::test]
 async fn plano_e_cancelamento_sem_consumo_contam_pelo_pior_caso() {
-    let mut conta = Conta::default();
+    let mut conta = Conta::nova(&AUTORIZACAO);
     let calado = Inventado {
         fim: Ok(Tokens::default()),
         ..inventado(1)
     };
     let modelos = ligar(calado, &conta);
-    let pior = conta.reservar(&passos(8), &[]).unwrap();
+    let pior = conta.reservar(texto(&passos(8))).unwrap();
     conferir_plano(&modelos, &mut conta).await.unwrap();
     assert_eq!((conta.medido, conta.sem_medida), (0, pior));
-    let mais = conta.reservar(&passos(60), &[]).unwrap();
+    let mais = conta.reservar(texto(&passos(60))).unwrap();
     conferir_cancelamento(&modelos, &mut conta).await.unwrap();
     assert_eq!((conta.medido, conta.sem_medida), (1, pior + mais));
 }
@@ -678,12 +495,15 @@ fn a_chave_so_e_lida_depois_de_liberar() {
             _ => Some(chave.to_owned()),
         }
     };
-    let (_, pasta) = autorizar(ambiente("3", "1", "chave-inventada")).unwrap();
+    let tres = Autorizacao::nova(1, 3, 1, 3);
+    let (_, pasta) = tres
+        .autorizar(ambiente("3", "1", "chave-inventada"))
+        .unwrap();
     assert_eq!(pasta, PathBuf::from("saida"));
-    assert!(autorizar(ambiente("3", "1", "")).is_err());
+    assert!(tres.autorizar(ambiente("3", "1", "")).is_err());
     // Uma execução além das autorizadas e a repetição de uma delas.
     for (execucao, tentativa) in [("4", "1"), ("1", "2")] {
-        let recusada = autorizar(|nome| {
+        let recusada = tres.autorizar(|nome| {
             assert_ne!(nome, "ANTHROPIC_API_KEY", "a chave foi lida");
             ambiente(execucao, tentativa, "chave-inventada")(nome)
         });
@@ -782,15 +602,25 @@ async fn conferencia_que_nao_se_confirma_reprova() {
 }
 
 #[test]
+#[should_panic]
+fn as_execucoes_somadas_nao_passam_do_total() {
+    Autorizacao::nova(2, 3, 60, 119);
+}
+
+#[test]
 fn so_libera_as_execucoes_autorizadas() {
-    for execucao in ["1", "2", "3"] {
+    let da_segunda_a_quarta = Autorizacao::nova(2, 4, 1, 3);
+    let liberar = |execucao, tentativa| da_segunda_a_quarta.liberar(execucao, tentativa);
+    assert!(AUTORIZACAO.liberar(Some("1"), Some("1")).is_ok());
+    assert!(AUTORIZACAO.liberar(Some("2"), Some("1")).is_err());
+    for execucao in ["2", "3", "4"] {
         assert!(liberar(Some(execucao), Some("1")).is_ok());
     }
     for (execucao, tentativa) in [
-        (Some("0"), Some("1")),
-        (Some("4"), Some("1")),
-        (Some("1"), Some("2")),
-        (Some("1"), None),
+        (Some("1"), Some("1")),
+        (Some("5"), Some("1")),
+        (Some("2"), Some("2")),
+        (Some("2"), None),
         (None, Some("1")),
         (Some("x"), Some("1")),
     ] {

@@ -5,7 +5,7 @@ import unittest
 from relatorio import carregar, escrever, impressao_digital, medir
 
 RESUMO = {
-    "http": "HTTP/2.0", "medido": 0.04, "sem_medida": 0.01, "teto": 0.16,
+    "http": "HTTP/2.0", "gasto": {"medido": 0.04, "sem_medida": 0.01, "teto": 0.16},
     "conferencias": [["Escolha", True, "certa"], ["Plano em linhas", False, "de uma vez"]],
 }  # fmt: skip
 

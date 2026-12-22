@@ -69,13 +69,17 @@ def erros(registros: list[dict]) -> str:
     return "; ".join(f"{texto} ({n}x)" for texto, n in sorted(contados.items())) or "nenhum"
 
 
+def gasto(valores: dict) -> str:
+    sem_medida = f"mais até US$ {valores['sem_medida']:.4f} de chamadas que acabaram sem informar o consumo"
+    return f"- Gasto: US$ {valores['medido']:.4f} medidos, {sem_medida}. O teto da execução é US$ {valores['teto']:.4f}"
+
+
 def escrever(resumo: dict, registros: list[dict]) -> str:
     saida = ["# Ligação com o Claude na API de verdade", ""]
     saida += [
         f"- Versão do HTTP: {resumo['http']}, vista por um cliente com as mesmas opções de conexão da ligação",
         f"- Telas: sha256 {impressao_digital()}",
-        f"- Gasto: US$ {resumo['medido']:.4f} medidos, mais até US$ {resumo['sem_medida']:.4f} de chamadas "
-        f"que acabaram sem informar o consumo. O teto da execução é US$ {resumo['teto']:.4f}",
+        gasto(resumo["gasto"]),
         "", "| Conferência | Resultado | Visto |", "|---|---|---|",
     ]  # fmt: skip
     saida += [f"| {nome} | {'PASS' if certa else 'FAIL'} | {visto} |" for nome, certa, visto in resumo["conferencias"]]
