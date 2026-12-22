@@ -20,7 +20,8 @@ use serde_json::{Value, json};
 const TETO_TOTAL: u64 = 500_000_000;
 /// O GitHub numera as execuções do workflow. Depois da última, ele não roda mais.
 const EXECUCOES: u64 = 3;
-const TETO: u64 = TETO_TOTAL / EXECUCOES;
+/// O teto de uma execução.
+const TETO: u64 = 160_000_000;
 
 /// O maior preço normal do Haiku por token, com a entrada gravada no cache.
 const ENTRADA: u64 = 125;
@@ -578,7 +579,7 @@ async fn chamada_sem_consumo_conta_pelo_pior_caso() {
         assert!(conta.sem_medida >= chamadas * SAIDA_MAXIMA * SAIDA);
     }
     // Nada foi medido, e mesmo assim a conta para.
-    assert_eq!((chamadas, conta.medido), (19, 0));
+    assert_eq!((chamadas, conta.medido), (18, 0));
 }
 
 #[tokio::test]
