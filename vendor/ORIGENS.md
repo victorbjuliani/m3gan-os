@@ -9,7 +9,7 @@
 | Commit | `67d375713405aab12cea4bc5eadab121d822af71`, de 18 de dezembro de 2026 |
 | Copiado em | 22 de dezembro de 2026 |
 | Licença | MIT, com o aviso original em [`freefall/LICENSE`](freefall/LICENSE) |
-| Revisão de segurança | [`freefall-67d3757.md`](../docs/revisoes/freefall-67d3757.md) cobre `app/Sources/`. [`freefall-67d3757-resto.md`](../docs/revisoes/freefall-67d3757-resto.md) cobre `clients/protocol`, `app/Tests/`, `app/Package.swift` e `app/scripts/test.sh`. A leitura de `brain/gate`, `brain/lines` e `brain/pycompat`, em `clients/`, faz parte da [#10](https://github.com/victorbjuliani/m3gan-os/issues/10), que ainda está aberta. O código das dependências não foi revisado |
+| Revisão de segurança | [`freefall-67d3757.md`](../docs/revisoes/freefall-67d3757.md) cobre `app/Sources/`. [`freefall-67d3757-resto.md`](../docs/revisoes/freefall-67d3757-resto.md) cobre `clients/protocol`, `app/Tests/`, `app/Package.swift` e `app/scripts/test.sh`. A leitura de `brain/gate`, `brain/lines` e `brain/pycompat`, em `clients/`, faz parte da [#10](https://github.com/victorbjuliani/m3gan-os/issues/10), que ainda está aberta. O código das dependências não foi revisado, nem os dados em `protocol/` e `model_picks.json` |
 
 `freefall/` é igual à origem, arquivo a arquivo, e não recebe edição. `freefall.lista` guarda a saída do `git ls-tree` no commit de origem, e `python3 ferramentas/conferir_vendor.py` acusa arquivo alterado, a menos ou sem registro. Ele não acessa a origem: PR que muda a lista precisa ser comparada com o commit original.
 
