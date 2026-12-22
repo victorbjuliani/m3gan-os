@@ -82,20 +82,21 @@ impl Porta {
 }
 
 fn trabalhar(mut banco: Banco, ordens: Receiver<Ordem>, porta: &Porta, intervalo: Duration) {
+    let contar = |feito: Result<(), Erro>| {
+        if feito.is_err() {
+            porta.falhas.fetch_add(1, Ordering::Relaxed);
+        }
+    };
     loop {
         let ordem = ordens.recv_timeout(intervalo);
-        let vencidas = banco.vencer();
-        let gravada = match ordem {
-            Ok(Ordem::Gravar(tarefa)) if !banco.pausado => tarefa(&banco),
-            Ok(Ordem::Gravar(_)) | Err(RecvTimeoutError::Timeout) => Ok(()),
-            Ok(Ordem::Controlar(tarefa)) => {
-                tarefa(&mut banco);
-                Ok(())
-            }
+        // Antes da ordem, para nenhuma lista mostrar interação vencida.
+        contar(banco.vencer());
+        match ordem {
+            Ok(Ordem::Gravar(tarefa)) if !banco.pausado => contar(tarefa(&banco)),
+            Ok(Ordem::Gravar(_)) | Err(RecvTimeoutError::Timeout) => {}
+            Ok(Ordem::Controlar(tarefa)) => tarefa(&mut banco),
             Ok(Ordem::Fechar) | Err(RecvTimeoutError::Disconnected) => return,
-        };
-        let falhas = u64::from(vencidas.is_err()) + u64::from(gravada.is_err());
-        porta.falhas.fetch_add(falhas, Ordering::Relaxed);
+        }
     }
 }
 
