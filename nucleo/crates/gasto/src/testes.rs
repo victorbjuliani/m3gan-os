@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll, Waker};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use modelo::{
     Configuracao, Desfecho, Escolha, Falha, Ficha, Fluxo, Futuro, Medicao, ModeloEscolhido,
@@ -311,7 +311,21 @@ fn chamada_sem_uso_informado_vira_estimativa() {
 
 #[test]
 fn chamada_que_falhou_ou_foi_cancelada_vira_estimativa() {
-    for desfecho in [Desfecho::Cancelada, Desfecho::Falhou(Falha::SemRede)] {
+    let falhas = [
+        Falha::Recusa,
+        Falha::LimiteDeUso,
+        Falha::ChaveInvalida,
+        Falha::SemCredito,
+        Falha::SemRede,
+        Falha::ServicoFora,
+        Falha::Redirecionada,
+        Falha::RespostaCortada,
+        Falha::RespostaInvalida,
+        Falha::PedidoInvalido,
+        Falha::Configuracao,
+    ];
+    let interrompidas = falhas.map(Desfecho::Falhou);
+    for desfecho in interrompidas.into_iter().chain([Desfecho::Cancelada]) {
         let sem_uso = uso(BARATO, Papel::Plano, desfecho, Tokens::default(), None);
         assert_eq!(valor(sem_uso), parcela(PLANO_BARATO, PLANO_BARATO));
 
@@ -605,16 +619,117 @@ fn chamadas_simultaneas_sao_todas_somadas() {
     assert_eq!(resumo.provedores["dois"].mes, parcela(80, 0));
 }
 
+/// Faz toda gravação falhar, ou volta a aceitar.
+fn disco_falha(gasto: &Gasto, falha: bool) {
+    let livro = gasto.0.livro();
+    livro
+        .conexao
+        .pragma_update(None, "query_only", falha)
+        .unwrap();
+}
+
 #[test]
-fn valor_que_nao_foi_gravado_deixa_a_reserva_no_lugar() {
+fn valor_que_nao_foi_gravado_fica_na_memoria_ate_gravar() {
+    let cena = Cena::nova();
+    let passo = cena.passo(Papel::Plano, BARATO);
+    passo.mais_uma(Papel::Plano, CARO).unwrap();
+    disco_falha(&cena.gasto, true);
+    // Custa mais que o previsto, e a segunda nem tem reserva.
+    let cancelada = uso(
+        BARATO,
+        Papel::Plano,
+        Desfecho::Cancelada,
+        tokens(1, 4_000),
+        None,
+    );
+    passo.medidor()(medida(BARATO, 10 * PLANO_BARATO));
+    passo.medidor()(cancelada);
+    let estimado = 100 + 4_000 * 500;
+    let esperado = parcela(10 * PLANO_BARATO + estimado, estimado);
+    assert_eq!(cena.resumo().total.mes, esperado);
+    assert_eq!(cena.resumo().total.hoje, esperado);
+    assert_eq!(cena.resumo().provedores["um"].mes, esperado);
+    cena.mudar_dia("2027-01-01");
+    assert_eq!(cena.resumo().total.mes, parcela(0, 0));
+    cena.mudar_dia("2026-12-23");
+    assert_eq!(cena.resumo().total.hoje, parcela(0, 0));
+    // Sem conseguir gravar, nenhuma chamada nova começa.
+    assert!(matches!(
+        passo.mais_uma(Papel::Plano, BARATO),
+        Err(Erro::Banco(_))
+    ));
+
+    // A volta do disco grava tudo uma vez, na ordem, e não sobra reserva que ninguém usou.
+    drop(passo);
+    disco_falha(&cena.gasto, false);
+    assert_eq!(cena.resumo().total.mes, esperado);
+    assert_eq!(cena.resumo().total.mes, esperado);
+    assert_eq!(cena.depois_da_queda().total.mes, esperado);
+}
+
+#[test]
+fn a_gravacao_seguinte_leva_as_que_faltavam() {
+    let nova_reserva = |cena: &Cena, passo: &Passo| {
+        passo.mais_uma(Papel::Plano, CARO).unwrap();
+        assert_eq!(
+            cena.depois_da_queda().total.mes,
+            parcela(40 + PLANO_CARO, PLANO_CARO)
+        );
+    };
+    let nova_medida = |cena: &Cena, passo: &Passo| {
+        passo.medidor()(medida(CARO, 2));
+        assert_eq!(cena.depois_da_queda().total.mes, parcela(42, 0));
+    };
+    for seguinte in [&nova_reserva as &dyn Fn(&Cena, &Passo), &nova_medida] {
+        let cena = Cena::nova();
+        let passo = cena.passo(Papel::Plano, BARATO);
+        disco_falha(&cena.gasto, true);
+        passo.medidor()(medida(BARATO, 40));
+        disco_falha(&cena.gasto, false);
+        seguinte(&cena, &passo);
+    }
+}
+
+#[test]
+fn fim_do_passo_que_nao_foi_gravado_e_refeito_ao_fechar() {
     let Cena { gasto, dia, pasta } = Cena::nova();
-    let mexer = |sql: &str| gasto.0.livro().conexao.execute_batch(sql).unwrap();
-    let passo = gasto.comecar_passo(Papel::Plano, BARATO).unwrap();
+    let passo = gasto.comecar_passo(Papel::Plano, CARO).unwrap();
+    disco_falha(&gasto, true);
+    drop(passo);
+    disco_falha(&gasto, false);
+    drop(gasto);
+    let mes = abrir_no_dia(&pasta, &dia).resumo().unwrap().total.mes;
+    assert_eq!(mes, parcela(0, 0));
+}
+
+#[test]
+fn se_o_disco_nunca_volta_fica_a_reserva() {
+    let cena = Cena::nova();
+    cena.mudar_dia("2026-12-01");
+    let passo = cena.passo(Papel::Plano, BARATO);
+    disco_falha(&cena.gasto, true);
+    passo.medidor()(medida(BARATO, 40));
+    assert_eq!(cena.resumo().total.mes, parcela(40, 0));
+    let mes = cena.depois_da_queda().total.mes;
+    assert_eq!(mes, parcela(PLANO_BARATO, PLANO_BARATO));
+}
+
+#[test]
+fn gravacao_pela_metade_e_desfeita() {
+    let cena = Cena::nova();
+    let mexer = |sql: &str| cena.gasto.0.livro().conexao.execute_batch(sql).unwrap();
+    let passo = cena.passo(Papel::Plano, BARATO);
     mexer("ALTER TABLE gastos RENAME TO longe");
     passo.medidor()(medida(BARATO, 40));
+    // As reservas ainda gravam, mas o gasto não: nenhuma chamada nova pode começar.
+    assert!(matches!(
+        passo.mais_uma(Papel::Plano, BARATO),
+        Err(Erro::Banco(_))
+    ));
+    drop(passo);
     mexer("ALTER TABLE longe RENAME TO gastos");
-    drop((passo, gasto));
-    let mes = abrir_no_dia(&pasta, &dia).resumo().unwrap().total.mes;
+    // A reserva só sai junto com a entrada do valor, e nem o fim do passo a leva antes.
+    let mes = cena.depois_da_queda().total.mes;
     assert_eq!(mes, parcela(PLANO_BARATO, PLANO_BARATO));
 }
 
@@ -653,7 +768,7 @@ fn troca_de_versao_guarda_o_gasto() {
 
     let mais_novo = [PASSOS, &["CREATE TABLE extra (a INTEGER) STRICT"]].concat();
     for _ in 0..2 {
-        let livro = Livro::abrir(&pasta.0, &mais_novo).unwrap();
+        let mut livro = Livro::abrir(&pasta.0, &mais_novo).unwrap();
         let resumo = livro.resumo("2026-12-22", "2026-12-01").unwrap();
         assert_eq!(resumo.total.mes, parcela(40, 0));
         livro.conexao.prepare("SELECT a FROM extra").unwrap();
@@ -681,8 +796,11 @@ fn atualizacao_que_falha_nao_muda_nada() {
 fn segunda_copia_do_app_nao_abre() {
     let cena = Cena::nova();
     let _passo = cena.passo(Papel::Plano, BARATO);
+    let inicio = Instant::now();
     let segunda = Gasto::abrir(&cena.pasta.0, modelos());
     assert!(matches!(segunda, Err(Erro::Banco(_))));
+    let espera = inicio.elapsed();
+    assert!((0.9..4.0).contains(&espera.as_secs_f64()), "{espera:?}");
 }
 
 #[test]
@@ -826,7 +944,7 @@ fn o_medidor_do_passo_serve_aos_modelos() {
 #[ignore = "mede o disco"]
 fn tempo_de_um_passo() {
     let cena = Cena::nova();
-    let inicio = std::time::Instant::now();
+    let inicio = Instant::now();
     for _ in 0..200 {
         cena.gastar(BARATO, 1);
     }

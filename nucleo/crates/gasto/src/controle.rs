@@ -1,13 +1,13 @@
 //! O caminho de cada chamada paga: reserva antes, valor depois.
 
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use modelo::{Medidor, Papel, Uso};
 use rusqlite::Connection;
 
-use crate::livro::{Chamada, Erro, Livro, PASSOS};
+use crate::livro::{Chamada, Erro, Livro, PASSOS, Pendencia};
 use crate::precos::{ModeloConhecido, Precos};
 use crate::resumo::Resumo;
 
@@ -57,20 +57,20 @@ impl Gasto {
 
     /// O gasto de hoje e o do mês, que por enquanto começa no dia 1.
     pub fn resumo(&self) -> Result<Resumo, Erro> {
-        let livro = self.0.livro();
+        let mut livro = self.0.livro();
         let hoje = (self.0.hoje)(&livro.conexao)?;
         let inicio = format!("{}-01", &hoje[..7]);
         livro.resumo(&hoje, &inicio)
     }
 
-    /// Começa um passo da tarefa e reserva o valor previsto da primeira chamada dele.
+    /// Começa um passo da tarefa e reserva o valor previsto da primeira chamada dele. Antes de
+    /// cada uma das outras, chame [`Passo::mais_uma`].
     pub fn comecar_passo(&self, papel: Papel, modelo: &str) -> Result<Passo, Erro> {
         let dia = (self.0.hoje)(&self.0.livro().conexao)?;
         let passo = Passo(Arc::new(Aberto {
             conta: self.0.clone(),
             id: self.0.proximo_passo.fetch_add(1, Ordering::Relaxed),
             dia,
-            tudo_gravado: AtomicBool::new(true),
         }));
         passo.mais_uma(papel, modelo)?;
         Ok(passo)
@@ -86,11 +86,11 @@ struct Aberto {
     id: i64,
     /// Todo o gasto do passo entra no dia em que ele começou.
     dia: String,
-    tudo_gravado: AtomicBool,
 }
 
 impl Passo {
-    /// Reserva mais uma chamada no mesmo passo.
+    /// Reserva mais uma chamada no mesmo passo. Sem reserva própria, a chamada se perde se o
+    /// app fechar no meio dela.
     pub fn mais_uma(&self, papel: Papel, modelo: &str) -> Result<(), Erro> {
         let chamada = self.0.chamada(papel, modelo);
         self.0.conta.livro().reservar(&chamada)
@@ -104,12 +104,12 @@ impl Passo {
 }
 
 impl Aberto {
-    fn chamada<'a>(&'a self, papel: Papel, modelo: &'a str) -> Chamada<'a> {
+    fn chamada(&self, papel: Papel, modelo: &str) -> Chamada {
         Chamada {
             passo: self.id,
-            dia: &self.dia,
-            provedor: self.conta.precos.provedor(modelo),
-            modelo,
+            dia: self.dia.clone(),
+            provedor: self.conta.precos.provedor(modelo).into(),
+            modelo: modelo.into(),
             previsto: self.conta.precos.previsto(papel, modelo),
         }
     }
@@ -117,19 +117,14 @@ impl Aberto {
     fn medir(&self, uso: &Uso) {
         let (valor, estimado) = self.conta.precos.valor(uso);
         let chamada = self.chamada(uso.papel, &uso.modelo);
-        let gravou = self.conta.livro().lancar(&chamada, valor, estimado);
-        if gravou.is_err() {
-            self.tudo_gravado.store(false, Ordering::Relaxed);
-        }
+        let medida = Pendencia::Medida(chamada, valor, estimado);
+        self.conta.livro().gravar(medida);
     }
 }
 
 impl Drop for Aberto {
     fn drop(&mut self) {
-        // Se um valor não foi gravado, a reserva fica no lugar dele e vira estimativa na
-        // próxima abertura do app.
-        if self.tudo_gravado.load(Ordering::Relaxed) {
-            let _ = self.conta.livro().soltar(self.id);
-        }
+        let fim = Pendencia::FimDoPasso(self.id);
+        self.conta.livro().gravar(fim);
     }
 }

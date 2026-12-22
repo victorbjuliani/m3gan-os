@@ -10,6 +10,7 @@ pub(crate) const TETO: u64 = 1_000_000_000_000_000;
 #[derive(Clone, Debug)]
 pub struct ModeloConhecido {
     pub provedor: String,
+    /// Não pode se repetir na lista, nem em provedores diferentes: o uso medido só traz o nome.
     pub nome: String,
     /// Sem preço, ele custa como o mais caro da lista.
     pub preco: Option<Preco>,
@@ -19,7 +20,8 @@ pub(crate) struct Precos(Vec<ModeloConhecido>);
 
 /// O tamanho suposto de uma chamada, para reservar antes e para completar o que o provedor
 /// não informou. O plano vem da estimativa da issue 18: 80 dólares por mês com 600 comandos
-/// por dia no Haiku. A escolha é a maior medida na issue 22, com folga.
+/// por dia no Haiku. A escolha é a maior medida na issue 22, com folga. São
+/// tamanhos comuns: uma resposta longa interrompida pode ter custado mais.
 fn previsao(papel: Papel) -> Tokens {
     let (entrada, saida) = match papel {
         Papel::Plano => (20_000, 4_000),
@@ -82,7 +84,7 @@ impl Precos {
         self.custo(nome, previsao(papel))
     }
 
-    /// O valor da chamada e se ele é uma estimativa. Na dúvida, conta a mais.
+    /// O valor da chamada e se ele é uma estimativa.
     pub(crate) fn valor(&self, uso: &Uso) -> (u64, bool) {
         let concluida = uso.desfecho == Desfecho::Concluida;
         if let (true, Some(custo)) = (concluida, uso.custo) {
