@@ -7,7 +7,7 @@ private enum Transcritor {
     case fala(SpeechTranscriber)
     case ditado(DictationTranscriber)
 
-    init?(_ reconhecedor: Reconhecedor) async {
+    init?(_ reconhecedor: Reconhecedor, ditado: DictationTranscriber.Preset = .progressiveShortDictation) async {
         let portugues = Locale(identifier: "pt-BR")
         switch reconhecedor {
         case .speechTranscriber:
@@ -17,7 +17,7 @@ private enum Transcritor {
         case .dictationTranscriber:
             guard let idioma = soDoBrasil(await DictationTranscriber.supportedLocale(equivalentTo: portugues))
             else { return nil }
-            self = .ditado(DictationTranscriber(locale: idioma, preset: .progressiveShortDictation))
+            self = .ditado(DictationTranscriber(locale: idioma, preset: ditado))
         }
     }
 
@@ -54,7 +54,7 @@ extension Consulta.Portugues {
     }
 }
 
-final class OuvinteDoMac: Ouvinte {
+final class OuvinteDoMac: Ouvinte, Interlocutor {
     func consultar(_ reconhecedor: Reconhecedor) async -> Consulta {
         let disponivel = reconhecedor.funciona(comFala: SpeechTranscriber.isAvailable)
         var portugues = Consulta.Portugues.naoAceito
@@ -74,7 +74,21 @@ final class OuvinteDoMac: Ouvinte {
     func preparar(_ reconhecedor: Reconhecedor, avisar: @escaping @MainActor (Aviso) -> Void) async throws
         -> any Gravacao
     {
-        guard let transcritor = await Transcritor(reconhecedor) else { throw Falha.semPortugues }
+        try await gravar(await Transcritor(reconhecedor), avisar: avisar)
+    }
+
+    func conversar(_ reconhecedor: Reconhecedor, avisar: @escaping @MainActor (Aviso) -> Void) async throws
+        -> any Conversa
+    {
+        let fala = try await gerarFala(falaDaMedicao)
+        let transcritor = await Transcritor(reconhecedor, ditado: .progressiveLongDictation)
+        return try await gravar(transcritor, fala: fala, avisar: avisar)
+    }
+
+    private func gravar(
+        _ transcritor: Transcritor?, fala: AVAudioPCMBuffer? = nil, avisar: @escaping @MainActor (Aviso) -> Void
+    ) async throws -> GravacaoDoMac {
+        guard let transcritor else { throw Falha.semPortugues }
         guard let formato = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcritor.modulo])
         else { throw Falha.reconhecimento("o macOS não informou o formato de áudio.") }
         let analisador = SpeechAnalyzer(modules: [transcritor.modulo])
@@ -88,12 +102,16 @@ final class OuvinteDoMac: Ouvinte {
         }
         return GravacaoDoMac(
             analisador: analisador, conversor: Conversor(destino: formato, entrada: entrada, avisar: avisar),
-            leitura: leitura, avisar: avisar)
+            leitura: leitura, fala: fala, avisar: avisar)
     }
 }
 
-final class GravacaoDoMac: Gravacao {
+/// Com uma fala, toca pelo mesmo motor que escuta, para o macOS tirar o eco dela do microfone.
+final class GravacaoDoMac: Conversa {
     private let motor = AVAudioEngine()
+    private let voz = AVAudioPlayerNode()
+    private let fala: AVAudioPCMBuffer?
+    private var tocando = false
     private let analisador: SpeechAnalyzer
     private let conversor: Conversor
     private let leitura: Task<Void, Never>
@@ -103,16 +121,26 @@ final class GravacaoDoMac: Gravacao {
 
     init(
         analisador: SpeechAnalyzer, conversor: Conversor, leitura: Task<Void, Never>,
-        avisar: @escaping @MainActor (Aviso) -> Void
+        fala: AVAudioPCMBuffer? = nil, avisar: @escaping @MainActor (Aviso) -> Void
     ) {
         (self.analisador, self.conversor, self.leitura, self.avisar) = (analisador, conversor, leitura, avisar)
+        self.fala = fala
     }
 
-    private var microfoneAtual: String? { AVCaptureDevice.default(for: .audio)?.uniqueID }
+    /// A saída só importa quando há fala.
+    private var aparelhoAtual: String? {
+        guard let microfone = AVCaptureDevice.default(for: .audio)?.uniqueID else { return nil }
+        return fala == nil ? microfone : "\(microfone) \(saidaDeSomAtual())"
+    }
 
     func abrirMicrofone() throws {
-        guard let atual = microfoneAtual else { throw Falha.semMicrofone }
+        guard let atual = aparelhoAtual else { throw Falha.semMicrofone }
         aparelho = atual
+        if let fala {
+            try motor.inputNode.setVoiceProcessingEnabled(true)
+            motor.attach(voz)
+            motor.connect(voz, to: motor.mainMixerNode, format: fala.format)
+        }
         observador = NotificationCenter.default.addObserver(
             forName: .AVAudioEngineConfigurationChange, object: motor, queue: nil
         ) { [weak self] _ in
@@ -133,8 +161,25 @@ final class GravacaoDoMac: Gravacao {
     /// O motor para sozinho quando o áudio muda. Com o mesmo aparelho, a gravação continua.
     func mudouOAudio() {
         guard observador != nil else { return }
-        if trocouDeMicrofone(antes: aparelho, agora: microfoneAtual) { return avisar(.falha(.trocaDeMicrofone)) }
-        do { try ligar() } catch { avisar(.falha(.reconhecimento(error.localizedDescription))) }
+        if trocouDeMicrofone(antes: aparelho, agora: aparelhoAtual) {
+            return avisar(.falha(fala == nil ? .trocaDeMicrofone : .trocaDeAparelho))
+        }
+        do { try ligar() } catch { return avisar(.falha(.reconhecimento(error.localizedDescription))) }
+        if tocando { tocar() }
+    }
+
+    /// Repete a fala até alguém calar. Com o motor parado por uma mudança de áudio, começa quando ele religa.
+    func tocar() {
+        tocando = true
+        guard motor.isRunning, let fala else { return }
+        voz.stop()
+        voz.scheduleBuffer(fala, at: nil, options: .loops)
+        voz.play()
+    }
+
+    func calar() {
+        tocando = false
+        voz.stop()
     }
 
     func fecharMicrofone() async throws {
@@ -191,6 +236,8 @@ final class Conversor: @unchecked Sendable {
         if conversor?.inputFormat != bloco.format {
             conversor = AVAudioConverter(from: bloco.format, to: destino)
             conversor?.primeMethod = .none
+            // Com o cancelamento de eco, o microfone ganha canais, e a voz limpa vem no primeiro.
+            conversor?.channelMap = [0]
         }
         let quadros = (Double(bloco.frameLength) * destino.sampleRate / bloco.format.sampleRate).rounded(.up)
         guard let conversor, let saida = AVAudioPCMBuffer(pcmFormat: destino, frameCapacity: .init(quadros))
@@ -203,4 +250,13 @@ final class Conversor: @unchecked Sendable {
         }
         return resultado == .error ? nil : saida
     }
+}
+
+private func saidaDeSomAtual() -> AudioObjectID {
+    var endereco = AudioObjectPropertyAddress(
+        mSelector: kAudioHardwarePropertyDefaultOutputDevice, mScope: kAudioObjectPropertyScopeGlobal,
+        mElement: kAudioObjectPropertyElementMain)
+    var (saida, tamanho) = (AudioObjectID(), UInt32(MemoryLayout<AudioObjectID>.size))
+    AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &endereco, 0, nil, &tamanho, &saida)
+    return saida
 }

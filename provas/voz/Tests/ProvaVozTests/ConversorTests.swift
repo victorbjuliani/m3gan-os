@@ -53,6 +53,34 @@ struct ConversorTests {
         #expect(avisos == 0)
     }
 
+    @Test("Com os canais a mais do cancelamento de eco, fica só o primeiro")
+    func canaisAMais() async {
+        let (audio, entrada) = AsyncStream.makeStream(of: AnalyzerInput.self)
+        let conversor = Conversor(destino: destino, entrada: entrada) { _ in }
+        let disposicao = AVAudioChannelLayout(layoutTag: kAudioChannelLayoutTag_DiscreteInOrder | 5)!
+        let formato = AVAudioFormat(standardFormatWithSampleRate: 48_000, channelLayout: disposicao)
+        for comSom in [0, 1] {
+            let bloco = AVAudioPCMBuffer(pcmFormat: formato, frameCapacity: 4_800)!
+            bloco.frameLength = 4_800
+            for canal in 0..<5 {
+                for quadro in 0..<4_800 {
+                    bloco.floatChannelData![canal][quadro] = canal == comSom ? sin(Float(quadro) * 0.05) * 0.5 : 0
+                }
+            }
+            conversor.receber(bloco)
+        }
+        entrada.finish()
+        var picos: [Int] = []
+        for await parte in audio {
+            let bloco = parte.buffer
+            let amostras = UnsafeBufferPointer(start: bloco.int16ChannelData![0], count: Int(bloco.frameLength))
+            picos.append(amostras.map { abs(Int($0)) }.max() ?? 0)
+        }
+        #expect(picos.count == 2)
+        #expect(picos.first! > 15_000)
+        #expect(picos.last! < 1_000)
+    }
+
     @Test("Áudio que não dá para converter vira falha na tela", arguments: [false, true])
     @MainActor
     func semConversao(blocoVazio: Bool) async throws {

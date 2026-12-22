@@ -5,16 +5,23 @@ import SwiftUI
 @main
 struct ProvaDeVoz: App {
     @State private var sessao = Sessao(ouvinte: OuvinteDoMac())
+    @State private var interrupcao = Interrupcao(interlocutor: OuvinteDoMac())
 
     var body: some Scene {
         Window("Prova de voz", id: "prova") {
-            Tela(sessao: sessao).padding(24).frame(width: 640, alignment: .leading).task { await sessao.abrir() }
+            TabView {
+                Tab("Transcrição", systemImage: "mic") { Tela(sessao: sessao).padding(24) }
+                Tab("Interrupção", systemImage: "stop.circle") {
+                    TelaDaInterrupcao(sessao: sessao, medicao: interrupcao).padding(24)
+                }
+            }
+            .frame(width: 640).task { await sessao.abrir() }
         }
         .windowResizability(.contentSize)
     }
 }
 
-private struct Tela: View {
+struct Tela: View {
     let sessao: Sessao
 
     var body: some View {
@@ -66,12 +73,12 @@ private struct Tela: View {
         let relatorio = sessao.relatorio(macOS: versaoDoMacOS, picoDeMemoriaMB: picoDeMemoriaMB())
         ScrollView(.horizontal) { Text(relatorio.tabela).monospaced().textSelection(.enabled) }
         HStack {
-            Button("Salvar JSON") { salvar("prova-de-voz.json") { try relatorio.json() } }
-            Button("Salvar tabela") { salvar("prova-de-voz.md") { relatorio.tabela } }
+            Button("Salvar JSON") { Self.salvar("prova-de-voz.json") { try relatorio.json() } }
+            Button("Salvar tabela") { Self.salvar("prova-de-voz.md") { relatorio.tabela } }
         }
     }
 
-    private func salvar(_ nome: String, conteudo: () throws -> String) {
+    static func salvar(_ nome: String, conteudo: () throws -> String) {
         let painel = NSSavePanel()
         painel.nameFieldStringValue = nome
         guard painel.runModal() == .OK, let destino = painel.url else { return }
@@ -92,7 +99,7 @@ private struct Segurar: ButtonStyle {
     }
 }
 
-private var versaoDoMacOS: String {
+var versaoDoMacOS: String {
     let versao = ProcessInfo.processInfo.operatingSystemVersion
     return "\(versao.majorVersion).\(versao.minorVersion).\(versao.patchVersion)"
 }
