@@ -67,6 +67,9 @@ pub enum Falha {
         "A conexão com o modelo de IA caiu ou demorou demais. Confira a internet e tente de novo."
     )]
     SemRede,
+    /// A conexão nem chegou a abrir, então o pedido não saiu do computador.
+    #[error("Não consegui me conectar ao modelo de IA. Confira a internet e tente de novo.")]
+    SemConexao,
     #[error("O serviço do modelo de IA está com problema. Tente de novo em alguns minutos.")]
     ServicoFora,
     #[error("A conexão com o modelo de IA foi desviada para outro endereço e foi bloqueada.")]
