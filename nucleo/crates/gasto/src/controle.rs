@@ -158,10 +158,13 @@ impl Aberto {
         let mes = livro.mes(&self.dia)?;
         let limite = mes.resumo.limite.ok_or(Erro::SemLimite)?;
         let gasto = mes.resumo.total.mes.total;
-        let depois = gasto + mes.reservado + chamada.previsto;
+        let antes = gasto + mes.reservado;
+        let depois = antes + chamada.previsto;
         let percentual = percentual(gasto, limite);
         let dispensavel = self.conta.precos.dispensavel(papel, modelo);
-        if dispensavel && chegou(depois, SEM_O_MAIS_CARO, limite) {
+        // Com o limite esgotado, trocar de modelo não adianta.
+        let esgotado = primeira && antes >= limite;
+        if dispensavel && !esgotado && chegou(depois, SEM_O_MAIS_CARO, limite) {
             return Err(Erro::ModeloCaro { percentual });
         }
         if primeira && depois > limite {

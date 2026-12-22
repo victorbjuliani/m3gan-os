@@ -31,11 +31,20 @@ impl Resumo {
 }
 
 pub(crate) fn aviso(gasto: u64, limite: u64) -> String {
-    format!(
-        "Você já usou {}% do limite de {} deste mês. Em 90%, paro de usar o modelo de IA mais caro. Em 100%, só faço o que não precisa da IA.",
-        percentual(gasto, limite),
-        dinheiro(limite)
-    )
+    let percentual = percentual(gasto, limite);
+    let resto = match percentual {
+        100.. => {
+            "Até o mês virar, só faço o que não precisa da IA, como abrir um app. Para continuar agora, aumente o limite nas configurações de gasto."
+        }
+        90.. => {
+            "Daqui até 100%, uso só os modelos de IA mais baratos, se houver. Depois, só faço o que não precisa da IA."
+        }
+        _ => {
+            "Em 90%, troco o modelo de IA mais caro por um mais barato, se houver. Em 100%, só faço o que não precisa da IA."
+        }
+    };
+    let limite = dinheiro(limite);
+    format!("Você já usou {percentual}% do limite de {limite} deste mês. {resto}")
 }
 
 /// Arredonda para baixo: 100% só aparece quando o gasto chegou mesmo ao limite.
