@@ -86,6 +86,16 @@ fn codigo_ou_chave_com_indicio_tira_o_pedido_inteiro() {
         "as chaves são margarida",
         "código do banco: margarida",
         "código=margarida",
+        "o código do comitê: margarida",
+        "chave do comitê:margarida",
+        "código do Tiete\u{302}=margarida",
+        "código do José: margarida",
+        "o código do cafe\u{301}: margarida",
+        "código da Sé=margarida",
+        "o código qual é margarida",
+        "o código qual é azaleia",
+        "o código qual é, margarida",
+        "os códigos quais são margarida",
         "margarida é o código da porta",
         "margarida é a chave do cofre",
         "o código margarida é esse",
@@ -189,6 +199,18 @@ fn conhece_as_letras_ditadas() {
             format!("o código {nome} {nome} {nome} chegou"),
         ] {
             assert_eq!(mascarar(&codigo), MARCA, "{codigo}");
+        }
+    }
+}
+
+#[test]
+fn perguntar_qual_e_o_codigo_nao_e_indicio() {
+    let quais = "o a os as mesmo meu meus minha minhas seu seus sua suas nosso nossos nossa \
+        nossas esse esses essa essas este estes esta estas aquele aqueles aquela aquelas";
+    for palavra in quais.split_whitespace() {
+        for pergunta in ["qual é", "quais são"] {
+            let pedido = format!("{pergunta} {palavra} código do projeto");
+            assert_eq!(mascarar(&pedido), pedido);
         }
     }
 }
@@ -370,6 +392,16 @@ fn pedido_comum_passa_sem_mudanca() {
         "abre o co\u{301}digo do cliente Sa\u{303}o Paulo",
         "qual é o código do produto",
         "Qual é o código do produto",
+        "qual é meu código",
+        "qual é a minha chave",
+        "me diz o código qual é",
+        "me diz o código, qual é?",
+        "quais são os códigos do projeto",
+        "Quais sa\u{303}o as chaves",
+        "me diz os códigos quais sao",
+        "confere o dígito do código de barras",
+        "confere os Di\u{301}gitos, um a um, no código de barras",
+        "os códigos têm três erros",
         "qual eh o código",
         "qual e\u{301} o código",
         "qual  é o código",
