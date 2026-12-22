@@ -31,14 +31,14 @@ func juntar(_ partes: [Parte]) throws -> AVAudioPCMBuffer {
     return fala
 }
 
-/// As vozes do macOS entregam inteiros ou decimais, e o motor só toca decimais.
+/// As vozes do macOS entregam inteiros ou decimais, e o motor só toca decimais. Bloco vazio não vira parte.
 struct Parte: Sendable {
     let amostras: [Float]
     let taxa: Double
 
     init?(_ bloco: AVAudioPCMBuffer) {
         taxa = bloco.format.sampleRate
-        guard bloco.frameLength > 0, let formato = AVAudioFormat(standardFormatWithSampleRate: taxa, channels: 1),
+        guard let formato = AVAudioFormat(standardFormatWithSampleRate: taxa, channels: 1),
             let saida = AVAudioPCMBuffer(pcmFormat: formato, frameCapacity: bloco.frameLength),
             (try? AVAudioConverter(from: bloco.format, to: formato)?.convert(to: saida, from: bloco)) != nil
         else { return nil }

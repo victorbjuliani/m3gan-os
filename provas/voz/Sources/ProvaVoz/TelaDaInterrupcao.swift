@@ -27,6 +27,7 @@ struct TelaDaInterrupcao: View {
             .disabled(medicao.ocupada || !sessao.podeConversar)
             if !medicao.resultados.isEmpty { resultado }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .task {
             let teclas = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { evento in
                 if apertouEsc(evento) { medicao.apertarEsc() }
@@ -60,7 +61,7 @@ struct TelaDaInterrupcao: View {
 
     @ViewBuilder private var resultado: some View {
         let relatorio = medicao.relatorio(macOS: versaoDoMacOS)
-        ScrollView(.horizontal) { Text(relatorio.tabela).monospaced().textSelection(.enabled) }
+        ScrollView(.horizontal) { Text(relatorio.tabela).monospaced().textSelection(.enabled).fixedSize() }
         HStack {
             Button("Salvar JSON") { Tela.salvar("interrupcao.json") { try relatorio.json() } }
             Button("Salvar tabela") { Tela.salvar("interrupcao.md") { relatorio.tabela } }
