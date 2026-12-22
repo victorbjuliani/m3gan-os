@@ -9,7 +9,7 @@
 | Commit | `67d375713405aab12cea4bc5eadab121d822af71`, de 18 de dezembro de 2026 |
 | Copiado em | 22 de dezembro de 2026 |
 | Licença | MIT, com o aviso original em [`freefall/LICENSE`](freefall/LICENSE) |
-| Revisão de segurança | [`docs/revisoes/freefall-67d3757.md`](../docs/revisoes/freefall-67d3757.md) |
+| Revisão de segurança | [`docs/revisoes/freefall-67d3757.md`](../docs/revisoes/freefall-67d3757.md), que cobre `app/Sources/`. As partes em Rust de `clients/` ainda não foram revisadas |
 
 `freefall/` é igual à origem, arquivo a arquivo, e não recebe edição. `freefall.lista` guarda a saída do `git ls-tree` no commit de origem, e `python3 ferramentas/conferir_vendor.py` acusa arquivo alterado, a menos ou sem registro.
 
