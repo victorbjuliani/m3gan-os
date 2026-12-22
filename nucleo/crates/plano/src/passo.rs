@@ -77,8 +77,4 @@ impl Efeito {
             Self::Some(texto) => !tela.mostra(texto),
         }
     }
-
-    pub(crate) fn troca_de_janela(&self) -> bool {
-        matches!(self, Self::Janela(_))
-    }
 }

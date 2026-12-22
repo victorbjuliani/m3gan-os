@@ -378,12 +378,13 @@ async fn so_o_efeito_esperado_libera_o_passo_seguinte() {
             aberta("Entrada"),
             replanejou.clone(),
         ),
-        // Apareceu, mas em outra janela ou em outro app.
+        // Apareceu numa janela nova do mesmo app.
         (
             r#"{"aparece": "Rascunho salvo"}"#,
             aberta("Aviso"),
-            replanejou.clone(),
+            seguiu("agir seguir em 0"),
         ),
+        // Apareceu, mas em outro app.
         (
             r#"{"aparece": "Rascunho salvo"}"#,
             excel,

@@ -150,13 +150,12 @@ pub fn regras(
 pub const PEDIDO: &str = "mandar a proposta para a Marina";
 
 pub fn cena(modelo: Arc<Modelo>, regras: Arc<Regras>, rapido: bool) -> Cena {
+    cena_com(modelo, regras, configuracao(rapido, r#"{"m": 0.9}"#))
+}
+
+pub fn cena_com(modelo: Arc<Modelo>, regras: Arc<Regras>, configuracao: Configuracao) -> Cena {
     let provedores: [Arc<dyn Provedor>; 1] = [modelo.clone()];
-    let planejador = Planejador::ligar(
-        configuracao(rapido, r#"{"m": 0.9}"#),
-        &provedores,
-        Arc::new(|_| {}),
-        regras.clone(),
-    );
+    let planejador = Planejador::ligar(configuracao, &provedores, Arc::new(|_| {}), regras.clone());
     let planejador = Arc::new(planejador.ok().unwrap());
     Cena {
         modelo,

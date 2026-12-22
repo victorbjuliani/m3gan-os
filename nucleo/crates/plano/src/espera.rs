@@ -36,7 +36,7 @@ pub(crate) enum Reacao {
 /// leva tempo.
 pub(crate) struct Leituras {
     prazo: Duration,
-    fim: Option<Duration>,
+    inicio: Option<Duration>,
     renovado: bool,
     com_efeito: u8,
     ultima: Option<(Tela, Duration)>,
@@ -46,11 +46,16 @@ impl Leituras {
     pub(crate) fn nova(prazo: u64) -> Self {
         Self {
             prazo: Duration::from_millis(prazo),
-            fim: None,
+            inicio: None,
             renovado: false,
             com_efeito: 0,
             ultima: None,
         }
+    }
+
+    /// O prazo continua a contar de onde contava.
+    pub(crate) fn alongar(&mut self, prazo: u64) {
+        self.prazo = self.prazo.max(Duration::from_millis(prazo));
     }
 
     pub(crate) fn desde_a_ultima(&self, agora: Duration) -> Duration {
@@ -58,8 +63,8 @@ impl Leituras {
         ultima.map_or(Duration::ZERO, |(_, hora)| agora.saturating_sub(*hora))
     }
 
-    /// `efeito` diz se a tela mostra o efeito esperado, e `outra`, se o app ou a janela não é
-    /// a do passo.
+    /// `efeito` diz se a tela mostra o efeito esperado, e `outra`, se ela é de um app que não
+    /// tem a ver com o passo.
     pub(crate) fn ler(
         &mut self,
         tela: &Tela,
@@ -78,14 +83,14 @@ impl Leituras {
         if outra && mesma_janela && mesma_lista {
             return Reacao::JanelaInesperada;
         }
-        if agora < *self.fim.get_or_insert(agora + self.prazo) {
+        if agora < *self.inicio.get_or_insert(agora) + self.prazo {
             return Reacao::LerDeNovo;
         }
         if self.renovado || ultima == Some(tela) {
             return Reacao::PrazoAcabou;
         }
         self.renovado = true;
-        self.fim = Some(agora + self.prazo);
+        self.inicio = Some(agora);
         Reacao::LerDeNovo
     }
 }

@@ -28,6 +28,21 @@ pub struct Tela {
     pub texto: String,
 }
 
+/// Pelo nome no macOS. Num navegador fora desta lista, abrir um endereço espera o prazo.
+const NAVEGADORES: [&str; 11] = [
+    "Arc",
+    "Brave Browser",
+    "ChatGPT Atlas",
+    "Chromium",
+    "Comet",
+    "Firefox",
+    "Google Chrome",
+    "Microsoft Edge",
+    "Opera",
+    "Safari",
+    "Vivaldi",
+];
+
 /// Quem pode ser o alvo.
 pub(crate) enum Achado {
     Unico(Elemento),
@@ -89,9 +104,18 @@ impl Tela {
         self.elementos == vista.elementos && mesmo_texto(&self.texto, &vista.texto, passou)
     }
 
-    pub(crate) fn e_de(&self, texto: &str) -> bool {
-        let texto = palavras(texto);
-        palavras(&self.app).contains(&texto) || palavras(&self.janela).contains(&texto)
+    pub(crate) fn e_de(&self, nome: &str) -> bool {
+        self.e_o_app(nome) || palavras(&self.janela).contains(&palavras(nome))
+    }
+
+    pub(crate) fn e_o_app(&self, nome: &str) -> bool {
+        palavras(&self.app).contains(&palavras(nome))
+    }
+
+    /// Se este app é o que abre `pedido`: ele mesmo ou, para um endereço, um navegador.
+    pub(crate) fn abre(&self, pedido: &str) -> bool {
+        let endereco = pedido.contains('.') && !pedido.contains(char::is_whitespace);
+        self.e_o_app(pedido) || endereco && NAVEGADORES.contains(&self.app.as_str())
     }
 }
 

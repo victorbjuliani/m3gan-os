@@ -10,7 +10,7 @@ use serde_json::json;
 
 use crate::espera::{Leituras, Prazos, Reacao};
 use crate::tela::{Achado, uma_linha};
-use crate::{Acao, Decisor, Elemento, Passo, Proposta, Risco, SemAvaliacao, Tela};
+use crate::{Acao, Decisor, Efeito, Elemento, Passo, Proposta, Risco, SemAvaliacao, Tela};
 
 const PLANOS_SEM_AVANCO: u8 = 2;
 const SINS_PERDIDOS: u8 = 2;
@@ -214,11 +214,15 @@ impl Tarefa {
         match (std::mem::replace(&mut self.espera, Espera::Nada), resposta) {
             (Espera::Efeito(mut leituras), _) => {
                 self.tempo_de_espera += leituras.desde_a_ultima(agora);
-                // Abrir um app passa por outras janelas, e uma sem elementos ainda pode estar
-                // se montando. Nos dois casos, quem decide é o prazo.
+                // Abrir um app passa por outros, e uma janela sem elementos ainda pode estar se
+                // montando. Nos dois casos, quem decide é o prazo.
                 let outra = !matches!(self.passos[0].acao, Acao::Abrir(_))
                     && !tela.elementos.is_empty()
-                    && tela.lugar() != (&self.lugar.0, &self.lugar.1);
+                    && tela.app != self.lugar.0;
+                // Uma janela nova do mesmo app pode ser uma página que ainda carrega.
+                if tela.app == self.lugar.0 && tela.janela != self.lugar.1 {
+                    leituras.alongar(self.planejador.prazos.abrir);
+                }
                 let reacao = leituras.ler(tela, agora, self.apareceu(tela), outra);
                 let porque = match reacao {
                     Reacao::LerDeNovo => {
@@ -393,12 +397,20 @@ impl Tarefa {
         }
     }
 
-    /// O efeito do passo atual está na tela, na janela em que devia.
+    /// O efeito do passo atual está na tela, numa janela que pode provar que ele deu certo.
     fn apareceu(&self, tela: &Tela) -> bool {
-        let efeito = &self.passos[0].efeito;
-        let mesma = tela.lugar() == (&self.lugar.0, &self.lugar.1);
-        let esperada = mesma || efeito.troca_de_janela();
-        !tela.elementos.is_empty() && esperada && efeito.vale(tela)
+        let Passo { acao, efeito, .. } = &self.passos[0];
+        let mesmo_app = tela.app == self.lugar.0;
+        let prova = match (acao, efeito) {
+            // Numa janela nova o texto falta porque ela é outra.
+            (_, Efeito::Some(_)) => mesmo_app && tela.janela == self.lugar.1,
+            (Acao::Abrir(pedido), Efeito::Aparece(_)) => tela.abre(pedido),
+            (_, Efeito::Aparece(_)) => mesmo_app,
+            // Fora desses, outro app só se o plano deu o nome dele. O título não basta.
+            (Acao::Abrir(pedido), Efeito::Janela(nome)) => tela.abre(pedido) || tela.e_o_app(nome),
+            (_, Efeito::Janela(nome)) => mesmo_app || tela.e_o_app(nome),
+        };
+        !tela.elementos.is_empty() && prova && efeito.vale(tela)
     }
 
     /// Com o efeito na tela, passa para o passo seguinte e diz se não há mais nenhum. Sem ele,

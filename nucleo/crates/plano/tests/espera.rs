@@ -129,16 +129,20 @@ async fn as_regras_valem_para_toda_acao_e_todo_efeito() {
         }
 
         // Uma janela sem elementos pode estar se montando, seja ela qual for.
-        for janela in ["Aviso", "Entrada", "Nova"] {
-            let vazia = tela(janela, &[], "");
+        let janelas =
+            ["Aviso", "Entrada", "Nova"].map(|janela| [(janela, "Mail"), (janela, "Terminal")]);
+        for (janela, app) in janelas.into_iter().flatten() {
+            let mut vazia = tela(janela, &[], "");
+            vazia.app = app.into();
             let mut cena = depois_de_agir(acao, efeito).await;
             for _ in 0..3 {
                 assert_eq!(cena.ler(&vazia, 100, Nenhuma).await, "esperar", "{caso}");
             }
         }
 
-        // Uma janela inesperada só espera o prazo depois de abrir.
-        let outra = tela("Sem título", &["Cancelar"], "");
+        // A janela de outro app só espera o prazo depois de abrir.
+        let mut outra = tela("Sem título", &["Cancelar"], "");
+        outra.app = "Terminal".into();
         let mut cena = depois_de_agir(acao, efeito).await;
         assert_eq!(cena.ler(&outra, 100, Nenhuma).await, "esperar", "{caso}");
         let abriu = acao.contains("abrir");
@@ -192,12 +196,16 @@ async fn texto_que_muda_sozinho_nao_faz_a_espera_durar_para_sempre() {
 
 #[tokio::test]
 async fn janela_inesperada_em_duas_leituras_encerra_a_espera() {
-    let aviso = |nomes: &[&str]| tela("Aviso", nomes, "");
-    let mut outro_app = caixa("");
-    outro_app.app = "Terminal".into();
-    // O texto esperado, numa janela que não é a do passo, também não vale.
-    let com_texto = tela("Aviso", &["Ok"], "Pronto");
-    for janela in [aviso(&["Ok"]), com_texto, outro_app] {
+    let de_outro_app = |app: &str, janela: &str, nomes: &[&str], texto: &str| {
+        let mut tela = tela(janela, nomes, texto);
+        tela.app = app.into();
+        tela
+    };
+    let aviso = |nomes: &[&str]| de_outro_app("Terminal", "Aviso", nomes, "");
+    // O texto esperado, num aviso de outro app, também não vale.
+    let com_texto = de_outro_app("Terminal", "Aviso", &["Ok"], "Pronto");
+    let mesmo_titulo = de_outro_app("Terminal", "Entrada", &["Abrir", "Seguir"], "");
+    for janela in [aviso(&["Ok"]), com_texto, mesmo_titulo] {
         for efeito in [r#"{"aparece": "Pronto"}"#, r#"{"janela": "Nova"}"#] {
             let mut cena = depois_de_agir(r#"{"clicar": "Abrir"}"#, efeito).await;
             assert_eq!(cena.ler(&janela, 10, Nenhuma).await, "esperar");
@@ -216,17 +224,16 @@ async fn janela_inesperada_em_duas_leituras_encerra_a_espera() {
         assert_eq!(cena.ler(&aviso(&[]), 100, Nenhuma).await, "esperar");
     }
     // O mesmo título em apps diferentes são duas janelas.
-    let mut de_outro_app = aviso(&["Ok"]);
-    de_outro_app.app = "Terminal".into();
     let mut cena = clicou().await;
     assert_eq!(cena.ler(&aviso(&["Ok"]), 10, Nenhuma).await, "esperar");
-    assert_eq!(cena.ler(&de_outro_app, 10, Nenhuma).await, "esperar");
+    let igual = de_outro_app("WhatsApp", "Aviso", &["Ok"], "");
+    assert_eq!(cena.ler(&igual, 10, Nenhuma).await, "esperar");
     // Uma leitura só, uma janela depois da outra ou a janela se montando não encerram.
     let mut cena = clicou().await;
     for tela in [
         aviso(&["Ok"]),
         aviso(&["Ok", "Cancelar"]),
-        tela("Outro aviso", &["Ok", "Cancelar"], ""),
+        de_outro_app("Terminal", "Outro aviso", &["Ok", "Cancelar"], ""),
         caixa(""),
         aviso(&["Ok"]),
     ] {
