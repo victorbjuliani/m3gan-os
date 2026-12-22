@@ -70,10 +70,17 @@ impl From<Meio> for Origem {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub struct Id(pub(crate) i64);
 
-/// Identificador de um app, como `com.microsoft.Outlook`. Nome ou título de janela, que
-/// pode trazer texto da tela, não passa.
+/// Identificador que o sistema informa para um app, como `com.microsoft.Outlook`. Nome de
+/// arquivo e título de janela, que podem trazer texto da tela, não passam.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String")]
 pub struct App(String);
+
+const EXTENSOES: &[&str] = &[
+    "csv", "doc", "docm", "docx", "eml", "gif", "heic", "htm", "html", "jpeg", "jpg", "json",
+    "key", "md", "msg", "numbers", "odp", "ods", "odt", "pages", "pdf", "png", "ppt", "pptm",
+    "pptx", "rtf", "txt", "xls", "xlsm", "xlsx", "xml", "zip",
+];
 
 impl App {
     pub fn novo(identificador: &str) -> Option<Self> {
@@ -83,10 +90,25 @@ impl App {
                     .bytes()
                     .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b))
         };
+        // "com.apple.iWork.Pages" é um app, e "Contrato.pages", um documento.
+        let documento = !identificador.starts_with("com.apple.")
+            && EXTENSOES.iter().any(|extensao| {
+                let fim = identificador.rsplit('.').next();
+                fim.is_some_and(|fim| fim.eq_ignore_ascii_case(extensao))
+            });
         let valido = identificador.len() <= 100
             && identificador.contains('.')
-            && identificador.split('.').all(parte_valida);
+            && identificador.split('.').all(parte_valida)
+            && !documento;
         valido.then(|| Self(identificador.into()))
+    }
+}
+
+impl TryFrom<String> for App {
+    type Error = &'static str;
+
+    fn try_from(identificador: String) -> Result<Self, Self::Error> {
+        Self::novo(&identificador).ok_or("não é identificador de app")
     }
 }
 

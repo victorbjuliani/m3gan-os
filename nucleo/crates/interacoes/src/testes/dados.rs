@@ -14,9 +14,12 @@ fn app_e_identificador_e_nao_titulo_de_janela() {
     for certo in [
         "com.microsoft.Outlook",
         "br.com.exemplo-1.App_2",
+        "exemplo.App",
+        "com.apple.iWork.Pages",
         &no_limite,
     ] {
-        assert!(App::novo(certo).is_some(), "{certo}");
+        let app = App::novo(certo).expect(certo);
+        assert_eq!(serde_json::from_value::<App>(json!(certo)).unwrap(), app);
     }
     let longo = format!("{no_limite}a");
     for errado in [
@@ -28,9 +31,28 @@ fn app_e_identificador_e_nao_titulo_de_janela() {
         "com..exemplo",
         "com.exemplo\nassunto",
         "com.açaí",
+        "Contrato-Ana.docx",
+        "relatorio.final.pdf",
+        "FOTO.JPG",
+        "Contrato.pages",
         &longo,
     ] {
         assert!(App::novo(errado).is_none(), "{errado}");
+        assert!(
+            serde_json::from_value::<App>(json!(errado)).is_err(),
+            "{errado}"
+        );
+    }
+}
+
+#[test]
+fn nome_de_documento_nao_e_app() {
+    let extensoes = "csv doc docm docx eml gif heic htm html jpeg jpg json key md msg numbers odp \
+        ods odt pages pdf png ppt pptm pptx rtf txt xls xlsm xlsx xml zip";
+    for extensao in extensoes.split_whitespace() {
+        let nome = format!("Contrato-Ana.{extensao}");
+        assert!(App::novo(&nome).is_none(), "{nome}");
+        assert!(App::novo(&nome.to_uppercase()).is_none(), "{nome}");
     }
 }
 
