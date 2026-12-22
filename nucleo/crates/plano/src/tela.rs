@@ -1,6 +1,10 @@
 //! A tela como lista de botões e campos, e a procura do alvo nela.
 
+use std::time::Duration;
+
 use serde::Serialize;
+
+use crate::relogio::mesmo_texto;
 
 #[derive(Clone, PartialEq, Eq, Serialize)]
 pub struct Elemento {
@@ -74,6 +78,15 @@ impl Tela {
         let tem = |onde: &str| palavras(onde).contains(&texto);
         let mut elementos = self.elementos.iter();
         tem(&self.texto) || elementos.any(|elemento| tem(&elemento.descricao()))
+    }
+
+    pub(crate) fn lugar(&self) -> (&str, &str) {
+        (&self.app, &self.janela)
+    }
+
+    /// Se é a tela que a pessoa viu, fora o app e a janela, conferidos à parte.
+    pub(crate) fn e_a_mesma(&self, vista: &Self, passou: Duration) -> bool {
+        self.elementos == vista.elementos && mesmo_texto(&self.texto, &vista.texto, passou)
     }
 
     pub(crate) fn e_de(&self, texto: &str) -> bool {
