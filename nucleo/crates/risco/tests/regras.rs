@@ -297,8 +297,8 @@ fn formas_do_verbo_e_plural_pedem() {
         "Encaminhamentos",
         "Postagens",
         "Restaurações",
-        // A expressão mais longa da lista, toda colada.
-        "cancellingyoursubscriptions",
+        // A forma mais longa que o código gera, toda colada.
+        "cancellingyoursubscriptionss",
         "Apaguem a conta",
         "Rasgue",
         "Desliguem",

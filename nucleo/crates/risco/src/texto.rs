@@ -50,10 +50,10 @@ impl Lista {
         let expressoes: HashSet<_> = linhas
             .filter(|linha| !linha.starts_with('#'))
             .filter_map(|linha| Some((linha.chars().next()?, palavras(linha)?)))
-            .flat_map(|(marca, partes)| match (marca, partes.as_slice()) {
-                ('~', _) => vec![format!("~{}", partes.concat())],
-                ('=', _) | (_, [_, _, ..]) => vec![partes.concat()],
-                _ => formas(&partes.concat()),
+            .flat_map(|(marca, partes)| match (marca, partes.concat()) {
+                ('~', palavra) => vec![format!("~{palavra}")],
+                ('=', palavra) => vec![palavra],
+                (_, expressao) => formas(&expressao),
             })
             .filter(|expressao| !expressao.is_empty())
             .collect();
