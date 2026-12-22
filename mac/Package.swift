@@ -4,6 +4,8 @@ import PackageDescription
 // `Gerado/` vem do `ponte.sh`, que precisa rodar antes.
 let package = Package(
     name: "M3gan",
+    // O mínimo que o código de hoje pede.
+    platforms: [.macOS(.v13)],
     products: [
         .library(name: "M3ganNucleo", targets: ["M3ganNucleo"])
     ],
