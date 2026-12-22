@@ -188,6 +188,36 @@ fn ouvinte_pode_chamar_a_ponte_e_a_ordem_se_mantem() {
     });
 }
 
+#[test]
+fn uma_entrega_termina_antes_de_a_proxima_comecar() {
+    sem_travar(|| {
+        let assistente = Assistente::new().unwrap();
+        let ponte = assistente.clone();
+        let diario = Arc::new(Mutex::new(Vec::new()));
+        let anota = diario.clone();
+        let ouvinte = Anotador::que(move |mudanca: &Mudanca| {
+            anota.lock().unwrap().push(("entrou", mudanca.estado));
+            if mudanca.estado == Estado::Ouvindo {
+                ponte.enviar(Evento::Pensar).unwrap();
+            }
+            anota.lock().unwrap().push(("saiu", mudanca.estado));
+        });
+        assistente.escutar(ouvinte).unwrap();
+        assistente.enviar(Evento::Ouvir).unwrap();
+        assert_eq!(
+            *diario.lock().unwrap(),
+            [
+                ("entrou", Estado::Esperando),
+                ("saiu", Estado::Esperando),
+                ("entrou", Estado::Ouvindo),
+                ("saiu", Estado::Ouvindo),
+                ("entrou", Estado::Pensando),
+                ("saiu", Estado::Pensando),
+            ]
+        );
+    });
+}
+
 /// Ao ser solto, chama a ponte, como faz o fim de um `AsyncStream` no Swift.
 struct ChamaAoSair(Weak<Assistente>);
 

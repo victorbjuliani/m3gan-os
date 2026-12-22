@@ -17,6 +17,19 @@ private final class Anotador: Ouvinte, @unchecked Sendable {
     }
 }
 
+/// Anota quem foi solto, para o teste ver que a escuta acabou também no Rust.
+private final class AssistenteEspiada: Assistente, @unchecked Sendable {
+    private let trava = NSLock()
+    private var _soltos: [UInt64] = []
+
+    var soltos: [UInt64] { trava.withLock { _soltos } }
+
+    override func pararDeEscutar(id: UInt64) throws {
+        try super.pararDeEscutar(id: id)
+        trava.withLock { _soltos.append(id) }
+    }
+}
+
 @Suite("Estado e evento pela ponte")
 struct EstadoTests {
     @Test("A mudança chega com rótulo, cor, passo e instante")
@@ -86,14 +99,22 @@ struct EscutaTests {
         #expect(recebidas.map(\.instante) == recebidas.map(\.instante).sorted())
     }
 
-    @Test("Cancelar a tarefa que lê encerra a escuta", .timeLimit(.minutes(1)))
+    @Test("Cancelar a tarefa que lê solta a escuta", .timeLimit(.minutes(1)))
     func cancelamento() async throws {
-        let assistente = try Assistente()
+        let assistente = try AssistenteEspiada()
         let mudancas = try assistente.mudancas()
         let leitura = Task { for await _ in mudancas {} }
         leitura.cancel()
         await leitura.value
+        #expect(assistente.soltos == [0])
         try assistente.enviar(evento: .ouvir)
+    }
+
+    @Test("Largar a sequência sem ler solta a escuta")
+    func largar() throws {
+        let assistente = try AssistenteEspiada()
+        _ = try assistente.mudancas()
+        #expect(assistente.soltos == [0])
     }
 
     @Test("Soltar a assistente termina a sequência", .timeLimit(.minutes(1)))
