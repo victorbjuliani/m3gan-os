@@ -5,7 +5,8 @@ Valem para pessoas e agentes de IA. O que o produto pretende ser está em [PRODU
 ## Trabalho
 
 - Cada atividade tem uma issue, uma branch e uma PR. A etiqueta `ready-for-agent` marca a issue com escopo fechado e sem dependência aberta.
-- A PR fecha uma issue só e tem até 400 linhas e 15 arquivos de produção. Acima disso, a issue é dividida. Mudança mecânica, como renomear, fica inteira.
+- A PR fecha uma issue só. A meta é até 400 linhas de código e 15 arquivos de produção. De 401 a 600 linhas, ela segue inteira com o aceite do coordenador do projeto e o motivo escritos nela. Acima de 600 linhas ou de 15 arquivos, a issue é dividida ou o dono do repositório decide. Mudança mecânica, como renomear, fica inteira.
+- O tamanho conta as linhas de código de produção que o diff acrescenta, e linha alterada conta como acrescentada. Ficam de fora linhas vazias, comentários, testes, configuração, arquivos gerados e cópia de terceiros.
 - A branch se chama `<tipo>/<descritor>`, e os commits seguem Conventional Commits.
 - Trabalho descoberto fora do aceite vira issue nova.
 - Worktrees ficam em `.worktrees/` e arquivos temporários em `.pmo/`. As duas pastas ficam fora do Git.
