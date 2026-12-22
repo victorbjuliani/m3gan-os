@@ -61,6 +61,20 @@ struct ErroTests {
         #expect(try assistente.atual().estado == .esperando)
     }
 
+    @Test("Erro no meio da tarefa mantém o estado de quem chamou")
+    func erroMantemEstado() throws {
+        let assistente = try Assistente()
+        for evento in [Evento.ouvir, .pensar, .trabalhar(passo1)] {
+            try assistente.enviar(evento: evento)
+        }
+        let antes = try assistente.atual()
+        let evento = Evento.terminarConferencia(comProva: true)
+        #expect(throws: ErroPonte.TransicaoInvalida(estado: .trabalhando(passo1), evento: evento)) {
+            try assistente.enviar(evento: evento)
+        }
+        #expect(try assistente.atual() == antes)
+    }
+
     @Test("Passo que não existe chega como erro", arguments: [(0, 3), (4, 3), (0, 0)])
     func passoInvalido(atual: UInt32, total: UInt32) throws {
         let assistente = try Assistente()
@@ -87,7 +101,14 @@ struct EscutaTests {
     func ordem() async throws {
         let assistente = try Assistente()
         let mudancas = try assistente.mudancas()
-        for evento in [Evento.ouvir, .pensar, .travar] { try assistente.enviar(evento: evento) }
+        var esperadas = [try assistente.atual()]
+        for evento in [Evento.ouvir, .pensar, .travar] {
+            // Sem a espera, dois instantes seguidos poderiam sair iguais.
+            try await Task.sleep(for: .milliseconds(2))
+            try assistente.enviar(evento: evento)
+            esperadas.append(try assistente.atual())
+        }
+        esperadas[3].avisoFalado = true
 
         var recebidas: [Mudanca] = []
         for await mudanca in mudancas {
@@ -95,8 +116,21 @@ struct EscutaTests {
             if mudanca.estado == .travou { break }
         }
         #expect(recebidas.map(\.estado) == [.esperando, .ouvindo, .pensando, .travou])
-        #expect(recebidas.map(\.avisoFalado) == [false, false, false, true])
-        #expect(recebidas.map(\.instante) == recebidas.map(\.instante).sorted())
+        #expect(recebidas.map(\.rotulo) == [
+            "Esperando uma tarefa", "Ouvindo você", "Pensando", "Travei, preciso de você",
+        ])
+        #expect(recebidas.map(\.cor) == [.osso, .osso, .amarelo, .vermelho])
+        // Todos os campos, com o instante em que cada mudança aconteceu.
+        #expect(recebidas == esperadas)
+    }
+
+    @Test("Quem começa a escutar depois recebe o instante da última mudança")
+    func atrasado() async throws {
+        let assistente = try Assistente()
+        try assistente.enviar(evento: .ouvir)
+        try await Task.sleep(for: .milliseconds(2))
+        var leitor = try assistente.mudancas().makeAsyncIterator()
+        #expect(await leitor.next() == (try assistente.atual()))
     }
 
     @Test("Cancelar a tarefa que lê solta a escuta", .timeLimit(.minutes(1)))

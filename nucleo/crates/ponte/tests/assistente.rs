@@ -84,6 +84,48 @@ fn evento_que_nao_vale_e_erro_e_nao_muda_nada() {
 }
 
 #[test]
+fn erro_no_meio_da_tarefa_mantem_o_estado_de_quem_chamou() {
+    let assistente = Assistente::new().unwrap();
+    for evento in [Evento::Ouvir, Evento::Pensar, Evento::Trabalhar(passo(1))] {
+        assistente.enviar(evento).unwrap();
+    }
+    let antes = assistente.atual().unwrap();
+    let evento = Evento::TerminarConferencia { com_prova: true };
+    assert_eq!(
+        assistente.enviar(evento),
+        Err(ErroPonte::TransicaoInvalida {
+            estado: Estado::Trabalhando(passo(1)),
+            evento
+        })
+    );
+    assert_eq!(assistente.atual().unwrap(), antes);
+}
+
+#[test]
+fn a_mudanca_entregue_e_a_mesma_do_estado_atual() {
+    let assistente = Assistente::new().unwrap();
+    let presente = quieto();
+    assistente.escutar(presente.clone()).unwrap();
+    let mut esperadas = vec![assistente.atual().unwrap()];
+    for evento in [Evento::Ouvir, Evento::Pensar, Evento::Travar] {
+        // Sem a espera, dois instantes seguidos poderiam sair iguais.
+        thread::sleep(Duration::from_millis(2));
+        assistente.enviar(evento).unwrap();
+        esperadas.push(assistente.atual().unwrap());
+    }
+    esperadas[3].aviso_falado = true;
+    assert_eq!(*presente.recebidas.lock().unwrap(), esperadas);
+
+    thread::sleep(Duration::from_millis(2));
+    let atrasado = quieto();
+    assistente.escutar(atrasado.clone()).unwrap();
+    assert_eq!(
+        *atrasado.recebidas.lock().unwrap(),
+        [assistente.atual().unwrap()]
+    );
+}
+
+#[test]
 fn escutar_entrega_o_estado_atual_e_depois_cada_mudanca() {
     let assistente = Assistente::new().unwrap();
     assistente.enviar(Evento::Ouvir).unwrap();

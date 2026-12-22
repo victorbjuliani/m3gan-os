@@ -62,6 +62,8 @@ jobs:
           persist-credentials: false
       - run: rustup toolchain install
         working-directory: nucleo
+      - run: cargo test --locked -p estados -p ponte
+        working-directory: nucleo
       - run: ./ponte.sh
       - run: swift test
       - name: Biblioteca final para chip Apple
@@ -70,6 +72,10 @@ jobs:
           tamanho=$(stat -f %z Gerado/biblioteca/libm3gan_ponte.a)
           echo "Biblioteca para arm64: $tamanho bytes, com teto de 12000000." | tee -a "$GITHUB_STEP_SUMMARY"
           test "$tamanho" -le 12000000
+          if grep -q falhar_de_proposito Gerado/biblioteca/libm3gan_ponte.a; then
+            echo "A falha de teste foi parar na biblioteca final."
+            exit 1
+          fi
       - name: Executável para chip Apple
         run: |
           swift build -c release --arch arm64 --product ProvaDaPonte
