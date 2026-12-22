@@ -1,0 +1,44 @@
+name: Prova de voz
+
+on:
+  pull_request:
+    paths: [provas/voz/**, .github/workflows/prova-voz.yml]
+  push:
+    branches: [main]
+    paths: [provas/voz/**, .github/workflows/prova-voz.yml]
+  workflow_dispatch:
+    inputs:
+      mac:
+        description: Runner do Mac
+        type: choice
+        options: [macos-26-intel, macos-26]
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: provas/voz
+
+jobs:
+  linux:
+    name: Cálculo no Linux
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # swift:6.1-noble, a mesma imagem do comando local do AGENTS.md
+    container: swift@sha256:2f011429ef0f255f22fab7f0860c613a669b7d770ac69d2477c8d76df724288e
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: swift test
+
+  mac:
+    name: Cálculo no Mac
+    runs-on: ${{ inputs.mac || 'macos-26-intel' }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: swift test
