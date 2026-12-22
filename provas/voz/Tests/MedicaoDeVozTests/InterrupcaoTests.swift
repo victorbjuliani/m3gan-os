@@ -59,6 +59,7 @@ struct EscutaTests {
     @Test("Palavra que o reconhecedor retira não esconde a ordem seguinte")
     func palavraRetirada() {
         #expect(ordens([(0, "hum", false), (1.5, "", false), (1.8, "para", false)]) == [2])
+        #expect(ordens([(0, "hum", false), (1.5, "hum ah", false), (1.7, "", false), (1.9, "para", false)]) == [3])
     }
 
     @Test("A fala da medição tem as palavras da lista e, transcrita inteira, não interrompe")
