@@ -45,7 +45,15 @@ jobs:
       - run: >-
           docker run --rm -v "$PWD/../mac":/w -w /w
           swift@sha256:2f011429ef0f255f22fab7f0860c613a669b7d770ac69d2477c8d76df724288e
-          swift test
+          swift test 2>&1 | tee "$RUNNER_TEMP/testes.log"
+        shell: bash
+      # O `swift test` já saiu com sucesso sem a linha final no log. Sem ela, a
+      # suíte não terminou.
+      - &fim
+        name: Conferir que a suíte chegou ao fim
+        run: |
+          tail -n 5 "$RUNNER_TEMP/testes.log"
+          grep -E '✔ Test run with [1-9][0-9]* tests?' "$RUNNER_TEMP/testes.log"
 
   mac:
     name: Testes no Mac
@@ -65,7 +73,9 @@ jobs:
       - run: cargo test --locked -p estados -p ponte
         working-directory: nucleo
       - run: ./ponte.sh
-      - run: swift test
+      - run: swift test 2>&1 | tee "$RUNNER_TEMP/testes.log"
+        shell: bash
+      - *fim
       - name: Biblioteca final para chip Apple
         run: |
           ./ponte.sh aarch64-apple-darwin
