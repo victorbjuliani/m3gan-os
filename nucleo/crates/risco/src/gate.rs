@@ -4,7 +4,7 @@ use freefall_gate::keys::reported_name;
 use freefall_gate::rules::CLOSE_REASON;
 use freefall_gate::{Action, Command, Platform, Rules};
 
-/// O mesmo limite do Freefall. Acima dele, a checagem poderia levar segundos.
+/// O mesmo limite de texto do Freefall. O que passa dele não é checado e pede confirmação.
 const MAXIMO: usize = 2000;
 
 pub enum Veto {

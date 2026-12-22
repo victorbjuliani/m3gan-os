@@ -6,7 +6,8 @@ use crate::gate::Veto;
 use crate::texto::{Lista, conhecido, invisivel, palavras};
 use crate::{endereco, gate};
 
-const PROPRIO_APP: &str = "m3ganos";
+/// Está no nome do app e no do pacote de teste.
+const PROPRIO_APP: &str = "m3gan";
 
 /// O decisor de risco. Crie um só e guarde: a criação monta as listas, e a avaliação as usa.
 pub struct Regras {
@@ -90,12 +91,15 @@ impl Regras {
             return true;
         };
         let detalhe = elemento.detalhe.iter();
-        let mut textos = plano.iter().copied().chain([&elemento.nome]).chain(detalhe);
+        let mut textos = plano
+            .iter()
+            .copied()
+            .chain([&elemento.nome, &elemento.papel])
+            .chain(detalhe);
         !conhecido(&elemento.nome) || textos.any(|texto| self.lista.suspeita(texto))
     }
 }
 
-/// O pacote de teste tem o nome do app com um sufixo.
 fn proprio(app: &str) -> bool {
     palavras(app).is_some_and(|palavras| palavras.concat().contains(PROPRIO_APP))
 }

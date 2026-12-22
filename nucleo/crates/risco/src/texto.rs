@@ -37,7 +37,8 @@ pub fn invisivel(letra: char) -> bool {
         || letra.is_control() && !letra.is_whitespace()
 }
 
-/// As palavras e expressões que pedem confirmação.
+/// As palavras e expressões que pedem confirmação, sem os espaços. Assim, "Signin" e um
+/// "En viar" partido ao meio também são achados.
 pub struct Lista {
     expressoes: HashSet<String>,
     maior: usize,
@@ -53,7 +54,7 @@ impl Lista {
             .collect();
         Self {
             maior: expressoes.iter().map(Vec::len).max().unwrap_or(0),
-            expressoes: expressoes.iter().map(|partes| partes.join(" ")).collect(),
+            expressoes: expressoes.iter().map(|partes| partes.concat()).collect(),
         }
     }
 
@@ -66,17 +67,24 @@ impl Lista {
         palavras(texto).is_none_or(|palavras| {
             (1..=self.maior).any(|tamanho| {
                 let mut trechos = palavras.windows(tamanho);
-                trechos.any(|trecho| self.expressoes.contains(&trecho.join(" ")))
+                trechos.any(|trecho| self.expressoes.contains(&trecho.concat()))
             })
         })
     }
 }
 
-/// "sendButton" vira "send Button". Um botão só com ícone às vezes só tem o nome do código.
+/// "sendButton", "SENDButton" e "enviar2" viram duas palavras. Um botão só com ícone às vezes
+/// só tem o nome que o código deu a ele.
 fn separar(texto: &str) -> String {
     let mut separado = String::new();
-    for letra in texto.chars() {
-        if letra.is_uppercase() && separado.ends_with(char::is_lowercase) {
+    let mut letras = texto.chars().peekable();
+    while let Some(letra) = letras.next() {
+        let anterior = separado.chars().next_back();
+        let antes_de_minuscula = letras.peek().is_some_and(|letra| letra.is_lowercase());
+        if anterior.is_some_and(|anterior| anterior.is_numeric() != letra.is_numeric())
+            || letra.is_uppercase()
+                && (antes_de_minuscula || anterior.is_some_and(char::is_lowercase))
+        {
             separado.push(' ');
         }
         separado.push(letra);

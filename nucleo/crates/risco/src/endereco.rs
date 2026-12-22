@@ -13,6 +13,9 @@ pub fn parece(alvo: &str) -> bool {
 /// outro lugar ou carregar um dado da pessoa.
 pub fn citado(pedido: &str, alvo: &str) -> bool {
     let alvo = canonico(alvo);
+    if alvo.is_empty() {
+        return false;
+    }
     pedido.split_whitespace().any(|parte| {
         let parte = parte.trim_start_matches(['"', '\'', '“', '(', '<']);
         let parte =

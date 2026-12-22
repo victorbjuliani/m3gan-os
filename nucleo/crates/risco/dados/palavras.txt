@@ -640,6 +640,8 @@ grant
 grants
 iniciar sessão
 código de acesso
+secure text
+texto seguro
 
 # Nossas: encerrar app e fechar janela
 encerrar
