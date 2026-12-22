@@ -2,15 +2,18 @@
 
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
+use std::time::Duration;
 
 use modelo::{Falha, Medidor, Modelos, Pedido, Pergunta, Provedor, Raciocinio};
 use serde::Deserialize;
 use serde_json::json;
 
+use crate::espera::{Leituras, Prazos, Reacao};
 use crate::tela::{Achado, uma_linha};
-use crate::{Decisor, Elemento, Passo, Proposta, Risco, SemAvaliacao, Tela};
+use crate::{Acao, Decisor, Elemento, Passo, Proposta, Risco, SemAvaliacao, Tela};
 
 const PLANOS_SEM_AVANCO: u8 = 2;
+const SINS_PERDIDOS: u8 = 2;
 
 const COMO_PLANEJAR: &str = r#"Você planeja como atender ao pedido de uma pessoa num computador.
 Escreva o plano inteiro, um passo por linha. Cada linha é um objeto JSON, sem nada antes nem depois:
@@ -37,6 +40,8 @@ pub struct Configuracao {
     /// A menor confiança aceita na escolha rápida, pelo nome do modelo. A confiança de um
     /// não equivale à do outro, então cada um precisa do seu limite medido.
     pub limites: BTreeMap<String, f64>,
+    #[serde(default)]
+    pub prazos: Prazos,
 }
 
 /// O que as tarefas usam em comum.
@@ -44,6 +49,7 @@ pub struct Planejador {
     modelos: Modelos,
     /// Vazio com o caminho rápido desligado.
     limite: Option<f64>,
+    prazos: Prazos,
     decisor: Arc<dyn Decisor>,
 }
 
@@ -51,7 +57,9 @@ pub struct Planejador {
 pub enum Volta {
     /// Chame de novo com a tela relida. Pensar levou tempo, e ela pode ter mudado.
     OlharDeNovo,
-    /// Execute e chame de novo quando a tela assentar.
+    /// O app ainda está reagindo. Leia a tela de novo daqui a pouco, sem fazer mais nada.
+    Esperar,
+    /// Execute uma vez só e chame de novo com a tela lida depois da ação.
     Agir(Passo, Option<Elemento>),
     /// Mostre o motivo à pessoa. Só execute depois do sim dela e de um [`Volta::Agir`].
     Confirmar(Passo, Option<Elemento>, String),
@@ -59,7 +67,10 @@ pub enum Volta {
     Perguntar(Vec<Elemento>),
     /// O plano acabou, o que ainda não prova que a tarefa terminou. Se a conferência disser
     /// que não, chame de novo para ter outro plano.
-    Conferir,
+    Conferir {
+        /// Falso se o prazo acabou com a tela ainda mudando.
+        assentou: bool,
+    },
     Parar(Motivo),
 }
 
@@ -78,6 +89,8 @@ pub enum Motivo {
     SemAvanco(Option<String>),
     Recusado(String),
     SemAvaliacao,
+    /// A tela mudou de novo entre a pergunta e o sim.
+    TelaInstavel,
 }
 
 impl Motivo {
@@ -90,6 +103,9 @@ impl Motivo {
             }
             Self::Recusado(motivo) => format!("Parei porque não posso fazer isto: {motivo}."),
             Self::SemAvaliacao => "Parei porque não consegui checar o risco do passo.".into(),
+            Self::TelaInstavel => "Parei porque a tela mudou de novo depois do seu sim. \
+                Confira o que está nela e peça outra vez."
+                .into(),
         }
     }
 }
@@ -98,9 +114,9 @@ impl Motivo {
 enum Espera {
     Nada,
     /// O passo foi entregue.
-    Efeito,
-    /// A tela e o motivo que a pessoa viu.
-    Sim(Tela, String),
+    Efeito(Leituras),
+    /// A tela que a pessoa viu, a hora da leitura e o motivo.
+    Sim(Tela, Duration, String),
 }
 
 /// Um pedido da pessoa. Para interromper, solte a tarefa.
@@ -115,6 +131,9 @@ pub struct Tarefa {
     /// As opções que o modelo ou a pessoa viu e a escolhida, vazia enquanto a pessoa não diz.
     escolhido: Option<(Vec<Elemento>, Option<Elemento>)>,
     planos_sem_avanco: u8,
+    /// Quantas vezes a tela mudou entre a pergunta e o sim, desde o último passo que deu certo.
+    sins_perdidos: u8,
+    tempo_de_espera: Duration,
     feitos: Vec<String>,
     /// O último passo que não deu certo e o porquê.
     travou: Option<(String, &'static str)>,
@@ -133,7 +152,12 @@ impl Planejador {
         if configuracao.caminho_rapido && limite.is_none() {
             return Err(Falha::Configuracao);
         }
+        let prazos = configuracao.prazos;
+        if prazos.acao == 0 || prazos.abrir == 0 {
+            return Err(Falha::Configuracao);
+        }
         Ok(Self {
+            prazos,
             modelos: Modelos::ligar(configuracao.modelos, provedores, medidor)?,
             limite: limite.filter(|_| configuracao.caminho_rapido),
             decisor,
@@ -157,6 +181,8 @@ impl Tarefa {
             espera: Espera::Nada,
             escolhido: None,
             planos_sem_avanco: 0,
+            sins_perdidos: 0,
+            tempo_de_espera: Duration::ZERO,
             feitos: Vec::new(),
             travou: None,
         }
@@ -168,18 +194,54 @@ impl Tarefa {
         self.passos.iter()
     }
 
+    /// Quanto a tarefa já esperou pelos apps. Não inclui o tempo do modelo nem o das ações.
+    pub fn tempo_de_espera(&self) -> Duration {
+        self.tempo_de_espera
+    }
+
     /// Diz o que fazer com a tela de agora. Uma falha do modelo volta como erro, e chamar de
     /// novo tenta outra vez. Soltar o futuro cancela o pedido ao modelo e não perde o plano.
-    pub async fn proximo(&mut self, tela: &Tela, resposta: Resposta) -> Result<Volta, Falha> {
+    ///
+    /// `agora` é a hora em que a tela foi lida, contada de um ponto fixo qualquer. Ela precisa
+    /// avançar: é o que acaba com a espera por um efeito que não vem.
+    pub async fn proximo(
+        &mut self,
+        tela: &Tela,
+        agora: Duration,
+        resposta: Resposta,
+    ) -> Result<Volta, Falha> {
         let mut confirmado = None;
         match (std::mem::replace(&mut self.espera, Espera::Nada), resposta) {
-            (Espera::Efeito, _) => {
-                if self.passar_adiante(tela) {
-                    return Ok(Volta::Conferir);
+            (Espera::Efeito(mut leituras), _) => {
+                self.tempo_de_espera += leituras.desde_a_ultima(agora);
+                // Abrir um app passa por outras janelas, e uma sem elementos ainda pode estar
+                // se montando. Nos dois casos, quem decide é o prazo.
+                let outra = !matches!(self.passos[0].acao, Acao::Abrir(_))
+                    && !tela.elementos.is_empty()
+                    && tela.lugar() != (&self.lugar.0, &self.lugar.1);
+                let reacao = leituras.ler(tela, agora, self.apareceu(tela), outra);
+                let porque = match reacao {
+                    Reacao::LerDeNovo => {
+                        self.espera = Espera::Efeito(leituras);
+                        return Ok(Volta::Esperar);
+                    }
+                    Reacao::JanelaInesperada => "apareceu uma janela que o plano não previa",
+                    Reacao::Assentou | Reacao::PrazoAcabou => "o efeito esperado não apareceu",
+                };
+                if self.passar_adiante(tela, porque) {
+                    let assentou = matches!(reacao, Reacao::Assentou);
+                    return Ok(Volta::Conferir { assentou });
                 }
             }
-            (Espera::Sim(vista, motivo), Resposta::Sim) if vista == *tela => {
-                confirmado = Some(motivo);
+            (Espera::Sim(vista, hora, motivo), Resposta::Sim) => {
+                if tela.e_a_mesma(&vista, agora.saturating_sub(hora)) {
+                    confirmado = Some(motivo);
+                } else {
+                    self.sins_perdidos += 1;
+                    if self.sins_perdidos >= SINS_PERDIDOS {
+                        return Ok(Volta::Parar(Motivo::TelaInstavel));
+                    }
+                }
             }
             (_, Resposta::Opcao(posicao)) => {
                 if let Some((vistas, um @ None)) = &mut self.escolhido {
@@ -237,7 +299,7 @@ impl Tarefa {
                     }
                 },
             };
-            return Ok(self.avaliar(tela, elemento, confirmado));
+            return Ok(self.avaliar(tela, agora, elemento, confirmado));
         }
     }
 
@@ -299,7 +361,13 @@ impl Tarefa {
     }
 
     /// O único lugar que entrega um passo, sempre depois do decisor.
-    fn avaliar(&mut self, tela: &Tela, alvo: Option<Elemento>, sim: Option<String>) -> Volta {
+    fn avaliar(
+        &mut self,
+        tela: &Tela,
+        agora: Duration,
+        alvo: Option<Elemento>,
+        sim: Option<String>,
+    ) -> Volta {
         let passo = self.passos[0].clone();
         let risco = self.planejador.decisor.avaliar(&Proposta {
             pedido: &self.pedido,
@@ -311,35 +379,45 @@ impl Tarefa {
             Err(SemAvaliacao) => Volta::Parar(Motivo::SemAvaliacao),
             Ok(Risco::Recusar(motivo)) => Volta::Parar(Motivo::Recusado(motivo)),
             Ok(Risco::Confirmar(motivo)) if sim.as_ref() != Some(&motivo) => {
-                self.espera = Espera::Sim(tela.clone(), motivo.clone());
+                self.espera = Espera::Sim(tela.clone(), agora, motivo.clone());
                 Volta::Confirmar(passo, alvo, motivo)
             }
             Ok(Risco::Livre | Risco::Confirmar(_)) => {
-                self.espera = Espera::Efeito;
+                let prazos = self.planejador.prazos;
+                self.espera = Espera::Efeito(Leituras::nova(match passo.acao {
+                    Acao::Abrir(_) => prazos.abrir,
+                    _ => prazos.acao,
+                }));
                 Volta::Agir(passo, alvo)
             }
         }
     }
 
+    /// O efeito do passo atual está na tela, na janela em que devia.
+    fn apareceu(&self, tela: &Tela) -> bool {
+        let efeito = &self.passos[0].efeito;
+        let mesma = tela.lugar() == (&self.lugar.0, &self.lugar.1);
+        let esperada = mesma || efeito.troca_de_janela();
+        !tela.elementos.is_empty() && esperada && efeito.vale(tela)
+    }
+
     /// Com o efeito na tela, passa para o passo seguinte e diz se não há mais nenhum. Sem ele,
     /// larga o plano.
-    fn passar_adiante(&mut self, tela: &Tela) -> bool {
-        let agora = lugar(tela);
+    fn passar_adiante(&mut self, tela: &Tela, porque: &'static str) -> bool {
         let passo = &self.passos[0];
-        let mesma = (&agora.0, &agora.1) == (&self.lugar.0, &self.lugar.1);
-        let esperada = mesma || passo.efeito.troca_de_janela();
-        if tela.elementos.is_empty() || !esperada || !passo.efeito.vale(tela) {
+        if !self.apareceu(tela) {
             let feito = format!("{} (feito, sem prova na tela)", passo.intencao);
             self.feitos.push(feito);
-            self.descartar("o efeito esperado não apareceu");
+            self.descartar(porque);
             return false;
         }
         self.feitos.push(passo.intencao.clone());
         self.passos.pop_front();
-        self.lugar = agora;
+        self.lugar = lugar(tela);
         self.escolhido = None;
         self.travou = None;
         self.planos_sem_avanco = 0;
+        self.sins_perdidos = 0;
         let terminou = self.passos.is_empty();
         if self.planejador.limite.is_none() {
             self.passos.clear();

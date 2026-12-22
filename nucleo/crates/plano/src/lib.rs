@@ -5,11 +5,14 @@
 //! clica nem fala. Nenhum tipo com texto da pessoa ou da tela tem `Debug`, para ele não ir
 //! parar num log.
 
+mod espera;
 mod passo;
+mod relogio;
 mod risco;
 mod tarefa;
 mod tela;
 
+pub use espera::Prazos;
 pub use passo::{Acao, Efeito, Passo};
 pub use risco::{Decisor, Proposta, Risco, SemAvaliacao};
 pub use tarefa::{Configuracao, Motivo, Planejador, Resposta, Tarefa, Volta};

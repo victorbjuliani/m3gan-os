@@ -3,6 +3,7 @@
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use modelo::{
     Escolha, Falha, Ficha, Fluxo, Futuro, Medicao, Pedido, Pergunta, Preco, Provedor, Raciocinio,
@@ -113,6 +114,7 @@ pub struct Cena {
     pub modelo: Arc<Modelo>,
     pub regras: Arc<Regras>,
     pub tarefa: Tarefa,
+    pub agora: Duration,
 }
 
 pub fn modelo(
@@ -160,22 +162,38 @@ pub fn cena(modelo: Arc<Modelo>, regras: Arc<Regras>, rapido: bool) -> Cena {
         modelo,
         regras,
         tarefa: Tarefa::nova(planejador, PEDIDO.into()),
+        agora: Duration::from_secs(100),
     }
 }
 
 impl Cena {
+    /// Uma leitura só, tantos milissegundos depois da anterior.
+    pub async fn ler(&mut self, tela: &Tela, depois: u64, resposta: Resposta) -> String {
+        self.agora += Duration::from_millis(depois);
+        contar(self.tarefa.proximo(tela, self.agora, resposta).await)
+    }
+
+    /// Lê a mesma tela a cada segundo enquanto a tarefa esperar o app.
     pub async fn proximo(&mut self, tela: &Tela, resposta: Resposta) -> String {
-        contar(self.tarefa.proximo(tela, resposta).await)
+        let mut volta = self.ler(tela, 1000, resposta).await;
+        for _ in 0..20 {
+            if volta != "esperar" {
+                return volta;
+            }
+            volta = self.ler(tela, 1000, Resposta::Nenhuma).await;
+        }
+        panic!("a espera não termina")
     }
 
     /// Relê a mesma tela enquanto a tarefa pedir.
     pub async fn seguir(&mut self, tela: &Tela) -> String {
-        loop {
+        for _ in 0..20 {
             let volta = self.proximo(tela, Resposta::Nenhuma).await;
             if volta != "olhar" {
                 return volta;
             }
         }
+        panic!("só pede para olhar de novo")
     }
 
     pub fn planos(&self) -> usize {
@@ -205,7 +223,9 @@ pub fn contar(volta: Result<Volta, Falha>) -> String {
             let numeros: Vec<_> = opcoes.iter().map(|o| o.numero.to_string()).collect();
             format!("perguntar {}", numeros.join(" "))
         }
-        Ok(Volta::Conferir) => "conferir".into(),
+        Ok(Volta::Esperar) => "esperar".into(),
+        Ok(Volta::Conferir { assentou: true }) => "conferir".into(),
+        Ok(Volta::Conferir { assentou: false }) => "conferir sem assentar".into(),
         Ok(Volta::Parar(motivo)) => format!("parar: {}", motivo.texto()),
     }
 }

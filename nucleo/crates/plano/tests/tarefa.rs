@@ -840,7 +840,7 @@ async fn soltar_a_espera_nao_perde_o_plano_nem_libera_o_passo() {
     assert_eq!(cena.proximo(&tela, Nenhuma).await, "olhar");
     tokio::select! {
         biased;
-        _ = cena.tarefa.proximo(&tela, Nenhuma) => panic!("não devia terminar"),
+        _ = cena.tarefa.proximo(&tela, cena.agora, Nenhuma) => panic!("não devia terminar"),
         () = std::future::ready(()) => {}
     }
     assert!(cena.regras.vistos.lock().unwrap().is_empty());
