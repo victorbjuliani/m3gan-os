@@ -8,9 +8,8 @@ publish.workspace = true
 [dependencies]
 reqwest.workspace = true
 serde.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
 serde_json.workspace = true
 tokio.workspace = true
-
-# Sai quando a caixa usar as dependências, que já entram para travar as versões.
-[lints.cargo]
-unused_dependencies = "allow"
