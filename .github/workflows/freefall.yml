@@ -61,25 +61,40 @@ jobs:
       - run: cargo test --locked --release -p freefall-gate --test backtracking
         working-directory: ${{ runner.temp }}/freefall/clients
 
-  mac:
-    name: Bibliotecas em Swift no Mac
+  uso:
+    name: Uso da biblioteca no Mac
     needs: copia
     # Só runners padrão e gratuitos. O arm64 é escolhido à mão enquanto a fila
     # estiver sem capacidade: https://github.com/orgs/community/discussions/211885
-    runs-on: ${{ inputs.mac == 'macos-26' && 'macos-26' || 'macos-26-intel' }}
-    timeout-minutes: 45
+    runs-on: &mac ${{ inputs.mac == 'macos-26' && 'macos-26' || 'macos-26-intel' }}
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Usar o FreefallClient sem o app dele
-        run: swift run --package-path vendor/prova-de-uso
-      - name: Compilar o mesmo uso para arm64
+      - name: Compilar um pacote que importa o FreefallClient
+        run: swift build --package-path vendor/prova-de-uso
+        timeout-minutes: 8
+      - name: Chamar a biblioteca sem o app dela
+        run: vendor/prova-de-uso/.build/debug/ProvaDeUso
+        timeout-minutes: 1
+      - name: Compilar o mesmo pacote para arm64
+        timeout-minutes: 8
         run: |
           swift build --package-path vendor/prova-de-uso --arch arm64
           pasta=$(swift build --package-path vendor/prova-de-uso --arch arm64 --show-bin-path)
           arquitetura=$(lipo -archs "$pasta/ProvaDeUso")
           echo "Arquitetura: $arquitetura"
           test "$arquitetura" = arm64
-      - name: Testes do Freefall
-        run: vendor/freefall/app/scripts/test.sh
+
+  testes:
+    name: Testes do Freefall no Mac
+    needs: copia
+    runs-on: *mac
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: vendor/freefall/app/scripts/test.sh
+        timeout-minutes: 25
