@@ -8,24 +8,27 @@ use std::time::{Duration, SystemTime};
 use rusqlite::{Connection, Row, params};
 
 use crate::canal::Erro;
-use crate::dados::{Avaliacao, Dados, Id, Interacao, Origem, desde_1970, em_ms};
+use crate::dados::{Ajustes, Avaliacao, Dados, Id, Interacao, Origem, Total, desde_1970, em_ms};
 use crate::mascara::mascarar;
 
 pub(crate) const ARQUIVO: &str = "interacoes.sqlite3";
 
 /// Um passo por versão do esquema. Passo publicado não muda: a mudança é um passo novo.
-const PASSOS: &[&str] = &[include_str!("esquema_1.sql")];
+const PASSOS: &[&str] = &[include_str!("esquema_1.sql"), include_str!("esquema_2.sql")];
 
 /// - `secure_delete` zera o que foi apagado, e `TRUNCATE` esvazia o diário, que guarda a
 ///   página antiga. No modo exclusivo, o diário padrão ficaria na pasta com o conteúdo.
 /// - `EXCLUSIVE` impede uma segunda cópia do app de gravar no mesmo arquivo, com a mesma
-///   numeração.
+///   numeração e sem saber da pausa.
 const MODO: &str = "PRAGMA secure_delete = ON;
     PRAGMA locking_mode = EXCLUSIVE;
     PRAGMA journal_mode = TRUNCATE;";
 
 pub(crate) struct Banco {
     pub(crate) conexao: Connection,
+    pub(crate) pausado: bool,
+    /// Pedido feito antes disto pode ter sido feito em pausa.
+    retomado_em: SystemTime,
 }
 
 impl Banco {
@@ -36,7 +39,14 @@ impl Banco {
         conexao.busy_timeout(Duration::from_secs(1))?;
         conexao.execute_batch(MODO)?;
         migrar(&mut conexao, PASSOS)?;
-        Ok(Self { conexao })
+        let sql = "SELECT pausado FROM ajustes";
+        let mut banco = Self {
+            pausado: conexao.query_row(sql, [], |linha| linha.get(0))?,
+            retomado_em: SystemTime::UNIX_EPOCH,
+            conexao,
+        };
+        banco.vencer()?;
+        Ok(banco)
     }
 
     /// O primeiro número que nunca foi usado, nem por interação já apagada.
@@ -53,6 +63,9 @@ impl Banco {
         dados: &Dados,
         corrige: Option<Id>,
     ) -> Result<(), Erro> {
+        if dados.quando < self.retomado_em {
+            return Ok(());
+        }
         // A corrigida pode já ter sido apagada: a correção entra sem a ligação.
         let sql = "INSERT INTO interacoes (id, quando, origem, pedido, apps, passos, resultado,
                 duracao_em_ms, custo_em_microdolares, leu_de_fora, corrige)
@@ -96,14 +109,70 @@ impl Banco {
         consulta.query_and_then([], ler_interacao)?.collect()
     }
 
+    pub(crate) fn totais(&self) -> Result<Vec<Total>, Erro> {
+        let mut consulta = self
+            .conexao
+            .prepare("SELECT * FROM totais ORDER BY mes DESC")?;
+        consulta.query_and_then([], ler_total)?.collect()
+    }
+
     pub(crate) fn apagar(&self, id: Id) -> Result<bool, Erro> {
         let sql = "DELETE FROM interacoes WHERE id = ?1";
         Ok(self.conexao.execute(sql, [id.0])? > 0)
     }
 
-    pub(crate) fn apagar_tudo(&self) -> Result<(), Erro> {
-        self.conexao.execute("DELETE FROM interacoes", [])?;
+    pub(crate) fn apagar_tudo(&mut self) -> Result<(), Erro> {
+        let transacao = self.conexao.transaction()?;
+        transacao.execute_batch("DELETE FROM interacoes; DELETE FROM totais;")?;
+        Ok(transacao.commit()?)
+    }
+
+    pub(crate) fn pausar(&mut self, pausado: bool) -> Result<(), Erro> {
+        // Se a gravação falhar, fica valendo a pausa.
+        self.pausado = true;
+        self.conexao
+            .execute("UPDATE ajustes SET pausado = ?1", [pausado])?;
+        self.pausado = pausado;
+        self.retomado_em = SystemTime::now();
         Ok(())
+    }
+
+    pub(crate) fn definir_prazo(&mut self, dias: u16) -> Result<(), Erro> {
+        self.conexao
+            .execute("UPDATE ajustes SET prazo_em_dias = ?1", [dias])?;
+        self.vencer()
+    }
+
+    pub(crate) fn ajustes(&self) -> Result<Ajustes, Erro> {
+        let sql = "SELECT prazo_em_dias FROM ajustes";
+        Ok(Ajustes {
+            pausado: self.pausado,
+            prazo_em_dias: self.conexao.query_row(sql, [], |linha| linha.get(0))?,
+        })
+    }
+
+    /// Troca as interações vencidas pelos totais do mês.
+    pub(crate) fn vencer(&mut self) -> Result<(), Erro> {
+        let transacao = self.conexao.transaction()?;
+        let vencidas = "quando <= ?1 - 86400000 * (SELECT prazo_em_dias FROM ajustes)";
+        let agora = [desde_1970(SystemTime::now())];
+        // Custo desconhecido fica vazio, e não zero.
+        let somar = format!(
+            "INSERT INTO totais
+             SELECT strftime('%Y-%m', quando / 1000, 'unixepoch'), origem, resultado, count(*),
+                sum(passos), sum(duracao_em_ms), sum(custo_em_microdolares)
+             FROM interacoes WHERE {vencidas} GROUP BY 1, 2, 3
+             ON CONFLICT DO UPDATE SET
+                quantidade = quantidade + excluded.quantidade,
+                passos = passos + excluded.passos,
+                duracao_em_ms = duracao_em_ms + excluded.duracao_em_ms,
+                custo_em_microdolares = coalesce(
+                    custo_em_microdolares + excluded.custo_em_microdolares,
+                    custo_em_microdolares, excluded.custo_em_microdolares)"
+        );
+        transacao.execute(&somar, agora)?;
+        transacao.execute(&format!("DELETE FROM interacoes WHERE {vencidas}"), agora)?;
+        Ok(transacao.commit()?)
     }
 }
 
@@ -159,5 +228,17 @@ fn ler_interacao(linha: &Row<'_>) -> Result<Interacao, Erro> {
         corrige: linha.get::<_, Option<i64>>("corrige")?.map(Id),
         avaliacao: linha.get("avaliacao")?,
         trabalho: linha.get("trabalho")?,
+    })
+}
+
+fn ler_total(linha: &Row<'_>) -> Result<Total, Erro> {
+    Ok(Total {
+        mes: linha.get("mes")?,
+        origem: linha.get("origem")?,
+        resultado: linha.get("resultado")?,
+        quantidade: linha.get("quantidade")?,
+        passos: linha.get("passos")?,
+        duracao_em_ms: linha.get("duracao_em_ms")?,
+        custo_em_microdolares: linha.get("custo_em_microdolares")?,
     })
 }
