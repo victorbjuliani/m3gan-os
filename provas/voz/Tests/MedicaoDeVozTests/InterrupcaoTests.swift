@@ -43,8 +43,9 @@ struct EscutaTests {
     func depoisDaPausa() {
         #expect(ordens([(0, "abre o Word", false), (1.1, "abre o Word para", false)]) == [1])
         #expect(ordens([(0, "abre o Word", true), (1.1, "Para", false)]) == [1])
-        // Repetir o mesmo texto como final não conta como palavra nova, e a pausa continua valendo.
+        // Repetir ou corrigir o texto não conta como palavra nova, e a pausa continua valendo.
         #expect(ordens([(0, "abre o Word", false), (0.9, "Abre o Word.", true), (1.5, "para", false)]) == [2])
+        #expect(ordens([(0, "abre o wor", false), (0.9, "Abre o Word.", true), (1.5, "para", false)]) == [2])
     }
 
     @Test("O provisório que vira final não repete a ordem")
@@ -119,7 +120,7 @@ struct InterrupcaoTests {
         relogio.agora += .milliseconds(Int(segundos * 1000))
         medicao.tique()
     }
-    private func dizer(_ texto: String) { falso.avisar(.trecho(texto, final: true)) }
+    private func dizer(_ texto: String, final: Bool = true) { falso.avisar(.trecho(texto, final: final)) }
     private func comecar(_ rodada: Rodada, saida: Saida = .altoFalante) async {
         await medicao.comecar(rodada, saida: saida, reconhecedor: .dictationTranscriber)
     }
@@ -206,6 +207,65 @@ struct InterrupcaoTests {
         #expect(falso.caladas == 0)
         #expect(medicao.falas == 0)
         #expect(medicao.texto == "para")
+    }
+
+    @Test("Ordem do intervalo que vira texto final na fala seguinte não a interrompe")
+    func ordemAtrasada() async {
+        await comecar(.ordem)
+        dizer("para", final: false)
+        passar(2)
+        dizer("Para.")
+        #expect(medicao.fase == .falando)
+    }
+
+    @Test("Uma rodada não soma nada da anterior")
+    func duasRodadas() async {
+        for _ in 0..<2 {
+            await comecar(.ordem)
+            for fala in 0..<10 {
+                passar(2)
+                passar(4)
+                if fala < 9 { passar(16); continue }
+                relogio.agora += .milliseconds(300)
+                dizer("para", final: false)
+            }
+        }
+        #expect(medicao.resultados.map(\.segundosAteParar) == [[0.3], [0.3]])
+    }
+
+    @Test("O intervalo conta desde que a escuta abre e desde o fim de cada fala")
+    func intervalos() async {
+        relogio.agora += .seconds(60)
+        await comecar(.silencio)
+        passar(1.9)
+        #expect(falso.toques == 0)
+        passar(0.1)
+        passar(20)
+        #expect(falso.caladas == 1)
+        passar(1.9)
+        #expect(falso.toques == 1)
+        passar(0.1)
+        #expect(falso.toques == 2)
+    }
+
+    @Test("A tela só fala em aviso na rodada que tem aviso, e conta a fala atual")
+    func orientacoes() async {
+        #expect(medicao.orientacao(pronta: false).contains("aba Transcrição"))
+        #expect(medicao.orientacao(pronta: true).contains("comece uma rodada"))
+        #expect(medicao.falaAtual == 1)
+        await comecar(.ordem)
+        passar(2)
+        #expect(medicao.orientacao(pronta: true).contains("até o aviso"))
+        #expect(medicao.falaAtual == 1)
+        passar(20)
+        #expect(medicao.falaAtual == 2)
+        medicao.parar()
+        await comecar(.silencio)
+        passar(2)
+        #expect(medicao.orientacao(pronta: true).contains("até o fim da rodada"))
+        for _ in 0..<10 { passar(20); passar(2) }
+        #expect(medicao.fase == .livre)
+        #expect(medicao.falaAtual == 10)
     }
 
     @Test("Esc duas vezes para em qualquer fase e descarta a rodada", arguments: [0, 1, 2, 3])

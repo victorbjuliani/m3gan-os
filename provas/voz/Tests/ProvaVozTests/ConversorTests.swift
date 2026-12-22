@@ -53,15 +53,15 @@ struct ConversorTests {
         #expect(avisos == 0)
     }
 
-    @Test("Com os canais a mais do cancelamento de eco, fica só o primeiro", arguments: [0, 1])
-    func canaisAMais(comSom: Int) async {
+    @Test("Com os canais a mais do cancelamento de eco, fica só o primeiro", arguments: [2, 5] as [UInt32], [0, 1])
+    func canaisAMais(canais: UInt32, comSom: Int) async {
         let (audio, entrada) = AsyncStream.makeStream(of: AnalyzerInput.self)
         let conversor = Conversor(destino: destino, entrada: entrada) { _ in }
-        let disposicao = AVAudioChannelLayout(layoutTag: kAudioChannelLayoutTag_DiscreteInOrder | 5)!
+        let disposicao = AVAudioChannelLayout(layoutTag: kAudioChannelLayoutTag_DiscreteInOrder | canais)!
         let formato = AVAudioFormat(standardFormatWithSampleRate: 48_000, channelLayout: disposicao)
         let bloco = AVAudioPCMBuffer(pcmFormat: formato, frameCapacity: 4_800)!
         bloco.frameLength = 4_800
-        for canal in 0..<5 {
+        for canal in 0..<Int(canais) {
             for quadro in 0..<4_800 {
                 bloco.floatChannelData![canal][quadro] = canal == comSom ? sin(Float(quadro) * 0.05) * 0.5 : 0
             }

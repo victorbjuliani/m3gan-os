@@ -39,7 +39,7 @@ Cada rodada tem dez falas de 20 segundos, com o microfone aberto o tempo todo e 
 - **Medir a ordem:** em cada fala, num momento sorteado entre 3 e 15 segundos, a tela pede para dizer "para".
 - **Medir em silêncio:** ninguém fala. Toda parada é a voz ouvindo a si mesma. O texto falado tem "para", "chega" e "cancela" em frases comuns, de propósito.
 
-Esc duas vezes, em até meio segundo, para a fala em qualquer momento e descarta a rodada. A janela precisa estar na frente. Trocar o microfone ou a saída de som no meio também descarta a rodada.
+Esc duas vezes, em até meio segundo, interrompe a fala em qualquer momento e descarta a rodada. A janela precisa estar na frente. Trocar o microfone ou a saída de som no meio também descarta a rodada.
 
 | Número | Conta |
 |---|---|
@@ -47,7 +47,9 @@ Esc duas vezes, em até meio segundo, para a fala em qualquer momento e descarta
 | Parou sozinha | Falas que pararam sem aviso na tela, sobre o total |
 | Tempo até parar | Do aviso na tela até o app calar a voz. Inclui o tempo que a pessoa leva para começar a falar |
 
-As ordens aceitas são "para", "pare", "parar", "chega" e "cancela". A fala para quando a frase ouvida tem só palavras dessa lista. "Vai para o slide catorze" não interrompe. Uma frase nova começa quando passa mais de 1 segundo sem chegar palavra. Como a decisão sai com o texto provisório, para não atrasar a parada, uma frase que começa com "para" interrompe se o macOS entregar essa palavra antes das outras.
+As ordens aceitas são "para", "pare", "parar", "chega" e "cancela". A fala para quando a frase ouvida tem só palavras dessa lista. "Vai para o slide catorze" não interrompe. Uma frase nova começa quando passa mais de 1 segundo sem chegar palavra.
+
+A decisão sai com o texto provisório, para não atrasar a parada, e isso tem um custo. "Para" como preposição também interrompe quando é a primeira palavra da frase e o macOS a entrega antes das outras, ou quando vem depois de uma hesitação de mais de 1 segundo ("vai", pausa, "para o slide"). Se o macOS corrigir o texto muito depois da ordem, a fala seguinte pode contar como "parou sozinha".
 
 Se a ordem não for ouvida, a linha "Ouvi:" mostra o que o reconhecedor entendeu. Esse texto não vai para o relatório.
 

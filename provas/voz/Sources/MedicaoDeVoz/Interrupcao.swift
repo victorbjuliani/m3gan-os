@@ -48,6 +48,23 @@ public final class Interrupcao {
         }
     }
 
+    public var falaAtual: Int { min(falas + 1, Self.falasPorRodada) }
+
+    /// O que a tela pede. `pronta` diz se o reconhecedor e o microfone já podem ser usados.
+    public func orientacao(pronta: Bool) -> String {
+        switch fase {
+        case .livre where !pronta: "Termine a preparação na aba Transcrição antes de medir."
+        case .livre: "Escolha a saída de som e comece uma rodada."
+        case .preparando: "Preparando a voz e a escuta. Esc duas vezes cancela."
+        case .intervalo: "A próxima fala já vai começar."
+        case .falando where plano?.rodada == .silencio:
+            "Fique em silêncio até o fim da rodada. Com esta janela na frente, Esc duas vezes interrompe a fala."
+        case .falando: "Fique em silêncio até o aviso. Com esta janela na frente, Esc duas vezes interrompe a fala."
+        case .digaPara: "Diga a ordem agora, na sua voz normal."
+        case .falhou(let falha): falha.mensagem
+        }
+    }
+
     private var plano: (rodada: Rodada, saida: Saida, reconhecedor: Reconhecedor)?
     private var (sozinha, tempos) = (0, [Double]())
     private var escuta = Escuta()

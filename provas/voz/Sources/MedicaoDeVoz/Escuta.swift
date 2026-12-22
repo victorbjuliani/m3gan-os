@@ -6,7 +6,7 @@ struct Escuta {
     static let pausa = Duration.seconds(1)
 
     private var finais: [String] = []
-    private var ouvidas: [String] = []
+    private var ouvidas = 0
     /// Onde começa a frase atual. O que vem antes já foi julgado.
     private var inicio = 0
     private var ultima: ContinuousClock.Instant?
@@ -15,10 +15,13 @@ struct Escuta {
     mutating func ouvir(_ trecho: String, final: Bool, em agora: ContinuousClock.Instant) -> Bool {
         let todas = finais + palavras(de: trecho)
         if final { finais = todas }
-        guard todas != ouvidas else { return false }
-        if let ultima, agora - ultima > Self.pausa { inicio = ouvidas.count }
-        inicio = min(inicio, todas.count)
-        (ouvidas, ultima) = (todas, agora)
+        // Texto corrigido ou repetido não é palavra nova e não renova a pausa.
+        if todas.count > ouvidas {
+            if let ultima, agora - ultima > Self.pausa { inicio = ouvidas }
+            ultima = agora
+        }
+        ouvidas = todas.count
+        inicio = min(inicio, ouvidas)
         let frase = todas[inicio...]
         guard !frase.isEmpty, frase.allSatisfy(ordensDeParar.contains) else { return false }
         inicio = todas.count
