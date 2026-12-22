@@ -181,8 +181,7 @@ fn citar(texto: &str) -> String {
 /// fica entre letras, como em "d’água".
 fn legivel(texto: &str) -> String {
     let nossa = |letra: char| {
-        let latina = matches!(letra, '\u{c0}'..='\u{24f}') && letra.is_alphabetic();
-        letra.is_ascii_alphanumeric() || latina || "ªº".contains(letra)
+        letra.is_ascii_alphanumeric() || matches!(letra, 'ª' | 'º' | '\u{c0}'..='\u{24f}')
     };
     let acento = |letra: &char| matches!(letra, '\u{300}'..='\u{36f}');
     let letras: Vec<_> = texto.chars().filter(|letra| !acento(letra)).collect();

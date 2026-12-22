@@ -400,6 +400,11 @@ fn passo_comum_segue_sem_perguntar() {
         "Reunia\u{303}o",
         "Itens compartilhados",
         "Lígia Prado",
+        "Preço em €",
+        "«Ata» da reunião",
+        "Matriz 2 × 3",
+        "Metade ÷ 2",
+        "Pão\u{2003}de queijo",
         "Vendas 2026",
         "Formatação condicional",
         "Pôr em ordem alfabética",
@@ -552,6 +557,8 @@ fn o_motivo_mostra_o_nome_inteiro_numa_linha_sem_truques() {
     }
     assert!(clicar("Enviar copo d'água, já").contains("“Enviar copo d’água, já”"));
     assert!(clicar("Enviar a Łuk · 5€").contains("“Enviar a Łuk · 5€”"));
+    assert!(clicar("Enviar 1º lote").contains("“Enviar 1º lote”"));
+    assert!(clicar("'Enviar").contains("“Enviar”"));
     assert!(clicar("Отправить").contains("“?????????”"));
     assert!(clicar("Exclusa\u{303}o").contains("“Exclusao”"));
     let longo = clicar(&format!("Enviar {}", "ã".repeat(200)));

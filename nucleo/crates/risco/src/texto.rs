@@ -26,11 +26,11 @@ pub fn palavras(texto: &str) -> Option<Vec<String>> {
 /// Espaço, pontuação, acento solto, seta e emoji. Fora daqui, tudo o que não é letra nossa
 /// torna o texto ilegível, inclusive o que ainda vão inventar.
 fn separa(letra: char) -> bool {
-    let conhecido = matches!(letra,
-        '\u{a0}'..='\u{bf}' | '×' | '÷' | '€' | '\u{300}'..='\u{36f}' | '\u{200b}'..='\u{203f}'
-        | '\u{2190}'..='\u{21ff}' | '\u{2500}'..='\u{27bf}' | '\u{fe0f}'
-        | '\u{1f300}'..='\u{1faff}');
-    !letra.is_alphanumeric() && (letra.is_ascii() || letra.is_whitespace() || conhecido)
+    letra.is_ascii()
+        || matches!(letra,
+            '\u{a0}'..='\u{b4}' | '\u{b6}'..='\u{bf}' | '×' | '÷' | '€' | '\u{300}'..='\u{36f}'
+            | '\u{2000}'..='\u{203f}' | '\u{2190}'..='\u{21ff}' | '\u{2500}'..='\u{27bf}'
+            | '\u{fe0f}' | '\u{1f300}'..='\u{1faff}')
 }
 
 /// As palavras e expressões que pedem confirmação, sem os espaços.
@@ -91,9 +91,6 @@ fn formas(palavra: &str) -> Vec<String> {
     let mut formas = vec![palavra.to_owned()];
     if let Some(raiz) = palavra.strip_suffix("ar") {
         formas.extend(com(raiz, AR));
-        if let Some(raiz) = raiz.strip_suffix('c') {
-            formas.extend(com(raiz, &["que", "quem"]));
-        }
     }
     let raiz = palavra.strip_suffix("er").or(palavra.strip_suffix("ir"));
     formas.extend(raiz.map(|raiz| com(raiz, ER_IR)).unwrap_or_default());
