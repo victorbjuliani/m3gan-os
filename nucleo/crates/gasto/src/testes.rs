@@ -964,24 +964,47 @@ fn em_100_por_cento_nenhum_passo_comeca() {
     drop(cena.passo(Papel::Escolha, BARATO));
 }
 
+/// Quantas vezes repetir uma disputa entre threads. Uma trava solta só aparece em parte das
+/// largadas, e com esta quantidade a falha é quase certa.
+const LARGADAS: usize = 500;
+
+/// Faz 8 threads pedirem ao mesmo tempo e devolve o que cada uma recebeu.
+fn ao_mesmo_tempo<T: Send>(pedir: impl Fn() -> T + Sync) -> Vec<T> {
+    let largada = Barrier::new(8);
+    thread::scope(|tarefas| {
+        let pedidos: Vec<_> = (0..8)
+            .map(|_| {
+                tarefas.spawn(|| {
+                    largada.wait();
+                    pedir()
+                })
+            })
+            .collect();
+        pedidos
+            .into_iter()
+            .map(|pedido| pedido.join().unwrap())
+            .collect()
+    })
+}
+
 #[test]
 fn passos_ao_mesmo_tempo_nao_passam_juntos_do_limite() {
     let cena = Cena::com_limite(5 * PLANO_BARATO, 0);
-    let abertos = Mutex::new(Vec::new());
-    thread::scope(|tarefas| {
-        for _ in 0..16 {
-            tarefas.spawn(|| match cena.gasto.comecar_passo(Papel::Plano, BARATO) {
-                Ok(passo) => abertos.lock().unwrap().push(passo),
+    for _ in 0..LARGADAS {
+        let pedidos = ao_mesmo_tempo(|| cena.gasto.comecar_passo(Papel::Plano, BARATO));
+        let mut abertos = Vec::new();
+        for pedido in pedidos {
+            match pedido {
+                Ok(passo) => abertos.push(passo),
                 Err(recusa) => assert!(matches!(recusa, Erro::LimiteAtingido { .. })),
-            });
+            }
         }
-    });
-    let mut abertos = abertos.into_inner().unwrap();
-    assert_eq!(abertos.len(), 5);
-    // Um passo que acaba sem gastar abre a vaga.
-    abertos.pop();
-    abertos.push(cena.passo(Papel::Plano, BARATO));
-    cena.recusa(Papel::Plano, BARATO);
+        assert_eq!(abertos.len(), 5);
+        // Um passo que acaba sem gastar abre a vaga.
+        abertos.pop();
+        abertos.push(cena.passo(Papel::Plano, BARATO));
+        cena.recusa(Papel::Plano, BARATO);
+    }
 }
 
 #[test]
@@ -1225,21 +1248,12 @@ fn o_aviso_diz_o_que_ja_mudou() {
 
 #[test]
 fn avisos_pedidos_ao_mesmo_tempo_saem_uma_vez() {
-    for _ in 0..20 {
-        let cena = Cena::com_limite(100 * DOLAR, 80 * DOLAR);
-        let largada = Barrier::new(8);
-        let avisos: usize = thread::scope(|tarefas| {
-            let pedir = || {
-                largada.wait();
-                usize::from(cena.gasto.aviso().unwrap().is_some())
-            };
-            let pedidos: Vec<_> = (0..8).map(|_| tarefas.spawn(pedir)).collect();
-            pedidos
-                .into_iter()
-                .map(|pedido| pedido.join().unwrap())
-                .sum()
-        });
-        assert_eq!(avisos, 1);
+    let cena = Cena::com_limite(100 * DOLAR, 80 * DOLAR);
+    for _ in 0..LARGADAS {
+        // O limite escolhido de novo libera outro aviso.
+        cena.gasto.definir_limite(100 * DOLAR, 1).unwrap();
+        let avisos = ao_mesmo_tempo(|| cena.gasto.aviso().unwrap());
+        assert_eq!(avisos.iter().flatten().count(), 1);
     }
 }
 
