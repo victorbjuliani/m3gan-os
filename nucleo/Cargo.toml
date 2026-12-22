@@ -1,0 +1,27 @@
+[workspace]
+members = ["crates/*"]
+resolver = "3"
+
+[workspace.package]
+edition = "2024"
+rust-version = "1.100"
+publish = false
+
+# Uma versão só para todas as caixas. A caixa pede com `workspace = true`.
+[workspace.dependencies]
+estados = { path = "crates/estados" }
+regex = "=1.13.2"
+reqwest = { version = "=0.13.5", default-features = false, features = ["http2", "json", "rustls", "stream"] }
+rusqlite = { version = "=0.44.0", features = ["bundled"] }
+serde = { version = "=1.0.230", features = ["derive"] }
+serde_json = "=1.0.157"
+thiserror = "=2.0.21"
+tokio = { version = "=1.55.0", features = ["macros", "rt-multi-thread", "sync", "time"] }
+uniffi = { version = "=0.33.0", default-features = false }
+
+# O `panic` fica no padrão, que desenrola a pilha: é assim que uma falha em Rust
+# chega ao Swift como erro. Com `panic = "abort"` ela derrubaria o app.
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
