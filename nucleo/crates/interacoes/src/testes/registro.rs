@@ -2,6 +2,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc;
+use std::thread;
 use std::time::{Duration, SystemTime};
 
 use rusqlite::Connection;
@@ -168,13 +169,22 @@ fn gravar_nao_espera_o_banco() {
         let _ = preso.recv();
     };
     canal.porta.mandar(Ordem::Controlar(Box::new(segurar)));
-    // Com a gravação presa, todas estas voltam. Se esperassem, o teste não terminaria.
-    let id = canal.registrar(Meio::Voz, "um".into(), dados());
-    canal.corrigir(id, Meio::Voz, "dois".into(), dados());
-    canal.avaliar(id, Avaliacao::Ruim);
-    canal.indicar_trabalho(id, "Projeto".into());
-    canal.canal_de_fora().registrar("três".into(), dados());
-    soltar.send(()).unwrap();
+    let (avisar, voltaram) = mpsc::channel();
+    let no_prazo = thread::scope(|escopo| {
+        escopo.spawn(|| {
+            let id = canal.registrar(Meio::Voz, "um".into(), dados());
+            canal.corrigir(id, Meio::Voz, "dois".into(), dados());
+            canal.avaliar(id, Avaliacao::Ruim);
+            canal.indicar_trabalho(id, "Projeto".into());
+            canal.canal_de_fora().registrar("três".into(), dados());
+            avisar.send(()).unwrap();
+        });
+        // A gravação só é solta depois desta espera.
+        let no_prazo = voltaram.recv_timeout(Duration::from_secs(5)).is_ok();
+        soltar.send(()).unwrap();
+        no_prazo
+    });
+    assert!(no_prazo, "alguma gravação esperou o banco");
     assert_eq!(pedidos(&canal), ["três", "dois", "um"]);
 }
 
@@ -183,7 +193,13 @@ fn canal_fechado_nao_trava_quem_pede() {
     let pasta = Pasta::nova();
     let canal = pasta.abrir();
     let de_fora = canal.canal_de_fora();
-    drop(canal);
+    let (avisar, fechou) = mpsc::channel();
+    thread::spawn(move || {
+        drop(canal);
+        avisar.send(()).unwrap();
+    });
+    let no_prazo = fechou.recv_timeout(Duration::from_secs(5)).is_ok();
+    assert!(no_prazo, "o canal não fechou");
     de_fora.registrar("tarde demais".into(), dados());
     assert_eq!(de_fora.porta.falhas.load(Ordering::Relaxed), 1);
     assert!(matches!(
