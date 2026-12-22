@@ -127,6 +127,7 @@ struct SessaoTests {
         #expect(sessao.fase == .falhou(.semPortugues))
         #expect(ouvinte.preparados.isEmpty)
         #expect(ouvinte.pedidos == 0)
+        #expect(!sessao.podeAvancar)
         ouvinte.consultas = consultas
         await sessao.abrir()
         #expect(sessao.fase == .pronta)
@@ -140,6 +141,7 @@ struct SessaoTests {
         await sessao.abrir()
         await sessao.instalar()
         #expect(sessao.fase == .falhou(.instalacao("erro 42")))
+        #expect(!sessao.podeAvancar)
         await sessao.abrir()
         #expect(sessao.fase == .faltaModelo)
     }
@@ -240,6 +242,20 @@ struct SessaoTests {
         await sessao.soltar()
         #expect(sessao.fase == .pronta)
         #expect(sessao.tentativas[0] == nil)
+
+        sessao.apertar()
+        sessao.apertar()
+        #expect(sessao.tentativas[0] == 1)
+        ouvinte.receber(.trecho(sessao.frase, final: true))
+        passar(.seconds(1))
+        await sessao.soltar()
+        passar(.seconds(9))
+        ouvinte.antesDeFechar = { [relogio] in relogio.agora += .seconds(5) }
+        await sessao.soltar()
+        sessao.apertar()
+        #expect(sessao.fase == .medida)
+        #expect(sessao.medidas[0]?.segundosAteTextoFinal == 0)
+        #expect(sessao.tentativas[0] == 1)
     }
 
     // MARK: Falhas
