@@ -256,3 +256,38 @@ fn banco_da_primeira_versao_ganha_pausa_e_prazo() {
     let ajustes = canal.ajustes().unwrap();
     assert_eq!((ajustes.pausado, ajustes.prazo_em_dias), (false, 90));
 }
+
+/// Prende uma interação por uma regra que só é conferida no COMMIT.
+fn prender(canal: &CanalDaPessoa) {
+    let sql = "CREATE TABLE preso (
+            id INTEGER REFERENCES interacoes (id) DEFERRABLE INITIALLY DEFERRED);
+        INSERT INTO preso SELECT id FROM interacoes;";
+    let feito = canal
+        .porta
+        .pedir(move |banco| Ok(banco.conexao.execute_batch(sql)?));
+    feito.unwrap();
+}
+
+#[test]
+fn commit_recusado_ao_apagar_tudo_e_erro_e_nao_apaga() {
+    let pasta = Pasta::nova();
+    let canal = pasta.abrir();
+    canal.registrar(Meio::Voz, "velha".into(), dados_de(91));
+    canal.registrar(Meio::Voz, "nova".into(), dados());
+    prender(&canal);
+    assert!(matches!(canal.apagar_tudo(), Err(Erro::Banco(_))));
+    assert_eq!(pedidos(&canal), ["nova"]);
+    assert_eq!(canal.totais().unwrap().len(), 1);
+}
+
+#[test]
+fn commit_recusado_ao_vencer_nao_conta_nem_apaga() {
+    let pasta = Pasta::nova();
+    let canal = pasta.abrir();
+    canal.registrar(Meio::Voz, "nova".into(), dados_de(10));
+    prender(&canal);
+    assert!(matches!(canal.definir_prazo(5), Err(Erro::Banco(_))));
+    assert!(canal.totais().unwrap().is_empty());
+    assert_eq!(pedidos(&canal), ["nova"]);
+    assert!(canal.falhas() > 0);
+}
