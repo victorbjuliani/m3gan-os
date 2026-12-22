@@ -10,7 +10,9 @@ struct ProvaDeVoz: App {
     var body: some Scene {
         Window("Prova de voz", id: "prova") {
             TabView {
-                Tab("Transcrição", systemImage: "mic") { Tela(sessao: sessao).padding(24) }
+                Tab("Transcrição", systemImage: "mic") {
+                    Tela(sessao: sessao).frame(maxWidth: .infinity, alignment: .leading).padding(24)
+                }
                 Tab("Interrupção", systemImage: "stop.circle") {
                     TelaDaInterrupcao(sessao: sessao, medicao: interrupcao).padding(24)
                 }
