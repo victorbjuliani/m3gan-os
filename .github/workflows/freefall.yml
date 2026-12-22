@@ -21,7 +21,7 @@ permissions:
 
 jobs:
   copia:
-    name: Cópia idêntica à origem
+    name: Cópia igual à lista da origem
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -107,4 +107,4 @@ jobs:
       - name: Conferir que a suíte chegou ao fim
         run: |
           tail -n 5 "$RUNNER_TEMP/testes.log"
-          grep -E '✔ Test run with [0-9]+ tests' "$RUNNER_TEMP/testes.log"
+          grep -E '✔ Test run with [1-9][0-9]* tests' "$RUNNER_TEMP/testes.log"
