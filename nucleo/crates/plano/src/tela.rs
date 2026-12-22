@@ -27,11 +27,8 @@ pub struct Tela {
 /// Quem pode ser o alvo.
 pub(crate) enum Achado {
     Unico(Elemento),
-    /// Os de mesmo nome ou, se não houver nenhum, os que têm alguma palavra do alvo.
-    Varios {
-        opcoes: Vec<Elemento>,
-        iguais: bool,
-    },
+    /// Os de mesmo nome, com `true`, ou, se não houver nenhum, os que têm alguma palavra do alvo.
+    Varios(Vec<Elemento>, bool),
 }
 
 impl Elemento {
@@ -64,7 +61,7 @@ impl Tela {
                 longas.iter().any(|palavra| nome.contains(palavra))
             });
         }
-        Achado::Varios { opcoes, iguais }
+        Achado::Varios(opcoes, iguais)
     }
 
     fn filtrar(&self, serve: impl Fn(&Elemento) -> bool) -> Vec<Elemento> {

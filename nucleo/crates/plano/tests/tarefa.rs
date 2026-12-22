@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 
 use comum::*;
 use modelo::{Falha, Raciocinio};
-use plano::{Planejador, Resposta, Risco, SemAvaliacao, Tela};
+use plano::{Acao, Passo, Planejador, Resposta, Risco, SemAvaliacao, Tela};
 
 use Resposta::{Nenhuma, Opcao, Sim};
 
@@ -184,12 +184,12 @@ async fn resposta_da_pessoa_que_nao_serve_nao_vira_clique() {
 
 #[tokio::test]
 async fn opcoes_que_mudam_depois_da_escolha_pedem_outro_plano() {
-    let depois = tela(
-        "Entrada",
-        &["Excluir | Rui", "Excluir | Renata", "Excluir | Renato"],
-        "",
-    );
-    for da_pessoa in [false, true] {
+    let trocadas = ["Excluir | Rui", "Excluir | Renata", "Excluir | Renato"];
+    // Sobrou um só, e não é o escolhido.
+    let sobrou = ["Editar", "Excluir | Rui"];
+    let casos = [&trocadas[..], &sobrou[..]].map(|nomes| [(nomes, false), (nomes, true)]);
+    for (nomes, da_pessoa) in casos.into_iter().flatten() {
+        let depois = tela("Entrada", nomes, "");
         let planos = vec![
             plano(&[clicar("Excluir", "Pronto")]),
             plano(&[clicar("Fechar", "Pronto")]),
@@ -213,6 +213,38 @@ async fn opcoes_que_mudam_depois_da_escolha_pedem_outro_plano() {
         assert_eq!((cena.planos(), cena.escolhas()), (2, 1));
         assert!(cena.regras.vistos.lock().unwrap().is_empty());
     }
+}
+
+#[tokio::test]
+async fn ver_o_plano_nao_entrega_nem_muda_passo() {
+    let linhas = [clicar("Nova mensagem", "Para"), clicar("Para", "Pronto")];
+    let mut cena = cena(
+        modelo(vec![plano(&linhas)], sem_escolha),
+        regras(|_| Ok(Risco::Confirmar("vai abrir".into()))),
+        true,
+    );
+    let ver = |cena: &Cena| -> Vec<Passo> { cena.tarefa.passos().cloned().collect() };
+    let nomes = |passos: &[Passo]| -> Vec<String> {
+        passos.iter().map(|passo| passo.intencao.clone()).collect()
+    };
+    assert!(ver(&cena).is_empty());
+    cena.proximo(&caixa(), Nenhuma).await;
+    let mut vistos = ver(&cena);
+    assert_eq!(nomes(&vistos), ["Nova mensagem", "Para"]);
+    assert!(cena.regras.vistos.lock().unwrap().is_empty());
+
+    // Quem recebe só tem uma cópia: o que o decisor avalia e o que sai continuam os mesmos.
+    vistos[0].acao = Acao::Clicar("Enviar".into());
+    vistos.pop();
+    let volta = cena.proximo(&caixa(), Nenhuma).await;
+    assert_eq!(volta, "confirmar Nova mensagem em 1: vai abrir");
+    assert_eq!(cena.proximo(&caixa(), Sim).await, "agir Nova mensagem em 1");
+    assert_eq!(cena.regras.vistos.lock().unwrap().len(), 2);
+
+    // O passo feito sai da lista quando o efeito aparece.
+    let aberta = tela("Entrada", &["Para"], "");
+    cena.proximo(&aberta, Nenhuma).await;
+    assert_eq!(nomes(&ver(&cena)), ["Para"]);
 }
 
 #[tokio::test]

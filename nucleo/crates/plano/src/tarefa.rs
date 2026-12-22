@@ -163,6 +163,12 @@ impl Tarefa {
         }
     }
 
+    /// Os passos que faltam no plano atual, só para ver. Logo depois de planejar, é o plano
+    /// inteiro. Para executar, use o que [`Tarefa::proximo`] entregar.
+    pub fn passos(&self) -> impl Iterator<Item = &Passo> {
+        self.passos.iter()
+    }
+
     /// Diz o que fazer com a tela de agora. Uma falha do modelo volta como erro, e chamar de
     /// novo tenta outra vez. Soltar o futuro cancela o pedido ao modelo e não perde o plano.
     pub async fn proximo(&mut self, tela: &Tela, resposta: Resposta) -> Result<Volta, Falha> {
@@ -203,14 +209,17 @@ impl Tarefa {
             }
             let elemento = match passo.acao.alvo().map(|alvo| tela.procurar(alvo)) {
                 None => None,
-                Some(Achado::Unico(elemento)) => Some(elemento),
-                Some(Achado::Varios { opcoes, iguais }) => match &self.escolhido {
-                    Some((vistas, elemento)) if *vistas == opcoes => Some(elemento.clone()),
-                    Some(_) => {
+                Some(achado) => match (achado, &self.escolhido) {
+                    (Achado::Unico(elemento), None) => Some(elemento),
+                    (Achado::Varios(agora, _), Some((vistas, um))) if *vistas == agora => {
+                        Some(um.clone())
+                    }
+                    // Vale também se sobrou um só: ele pode não ser o escolhido.
+                    (_, Some(_)) => {
                         self.descartar("as opções mudaram na hora de escolher o alvo");
                         continue;
                     }
-                    None => {
+                    (Achado::Varios(opcoes, iguais), None) => {
                         if let Some(elemento) = self.escolher(passo, tela, &opcoes).await {
                             self.escolhido = Some((opcoes, elemento));
                             return Ok(Volta::OlharDeNovo);
