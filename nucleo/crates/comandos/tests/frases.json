@@ -1,0 +1,91 @@
+{
+  "em_qualquer_app": {
+    "open Microsoft Outlook": [
+      "abre o Outlook", "abra o Outlook", "abrir o Outlook", "pode abrir o Outlook", "poderia abrir o Outlook",
+      "você pode abrir o Outlook", "por favor, abre o Outlook", "por favor abre o Outlook",
+      "abre o Outlook, por favor", "abre o Outlook por favor", "abre o Outlook para mim", "abre o Outlook pra mim",
+      "abre aí o Outlook", "abre o Outlook aí", "abre o Outlook agora", "abre Outlook",
+      "abre o app Outlook", "abre o aplicativo Outlook", "abre o aplicativo do Outlook", "abre o app da Outlook", "abre o Microsoft Outlook",
+      "pode abrir o Outlook para mim, por favor"
+    ],
+    "open Microsoft PowerPoint": ["abre o PowerPoint", "abre o Power Point"],
+    "open Microsoft Word": ["abre o Word"],
+    "open Microsoft Excel": ["abre o Excel"],
+    "open Google Chrome": ["abre o Chrome", "abre o Google Chrome"],
+    "open ChatGPT": ["abre o ChatGPT", "abre o chat GPT"],
+    "open ChatGPT Atlas": ["abre o ChatGPT Atlas"],
+    "open App Store": ["abre a App Store"],
+    "open Claude": ["abre o Claude"],
+    "open Calculator": ["abre a calculadora"],
+    "open Reminders": ["abre os lembretes"],
+    "open Photos": ["abre as fotos"],
+    "open System Settings": ["abre as configurações do sistema"],
+    "open zoom.us": ["abre o Zoom"],
+    "scroll 9 linhas": [
+      "rola para baixo", "role para baixo", "rolar para baixo", "rola pra baixo", "rola mais para baixo",
+      "rola a página para baixo", "rola a tela para baixo", "pode rolar para baixo",
+      "desce", "desça", "descer", "desce mais", "desce a página", "desce a tela"
+    ],
+    "scroll -9 linhas": ["rola para cima", "rola pra cima", "sobe", "suba", "subir", "sobe mais", "sobe a página"],
+    "scroll 3 linhas": ["rola um pouco para baixo", "desce um pouco"],
+    "scroll -3 linhas": ["rola um pouco para cima", "sobe um pouco"],
+    "scroll 1 paginas": [
+      "página abaixo", "página para baixo", "uma página para baixo", "uma página abaixo",
+      "rola uma página para baixo", "desce uma página"
+    ],
+    "scroll -1 paginas": ["página acima", "página para cima", "rola uma página para cima", "sobe uma página"],
+    "press cmd+z": ["desfaz", "desfaça", "desfazer", "desfaz isso", "pode desfazer"]
+  },
+  "no_navegador": {
+    "press control+tab": [
+      "próxima aba", "próxima guia", "aba seguinte", "guia seguinte", "vai para a próxima aba", "vá para a próxima aba",
+      "ir para a próxima aba", "passa para a próxima aba", "muda para a próxima aba", "vai pra próxima aba"
+    ],
+    "press control+shift+tab": [
+      "aba anterior", "guia anterior", "volta para a aba anterior", "voltar para a aba anterior", "vai para a aba anterior", "vai pra aba anterior", "volta pra aba anterior"
+    ],
+    "press cmd+t": [
+      "nova aba", "nova guia", "uma nova aba", "abre nova aba", "abre uma nova aba", "abra uma nova aba", "abrir uma nova aba",
+      "abre uma aba nova", "abre uma guia nova", "abre outra aba", "abre outra guia"
+    ],
+    "press cmd+[": ["volta", "volte", "voltar", "volta uma página", "volta para a página anterior", "volta pra página anterior", "pode voltar"],
+    "press cmd+]": ["avança", "avance", "avançar", "avança uma página"],
+    "press cmd+r": [
+      "recarrega", "recarregue", "recarregar", "recarrega a página", "recarrega essa página", "recarrega esta página",
+      "atualiza a página", "atualize a página", "atualizar a página"
+    ],
+    "press cmd+=": ["aumenta o zoom", "aumente o zoom", "aumentar o zoom", "aumenta zoom", "mais zoom"],
+    "press cmd+-": ["diminui o zoom", "diminua o zoom", "diminuir o zoom", "diminui zoom", "menos zoom"]
+  },
+  "negativas": {
+    "mais de um pedido": [
+      "abre o Outlook e responde a Marina", "abre o Word e o Excel", "abre o Outlook, o Word", "abre o Outlook. Responde a Marina.",
+      "volta e recarrega a página", "volta, avança", "desce e clica em enviar", "nova aba e abre o Gmail", "desfaz e salva"
+    ],
+    "texto de um ditado": [
+      "escreve abre o Outlook", "digita próxima aba", "escreve: volta", "\"abre o Outlook\"", "“desfaz”",
+      "ela pediu para abrir o Outlook", "anota aí: rolar para baixo", "a próxima aba é a do banco",
+      "quando você abre o Outlook ele trava", "ele disse que volta", "sobe o preço para mil reais",
+      "Oi, Marina. Quando der, abre o Outlook, confere a agenda de quinta e me avisa se a reunião com o cliente continua de pé, porque eu preciso reservar a sala e avisar o resto do time antes do fim do dia."
+    ],
+    "app desconhecido": [
+      "abre o Photoshop", "abre o relatório", "abre", "abre o", "abre o app", "abre o Gmail", "abre o e-mail da Marina",
+      "abre a página", "abre a porta", "abre as configurações"
+    ],
+    "nome parecido com mais de um app": [
+      "abre o Office", "abre o e-mail", "abre a agenda", "abre o drive", "abre as mensagens", "abre as notas"
+    ],
+    "nome parecido com o de um app": [
+      "abre o Out", "abre o Outlooks", "abre o Microsoft", "abre o Google", "abre o Visual Studio", "abre o Claude Code",
+      "abre o Chrome Canary", "abre o Note"
+    ],
+    "negação ou outro tempo": ["não abre o Outlook", "não desce", "abriu o Outlook", "posso abrir o Outlook", "não volta"],
+    "pedido parecido": [
+      "para", "para baixo", "rola", "rola a página", "desce até o fim", "sobe o arquivo", "volta para a caixa de entrada",
+      "vai para a aba do banco", "aba", "uma aba", "outra aba", "página", "uma página", "página anterior", "próxima página",
+      "fecha a aba", "fecha o Outlook", "aumenta o volume", "aumenta", "zoom", "aumenta o zoom para 150%",
+      "desfaz o envio", "atualiza", "atualiza a planilha", "recarrega o celular", "avança o vídeo"
+    ],
+    "frase vazia ou interrompida": ["", " ", ".", ",", "por favor", "pode", "abre o Outlook...", "abre o Outlook…", "abre o Outlook,"]
+  }
+}
