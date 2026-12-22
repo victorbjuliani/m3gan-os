@@ -734,6 +734,28 @@ fn gravacao_pela_metade_e_desfeita() {
 }
 
 #[test]
+fn valor_recusado_no_fim_da_gravacao_tambem_fica_na_memoria() {
+    let cena = Cena::nova();
+    let mexer = |sql: &str| cena.gasto.0.livro().conexao.execute_batch(sql).unwrap();
+    let passo = cena.passo(Papel::Plano, BARATO);
+    // Cada comando dá certo e só o COMMIT falha, como num disco cheio.
+    mexer(
+        "PRAGMA foreign_keys = ON;
+        CREATE TEMP TABLE pai (a INTEGER PRIMARY KEY);
+        CREATE TEMP TABLE filho (a INTEGER REFERENCES pai DEFERRABLE INITIALLY DEFERRED);
+        CREATE TEMP TRIGGER recusa AFTER INSERT ON gastos BEGIN INSERT INTO filho VALUES (1); END",
+    );
+    passo.medidor()(medida(BARATO, 40));
+    assert_eq!(cena.resumo().total.mes, parcela(40, 0));
+    let mes = cena.depois_da_queda().total.mes;
+    assert_eq!(mes, parcela(PLANO_BARATO, PLANO_BARATO));
+
+    mexer("DROP TRIGGER recusa");
+    drop(passo);
+    assert_eq!(cena.depois_da_queda().total.mes, parcela(40, 0));
+}
+
+#[test]
 fn sem_gravar_a_reserva_o_passo_nao_comeca() {
     let cena = Cena::nova();
     let sql = "DROP TABLE reservas";
@@ -786,8 +808,15 @@ fn troca_de_versao_guarda_o_gasto() {
 #[test]
 fn atualizacao_que_falha_nao_muda_nada() {
     let pasta = Pasta::nova();
-    let quebrado = [PASSOS, &["CREATE TABLE extra (a INTEGER) STRICT; ERRO"]].concat();
-    assert!(Livro::abrir(&pasta.0, &quebrado).is_err());
+    // O primeiro passo falha num comando, e o segundo, só no COMMIT.
+    for passo in [
+        "CREATE TABLE extra (a INTEGER) STRICT; ERRO",
+        "CREATE TABLE extra (a INTEGER PRIMARY KEY) STRICT;
+        CREATE TABLE filho (a INTEGER REFERENCES extra DEFERRABLE INITIALLY DEFERRED) STRICT;
+        INSERT INTO filho VALUES (1)",
+    ] {
+        assert!(Livro::abrir(&pasta.0, &[PASSOS, &[passo]].concat()).is_err());
+    }
     let livro = Livro::abrir(&pasta.0, PASSOS).unwrap();
     assert!(livro.conexao.prepare("SELECT a FROM extra").is_err());
 }
@@ -796,11 +825,8 @@ fn atualizacao_que_falha_nao_muda_nada() {
 fn segunda_copia_do_app_nao_abre() {
     let cena = Cena::nova();
     let _passo = cena.passo(Papel::Plano, BARATO);
-    let inicio = Instant::now();
     let segunda = Gasto::abrir(&cena.pasta.0, modelos());
     assert!(matches!(segunda, Err(Erro::Banco(_))));
-    let espera = inicio.elapsed();
-    assert!((0.9..4.0).contains(&espera.as_secs_f64()), "{espera:?}");
 }
 
 #[test]
@@ -813,6 +839,16 @@ fn espera_a_outra_copia_do_app_fechar() {
         });
         assert!(Gasto::abrir(&pasta.0, modelos()).is_ok());
     });
+}
+
+#[test]
+fn espera_a_outra_copia_por_1_segundo() {
+    let cena = Cena::nova();
+    let livro = cena.gasto.0.livro();
+    let espera = livro
+        .conexao
+        .pragma_query_value(None, "busy_timeout", |l| l.get(0));
+    assert_eq!(espera, Ok(1_000));
 }
 
 #[test]
