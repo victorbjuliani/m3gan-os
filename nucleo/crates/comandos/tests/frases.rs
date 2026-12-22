@@ -3,8 +3,10 @@ mod comum;
 use comandos::{Comando, Rolagem, reconhecer};
 use comum::{frases, pares};
 
-const FORA_DO_NAVEGADOR: [Option<&str>; 4] = [
+const FORA_DO_NAVEGADOR: [Option<&str>; 5] = [
     None,
+    // O sistema informa o nome inteiro. Um apelido não identifica o app ativo.
+    Some("Chrome"),
     Some("Microsoft Excel"),
     Some("Microsoft Outlook"),
     Some("App desconhecido"),
@@ -148,17 +150,6 @@ fn cada_nome_do_arquivo_abre_o_seu_app_ou_e_ambiguo() {
         .filter_map(|app| app["nome"].as_str())
         .filter(|nome| linha("nova aba", Some(nome)).is_some())
         .collect();
-    let esperados = [
-        "Arc",
-        "Brave Browser",
-        "ChatGPT Atlas",
-        "Comet",
-        "Firefox",
-        "Google Chrome",
-        "Microsoft Edge",
-        "Opera",
-        "Safari",
-        "Vivaldi",
-    ];
+    let esperados = ["Firefox", "Google Chrome", "Microsoft Edge", "Safari"];
     assert_eq!(navegadores, esperados);
 }

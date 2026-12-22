@@ -27,8 +27,8 @@ pub enum Rolagem {
 /// Diz qual comando simples a frase pede, ou `None` se ela precisa do modelo.
 ///
 /// `frase` é a fala já completa, dita à assistente. O texto que a pessoa está ditando para um
-/// documento não passa por aqui. `app_ativo` é o nome do app que recebe as teclas. Os atalhos de
-/// navegador fazem outra coisa nos outros apps, então só valem num navegador conhecido.
+/// documento não passa por aqui. `app_ativo` é o nome inteiro do app que recebe as teclas. Os
+/// atalhos de navegador fazem outra coisa nos outros apps, então só valem num navegador conhecido.
 pub fn reconhecer(frase: &str, app_ativo: Option<&str>) -> Option<Comando> {
     if frase.len() > MAIOR_FRASE {
         return None;
@@ -40,10 +40,13 @@ pub fn reconhecer(frase: &str, app_ativo: Option<&str>) -> Option<Comando> {
     let palavras: Vec<&str> = texto.split_whitespace().map(forma_unica).collect();
     let pedido = sem_cortesia(&palavras);
 
-    abrir(pedido)
-        .or_else(|| rolar(pedido))
-        .or_else(|| desfazer(pedido))
-        .or_else(|| atalho_de_navegador(pedido).filter(|_| e_navegador(app_ativo)))
+    abrir(pedido).or_else(|| {
+        // Só depois de `abrir`: sem acento, "aí" fica igual ao fim de "Notion AI".
+        let ([pedido @ .., "ai"] | pedido) = pedido;
+        rolar(pedido)
+            .or_else(|| desfazer(pedido))
+            .or_else(|| atalho_de_navegador(pedido).filter(|_| e_navegador(app_ativo)))
+    })
 }
 
 /// Em bytes. Um comando simples é curto, e assim um texto enorme não custa nada.
@@ -96,7 +99,7 @@ fn sem_cortesia<'a, 'b>(mut pedido: &'b [&'a str]) -> &'b [&'a str] {
     | [resto @ .., ",", "por", "favor"]
     | [resto @ .., "por", "favor"]
     | [resto @ .., "para", "mim"]
-    | [resto @ .., "ai" | "agora"] = pedido
+    | [resto @ .., "agora"] = pedido
     {
         pedido = resto;
     }
@@ -170,13 +173,13 @@ fn atalho_de_navegador(pedido: &[&str]) -> Option<Comando> {
         | ["abre", "uma", "nova", "aba"]
         | ["abre", "uma", "aba", "nova"] => &["cmd", "t"],
         ["volta"]
-        | ["volta", "uma", "pagina"]
+        | ["volta", "a" | "uma", "pagina"]
         | ["volta", "para", "a", "pagina", "anterior"]
         | ["volta", "para", "pagina", "anterior"] => &["cmd", "["],
         ["avanca"] | ["avanca", "uma", "pagina"] => &["cmd", "]"],
-        ["recarrega"] | ["recarrega" | "atualiza", "a" | "essa" | "esta", "pagina"] => {
-            &["cmd", "r"]
-        }
+        ["recarrega"]
+        | ["recarrega" | "atualiza", "pagina"]
+        | ["recarrega" | "atualiza", "a" | "essa" | "esta", "pagina"] => &["cmd", "r"],
         ["aumenta", "o", "zoom"] | ["aumenta" | "mais", "zoom"] => &["cmd", "="],
         ["diminui", "o", "zoom"] | ["diminui" | "menos", "zoom"] => &["cmd", "-"],
         _ => return None,
@@ -187,13 +190,14 @@ fn e_navegador(app: Option<&str>) -> bool {
     app.is_some_and(|nome| {
         let nome = normalizar(nome);
         APPS.iter()
-            .any(|app| app.navegador && app.apelidos.contains(&nome))
+            .any(|app| app.navegador && normalizar(&app.nome) == nome)
     })
 }
 
 #[derive(Deserialize)]
 struct App {
     nome: String,
+    /// Só os que têm os atalhos conferidos. No Arc, `control+tab` alterna as abas recentes.
     #[serde(default)]
     navegador: bool,
     /// Inclui o próprio nome. Apelido em mais de um app é ambíguo de propósito.

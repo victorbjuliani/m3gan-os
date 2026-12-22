@@ -4,7 +4,7 @@
       "abre o Outlook", "abra o Outlook", "abrir o Outlook", "pode abrir o Outlook", "poderia abrir o Outlook",
       "você pode abrir o Outlook", "por favor, abre o Outlook", "por favor abre o Outlook",
       "abre o Outlook, por favor", "abre o Outlook por favor", "abre o Outlook para mim", "abre o Outlook pra mim",
-      "abre aí o Outlook", "abre o Outlook aí", "abre o Outlook agora", "abre Outlook",
+      "abre aí o Outlook", "abre o Outlook agora", "abre Outlook",
       "abre o app Outlook", "abre o aplicativo Outlook", "abre o aplicativo do Outlook", "abre o app da Outlook", "abre o Microsoft Outlook",
       "pode abrir o Outlook para mim, por favor"
     ],
@@ -24,7 +24,7 @@
     "scroll 9 linhas": [
       "rola para baixo", "role para baixo", "rolar para baixo", "rola pra baixo", "rola mais para baixo",
       "rola a página para baixo", "rola a tela para baixo", "pode rolar para baixo",
-      "desce", "desça", "descer", "desce mais", "desce a página", "desce a tela"
+      "desce", "desce aí", "desce aí, por favor", "desça", "descer", "desce mais", "desce a página", "desce a tela"
     ],
     "scroll -9 linhas": ["rola para cima", "rola pra cima", "sobe", "suba", "subir", "sobe mais", "sobe a página"],
     "scroll 3 linhas": ["rola um pouco para baixo", "desce um pouco"],
@@ -48,10 +48,10 @@
       "nova aba", "nova guia", "uma nova aba", "abre nova aba", "abre uma nova aba", "abra uma nova aba", "abrir uma nova aba",
       "abre uma aba nova", "abre uma guia nova", "abre outra aba", "abre outra guia"
     ],
-    "press cmd+[": ["volta", "volte", "voltar", "volta uma página", "volta para a página anterior", "volta pra página anterior", "pode voltar"],
+    "press cmd+[": ["volta", "volte", "voltar", "volta uma página", "volta para a página anterior", "volta pra página anterior", "volta a página", "pode voltar"],
     "press cmd+]": ["avança", "avance", "avançar", "avança uma página"],
     "press cmd+r": [
-      "recarrega", "recarregue", "recarregar", "recarrega a página", "recarrega essa página", "recarrega esta página",
+      "recarrega", "recarregue", "recarregar", "recarrega a página", "recarrega essa página", "recarrega esta página", "recarrega página", "atualizar página",
       "atualiza a página", "atualize a página", "atualizar a página"
     ],
     "press cmd+=": ["aumenta o zoom", "aumente o zoom", "aumentar o zoom", "aumenta zoom", "mais zoom"],
@@ -86,6 +86,19 @@
       "fecha a aba", "fecha o Outlook", "aumenta o volume", "aumenta", "zoom", "aumenta o zoom para 150%",
       "desfaz o envio", "atualiza", "atualiza a planilha", "recarrega o celular", "avança o vídeo"
     ],
+    "a uma palavra do comando": [
+      "diminui o volume", "menos volume", "mais volume", "aumenta esse zoom", "diminui esse zoom", "tira o zoom", "sem zoom",
+      "nova mensagem", "uma nova mensagem", "abre nova janela", "abre uma nova janela", "abre uma janela nova",
+      "abre uma aba anônima", "abre uma segunda aba", "uma segunda aba", "abre essa aba", "fecha uma aba nova",
+      "vai para a próxima música", "vai para próxima música", "vai para a última aba", "vai para última aba",
+      "fecha para a próxima aba", "página seguinte", "aba anônima", "volta para a aba aberta", "volta para aba aberta",
+      "volta uma música", "volta a música", "volta essa página", "volta para a página inicial", "volta para página inicial",
+      "volta para a música anterior", "volta para música anterior", "avança uma música", "avança essa página",
+      "fecha uma página", "fecha a página", "recarrega outra página", "recarrega planilha", "imprime página",
+      "desfaz tudo", "salva isso", "rola para direita", "rola uma linha para baixo", "rola um pouquinho para baixo",
+      "abre o site do Outlook", "abre o site Outlook", "fecha aí o Outlook", "volta por enquanto"
+    ],
+    "sem acento, aí é igual ao fim do nome": ["abre o Notion AI", "abre o Claude AI", "abre o Outlook aí"],
     "frase vazia ou interrompida": ["", " ", ".", ",", "por favor", "pode", "abre o Outlook...", "abre o Outlook…", "abre o Outlook,"]
   }
 }

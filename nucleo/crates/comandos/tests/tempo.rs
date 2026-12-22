@@ -32,5 +32,7 @@ fn cada_frase_leva_menos_de_1_milissegundo() {
         .max()
         .unwrap();
     println!("primeira frase: {primeira:?}; maior mediana: {mais_lenta:?}");
+    // É uma medida só, então o limite é folgado. A espera de verdade fica bem abaixo dele.
+    assert!(primeira < Duration::from_millis(20), "{primeira:?}");
     assert!(mais_lenta < Duration::from_millis(1), "{mais_lenta:?}");
 }
