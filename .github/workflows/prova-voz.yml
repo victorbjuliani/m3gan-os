@@ -31,7 +31,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: swift test
+      - run: swift test 2>&1 | tee "$RUNNER_TEMP/testes.log"
+        shell: bash
+      # O `swift test` já saiu com sucesso sem a linha final no log. Sem ela, a
+      # suíte não terminou.
+      - &fim
+        name: Conferir que a suíte chegou ao fim
+        run: |
+          tail -n 5 "$RUNNER_TEMP/testes.log"
+          grep -E '✔ Test run with [1-9][0-9]* tests?' "$RUNNER_TEMP/testes.log"
 
   mac:
     name: App no Mac
@@ -42,7 +50,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: swift test
+      - run: swift test 2>&1 | tee "$RUNNER_TEMP/testes.log"
+        shell: bash
+      - *fim
       - run: ./montar-app.sh
       - name: O app é só arm64 e tem os textos de permissão
         run: |
