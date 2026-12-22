@@ -18,7 +18,7 @@ CREATE TABLE interacoes (
 CREATE INDEX interacoes_corrige ON interacoes (corrige);
 
 CREATE TRIGGER marcas_nao_mudam BEFORE UPDATE ON interacoes
-WHEN NEW.leu_de_fora < OLD.leu_de_fora OR NEW.origem <> OLD.origem
+WHEN NEW.leu_de_fora <> OLD.leu_de_fora OR NEW.origem <> OLD.origem
 BEGIN
     SELECT RAISE(ABORT, 'a origem e a marca de leitura externa não mudam');
 END;

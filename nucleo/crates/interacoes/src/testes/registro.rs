@@ -150,12 +150,14 @@ fn correcao_fica_ligada_e_sobrevive_ao_fim_da_corrigida() {
     assert_eq!(canal.listar().unwrap()[0].corrige, Some(errada));
 
     assert!(canal.apagar(errada).unwrap());
-    let atrasada = canal.corrigir(errada, Meio::Voz, "a agenda".into(), dados());
+    let atrasada = canal.corrigir(errada, Meio::Texto, "a agenda".into(), dados());
     let lista = canal.listar().unwrap();
     assert_eq!(
         lista.iter().map(|i| i.id).collect::<Vec<_>>(),
         [atrasada, certa]
     );
+    assert_eq!(lista[0].origem, Origem::Texto);
+    assert_eq!(lista[1].origem, Origem::Voz);
     assert!(lista.iter().all(|i| i.corrige.is_none()));
     assert_eq!(canal.falhas(), 0);
 }
@@ -272,18 +274,20 @@ fn numero_apagado_nao_volta() {
 
 #[test]
 fn marca_de_leitura_e_origem_nao_mudam() {
-    let pasta = Pasta::nova();
-    let canal = pasta.abrir();
-    let lida = Dados {
-        leu_de_fora: true,
-        ..dados()
-    };
-    canal.canal_de_fora().registrar("x".into(), lida);
-    drop(canal);
-    let direto = Connection::open(pasta.arquivo()).unwrap();
-    for troca in ["leu_de_fora = 0", "origem = 'voz'"] {
-        let feito = direto.execute(&format!("UPDATE interacoes SET {troca}"), []);
-        assert!(feito.is_err(), "{troca}");
+    for leu_de_fora in [true, false] {
+        let pasta = Pasta::nova();
+        let canal = pasta.abrir();
+        let dados = Dados {
+            leu_de_fora,
+            ..dados()
+        };
+        canal.canal_de_fora().registrar("x".into(), dados);
+        drop(canal);
+        let direto = Connection::open(pasta.arquivo()).unwrap();
+        for troca in ["leu_de_fora = NOT leu_de_fora", "origem = 'voz'"] {
+            let feito = direto.execute(&format!("UPDATE interacoes SET {troca}"), []);
+            assert!(feito.is_err(), "{troca}");
+        }
     }
 }
 
@@ -384,20 +388,80 @@ fn segredo_nao_chega_ao_arquivo() {
 fn falha_ao_gravar_so_soma_no_contador() {
     let pasta = Pasta::nova();
     let canal = pasta.abrir();
-    let travar = |valor: bool| {
+    let rodar = |sql: &'static str| {
         let feito = canal
             .porta
-            .pedir(move |banco| Ok(banco.conexao.pragma_update(None, "query_only", valor)?));
+            .pedir(move |banco| Ok(banco.conexao.execute_batch(sql)?));
         feito.unwrap();
     };
-    travar(true);
+    let id = canal.registrar(Meio::Voz, "guardado".into(), dados());
+    rodar(
+        "CREATE TEMP TRIGGER i BEFORE INSERT ON interacoes BEGIN SELECT RAISE(ABORT, 'i'); END;
+         CREATE TEMP TRIGGER u BEFORE UPDATE ON interacoes BEGIN SELECT RAISE(ABORT, 'u'); END;
+         CREATE TEMP TRIGGER d BEFORE DELETE ON interacoes BEGIN SELECT RAISE(ABORT, 'd'); END;",
+    );
     canal.registrar(Meio::Voz, "perdido".into(), dados());
+    canal.avaliar(id, Avaliacao::Boa);
+    canal.indicar_trabalho(id, "Projeto".into());
+    // Apagar que falha é erro, e não "já não existia".
+    assert!(matches!(canal.apagar(id), Err(Erro::Banco(_))));
     assert!(matches!(canal.apagar_tudo(), Err(Erro::Banco(_))));
-    assert_eq!(canal.falhas(), 1);
-    travar(false);
-    canal.registrar(Meio::Voz, "guardado".into(), dados());
-    assert_eq!(pedidos(&canal), ["guardado"]);
-    assert_eq!(canal.falhas(), 1);
+    assert_eq!(canal.falhas(), 3);
+    rodar("DROP TRIGGER i; DROP TRIGGER u; DROP TRIGGER d;");
+    canal.registrar(Meio::Voz, "depois".into(), dados());
+    assert_eq!(pedidos(&canal), ["depois", "guardado"]);
+    assert_eq!(canal.falhas(), 3);
+}
+
+#[test]
+fn abre_no_modo_que_apaga_de_verdade() {
+    let pasta = Pasta::nova();
+    let canal = pasta.abrir();
+    let modo = canal.porta.pedir(|banco| {
+        let texto = |linha: &rusqlite::Row<'_>| linha.get::<_, String>(0);
+        let ler = |nome| banco.conexao.pragma_query_value(None, nome, texto);
+        let apaga = |linha: &rusqlite::Row<'_>| linha.get::<_, i64>(0);
+        let apaga = banco
+            .conexao
+            .pragma_query_value(None, "secure_delete", apaga)?;
+        Ok((apaga, ler("journal_mode")?, ler("locking_mode")?))
+    });
+    assert_eq!(modo.unwrap(), (1, "truncate".into(), "exclusive".into()));
+}
+
+#[test]
+fn banco_mais_novo_que_o_app_nao_abre() {
+    let pasta = Pasta::nova();
+    drop(pasta.abrir());
+    let direto = Connection::open(pasta.arquivo()).unwrap();
+    direto.pragma_update(None, "user_version", 99).unwrap();
+    drop(direto);
+    let aberto = CanalDaPessoa::abrir(&pasta.0);
+    assert!(matches!(aberto, Err(Erro::VersaoMaisNova)));
+}
+
+#[test]
+fn linha_que_nao_da_para_ler_e_erro_e_nao_some() {
+    let pasta = Pasta::nova();
+    let canal = pasta.abrir();
+    canal.registrar(Meio::Voz, "x".into(), dados());
+    drop(canal);
+    for troca in ["resultado = 'outro'", "resultado = 'parado', apps = 'x'"] {
+        let direto = Connection::open(pasta.arquivo()).unwrap();
+        let sql = format!("UPDATE interacoes SET {troca}");
+        direto.execute(&sql, []).unwrap();
+        drop(direto);
+        assert!(pasta.abrir().listar().is_err(), "{troca}");
+    }
+}
+
+#[test]
+fn queda_da_gravacao_nao_derruba_quem_pede() {
+    let pasta = Pasta::nova();
+    let canal = pasta.abrir();
+    let caiu = canal.porta.pedir::<()>(|_| panic!("queda de propósito"));
+    assert!(matches!(caiu, Err(Erro::Fechado)));
+    assert!(matches!(canal.listar(), Err(Erro::Fechado)));
 }
 
 #[test]
@@ -449,8 +513,10 @@ fn fechar_espera_o_que_esta_na_fila() {
         let _ = preso.recv();
     };
     canal.porta.mandar(Ordem::Controlar(Box::new(segurar)));
-    canal.registrar(Meio::Voz, "girassol".into(), dados());
-    let fechar = thread::spawn(move || drop(canal));
+    let fechar = thread::spawn(move || {
+        canal.registrar(Meio::Voz, "girassol".into(), dados());
+        drop(canal);
+    });
     thread::sleep(Duration::from_millis(300));
     assert!(!fechar.is_finished(), "fechou sem esperar a fila");
     soltar.send(()).unwrap();

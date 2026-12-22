@@ -5,7 +5,7 @@ use std::io::ErrorKind;
 use std::path::Path;
 use std::time::{Duration, SystemTime};
 
-use rusqlite::{Connection, Row, TransactionBehavior, params};
+use rusqlite::{Connection, Row, params};
 
 use crate::canal::Erro;
 use crate::dados::{Avaliacao, Dados, Id, Interacao, Origem, desde_1970, em_ms};
@@ -127,7 +127,7 @@ fn criar_so_para_o_dono(arquivo: &Path) -> Result<(), Erro> {
 
 /// Aplica, numa transação só, os passos que faltam. Se um falhar, nada muda.
 pub(crate) fn migrar(conexao: &mut Connection, passos: &[&str]) -> Result<(), Erro> {
-    let transacao = conexao.transaction_with_behavior(TransactionBehavior::Exclusive)?;
+    let transacao = conexao.transaction()?;
     let versao: u32 = transacao.pragma_query_value(None, "user_version", |l| l.get(0))?;
     let faltam = passos.get(versao as usize..).ok_or(Erro::VersaoMaisNova)?;
     for passo in faltam {
