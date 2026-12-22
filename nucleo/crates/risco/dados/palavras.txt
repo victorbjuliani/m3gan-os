@@ -98,7 +98,6 @@ private keys
 sign in
 signs in
 signing in
-log in
 logs in
 logging in
 place order
@@ -257,7 +256,6 @@ removendo
 # Espanhol, do Freefall
 envía
 enviar
-envia
 manda
 mandar
 borra
@@ -281,15 +279,11 @@ darme de baja
 cancelar suscripción
 cancelar la suscripción
 realizar pedido
-enviando
-envío
 envíos
 eliminando
 eliminación
 borrando
-pagando
 pagos
-comprando
 contraseñas
 suprime
 suprimiendo
@@ -387,7 +381,6 @@ entferne
 anmeldung
 
 # Nossas: enviar, convidar e ligar para alguém
-mandar
 mande
 mandando
 reenviar
@@ -424,6 +417,23 @@ call
 calls
 calling
 dial
+remeter
+remeta
+remetendo
+despachar
+despache
+disparar
+dispare
+submissão
+submissões
+respostas
+convites
+encaminhamento
+chamadas
+invitation
+invitations
+dispatch
+forwarded
 
 # Nossas: apagar, descartar e trocar
 apaga
@@ -431,12 +441,9 @@ apago
 exclui
 excluo
 deletar
-delete
 deleta
 deletando
 elimine
-eliminando
-remove
 remova
 remoção
 limpar
@@ -496,12 +503,40 @@ deactivate
 não salvar
 sem salvar
 don't save
-dont save
 without saving
+exclusões
+eliminações
+eliminação
+remoções
+apagamento
+zerar
+zere
+expurgar
+expurgue
+abandonar
+abandone
+rasgar
+desvincular
+desvincule
+substituição
+restauração
+redefinição
+desinstalação
+limpeza
+descartes
+unsend
+shred
+abandon
+unlink
+removals
+replacement
+replacing
+overwriting
+jogar fora
+throw away
+get rid
 
 # Nossas: pagar, comprar e contratar
-paga
-pago
 compras
 adquirir
 adquira
@@ -509,7 +544,6 @@ assinar
 assine
 assinatura
 transferência
-transfere
 pix
 boleto
 doar
@@ -543,7 +577,6 @@ cancelar compra
 cancelar conta
 cancelar plano
 cancelar reserva
-cancelar inscrição
 cancelar a assinatura
 cancelar a pedido
 cancelar a compra
@@ -572,9 +605,56 @@ cancelar meu conta
 cancelar meu plano
 cancelar meu reserva
 cancelar meu inscrição
+quitar
+quite
+liquidar
+liquide
+renovar
+renove
+renovação
+subscrever
+subscreva
+subscrição
+vender
+venda
+vende
+sacar
+saque
+depositar
+deposite
+depósito
+investir
+invista
+apostar
+aposte
+transferências
+assinaturas
+doações
+encomenda
+encomendas
+reservas
+contratação
+boletos
+order
+orders
+sell
+sells
+selling
+trade
+trades
+withdraw
+withdrawal
+deposit
+invest
+bet
+bets
+renew
+renews
+renewal
+donations
+spend
 
 # Nossas: publicar
-publica
 publicando
 publicação
 postar
@@ -609,6 +689,28 @@ curtir
 like
 ao vivo
 go live
+publicações
+repostar
+reposte
+retuitar
+anunciar
+anuncie
+anúncio
+divulgação
+lançamento
+postagem
+repost
+reposts
+retweet
+retweets
+unpublish
+publication
+announce
+comentários
+tornar público
+tornar pública
+make public
+go public
 
 # Nossas: entrar e dar permissão
 entrar
@@ -617,7 +719,6 @@ entra
 logar
 logue
 logon
-login
 autenticar
 autentique
 autenticação
@@ -642,6 +743,30 @@ iniciar sessão
 código de acesso
 secure text
 texto seguro
+token
+tokens
+otp
+2fa
+cvv
+cvc
+unlock
+desbloquear
+desbloqueie
+passkey
+passkeys
+verificação
+permissão
+permission
+permissions
+authorization
+authentication
+palavra-passe
+chave de acesso
+digite o código
+código de verificação
+código de segurança
+security code
+verification code
 
 # Nossas: encerrar app e fechar janela
 encerrar
@@ -686,9 +811,33 @@ restarts
 reboot
 logout
 signout
-shut down
-log out
-sign out
+encerramento
+fechamento
+deslogar
+deslogue
+desconectar
+desconecte
+abortar
+aborte
+abort
+aborts
+logoff
+signoff
+disconnect
+desligamento
+reinicialização
+término
+relaunch
+end task
+end session
+force stop
+force quit
+power off
+turn off
+leave meeting
+sair da reunião
+end call
+end meeting
 
 # Nossas: instalar, rodar ou aceitar sem dizer o quê
 instalar
@@ -733,3 +882,15 @@ approves
 aplicar
 aplique
 apply
+instalação
+instalando
+executando
+avançar
+avance
+entendi
+rodar
+rode
+installation
+running
+accepting
+got it

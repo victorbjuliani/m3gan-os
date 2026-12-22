@@ -37,9 +37,11 @@ pub fn texto(texto: &str) -> Option<Veto> {
 /// o que elas podem fazer.
 pub fn teclas(teclas: &[String]) -> Option<&'static str> {
     let nomes = teclas.iter().map(|tecla| reported_name(tecla, false));
+    let nomes: Vec<_> = nomes.collect();
+    let enter = nomes.iter().any(|nome| nome == "return");
     let comando = Command {
         verb: "press".into(),
-        keys: Some(nomes.collect()),
+        keys: Some(nomes),
         ..Command::default()
     };
     let regras = Rules::new(Platform::Macos);
@@ -50,6 +52,7 @@ pub fn teclas(teclas: &[String]) -> Option<&'static str> {
             Some("Isso pode fechar a janela ou encerrar o app.")
         }
         None if !regras.needs_risk_check(&comando, &[]) => None,
+        _ if enter => Some("Isso pode enviar ou rodar o que foi escrito."),
         _ => Some("Não sei dizer o que isso faz neste app."),
     }
 }

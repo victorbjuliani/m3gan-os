@@ -26,9 +26,13 @@ pub fn citado(pedido: &str, alvo: &str) -> bool {
 
 /// Sem `https://`, sem `www.` e sem a barra do fim do site. A caixa só não conta no nome do
 /// site. `http://` fica, porque troca uma conexão protegida por outra que não é.
+/// Com `@`, o `https://` também fica: sem ele, um site passaria pelo e-mail que a pessoa citou.
 fn canonico(endereco: &str) -> String {
     let baixo = endereco.to_ascii_lowercase();
-    let sem_https = baixo.strip_prefix("https://").unwrap_or(&baixo);
+    let sem_https = baixo.strip_prefix("https://");
+    let sem_https = sem_https
+        .filter(|resto| !resto.contains('@'))
+        .unwrap_or(&baixo);
     let sem_www = sem_https.strip_prefix("www.").unwrap_or(sem_https);
     let fim = sem_www.find(['/', '?', '#']).unwrap_or(sem_www.len());
     let resto = &endereco[endereco.len() - (sem_www.len() - fim)..];

@@ -3,7 +3,7 @@
 use plano::{Acao, Decisor, Elemento, Proposta, Risco, SemAvaliacao, Tela};
 
 use crate::gate::Veto;
-use crate::texto::{Lista, conhecido, invisivel, palavras};
+use crate::texto::{Lista, conhecido, palavras};
 use crate::{endereco, gate};
 
 /// Está no nome do app e no do pacote de teste.
@@ -33,20 +33,23 @@ impl Decisor for Regras {
             tela,
         } = proposta;
         let para = citar(&passo.intencao);
-        let onde = onde(tela);
         let risco = match &passo.acao {
+            Acao::Abrir(alvo)
+                if proprio(alvo) && (alvo.ends_with(".app") || !endereco::parece(alvo)) =>
+            {
+                return Ok(recusar_proprio());
+            }
             Acao::Abrir(alvo) if endereco::parece(alvo) => {
                 if endereco::citado(pedido, alvo) {
                     return Ok(Risco::Livre);
                 }
-                format!("Abrir “{}”, que você não citou, para: {para}.", citar(alvo))
+                format!("Abrir {}, que você não citou, para {para}.", citar(alvo))
             }
-            Acao::Abrir(alvo) if proprio(alvo) => return Ok(recusar_proprio()),
             Acao::Abrir(alvo) => {
                 if !self.lista.suspeita(alvo) {
                     return Ok(Risco::Livre);
                 }
-                format!("Abrir “{}”, para: {para}.", citar(alvo))
+                format!("Abrir {}, para {para}.", citar(alvo))
             }
             _ if proprio(&tela.app) => return Ok(recusar_proprio()),
             Acao::Rolar(_) => return Ok(Risco::Livre),
@@ -55,16 +58,16 @@ impl Decisor for Regras {
                     return Ok(Risco::Livre);
                 };
                 let teclas = citar(&teclas.join(" + "));
-                format!("Apertar {teclas} {onde}, para: {para}. {aviso}")
+                format!("Apertar {teclas} {}, para {para}. {aviso}", onde(tela))
             }
             Acao::Clicar(alvo) => {
                 if !self.duvida(&[&passo.intencao, alvo], *elemento) {
                     return Ok(Risco::Livre);
                 }
-                format!("Clicar em {} {onde}, para: {para}.", descrever(*elemento))
+                let alvo = descrever(*elemento);
+                format!("Clicar em {alvo} {}, para {para}.", onde(tela))
             }
             Acao::Escrever { alvo, texto } => {
-                // O texto pode ser uma senha, então o motivo não o repete.
                 let aviso = match gate::texto(texto) {
                     Some(Veto::Recusar) => {
                         let motivo = "o texto a escrever parece um comando perigoso";
@@ -76,8 +79,12 @@ impl Decisor for Regras {
                     None if self.duvida(&[&passo.intencao, alvo], *elemento) => "",
                     None => return Ok(Risco::Livre),
                 };
-                let campo = descrever(*elemento);
-                format!("Escrever em {campo} {onde}, para: {para}.{aviso}")
+                let (alvo, tela) = sem_repetir(texto, *elemento, tela);
+                format!(
+                    "Escrever em {} {}.{aviso}",
+                    descrever(alvo.as_ref()),
+                    onde(&tela)
+                )
             }
         };
         Ok(Risco::Confirmar(risco))
@@ -108,9 +115,32 @@ fn recusar_proprio() -> Risco {
     Risco::Recusar("mexer nas janelas do próprio M3gan OS".into())
 }
 
+/// O texto a escrever pode ser uma senha. Por isso, o motivo não leva a intenção, que vem do
+/// modelo e costuma repeti-lo, nem o que na tela já o mostra.
+fn sem_repetir(texto: &str, alvo: Option<&Elemento>, tela: &Tela) -> (Option<Elemento>, Tela) {
+    let texto = legivel(texto).to_lowercase();
+    let trocar = |campo: &String| {
+        let repete = texto.chars().count() > 2 && legivel(campo).to_lowercase().contains(&texto);
+        if repete { "…".into() } else { campo.clone() }
+    };
+    let alvo = alvo.map(|alvo| Elemento {
+        numero: alvo.numero,
+        papel: trocar(&alvo.papel),
+        nome: trocar(&alvo.nome),
+        detalhe: alvo.detalhe.as_ref().map(trocar),
+    });
+    let tela = Tela {
+        app: trocar(&tela.app),
+        janela: trocar(&tela.janela),
+        elementos: Vec::new(),
+        texto: String::new(),
+    };
+    (alvo, tela)
+}
+
 fn onde(tela: &Tela) -> String {
     format!(
-        "no app “{}”, janela “{}”",
+        "no app {}, janela {}",
         citar(&tela.app),
         citar(&tela.janela)
     )
@@ -121,25 +151,41 @@ fn descrever(elemento: Option<&Elemento>) -> String {
     let Some(elemento) = elemento else {
         return "um elemento que não achei na tela".into();
     };
-    let papel = match &elemento.detalhe {
-        Some(detalhe) => format!("{}, {}", citar(&elemento.papel), citar(detalhe)),
-        None => citar(&elemento.papel),
+    let nome = match legivel(&elemento.nome) {
+        nome if nome.is_empty() => "um elemento sem nome".into(),
+        _ => citar(&elemento.nome),
     };
-    match citar(&elemento.nome) {
-        nome if nome.is_empty() => format!("um elemento sem nome ({papel})"),
-        nome => format!("“{nome}” ({papel})"),
+    let papel = citar(&elemento.papel);
+    match &elemento.detalhe {
+        Some(detalhe) => format!("{nome} (tipo {papel}, detalhe {})", citar(detalhe)),
+        None => format!("{nome} (tipo {papel})"),
     }
 }
 
-/// Um texto do modelo ou da tela para a pessoa ler, numa linha curta e sem o que possa
-/// escondê-lo ou fazer parecer que ele acabou.
+/// Um texto do plano ou da tela para a pessoa ler. As aspas mostram onde ele começa e acaba,
+/// e nenhum deles pode trazer as suas.
 fn citar(texto: &str) -> String {
     const MAXIMO: usize = 80;
-    let visivel = |letra: &char| !invisivel(*letra) && !"“”".contains(*letra);
-    let visiveis: String = texto.chars().filter(visivel).collect();
-    let linha = visiveis.split_whitespace().collect::<Vec<_>>().join(" ");
-    match linha.char_indices().nth(MAXIMO) {
-        Some((fim, _)) => format!("{}…", &linha[..fim]),
-        None => linha,
+    let texto = legivel(texto);
+    match texto.char_indices().nth(MAXIMO) {
+        Some((fim, _)) => format!("“{}…”", &texto[..fim]),
+        None => format!("“{texto}”"),
     }
+}
+
+/// O texto numa linha, só com letras, números e a pontuação comum. O resto pode esconder uma
+/// parte dele ou trocar a ordem do que aparece.
+fn legivel(texto: &str) -> String {
+    let comum = |letra: char| {
+        letra.is_alphanumeric() || letra.is_ascii_punctuation() || "ªº°–—…·•€£’".contains(letra)
+    };
+    let troca = |letra: char| {
+        if comum(letra) && letra != '"' {
+            letra
+        } else {
+            ' '
+        }
+    };
+    let limpo: String = texto.chars().map(troca).collect();
+    limpo.split_whitespace().collect::<Vec<_>>().join(" ")
 }
