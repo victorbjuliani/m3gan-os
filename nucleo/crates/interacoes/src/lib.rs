@@ -1,1 +1,14 @@
-//! Registro local de interações. O conteúdo vem na issue 14.
+//! Registro local de interações: o que a pessoa pediu e como terminou. Fica só no
+//! computador dela.
+//!
+//! Não há campo para texto que a assistente digitou, texto lido na tela, imagem, áudio ou
+//! conteúdo de e-mail e documento. Os textos livres são o pedido e o nome do trabalho, e
+//! os dois passam por [`mascarar`] antes de gravar.
+
+mod dados;
+mod mascara;
+#[cfg(test)]
+mod testes;
+
+pub use dados::*;
+pub use mascara::{LIMITE, MARCA, mascarar};
