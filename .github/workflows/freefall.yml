@@ -98,5 +98,13 @@ jobs:
           persist-credentials: false
       # Um de cada vez: há testes com prazo de fração de segundo, que falham
       # quando os 702 disputam os núcleos do runner.
-      - run: vendor/freefall/app/scripts/test.sh --no-parallel
+      - name: Rodar o test.sh do Freefall
         timeout-minutes: 25
+        shell: bash
+        run: vendor/freefall/app/scripts/test.sh --no-parallel 2>&1 | tee "$RUNNER_TEMP/testes.log"
+      # O `swift test` já saiu com sucesso sem a linha final no log. Sem ela, a
+      # suíte não terminou.
+      - name: Conferir que a suíte chegou ao fim
+        run: |
+          tail -n 5 "$RUNNER_TEMP/testes.log"
+          grep -E '✔ Test run with [0-9]+ tests' "$RUNNER_TEMP/testes.log"
