@@ -1,0 +1,52 @@
+name: Prova da ligação com o Claude
+
+# Só à mão, só na main. A chave fica no ambiente prova-modelos, que só aceita a main.
+# O teste recusa a quarta execução e a repetição de uma anterior, para o gasto somado de
+# todas não passar de US$ 0,50.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: prova-modelo
+
+jobs:
+  prova:
+    name: Ligação com o Claude na API de verdade
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: prova-modelos
+    defaults:
+      run:
+        working-directory: nucleo
+    env:
+      SAIDA: ${{ github.workspace }}/saida
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - name: Testes sem a chave
+        run: |
+          python3 crates/modelo/tests/real/test_relatorio.py
+          cargo test --locked -p modelo --test real
+      - name: Execução real
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: cargo test --locked --offline -p modelo --test real -- --ignored --exact api_de_verdade
+      - name: Relatório
+        if: always()
+        run: |
+          if [ -f "$SAIDA/resumo.json" ]; then
+            python3 crates/modelo/tests/real/relatorio.py "$SAIDA" >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: prova-modelo
+          path: saida/
+          if-no-files-found: ignore
+          retention-days: 90
