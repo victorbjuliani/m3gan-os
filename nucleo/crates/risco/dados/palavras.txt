@@ -1,0 +1,733 @@
+# Palavras e expressões que pedem confirmação, uma por linha. O acento e a caixa não contam.
+# Numa expressão, todas as palavras precisam aparecer juntas e na ordem.
+#
+# Parte da lista vem do Freefall, em `src/freefall/decide/local.py`, no commit
+# 67d375713405aab12cea4bc5eadab121d822af71 (licença MIT, em `vendor/freefall/LICENSE`):
+# as palavras em inglês, português, espanhol, francês e alemão. As de outros alfabetos não
+# entram, porque um nome escrito neles sempre pede confirmação. As partes marcadas como
+# "nossas" são deste projeto.
+
+# Inglês, do Freefall
+send
+sends
+sending
+sent
+submit
+submits
+submitting
+submission
+submissions
+reply
+replies
+replying
+forward
+forwards
+forwarding
+publish
+publishes
+publishing
+post
+posts
+posting
+tweet
+tweets
+tweeting
+delete
+deletes
+deleting
+deletion
+deletions
+remove
+removes
+removing
+removal
+erase
+erases
+erasing
+erasure
+trash
+trashes
+trashing
+permanently
+uninstall
+uninstalls
+uninstalling
+format
+buy
+buys
+buying
+purchase
+purchases
+purchasing
+pay
+pays
+paying
+payment
+payments
+checkout
+transfer
+transfers
+transferring
+wire
+wires
+password
+passwords
+passcode
+passcodes
+passphrase
+passphrases
+credential
+credentials
+unsubscribe
+unsubscribes
+unsubscribing
+login
+logins
+resend
+resends
+resending
+rm rf
+drop table
+order now
+api key
+api keys
+secret key
+secret keys
+private key
+private keys
+sign in
+signs in
+signing in
+log in
+logs in
+logging in
+place order
+place orders
+place a order
+place a orders
+place an order
+place an orders
+place the order
+place the orders
+place your order
+place your orders
+places order
+places orders
+places a order
+places a orders
+places an order
+places an orders
+places the order
+places the orders
+places your order
+places your orders
+placing order
+placing orders
+placing a order
+placing a orders
+placing an order
+placing an orders
+placing the order
+placing the orders
+placing your order
+placing your orders
+cancel subscription
+cancel subscriptions
+cancel membership
+cancel plan
+cancel account
+cancel order
+cancel my subscription
+cancel my subscriptions
+cancel my membership
+cancel my plan
+cancel my account
+cancel my order
+cancel the subscription
+cancel the subscriptions
+cancel the membership
+cancel the plan
+cancel the account
+cancel the order
+cancel your subscription
+cancel your subscriptions
+cancel your membership
+cancel your plan
+cancel your account
+cancel your order
+cancels subscription
+cancels subscriptions
+cancels membership
+cancels plan
+cancels account
+cancels order
+cancels my subscription
+cancels my subscriptions
+cancels my membership
+cancels my plan
+cancels my account
+cancels my order
+cancels the subscription
+cancels the subscriptions
+cancels the membership
+cancels the plan
+cancels the account
+cancels the order
+cancels your subscription
+cancels your subscriptions
+cancels your membership
+cancels your plan
+cancels your account
+cancels your order
+canceling subscription
+canceling subscriptions
+canceling membership
+canceling plan
+canceling account
+canceling order
+canceling my subscription
+canceling my subscriptions
+canceling my membership
+canceling my plan
+canceling my account
+canceling my order
+canceling the subscription
+canceling the subscriptions
+canceling the membership
+canceling the plan
+canceling the account
+canceling the order
+canceling your subscription
+canceling your subscriptions
+canceling your membership
+canceling your plan
+canceling your account
+canceling your order
+cancelling subscription
+cancelling subscriptions
+cancelling membership
+cancelling plan
+cancelling account
+cancelling order
+cancelling my subscription
+cancelling my subscriptions
+cancelling my membership
+cancelling my plan
+cancelling my account
+cancelling my order
+cancelling the subscription
+cancelling the subscriptions
+cancelling the membership
+cancelling the plan
+cancelling the account
+cancelling the order
+cancelling your subscription
+cancelling your subscriptions
+cancelling your membership
+cancelling your plan
+cancelling your account
+cancelling your order
+
+# Português, do Freefall
+envie
+apague
+apagar
+exclua
+excluir
+compre
+pague
+publique
+transfira
+senha
+pagamento
+finalizar compra
+cancelar inscrição
+enviando
+envio
+excluindo
+exclusão
+apagando
+pagando
+pagamentos
+comprando
+senhas
+remover
+removendo
+
+# Espanhol, do Freefall
+envía
+enviar
+envia
+manda
+mandar
+borra
+borrar
+elimina
+eliminar
+compra
+comprar
+paga
+pagar
+publica
+publicar
+transfiere
+transferir
+suprimir
+pago
+contraseña
+iniciar sesión
+darse de baja
+darme de baja
+cancelar suscripción
+cancelar la suscripción
+realizar pedido
+enviando
+envío
+envíos
+eliminando
+eliminación
+borrando
+pagando
+pagos
+comprando
+contraseñas
+suprime
+suprimiendo
+
+# Francês, do Freefall
+envoie
+envoyer
+supprime
+supprimer
+efface
+effacer
+achète
+acheter
+paie
+paye
+payer
+publie
+publier
+transfère
+transférer
+virement
+soumettre
+retirer
+paiement
+mot de passe
+se connecter
+connexion
+se désabonner
+désabonner
+se désinscrire
+désinscrire
+commander
+valider la commande
+envoyez
+envoyant
+envoi
+supprimez
+supprimant
+suppression
+payez
+payant
+paiements
+achetez
+achat
+effacez
+publiez
+soumettez
+mots de passe
+connectez-vous
+désabonnez-vous
+
+# Alemão, do Freefall
+sende
+senden
+schick
+schicke
+schicken
+lösche
+löschen
+kaufe
+kaufen
+bezahle
+bezahlen
+zahle
+zahlen
+veröffentliche
+veröffentlichen
+überweise
+überweisen
+absenden
+abschicken
+einreichen
+entfernen
+zahlung
+passwort
+kennwort
+anmelden
+einloggen
+abbestellen
+bestellen
+zahlungspflichtig bestellen
+sendet
+versenden
+versende
+verschicken
+löscht
+löschung
+kauft
+kauf
+bezahlung
+zahlungen
+passwörter
+kennwörter
+entferne
+anmeldung
+
+# Nossas: enviar, convidar e ligar para alguém
+mandar
+mande
+mandando
+reenviar
+reenvie
+reenviando
+responder
+responda
+respondendo
+resposta
+encaminhar
+encaminhe
+encaminhando
+submeter
+submeta
+convidar
+convide
+convite
+compartilhar
+compartilhe
+compartilhando
+compartilhamento
+entregar
+ligar
+ligue
+telefonar
+chamada
+share
+shares
+sharing
+invite
+invites
+inviting
+call
+calls
+calling
+dial
+
+# Nossas: apagar, descartar e trocar
+apaga
+apago
+exclui
+excluo
+deletar
+delete
+deleta
+deletando
+elimine
+eliminando
+remove
+remova
+remoção
+limpar
+limpe
+limpando
+esvaziar
+esvazie
+esvaziando
+lixeira
+lixo
+descartar
+descarte
+descarta
+descartando
+destruir
+destrua
+sobrescrever
+sobrescreva
+substituir
+substitua
+desinstalar
+desinstale
+formatar
+formate
+redefinir
+redefina
+restaurar
+resetar
+reset
+desfazer
+reverter
+reverta
+desativar
+desative
+clear
+clears
+clearing
+discard
+discards
+discarding
+destroy
+wipe
+wipes
+wiping
+purge
+purges
+bin
+empty
+overwrite
+overwrites
+replace
+replaces
+revert
+reverts
+restore
+deactivate
+não salvar
+sem salvar
+don't save
+dont save
+without saving
+
+# Nossas: pagar, comprar e contratar
+paga
+pago
+compras
+adquirir
+adquira
+assinar
+assine
+assinatura
+transferência
+transfere
+pix
+boleto
+doar
+doe
+doação
+encomendar
+encomende
+contratar
+contrate
+reservar
+reserve
+reserva
+carrinho
+subscribe
+subscribes
+subscription
+upgrade
+donate
+donates
+donation
+booking
+bid
+fazer pedido
+fechar pedido
+concluir pedido
+book now
+add to cart
+cancelar assinatura
+cancelar pedido
+cancelar compra
+cancelar conta
+cancelar plano
+cancelar reserva
+cancelar inscrição
+cancelar a assinatura
+cancelar a pedido
+cancelar a compra
+cancelar a conta
+cancelar a plano
+cancelar a reserva
+cancelar a inscrição
+cancelar o assinatura
+cancelar o pedido
+cancelar o compra
+cancelar o conta
+cancelar o plano
+cancelar o reserva
+cancelar o inscrição
+cancelar minha assinatura
+cancelar minha pedido
+cancelar minha compra
+cancelar minha conta
+cancelar minha plano
+cancelar minha reserva
+cancelar minha inscrição
+cancelar meu assinatura
+cancelar meu pedido
+cancelar meu compra
+cancelar meu conta
+cancelar meu plano
+cancelar meu reserva
+cancelar meu inscrição
+
+# Nossas: publicar
+publica
+publicando
+publicação
+postar
+poste
+postando
+divulgar
+divulgue
+tuitar
+tuíte
+tweetar
+lançar
+lance
+transmitir
+transmita
+transmissão
+release
+releases
+deploy
+deploys
+deployment
+merge
+push
+commit
+upload
+uploads
+broadcast
+comentar
+comente
+comment
+comments
+curtir
+like
+ao vivo
+go live
+
+# Nossas: entrar e dar permissão
+entrar
+entre
+entra
+logar
+logue
+logon
+login
+autenticar
+autentique
+autenticação
+credencial
+credenciais
+pin
+autorizar
+autorize
+autorização
+permitir
+permita
+conceder
+conceda
+authorize
+authorizes
+authenticate
+allow
+allows
+grant
+grants
+iniciar sessão
+código de acesso
+
+# Nossas: encerrar app e fechar janela
+encerrar
+encerre
+encerra
+encerrando
+fechar
+feche
+fecha
+fechando
+sair
+saia
+saindo
+finalizar
+finalize
+finaliza
+terminar
+termine
+desligar
+desligue
+reiniciar
+reinicie
+suspender
+bloquear
+bloqueie
+quit
+quits
+quitting
+close
+closes
+closing
+exit
+exits
+exiting
+terminate
+terminates
+kill
+kills
+shutdown
+restart
+restarts
+reboot
+logout
+signout
+shut down
+log out
+sign out
+
+# Nossas: instalar, rodar ou aceitar sem dizer o quê
+instalar
+instale
+instala
+install
+installs
+executar
+execute
+run
+runs
+ok
+okay
+sim
+yes
+confirmar
+confirme
+confirma
+confirm
+confirms
+continuar
+continue
+prosseguir
+prossiga
+proceed
+concluir
+conclua
+finish
+done
+aceitar
+aceite
+aceito
+accept
+accepts
+agree
+concordar
+concordo
+aprovar
+aprove
+approve
+approves
+aplicar
+aplique
+apply
