@@ -24,7 +24,9 @@ jobs:
 
   mac:
     name: Testes no Mac
-    runs-on: macos-26
+    # Runner padrão e gratuito. A fila do `macos-26` (arm64) está sem capacidade
+    # e cancela jobs: https://github.com/orgs/community/discussions/211885
+    runs-on: macos-26-intel
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
