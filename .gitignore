@@ -1,0 +1,11 @@
+# Fluxo de trabalho local
+.worktrees/
+.pmo/
+
+# Segredos e ambiente
+.env
+.env.*
+!.env.example
+
+# macOS
+.DS_Store
