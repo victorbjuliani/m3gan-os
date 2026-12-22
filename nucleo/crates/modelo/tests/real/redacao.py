@@ -32,23 +32,23 @@ def escrever(resumo: dict, registros: list[dict]) -> str:
         for n, limite in enumerate(limites, 1):
             if (da_vez := por.get((parte, n))) is None:
                 continue
-            if parte == "ajuste" and calibrar(da_vez, casos) != limite:
+            piso = max(0.9, calibrar(da_vez, casos))
+            acima_do_piso = (r["confianca"] for r in da_vez if not r["falha"] and r["confianca"] >= piso)
+            if parte == "ajuste" and min(acima_do_piso, default=float("inf")) != limite:
                 raise SystemExit(f"O limite da redação {n} não bate com o do teste.")
             certas = [r for r in da_vez if r.get("escolha") == "outra" == casos[r["caso"]].esperada]
             acima = f"{sum(r['confianca'] >= limite for r in certas)} de {len(certas)}"
             saida.append(f"| {parte} | {n} | {limite:.3f} | {celulas(resumir(da_vez, casos, limite))} | {acima} |")
     if (eleita := decisao["eleita"]) is None:
         return "\n".join([*saida, "", "**Nenhuma redação cumpriu o critério no ajuste.** O código não muda.", ""])
-    itens = [r for r in por["ajuste", eleita] if r.get("escolha") not in (None, "outra")]
-    passou = "cumpriu o critério" if decisao["aprovada"] else "não cumpriu o critério, e o código não muda"
-    saida += ["", f"**A redação {eleita} foi escolhida no ajuste e, na nota, {passou}.**", ""]
-    saida += [f"Limite só das respostas que apontam um item, no ajuste: {calibrar(itens, casos):.3f}.", ""]
+    fim = f"cumpriu o critério.** O limite novo é {limites[eleita - 1]:.3f}, para toda resposta."
+    if not decisao["aprovada"]:
+        fim = "não cumpriu o critério.** O código não muda, e o 0.900 vale só para resposta que aponta um item."
+    saida += ["", f"**A redação {eleita} foi escolhida no ajuste e, na nota, {fim}", ""]
     return "\n".join([*saida, f"Erros da redação {eleita}: {erros(por['ajuste', eleita] + por['nota', eleita])}", ""])
 
 
 if __name__ == "__main__":
     pasta = Path(sys.argv[1])
     chamadas = [json.loads(linha) for linha in (pasta / "chamadas.jsonl").read_text(encoding="utf-8").splitlines()]
-    texto = escrever(json.loads((pasta / "resumo.json").read_text(encoding="utf-8")), chamadas)
-    (pasta / "relatorio.md").write_text(texto, encoding="utf-8")
-    print(texto)
+    print(escrever(json.loads((pasta / "resumo.json").read_text(encoding="utf-8")), chamadas))

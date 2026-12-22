@@ -2,8 +2,7 @@ name: Prova da ligação com o Claude
 
 # Só à mão, só na main. A chave fica no ambiente prova-modelos, que só aceita a main.
 # O teste só aceita as execuções que a issue dele autorizou, sem repetição, para a soma não
-# passar do gasto permitido. A 1 foi da issue 54. A 2 e a 3 são da issue 73, e a 3 só serve
-# se a 2 cair antes do fim.
+# passar do gasto permitido. A 1 foi da issue 54, e a 2 é da issue 73.
 on:
   workflow_dispatch:
 

@@ -18,9 +18,9 @@ use serde_json::{Value, json};
 
 mod comum;
 
-/// O gasto da issue 73: US$ 0,25 em até duas execuções, depois da única da issue 54. A
-/// segunda só serve se a primeira cair antes do fim.
-const AUTORIZACAO: Autorizacao = Autorizacao::nova(2, 3, 120_000_000, 250_000_000);
+/// O gasto da issue 73, na execução seguinte à da issue 54. É uma só: outra mediria a metade
+/// da nota de novo, até passar.
+const AUTORIZACAO: Autorizacao = Autorizacao::nova(2, 2, 120_000_000, 250_000_000);
 
 /// Cada frase entra entre a regra da tela e o que a ligação acrescenta. A escolhida vai para
 /// o começo da frase da ligação, e o pedido fica igual, letra por letra, ao medido aqui.
@@ -96,9 +96,14 @@ fn avaliar(respostas: &[Resposta], limite: f64) -> Nota {
     }
 }
 
-/// O menor limite com no máximo 1% de erros confiantes, como na issue 22.
+/// O limite em uso desde a issue 22. Sem este piso, uma redação que erra pouco teria um limite
+/// perto de zero, e a confiança baixa em "nenhuma serve" passaria no critério.
+const PISO_DO_LIMITE: f64 = 0.9;
+
+/// O menor limite com no máximo 1% de erros confiantes, como na issue 22, a partir do piso.
 fn calibrar(respostas: &[Resposta]) -> Option<f64> {
     let mut limites: Vec<f64> = respostas.iter().filter_map(|r| r.confianca).collect();
+    limites.retain(|limite| *limite >= PISO_DO_LIMITE);
     limites.sort_by(f64::total_cmp);
     let serve = |limite: &f64| avaliar(respostas, *limite).erros_confiantes <= ERROS_CONFIANTES;
     limites.into_iter().find(serve)
@@ -325,6 +330,15 @@ fn das(ensaio: &Ensaio, parte: &str, redacao: usize) -> usize {
         .count()
 }
 
+/// O conteúdo de uma tela do ajuste em que algum item serve.
+fn errada_de_proposito() -> String {
+    let telas = telas();
+    let tela = telas
+        .iter()
+        .find(|tela| tela.parte == "ajuste" && tela.esperada != "outra");
+    tela.unwrap().pergunta.pedido.conteudo.clone()
+}
+
 /// A terceira redação dá confiança alta a tudo. As outras, baixa quando nenhuma serve, com um
 /// erro confiante para o limite subir.
 fn so_a_terceira(na_nota: f64) -> Arc<Responder> {
@@ -334,10 +348,7 @@ fn so_a_terceira(na_nota: f64) -> Arc<Responder> {
         _ if nenhuma => 0.1,
         _ => 0.95,
     });
-    let errada = telas()
-        .into_iter()
-        .find(|t| t.parte == "ajuste" && t.esperada != "outra");
-    let errada = errada.unwrap().pergunta.pedido.conteudo;
+    let errada = errada_de_proposito();
     Arc::new(move |pergunta| {
         let escolha = certo(pergunta)?;
         let erra = pergunta.pedido.conteudo == errada;
@@ -371,9 +382,46 @@ async fn o_ajuste_elege_e_a_nota_so_ve_a_eleita() {
     assert_eq!(ensaio.gasto, 723 * 1_000);
 }
 
+/// Cada redação erra a mesma tela com uma confiança, e o limite dela fica logo acima.
+#[tokio::test]
+async fn cada_redacao_usa_o_proprio_limite() {
+    let alta = [0.97, 0.98, 0.93];
+    let certo = certeiro(move |redacao, _, nenhuma| match redacao {
+        0 | 1 if nenhuma => 0.95,
+        _ => alta[redacao],
+    });
+    let errada = errada_de_proposito();
+    let responder: Arc<Responder> = Arc::new(move |pergunta| {
+        let mut escolha = certo(pergunta)?;
+        if pergunta.pedido.conteudo == errada {
+            escolha.opcao = None;
+            escolha.confianca = escolha.confianca.min(0.96);
+            if pergunta.pedido.instrucoes.ends_with(REDACOES[2]) {
+                escolha.confianca = 0.91;
+            }
+        }
+        Ok(escolha)
+    });
+    let ensaio = ensaiar(1_000, responder, Duration::ZERO).await;
+    let decisao = ensaio.decisao.unwrap();
+    assert_eq!(decisao["limites"], json!([0.97, 0.98, 0.93]));
+    // As duas primeiras só passariam com o limite da terceira, e a terceira, só com o dela.
+    assert_eq!(decisao["eleita"], 3);
+    assert_eq!(decisao["aprovada"], true);
+}
+
+#[tokio::test]
+async fn confianca_baixa_em_nenhuma_serve_nao_passa_por_errar_pouco() {
+    let baixa = certeiro(|_, _, nenhuma| if nenhuma { 0.04 } else { 0.95 });
+    let decisao = ensaiar(1_000, baixa, Duration::ZERO).await.decisao.unwrap();
+    assert_eq!(decisao["limites"], json!([0.95, 0.95, 0.95]));
+    assert_eq!(decisao["eleita"], Value::Null);
+}
+
 #[tokio::test]
 async fn a_nota_reprova_a_eleita_sem_tentar_outra() {
-    let ensaio = ensaiar(1_000, so_a_terceira(0.1), Duration::ZERO).await;
+    // 0,92 passaria com um limite tirado da própria nota. O do ajuste é 0,95.
+    let ensaio = ensaiar(1_000, so_a_terceira(0.92), Duration::ZERO).await;
     let decisao = ensaio.decisao.as_ref().unwrap();
     assert_eq!(
         (&decisao["eleita"], &decisao["aprovada"]),
@@ -478,20 +526,23 @@ fn a_conta_da_nota() {
 
 #[test]
 fn o_limite_e_o_menor_com_ate_um_por_cento_de_erro_confiante() {
-    let mut respostas = vec![resposta(true, false, 0.9); 98];
-    respostas.push(resposta(false, false, 0.7));
-    respostas.push(resposta(false, false, 0.8));
+    let mut respostas = vec![resposta(true, false, 0.97); 98];
+    respostas.push(resposta(false, false, 0.92));
+    respostas.push(resposta(false, false, 0.95));
     // Um erro em cem cabe: o limite fica no mais alto dos dois.
-    assert_eq!(calibrar(&respostas), Some(0.8));
-    respostas.push(resposta(false, false, 0.9));
-    respostas.push(resposta(false, false, 0.9));
+    assert_eq!(calibrar(&respostas), Some(0.95));
+    respostas.push(resposta(false, false, 0.97));
+    respostas.push(resposta(false, false, 0.97));
     assert_eq!(calibrar(&respostas), None);
+    // Abaixo do piso nada vira limite, mesmo sem nenhum erro.
+    let certas = [0.04, 0.89, 0.9, 0.95].map(|confianca| resposta(true, true, confianca));
+    assert_eq!(calibrar(&certas), Some(0.9));
 }
 
 #[test]
 fn o_criterio_tem_quatro_partes() {
     let boa = Nota {
-        acerto: PISO_DA_NOTA,
+        acerto: 0.911,
         erros_confiantes: 0.01,
         nenhuma_acima: 0.8,
         desvios: 0,
@@ -535,12 +586,14 @@ fn a_eleita_e_a_melhor_entre_as_que_cumprem() {
         Some(1)
     );
     assert_eq!(eleger(&[None, nota(0.7, 1.0), None]), None);
+    // O piso do acerto no ajuste, dos dois lados.
+    assert_eq!(eleger(&[nota(0.9, 0.877), nota(0.8, 0.878)]), Some(1));
 }
 
 #[test]
 fn a_execucao_da_issue_54_nao_se_repete() {
     let aceita = ["1", "2", "3", "4"].map(|n| AUTORIZACAO.liberar(Some(n), Some("1")).is_ok());
-    assert_eq!(aceita, [false, true, true, false]);
+    assert_eq!(aceita, [false, true, false, false]);
 }
 
 #[test]

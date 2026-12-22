@@ -602,6 +602,14 @@ async fn conferencia_que_nao_se_confirma_reprova() {
 }
 
 #[test]
+fn o_resumo_separa_o_medido_do_pior_caso() {
+    let mut conta = Conta::nova(&AUTORIZACAO);
+    (conta.medido, conta.sem_medida) = (20_000_000, 10_000_000);
+    let esperado = json!({"medido": 0.02, "sem_medida": 0.01, "teto": 0.16});
+    assert_eq!(conta.resumo(), esperado);
+}
+
+#[test]
 #[should_panic]
 fn as_execucoes_somadas_nao_passam_do_total() {
     Autorizacao::nova(2, 3, 60, 119);
