@@ -1,6 +1,6 @@
 # Arquitetura e regras de funcionamento
 
-Aqui está o desenho escolhido em 22 de dezembro de 2026. Ele orienta as próximas atividades e ainda não descreve um app pronto: o andamento está na [issue 4](https://github.com/victorbjuliani/m3gan-os/issues/4).
+Este desenho foi escolhido em 22 de dezembro de 2026 e orienta as próximas atividades. O app ainda não existe, e o andamento está na [issue 4](https://github.com/victorbjuliani/m3gan-os/issues/4).
 
 O que o produto pretende ser está em [PRODUCT.md](../PRODUCT.md). As regras de segurança e de contribuição estão em [AGENTS.md](../AGENTS.md).
 
@@ -21,19 +21,19 @@ O destino é o provedor de IA configurado, pela conta da própria pessoa. Um com
 - a lista de botões, campos e textos da tela, que inclui conteúdo de e-mail, página ou documento aberto;
 - a imagem da tela, quando a lista não basta;
 - a tela depois da última ação, para conferir se a tarefa terminou;
-- o trecho do que ela aprendeu que servir ao pedido;
 - a chave de API, só para autenticar a chamada e nunca no texto enviado ao modelo.
 
-O áudio, o registro de interações e o conjunto do que ela aprendeu não são enviados. Senha e código de acesso também não podem ir, pela regra de segurança do [AGENTS.md](../AGENTS.md#segurança).
+O áudio e o registro de interações não são enviados. Senha e código de acesso não podem ir, pela regra de segurança do [AGENTS.md](../AGENTS.md#segurança), e a proteção para os que aparecem como texto comum na tela ainda precisa ser construída.
 
-A voz de resposta prevista é a do macOS e ainda depende de aprovação. Se for escolhida uma voz de nuvem, o texto falado também sai do Mac.
+Dois envios dependem de decisão e estão em [Em aberto](#em-aberto): trechos do que ela aprendeu sobre a pessoa e o texto falado, se a voz de resposta vier da nuvem.
 
 ## Onde ficam os dados
 
 | Dado | Lugar |
 |---|---|
 | Chave de API | Keychain do Mac. Em uso, só na memória do app |
-| Interações e o que ela aprendeu | Banco SQLite na pasta de dados do M3gan OS, um por usuário do macOS |
+| Interações | Banco SQLite na pasta de dados do M3gan OS, um por usuário do macOS |
+| O que ela aprendeu sobre a pessoa | Só no Mac, em formato ainda por definir |
 | Gasto do dia e do mês | Só no Mac |
 | Áudio e imagem da tela | Não são guardados |
 
@@ -62,7 +62,7 @@ O registro de interações não guarda áudio, imagem, texto lido na tela, texto
 
 ### Comandos e voz
 
-14. Comandos simples, como abrir um app ou rolar a página, rodam no Mac, sem modelo. Motivo: quase toda a espera vem da chamada à nuvem.
+14. Comandos simples, como abrir um app ou rolar a página, rodam no Mac, sem modelo. Motivo: sem a chamada à nuvem, a resposta não depende da rede nem gera custo.
 15. Se o nome do app não for reconhecido, a assistente pergunta. Motivo: um palpite poderia agir no app errado.
 16. A fala é reconhecida no próprio Mac. Motivo: a voz da pessoa fica com ela, e escutar não gera custo.
 17. "Para" funciona por voz também enquanto ela fala ou trabalha, com cancelamento de eco. Motivo: é nessas horas que a pessoa precisa interromper, e sem o cancelamento a voz da assistente atrapalharia a escuta.
@@ -106,3 +106,5 @@ Nenhuma dessas metas foi medida ainda.
 - Licença do projeto.
 - O que aparece quando a pessoa compartilha a tela.
 - Nome para distribuição.
+- Envio de trechos do que ela aprendeu ao provedor de IA, junto do pedido. Até essa decisão, nada do aprendizado sai do Mac.
+- Voz de resposta. A prevista é a do macOS, que não envia o texto falado. Uma voz de nuvem enviaria.
