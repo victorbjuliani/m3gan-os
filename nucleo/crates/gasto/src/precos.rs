@@ -101,7 +101,11 @@ impl Precos {
     /// O valor da chamada e se ele é uma estimativa.
     pub(crate) fn valor(&self, uso: &Uso) -> (u64, bool) {
         let concluida = uso.desfecho == Desfecho::Concluida;
-        if let (true, Some(custo)) = (concluida, uso.custo) {
+        // Custo sem uso informado só vem, como zero, de quem com certeza não cobrou.
+        let nao_cobrada = uso.tokens == Tokens::default();
+        if let Some(custo) = uso.custo
+            && (concluida || nao_cobrada)
+        {
             return (custo.min(TETO), false);
         }
         let (lidos, previstos) = (uso.tokens, previsao(uso.papel));

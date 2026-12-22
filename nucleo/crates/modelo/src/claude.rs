@@ -141,6 +141,7 @@ impl Provedor for Claude {
     ) -> Futuro<'a, Escolha> {
         Box::pin(async move {
             if !(1..=OPCOES_MAXIMAS).contains(&pergunta.opcoes.len()) {
+                medicao.nao_cobrada();
                 return Err(Falha::PedidoInvalido);
             }
             let mut resposta = self.enviar(&corpo_da_escolha(modelo, pergunta)).await?;
@@ -233,8 +234,17 @@ fn ler_escolha(texto: &str) -> Option<Escolha> {
 
 /// Troca qualquer resposta que não seja de sucesso por uma falha. O texto do erro não sai
 /// daqui, porque pode repetir parte do pedido.
+///
+/// Um erro da API entra como estimativa de gasto: a documentação do Claude não diz se ele é
+/// cobrado (<https://platform.claude.com/docs/en/api/errors>, conferida em 2026-12-22).
 async fn conferir(resposta: reqwest::Result<Response>) -> Result<Response, Falha> {
-    let resposta = resposta.map_err(|_| Falha::SemRede)?;
+    let resposta = resposta.map_err(|erro| {
+        if erro.is_connect() {
+            Falha::SemConexao
+        } else {
+            Falha::SemRede
+        }
+    })?;
     let status = resposta.status();
     if status.is_success() {
         return Ok(resposta);

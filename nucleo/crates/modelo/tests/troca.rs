@@ -39,6 +39,8 @@ struct Inventado {
     nome: &'static str,
     plano: Result<Vec<Result<&'static str, Falha>>, Falha>,
     escolha: Result<Escolha, Falha>,
+    /// O provedor garante que a escolha não foi cobrada.
+    sem_cobranca: bool,
     tokens: Tokens,
     /// O papel, o modelo e o raciocínio de cada chamada que chegou.
     recebidos: Mutex<Vec<(Papel, String, Raciocinio)>>,
@@ -117,6 +119,9 @@ impl Provedor for Inventado {
     ) -> Futuro<'a, Escolha> {
         Box::pin(async move {
             medicao.tokens = self.tokens;
+            if self.sem_cobranca {
+                medicao.nao_cobrada();
+            }
             self.atender(Papel::Escolha, modelo, &pergunta.pedido).await;
             self.escolha
         })
@@ -131,6 +136,7 @@ fn inventado(nome: &'static str) -> Inventado {
             opcao: Some(0),
             confianca: 0.5,
         }),
+        sem_cobranca: false,
         tokens: Tokens::default(),
         recebidos: Mutex::default(),
         mudo: false,
@@ -453,6 +459,38 @@ async fn falha_do_provedor_chega_a_quem_pediu_e_e_medida_uma_vez() {
 }
 
 #[tokio::test]
+async fn so_custa_zero_a_falha_sem_uso_que_com_certeza_nao_foi_cobrada() {
+    let (certo, falha) = (inventado("").escolha, Err(Falha::LimiteDeUso));
+    let nada = Tokens::default();
+    let so_entrada = Tokens {
+        entrada: Some(4),
+        ..nada
+    };
+    for (escolha, sem_cobranca, tokens, custo) in [
+        (falha, true, nada, Some(0)),
+        (falha, false, nada, None),
+        // O uso informado vale mais que a garantia.
+        (falha, true, TOKENS, Some(CUSTO)),
+        (falha, true, so_entrada, None),
+        (Err(Falha::SemConexao), false, nada, Some(0)),
+        (Err(Falha::SemConexao), false, TOKENS, Some(CUSTO)),
+        (Err(Falha::SemRede), false, nada, None),
+        // Resposta entregue foi cobrada, diga o provedor o que disser.
+        (certo, true, nada, None),
+    ] {
+        let (modelos, usos) = ligar(Inventado {
+            escolha,
+            sem_cobranca,
+            tokens,
+            ..inventado("teste")
+        });
+        assert_eq!(modelos.escolher(&pergunta()).await, escolha);
+        let achado = usos.lock().unwrap()[0].custo;
+        assert_eq!(achado, custo, "{escolha:?} {sem_cobranca} {tokens:?}");
+    }
+}
+
+#[tokio::test]
 async fn plano_que_termina_com_quebra_de_linha_nao_ganha_linha_vazia() {
     let (modelos, _) = ligar(Inventado {
         plano: Ok(vec![Ok("um\n"), Ok("\ndois\n")]),
@@ -517,6 +555,8 @@ async fn cancelar_antes_da_resposta_tambem_solta_o_pedido() {
     for escolhendo in [true, false] {
         let provedor = Inventado {
             mudo: true,
+            // Quem cancela no meio não sabe até onde o pedido chegou.
+            sem_cobranca: true,
             ..inventado("teste")
         };
         let aberto = provedor.aberto.clone();
@@ -537,7 +577,7 @@ async fn cancelar_antes_da_resposta_tambem_solta_o_pedido() {
         let usos = usos.lock().unwrap();
         assert_eq!(usos.len(), 1);
         assert_eq!(usos[0].desfecho, Desfecho::Cancelada);
-        assert_eq!(usos[0].ate_primeiro_token, None);
+        assert_eq!((usos[0].ate_primeiro_token, usos[0].custo), (None, None));
         assert!(!usos[0].total.is_zero());
     }
 }
@@ -594,6 +634,7 @@ fn cada_falha_tem_a_sua_mensagem() {
         Falha::ChaveInvalida,
         Falha::SemCredito,
         Falha::SemRede,
+        Falha::SemConexao,
         Falha::ServicoFora,
         Falha::Redirecionada,
         Falha::RespostaCortada,

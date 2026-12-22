@@ -45,6 +45,7 @@ pub struct Uso {
     pub total: Duration,
     /// Estimativa em bilionésimos de dólar. Vazia sem o preço ou sem os tokens de entrada
     /// e de saída. Se o provedor não informa o cache, a estimativa não inclui essa parte.
+    /// Zero, sem nenhum token informado, quer dizer que a chamada com certeza não foi cobrada.
     pub custo: Option<u64>,
 }
 
@@ -103,6 +104,7 @@ pub struct Medicao {
     uso: Uso,
     inicio: Instant,
     preco: Option<Preco>,
+    nao_cobrada: bool,
     medidor: Medidor,
 }
 
@@ -128,6 +130,7 @@ impl Medicao {
             },
             inicio: Instant::now(),
             preco,
+            nao_cobrada: false,
             medidor,
         }
     }
@@ -139,6 +142,13 @@ impl Medicao {
         self.uso.ate_primeiro_token.get_or_insert(agora);
     }
 
+    /// O provedor avisa que, se a chamada falhar sem uso informado, ela não será cobrada. Só
+    /// vale quando o pedido não saiu daqui ou quando a documentação do serviço garante isso,
+    /// com o link ao lado. Na dúvida, não chame.
+    pub fn nao_cobrada(&mut self) {
+        self.nao_cobrada = true;
+    }
+
     pub(crate) fn terminar(mut self, desfecho: Desfecho) {
         self.uso.desfecho = desfecho;
     }
@@ -148,7 +158,16 @@ impl Drop for Medicao {
     fn drop(&mut self) {
         self.uso.tokens = self.tokens;
         self.uso.total = self.inicio.elapsed();
-        self.uso.custo = self.preco.and_then(|preco| preco.custo(self.tokens));
+        let de_graca = match self.uso.desfecho {
+            Desfecho::Falhou(Falha::SemConexao) => true,
+            Desfecho::Falhou(_) => self.nao_cobrada,
+            _ => false,
+        };
+        self.uso.custo = if de_graca && self.tokens == Tokens::default() {
+            Some(0)
+        } else {
+            self.preco.and_then(|preco| preco.custo(self.tokens))
+        };
         (self.medidor)(self.uso.clone());
     }
 }
