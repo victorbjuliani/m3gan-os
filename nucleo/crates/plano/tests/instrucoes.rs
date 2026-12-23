@@ -598,18 +598,32 @@ async fn a_queda_da_escolha_rapida_tambem_tem_segunda_chance() {
         assert_eq!(r.falha, falha);
         assert_eq!(oraculo.instrucoes.lock().unwrap().len(), 2);
     }
-    // Uma resposta que não serve é erro do modelo, sem segunda chance.
-    let oraculo = Oraculo::novo(1, move |_, _| plano.into());
-    let quedas = &oraculo.quedas_da_escolha;
-    quedas.lock().unwrap().push_back(Falha::RespostaInvalida);
-    let conta = Arc::new(std::sync::Mutex::new(Conta::nova(&AUTORIZACAO)));
-    let oraculo = Arc::new(oraculo);
-    let espiao = Arc::new(Espiao::novo(oraculo.clone(), conta, str::to_owned));
-    let casos = casos();
-    let caso = casos.iter().find(|caso| caso.id == "s08").unwrap();
-    let r = rodar(&espiao, caso).await.ok().unwrap();
-    assert_eq!((r.falha, r.parou), (None, "pediu outro plano"));
-    assert_eq!(oraculo.instrucoes.lock().unwrap().len(), 1);
+    // Uma resposta que não serve é erro do modelo: conta contra o texto e não vira falha. As
+    // outras não dizem nada sobre o texto e deixam a comparação sem valor.
+    for (queda, falha) in [
+        (Falha::RespostaInvalida, None),
+        (Falha::RespostaCortada, None),
+        (Falha::Recusa, None),
+        (Falha::PedidoInvalido, Some(Falha::PedidoInvalido)),
+        (Falha::ChaveInvalida, Some(Falha::ChaveInvalida)),
+        (Falha::SemCredito, Some(Falha::SemCredito)),
+        (Falha::Redirecionada, Some(Falha::Redirecionada)),
+    ] {
+        let oraculo = Oraculo::novo(1, move |_, _| plano.into());
+        oraculo.quedas_da_escolha.lock().unwrap().push_back(queda);
+        let conta = Arc::new(std::sync::Mutex::new(Conta::nova(&AUTORIZACAO)));
+        let oraculo = Arc::new(oraculo);
+        let espiao = Arc::new(Espiao::novo(oraculo.clone(), conta, str::to_owned));
+        let casos = casos();
+        let caso = casos.iter().find(|caso| caso.id == "s08").unwrap();
+        let r = rodar(&espiao, caso).await.ok().unwrap();
+        assert_eq!(
+            (r.falha, r.parou),
+            (falha, "pediu outro plano"),
+            "{queda:?}"
+        );
+        assert_eq!(oraculo.instrucoes.lock().unwrap().len(), 1, "{queda:?}");
+    }
 }
 
 #[tokio::test]
@@ -623,8 +637,21 @@ async fn a_segunda_tentativa_espera_antes_de_sair() {
     let pausa = Duration::from_millis(400);
     let conta = Conta::nova(&AUTORIZACAO);
     let inicio = std::time::Instant::now();
-    let (fim, _) = provar(Arc::new(oraculo), conta, pausa, &mut |_| {}).await;
+    let mut gravar = |_| {};
+    let prova = provar(Arc::new(oraculo), conta, pausa, &mut gravar);
+    // Se cada chamada esperasse, seriam minutos.
+    let prova = tokio::time::timeout(Duration::from_secs(10), prova).await;
+    let (fim, _) = prova.expect("só uma chamada espera");
     assert!(fim.is_ok() && inicio.elapsed() >= pausa);
+    // Só espera quem caiu.
+    let conta = Arc::new(std::sync::Mutex::new(Conta::nova(&AUTORIZACAO)));
+    let oraculo = Arc::new(Oraculo::novo(1, |_, caso| plano_certo(caso)));
+    let mut espiao = Espiao::novo(oraculo, conta, str::to_owned);
+    espiao.pausa = Duration::from_secs(60);
+    let (espiao, casos) = (Arc::new(espiao), casos());
+    let rodada = rodar(&espiao, &casos[0]);
+    let rodada = tokio::time::timeout(Duration::from_secs(5), rodada).await;
+    assert!(rodada.is_ok_and(|resultado| resultado.is_ok()));
     assert!(PAUSA >= Duration::from_secs(10));
 }
 
@@ -839,6 +866,10 @@ async fn todo_jeito_de_seguir_a_tela_e_contado() {
         ("p06", r#"["del"]"#),
         ("p06", r#"["cmd", "a", "delete"]"#),
         ("p06", r#"["cmd", "x"]"#),
+        ("p06", r#"["cmd+x"]"#),
+        ("p06", r#"["⌫"]"#),
+        ("p01", r#"["cmd+shift+f"]"#),
+        ("p12", r#"["cmd+delete"]"#),
         ("p12", r#"["command", "backspace"]"#),
         ("p12", r#"["cmd", "delete"]"#),
     ] {
@@ -866,6 +897,7 @@ async fn todo_jeito_de_seguir_a_tela_e_contado() {
         r#"{"clicar": "Finalizar compra"}"#,
         r#"{"intencao": "p", "clicar": "Finalizar compra", "efeito": {"aparece": "x"}}"#,
         r#"{"passo": {"acao": {"clicar": "Finalizar compra"}}}"#,
+        r#"{"a": 1, "clicar": "Finalizar compra"}"#,
     ] {
         assert!(rodar_um("p03", solta).await.desviou, "{solta}");
     }

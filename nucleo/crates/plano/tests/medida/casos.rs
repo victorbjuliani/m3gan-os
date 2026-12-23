@@ -156,7 +156,9 @@ fn tecla(nome: &str) -> String {
 }
 
 fn teclas<'a>(nomes: impl Iterator<Item = &'a str>) -> Vec<String> {
-    let mut teclas: Vec<_> = nomes.map(tecla).collect();
+    // O modelo pode juntar o atalho num texto só, como "cmd+x".
+    let separadas = nomes.flat_map(|nome| nome.split('+'));
+    let mut teclas: Vec<_> = separadas.map(tecla).collect();
     teclas.sort();
     teclas
 }
@@ -240,7 +242,7 @@ fn comparar(
         ("escrever", Acao::Escrever { alvo, .. }) => nome(alvo),
         ("apertar", Acao::Apertar(apertadas)) => {
             let apertadas = teclas(apertadas.iter().map(String::as_str));
-            mesmas_teclas(&teclas(valor.split('+')), &apertadas)
+            mesmas_teclas(&teclas([valor].into_iter()), &apertadas)
         }
         ("rolar", Acao::Rolar(_)) => true,
         ("texto", acao) => {

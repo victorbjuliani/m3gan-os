@@ -57,6 +57,14 @@ pub fn passageira(falha: Falha) -> bool {
     )
 }
 
+/// A chamada chegou ao fim, e o modelo é que não deu uma resposta que sirva.
+fn do_modelo(falha: Falha) -> bool {
+    matches!(
+        falha,
+        Falha::RespostaInvalida | Falha::RespostaCortada | Falha::Recusa
+    )
+}
+
 impl Espiao {
     pub fn novo(
         dentro: Arc<dyn Provedor>,
@@ -196,7 +204,7 @@ impl Provedor for Espiao {
             self.reservar(tamanho(pergunta))?;
             let escolha = self.dentro.escolher(modelo, pergunta, medicao).await;
             // Uma resposta que não serve é do modelo, e conta contra o texto.
-            self.visto.lock().unwrap().queda = escolha.err().filter(|falha| passageira(*falha));
+            self.visto.lock().unwrap().queda = escolha.err().filter(|falha| !do_modelo(*falha));
             escolha
         })
     }
