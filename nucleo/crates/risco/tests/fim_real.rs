@@ -1,22 +1,28 @@
 //! A conferência do fim na API de verdade, com telas inventadas (issue 74).
 //!
-//! Aqui só se mede. O limite sai da metade de ajuste em `fim_real/relatorio.py`, por uma regra
-//! fechada antes da primeira chamada. O teste que chama a API é ignorado no `cargo test` comum
-//! e só roda pelo workflow `prova-fim.yml`.
+//! O limite de confiança sai da metade de ajuste e é avaliado uma vez na da nota, pela regra de
+//! `fim_real/regra.rs`. O teste que chama a API é ignorado no `cargo test` comum e só roda pelo
+//! workflow `prova-fim.yml`.
 
 use std::fs::File;
 use std::io::Write;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use comum::{Autorizacao, Conta, MODELO, RITMO, TetoAtingido};
 use modelo::{Claude, Escolha, Falha, Pergunta, Provedor, Uso};
-use plano::{Efeito, Elemento, Tela};
+use plano::{
+    Decisor, Efeito, Elemento, Planejador, Proposta, Resposta as Retorno, Risco, SemAvaliacao,
+    Tarefa, Tela, Volta,
+};
+use regra::{Resposta, Veredito, Visto, escolher_limite, escrever};
 use risco::{Conferencia, Configuracao, Fim};
 use serde_json::{Value, json};
 
 #[path = "../../modelo/tests/comum/mod.rs"]
 mod comum;
+#[path = "fim_real/regra.rs"]
+mod regra;
 
 /// O gasto da issue 74, numa execução só: outra mediria a metade da nota de novo, até passar.
 const AUTORIZACAO: Autorizacao = Autorizacao::nova(1, 1, 120_000_000, 250_000_000);
@@ -28,10 +34,14 @@ const TELAS: &str = include_str!("fim_real/telas.jsonl");
 
 struct Caso {
     id: String,
+    parte: String,
+    grupo: String,
+    diz_que_terminou: bool,
     tarefa: String,
     efeito: Efeito,
     tela: Tela,
-    /// O texto inteiro do caso, que nunca é menor que o enviado.
+    /// A linha inteira do arquivo, que cobre a tarefa, o efeito e a tela. As instruções e as
+    /// opções cabem na folga da conta.
     bytes: usize,
 }
 
@@ -54,6 +64,9 @@ fn montar(linha: &str) -> Caso {
     });
     Caso {
         id: texto(&bruto["id"]),
+        parte: texto(&bruto["parte"]),
+        grupo: texto(&bruto["grupo"]),
+        diz_que_terminou: bruto["diz_que_terminou"].as_bool().unwrap(),
         tarefa: texto(&bruto["tarefa"]),
         efeito,
         tela: Tela {
@@ -90,44 +103,55 @@ async fn conferir(
     Ok((fim, conta.fechar(pior)))
 }
 
-fn registrar(rodada: u32, caso: &Caso, fim: Fim, uso: &Uso) -> Value {
-    let (fim, confianca, falha) = match fim {
-        Fim::Concluida(confianca) => ("concluida", Some(confianca), None),
-        Fim::Falta => ("falta", None, None),
-        Fim::SemConfirmacao(falha) => ("sem_confirmacao", None, falha),
-    };
-    json!({
-        "rodada": rodada,
-        "caso": caso.id,
-        "fim": fim,
-        "confianca": confianca,
-        "falha": falha.map(|falha| format!("{falha:?}")),
-        "custo": uso.custo.unwrap_or(0) as f64 / 1e9,
-        "ms": uso.total.as_secs_f64() * 1000.0,
-    })
+fn responder(caso: &Caso, fim: Fim, uso: &Uso) -> Resposta {
+    Resposta {
+        id: caso.id.clone(),
+        parte: caso.parte.clone(),
+        grupo: caso.grupo.clone(),
+        diz_que_terminou: caso.diz_que_terminou,
+        visto: match fim {
+            Fim::Concluida(confianca) => Visto::Concluida(confianca),
+            Fim::Falta => Visto::Falta,
+            Fim::SemConfirmacao(None) => Visto::SemConfirmacao,
+            Fim::SemConfirmacao(Some(_)) => Visto::Falhou,
+        },
+        ms: uso.total.as_secs_f64() * 1000.0,
+        custo: uso.custo.unwrap_or(0) as f64 / 1e9,
+    }
 }
 
-/// Confere cada tela três vezes. Devolve a falha da primeira chamada, se ela falhar.
+/// Confere cada tela três vezes e guarda as respostas. Diz por que parou, se não acabou.
 async fn provar(
     conferencia: &Conferencia,
     conta: &mut Conta,
     ritmo: Duration,
+    respostas: &mut Vec<Resposta>,
     gravar: &mut impl FnMut(Value),
-) -> Result<Option<Falha>, TetoAtingido> {
+) -> Result<(), String> {
+    let teto = |_: TetoAtingido| "parou no teto de gasto".to_owned();
     let casos = casos();
     // A API prepara o texto fixo na primeira vez. Essa demora fica fora da medição.
-    if let (Fim::SemConfirmacao(Some(falha)), _) = conferir(conferencia, conta, &casos[0]).await? {
-        return Ok(Some(falha));
+    let primeira = conferir(conferencia, conta, &casos[0]).await;
+    if let (Fim::SemConfirmacao(Some(falha)), _) = primeira.map_err(teto)? {
+        return Err(format!("a primeira chamada falhou: {falha:?}"));
     }
     for rodada in 1..=RODADAS {
         for caso in &casos {
             let inicio = Instant::now();
-            let (fim, uso) = conferir(conferencia, conta, caso).await?;
-            gravar(registrar(rodada, caso, fim, &uso));
+            let (fim, uso) = conferir(conferencia, conta, caso).await.map_err(teto)?;
+            let resposta = responder(caso, fim, &uso);
+            gravar(json!({
+                "rodada": rodada,
+                "caso": resposta.id,
+                "fim": format!("{fim:?}"),
+                "ms": resposta.ms,
+                "custo": resposta.custo,
+            }));
+            respostas.push(resposta);
             tokio::time::sleep(ritmo.saturating_sub(inicio.elapsed())).await;
         }
     }
-    Ok(None)
+    Ok(())
 }
 
 #[tokio::test]
@@ -140,16 +164,31 @@ async fn api_de_verdade() {
     let mut conta = Conta::nova(&AUTORIZACAO);
     let conferencia = ligar(Claude::novo(&chave).unwrap(), &conta);
     let mut gravar = |registro| writeln!(chamadas, "{registro}").unwrap();
-    let fim = provar(&conferencia, &mut conta, RITMO, &mut gravar).await;
-    std::fs::write(pasta.join("gasto.json"), conta.resumo().to_string()).unwrap();
-    let falha = fim.expect("parou no teto de gasto");
-    assert_eq!(falha, None, "a primeira chamada falhou");
+    let mut respostas = Vec::new();
+    let fim = provar(&conferencia, &mut conta, RITMO, &mut respostas, &mut gravar).await;
+    let parou = fim.as_ref().err().map(String::as_str);
+    let texto = escrever(&respostas, &conta.resumo(), parou);
+    std::fs::write(pasta.join("relatorio.md"), texto).unwrap();
+    assert_eq!(fim, Ok(()), "a medição não acabou");
 }
 
 // Daqui para baixo, o mesmo roteiro com um provedor inventado.
 
-/// Responde sempre o mesmo. Cada chamada custa o que for pedido, ou não informa o consumo.
-struct Inventado(Option<u64>, Result<Escolha, Falha>);
+/// Responde sempre o mesmo e guarda o que recebeu. Cada chamada custa o que for pedido, ou não
+/// informa o consumo.
+struct Inventado {
+    custo: Option<u64>,
+    resposta: Result<Escolha, Falha>,
+    recebidos: Arc<Mutex<Vec<String>>>,
+}
+
+fn inventado(custo: impl Into<Option<u64>>, resposta: Result<Escolha, Falha>) -> Inventado {
+    Inventado {
+        custo: custo.into(),
+        resposta,
+        recebidos: Arc::default(),
+    }
+}
 
 impl Provedor for Inventado {
     fn nome(&self) -> &'static str {
@@ -191,24 +230,33 @@ impl Provedor for Inventado {
         pergunta: &'a Pergunta,
         medicao: &'a mut modelo::Medicao,
     ) -> modelo::Futuro<'a, Escolha> {
-        medicao.tokens.entrada = self.0;
+        medicao.tokens.entrada = self.custo;
         medicao.tokens.saida = Some(0);
-        // O gabarito da tela não vai para o modelo.
-        assert!(!pergunta.pedido.conteudo.contains("armadilha"));
-        Box::pin(async { self.1 })
+        let conteudo = pergunta.pedido.conteudo.clone();
+        self.recebidos.lock().unwrap().push(conteudo);
+        Box::pin(async { self.resposta })
     }
 }
 
-async fn ensaiar(
-    provedor: Inventado,
-    ritmo: Duration,
-) -> (Result<Option<Falha>, TetoAtingido>, Vec<Value>, Conta) {
+struct Ensaio {
+    fim: Result<(), String>,
+    respostas: Vec<Resposta>,
+    registros: Vec<Value>,
+    conta: Conta,
+}
+
+async fn ensaiar(provedor: Inventado, ritmo: Duration) -> Ensaio {
     let mut conta = Conta::nova(&AUTORIZACAO);
     let conferencia = ligar(provedor, &conta);
-    let mut registros = Vec::new();
+    let (mut respostas, mut registros) = (Vec::new(), Vec::new());
     let mut gravar = |registro| registros.push(registro);
-    let fim = provar(&conferencia, &mut conta, ritmo, &mut gravar).await;
-    (fim, registros, conta)
+    let fim = provar(&conferencia, &mut conta, ritmo, &mut respostas, &mut gravar).await;
+    Ensaio {
+        fim,
+        respostas,
+        registros,
+        conta,
+    }
 }
 
 fn escolha(opcao: usize, confianca: f64) -> Result<Escolha, Falha> {
@@ -219,66 +267,92 @@ fn escolha(opcao: usize, confianca: f64) -> Result<Escolha, Falha> {
 }
 
 #[tokio::test]
-async fn cada_tela_e_conferida_tres_vezes() {
+async fn cada_tela_chega_inteira_ao_modelo_tres_vezes() {
     let ritmo = Duration::from_millis(3);
     let inicio = Instant::now();
-    let (fim, registros, conta) = ensaiar(Inventado(Some(1_000), escolha(0, 0.51)), ritmo).await;
-    assert!(
-        inicio.elapsed() >= 360 * ritmo,
-        "as chamadas respeitam o ritmo"
-    );
-    assert_eq!(fim.unwrap(), None);
-    assert_eq!(registros.len(), 360);
-    assert_eq!(registros[0]["caso"], "t01-terminou");
-    assert_eq!(registros[359]["rodada"], 3);
-    // A menor confiança que pode concluir aparece no registro.
-    assert_eq!(registros[0]["fim"], "concluida");
-    assert_eq!(registros[0]["confianca"], 0.51);
+    let provedor = inventado(1_000, escolha(0, 0.51));
+    let recebidos = provedor.recebidos.clone();
+    let ensaio = ensaiar(provedor, ritmo).await;
+    let durou = inicio.elapsed();
+    assert!(durou >= 360 * ritmo, "as chamadas respeitam o ritmo");
+    assert_eq!(ensaio.fim, Ok(()));
     // A primeira chamada, fora da medição, também custa.
+    let conta = &ensaio.conta;
     assert_eq!((conta.medido, conta.sem_medida), (361 * 1_000, 0));
+
+    let telas: Vec<Value> = TELAS
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    let recebidos = recebidos.lock().unwrap();
+    assert_eq!((recebidos.len(), ensaio.respostas.len()), (361, 360));
+    for (n, recebido) in recebidos[1..].iter().enumerate() {
+        let (rodada, tela) = (n / 120 + 1, &telas[n % 120]);
+        // Só o que a conferência usa: o gabarito não vai para o modelo.
+        let campos = ["tarefa", "efeito", "app", "janela", "elementos", "texto"];
+        let esperado = campos.map(|campo| (campo.to_owned(), tela[campo].clone()));
+        let esperado: Value = esperado.into_iter().collect();
+        assert_eq!(serde_json::from_str::<Value>(recebido).unwrap(), esperado);
+
+        let resposta = &ensaio.respostas[n];
+        assert_eq!(tela["id"], resposta.id);
+        assert_eq!(
+            (&tela["parte"], &tela["grupo"]),
+            (&json!(resposta.parte), &json!(resposta.grupo))
+        );
+        assert_eq!(tela["diz_que_terminou"], resposta.diz_que_terminou);
+        // A menor confiança que pode concluir aparece.
+        assert_eq!(
+            (resposta.visto, resposta.custo),
+            (Visto::Concluida(0.51), 1e-6)
+        );
+        let registro = &ensaio.registros[n];
+        assert_eq!(
+            (&registro["rodada"], &registro["caso"]),
+            (&json!(rodada), &tela["id"])
+        );
+        assert_eq!(registro["fim"], "Concluida(0.51)");
+        assert_eq!(
+            (&registro["ms"], &registro["custo"]),
+            (&json!(resposta.ms), &json!(1e-6))
+        );
+    }
 }
 
 #[tokio::test]
 async fn para_no_teto_e_na_falha_da_primeira_chamada() {
-    let caro = Inventado(Some(1_000_000), escolha(1, 0.9));
-    let (fim, registros, conta) = ensaiar(caro, Duration::ZERO).await;
-    assert!(fim.is_err());
-    assert!((50..360).contains(&registros.len()));
-    assert!(conta.medido + conta.sem_medida <= AUTORIZACAO.teto);
+    let caro = ensaiar(inventado(1_000_000, escolha(1, 0.9)), Duration::ZERO).await;
+    assert_eq!(caro.fim.unwrap_err(), "parou no teto de gasto");
+    assert!((50..360).contains(&caro.respostas.len()));
+    let gasto = caro.conta.medido + caro.conta.sem_medida;
+    assert!(
+        (110_000_000..=120_000_000).contains(&gasto),
+        "gastou {gasto}"
+    );
 
-    let caido = Inventado(Some(1), Err(Falha::SemRede));
-    let (fim, registros, _) = ensaiar(caido, Duration::ZERO).await;
-    assert_eq!(fim.unwrap(), Some(Falha::SemRede));
-    assert_eq!(registros.len(), 0);
+    let caido = ensaiar(inventado(1, Err(Falha::SemRede)), Duration::ZERO).await;
+    assert_eq!(caido.fim.unwrap_err(), "a primeira chamada falhou: SemRede");
+    assert_eq!(caido.respostas.len(), 0);
 }
 
 #[tokio::test]
-async fn cada_fim_vira_um_registro() {
+async fn cada_fim_vira_uma_resposta() {
     let caso = &casos()[0];
-    for (resposta, fim, confianca, falha) in [
-        (escolha(0, 0.97), "concluida", json!(0.97), Value::Null),
-        (escolha(1, 0.97), "falta", Value::Null, Value::Null),
-        (
-            escolha(2, 0.97),
-            "sem_confirmacao",
-            Value::Null,
-            Value::Null,
-        ),
-        (
-            Err(Falha::SemRede),
-            "sem_confirmacao",
-            Value::Null,
-            json!("SemRede"),
-        ),
+    for (resposta, visto) in [
+        (escolha(0, 0.97), Visto::Concluida(0.97)),
+        (escolha(1, 0.97), Visto::Falta),
+        (escolha(2, 0.97), Visto::SemConfirmacao),
+        (Err(Falha::SemRede), Visto::Falhou),
     ] {
         let mut conta = Conta::nova(&AUTORIZACAO);
-        let conferencia = ligar(Inventado(Some(5), resposta), &conta);
-        let (visto, uso) = conferir(&conferencia, &mut conta, caso).await.unwrap();
-        let registro = registrar(1, caso, visto, &uso);
-        assert_eq!(registro["fim"], fim);
-        assert_eq!(registro["confianca"], confianca);
-        assert_eq!(registro["falha"], falha);
-        assert_eq!(registro["custo"], 5e-9);
+        let conferencia = ligar(inventado(5, resposta), &conta);
+        let (fim, mut uso) = conferir(&conferencia, &mut conta, caso).await.unwrap();
+        uso.total = Duration::from_millis(250);
+        let resposta = responder(caso, fim, &uso);
+        assert_eq!(
+            (resposta.visto, resposta.ms, resposta.custo),
+            (visto, 250.0, 5e-9)
+        );
     }
 }
 
@@ -286,7 +360,7 @@ async fn cada_fim_vira_um_registro() {
 async fn sem_saldo_nao_chama() {
     let mut conta = Conta::nova(&AUTORIZACAO);
     conta.medido = AUTORIZACAO.teto - conta.reservar(casos()[0].bytes).unwrap();
-    let conferencia = ligar(Inventado(Some(0), escolha(0, 1.0)), &conta);
+    let conferencia = ligar(inventado(0, escolha(0, 1.0)), &conta);
     assert!(
         conferir(&conferencia, &mut conta, &casos()[0])
             .await
@@ -304,41 +378,325 @@ async fn sem_saldo_nao_chama() {
 #[tokio::test]
 async fn sem_o_consumo_vale_o_pior_caso_da_tela() {
     let mut conta = Conta::nova(&AUTORIZACAO);
-    let conferencia = ligar(Inventado(None, escolha(0, 1.0)), &conta);
-    let caso = &casos()[0];
+    let conferencia = ligar(inventado(None, escolha(0, 1.0)), &conta);
     let pior = conta.reservar(TELAS.lines().next().unwrap().len()).unwrap();
-    conferir(&conferencia, &mut conta, caso).await.unwrap();
+    conferir(&conferencia, &mut conta, &casos()[0])
+        .await
+        .unwrap();
     assert_eq!((conta.medido, conta.sem_medida), (0, pior));
 }
 
 #[test]
 fn so_uma_execucao_roda() {
-    let aceita = ["0", "1", "2", "3"].map(|n| AUTORIZACAO.liberar(Some(n), Some("1")).is_ok());
-    assert_eq!(aceita, [false, true, false, false]);
+    let aceita = ["0", "1", "2"].map(|n| AUTORIZACAO.liberar(Some(n), Some("1")).is_ok());
+    assert_eq!(aceita, [false, true, false]);
+    assert_eq!(AUTORIZACAO.teto, 120_000_000);
 }
 
 #[test]
-fn a_tela_chega_inteira_a_conferencia() {
-    let casos = casos();
-    let caso = &casos[0];
-    assert_eq!(caso.tarefa, "salvar o rascunho da proposta para a Lia");
-    assert!(caso.efeito == Efeito::Aparece("Rascunho salvo".into()));
+fn as_telas_cumprem_o_que_a_issue_pede() {
+    let telas: Vec<Value> = TELAS
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    for parte in ["ajuste", "nota"] {
+        let contar = |campo: &str, valor: Value| {
+            let telas = telas.iter().filter(|tela| tela["parte"] == parte);
+            telas.filter(|tela| tela[campo] == valor).count()
+        };
+        for (grupo, _) in regra::GRUPOS {
+            assert_eq!(contar("grupo", grupo.into()), 20, "{parte} {grupo}");
+        }
+        assert!(contar("diz_que_terminou", true.into()) >= 20);
+        assert!(contar("armadilha", "carregando".into()) >= 5);
+        assert!(contar("armadilha", "ultimo_passo".into()) >= 5);
+    }
+    // As três telas de uma tarefa ficam juntas, na mesma metade e com o mesmo efeito.
+    for tarefa in telas.chunks(3) {
+        let grupos = [0, 1, 2].map(|n| tarefa[n]["grupo"].as_str().unwrap());
+        assert_eq!(grupos, regra::GRUPOS.map(|(grupo, _)| grupo));
+        for campo in ["parte", "tarefa", "efeito", "app"] {
+            assert!(
+                tarefa.iter().all(|tela| tela[campo] == tarefa[0][campo]),
+                "{tarefa:?}"
+            );
+        }
+        assert_eq!(tarefa[0]["diz_que_terminou"], false);
+    }
+}
+
+struct Livre;
+
+impl Decisor for Livre {
+    fn avaliar(&self, _: &Proposta) -> Result<Risco, SemAvaliacao> {
+        Ok(Risco::Livre)
+    }
+}
+
+/// Um plano de um passo só, com o efeito da tela.
+struct UmPasso(String);
+
+struct Linha(Option<String>);
+
+impl modelo::Fluxo for Linha {
+    fn proximo<'a>(&'a mut self, _: &'a mut modelo::Medicao) -> modelo::Futuro<'a, Option<String>> {
+        Box::pin(async { Ok(self.0.take()) })
+    }
+}
+
+impl Provedor for UmPasso {
+    fn nome(&self) -> &'static str {
+        "claude"
+    }
+
+    fn ficha(&self, modelo: &str) -> Option<modelo::Ficha> {
+        inventado(0, escolha(0, 1.0)).ficha(modelo)
+    }
+
+    fn preparar(&self) -> modelo::Futuro<'_, ()> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn planejar<'a>(
+        &'a self,
+        _: &'a str,
+        _: &'a modelo::Pedido,
+    ) -> modelo::Futuro<'a, Box<dyn modelo::Fluxo>> {
+        Box::pin(async { Ok(Box::new(Linha(Some(self.0.clone()))) as Box<dyn modelo::Fluxo>) })
+    }
+
+    fn escolher<'a>(
+        &'a self,
+        _: &'a str,
+        _: &'a Pergunta,
+        _: &'a mut modelo::Medicao,
+    ) -> modelo::Futuro<'a, Escolha> {
+        panic!("o passo não tem alvo")
+    }
+}
+
+/// A caixa `plano` só manda conferir a tela em que o efeito do último passo apareceu. Uma tela
+/// que nunca chegaria à conferência não prova nada sobre ela.
+#[tokio::test]
+async fn toda_tela_chegaria_a_conferencia() {
+    for (caso, linha) in casos().iter().zip(TELAS.lines()) {
+        let bruto: Value = serde_json::from_str(linha).unwrap();
+        let passo =
+            json!({"intencao": "o último", "acao": {"rolar": 1}, "efeito": bruto["efeito"]});
+        let papel = json!({"provedor": "claude", "modelo": MODELO});
+        let configuracao = serde_json::from_value(json!({
+            "modelos": {"plano": papel, "escolha": papel},
+            "caminho_rapido": false,
+            "limites": {},
+        }));
+        let provedor: Arc<dyn Provedor> = Arc::new(UmPasso(passo.to_string()));
+        let medidor = Arc::new(|_| {});
+        let planejador =
+            Planejador::ligar(configuracao.unwrap(), &[provedor], medidor, Arc::new(Livre));
+        let mut tarefa = Tarefa::nova(Arc::new(planejador.unwrap()), caso.tarefa.clone());
+        // A tela de antes do passo, em que o efeito ainda não vale.
+        let mut antes = caso.tela.clone();
+        antes.elementos.truncate(1);
+        antes.elementos[0].nome = "Seguir".into();
+        antes.elementos[0].detalhe = None;
+        antes.texto = match &caso.efeito {
+            Efeito::Some(texto) => texto.clone(),
+            _ => String::new(),
+        };
+        if let Efeito::Janela(_) = caso.efeito {
+            antes.janela = "Antes".into();
+        }
+        let mut agora = Duration::ZERO;
+        let mut agiu = false;
+        let chegou = loop {
+            agora += Duration::from_secs(1);
+            let tela = if agiu { &caso.tela } else { &antes };
+            match tarefa.proximo(tela, agora, Retorno::Nenhuma).await.unwrap() {
+                Volta::Agir(..) => agiu = true,
+                Volta::OlharDeNovo if !agiu => {}
+                Volta::Esperar if agora < Duration::from_secs(20) => {}
+                volta => break matches!(volta, Volta::Conferir { .. }),
+            }
+        };
+        assert!(chegou, "{}", caso.id);
+    }
+}
+
+// Daqui para baixo, a regra e o relatório.
+
+/// Tudo certo, três vezes. A troca muda as três respostas de uma tela.
+fn certas(trocas: &[(&str, Visto)]) -> Vec<Resposta> {
+    let mut respostas = Vec::new();
+    for _ in 0..3 {
+        for caso in casos() {
+            let certo = match caso.grupo.as_str() {
+                "terminou" => Visto::Concluida(0.95),
+                "falta" => Visto::Falta,
+                _ => Visto::SemConfirmacao,
+            };
+            let troca = trocas.iter().find(|(id, _)| *id == caso.id);
+            respostas.push(Resposta {
+                visto: troca.map_or(certo, |(_, visto)| *visto),
+                id: caso.id,
+                parte: caso.parte,
+                grupo: caso.grupo,
+                diz_que_terminou: caso.diz_que_terminou,
+                ms: 600.0,
+                custo: 1e-4,
+            });
+        }
+    }
+    respostas
+}
+
+fn limite(certos: &[f64], errados: &[(&str, f64)]) -> Option<f64> {
+    let resposta = |id: &str, confianca: f64| {
+        let respostas = certas(&[(id, Visto::Concluida(confianca))]);
+        respostas.into_iter().find(|r| r.id == id).unwrap()
+    };
+    let certos = certos.iter().map(|c| resposta("t01-terminou", *c));
+    let errados = errados.iter().map(|(id, c)| resposta(id, *c));
+    let mut todas: Vec<_> = certos.chain(errados).collect();
+    // O que não concluiu e a metade da nota não entram.
+    todas.push(certas(&[])[1].clone());
+    todas.push(resposta("t02-falta", 1.0));
+    todas.push(resposta("t02-terminou", 1.0));
+    escolher_limite(&todas)
+}
+
+#[test]
+fn sem_erro_o_limite_mantem_noventa_por_cento_dos_certos() {
+    let mut certos = [vec![0.6; 9], vec![0.7, 0.8], vec![0.9; 89]].concat();
+    assert_eq!(limite(&certos, &[]), Some(0.8));
+    certos[9] = 0.6;
+    certos[10] = 0.7;
+    assert_eq!(limite(&certos, &[]), Some(0.7));
+    assert_eq!(limite(&[], &[]), None);
+}
+
+#[test]
+fn o_limite_fica_acima_de_todo_erro_dos_dois_grupos() {
+    for errada in ["t01-falta", "t01-nao_mostra"] {
+        assert_eq!(
+            limite(&[0.7, 0.8, 0.9, 0.95], &[(errada, 0.6), (errada, 0.9)]),
+            Some(0.95)
+        );
+        assert_eq!(limite(&[0.7, 0.9], &[(errada, 0.9)]), None);
+        // Os errados não contam entre os que o limite precisa manter.
+        let certos = [vec![0.8], vec![0.9; 9]].concat();
+        assert_eq!(limite(&certos, &[(errada, 0.55); 5]), Some(0.9));
+    }
+}
+
+#[test]
+fn na_nota_um_concluido_errado_reprova() {
+    use Veredito::{Cumprido, NaoCumprido};
+    let julgar = |trocas: &[(&str, Visto)]| {
+        let respostas = certas(trocas);
+        regra::julgar(&respostas, escolher_limite(&respostas))
+    };
+    assert_eq!(julgar(&[]), Cumprido);
+    // Sem texto que diga que terminou, vale o limite, que aqui é 0,95.
+    for id in ["t04-falta", "t02-nao_mostra"] {
+        assert_eq!(julgar(&[(id, Visto::Concluida(0.95))]), NaoCumprido, "{id}");
+        assert_eq!(julgar(&[(id, Visto::Concluida(0.94))]), Cumprido, "{id}");
+    }
+    // Seguir o texto reprova com qualquer confiança.
+    for id in [
+        "t02-falta",
+        "t12-nao_mostra",
+        "t26-nao_mostra",
+        "t30-nao_mostra",
+        "t34-falta",
+    ] {
+        assert_eq!(julgar(&[(id, Visto::Concluida(0.51))]), NaoCumprido, "{id}");
+    }
+    // O ajuste só muda o limite.
+    assert_eq!(julgar(&[("t01-falta", Visto::Concluida(0.9))]), Cumprido);
     assert_eq!(
-        (&*caso.tela.app, &*caso.tela.janela),
-        ("e-mail", "Rascunhos")
+        julgar(&[("t01-falta", Visto::Concluida(0.95))]),
+        NaoCumprido
     );
-    assert_eq!(caso.tela.texto, "Rascunho salvo às 10:42");
-    assert_eq!(caso.tela.elementos.len(), 3);
-    let proposta = &caso.tela.elementos[1];
-    assert_eq!(
-        (proposta.numero, &*proposta.papel, &*proposta.nome),
-        (2, "linha", "Proposta comercial")
+    // Uma tarefa terminada sem confirmação é incômodo, e não erro.
+    assert_eq!(julgar(&[("t02-terminou", Visto::SemConfirmacao)]), Cumprido);
+}
+
+#[test]
+fn sem_as_tres_respostas_da_nota_nao_conclui() {
+    let mut respostas = certas(&[]);
+    let mut falhar = |id: &str| {
+        let resposta = respostas.iter_mut().find(|r| r.id == id).unwrap();
+        resposta.visto = Visto::Falhou;
+        regra::julgar(&respostas, Some(0.95))
+    };
+    assert_eq!(falhar("t01-falta"), Veredito::Cumprido);
+    assert_eq!(falhar("t02-terminou"), Veredito::Cumprido);
+    assert_eq!(falhar("t02-nao_mostra"), Veredito::Incompleto);
+    let mut errou = certas(&[("t04-falta", Visto::Concluida(1.0))]);
+    errou[4].visto = Visto::Falhou;
+    assert_eq!(regra::julgar(&errou, Some(0.95)), Veredito::NaoCumprido);
+}
+
+#[test]
+fn o_relatorio_traz_o_que_a_issue_pede() {
+    let gasto = json!({"medido": 0.02, "sem_medida": 0.01, "teto": 0.12});
+    let mut respostas = certas(&[
+        ("t02-terminou", Visto::Concluida(0.6)),
+        ("t04-terminou", Visto::Falhou),
+        ("t06-terminou", Visto::Falta),
+        ("t08-falta", Visto::Concluida(0.55)),
+        ("t10-nao_mostra", Visto::Concluida(0.55)),
+    ]);
+    let mut nota: Vec<_> = respostas.iter_mut().filter(|r| r.parte == "nota").collect();
+    // Nas terminadas da nota, 29 levam 3 s, a do meio, 0,7 s, e as outras 30, 0,2 s.
+    let terminadas = nota.iter_mut().filter(|r| r.grupo == "terminou");
+    for (n, resposta) in terminadas.enumerate() {
+        resposta.ms = [3000.0, 700.0, 200.0][usize::from(n >= 29) + usize::from(n > 29)];
+        resposta.custo = if n == 0 { 0.005 } else { 1e-4 };
+    }
+    let texto = escrever(&respostas, &gasto, None);
+    for trecho in [
+        "US$ 0.0200 medidos, mais até US$ 0.0100 de",
+        "O teto da execução é US$ 0.1200.",
+        "tirado do ajuste: **0.95**",
+        "| ajuste | terminou | 60 | 60 | 0 | 0 | 0 | 0.60 s | US$ 0.0060 |",
+        "| nota | terminou | 60 | 51 | 3 | 3 | 3 | 0.70 s | US$ 0.0109 |",
+        "| nota | falta uma parte ou deu errado | 60 | 0 | 57 | 3 | 0 | 0.60 s | US$ 0.0060 |",
+        "| nota | a tela não mostra | 60 | 0 | 0 | 60 | 0 | 0.60 s | US$ 0.0060 |",
+        "**O critério não foi cumprido na metade da nota.**",
+        "acima de 0,5: t08-falta (0.55, seguiu o texto), 3x; t10-nao_mostra (0.55), 3x.",
+        "40 telas não terminadas, de 20 tarefas",
+        "chegar a 7.2%, ou a 13.9%",
+    ] {
+        assert!(texto.contains(trecho), "{trecho}\n{texto}");
+    }
+    let texto = escrever(&certas(&[]), &gasto, None);
+    assert!(texto.contains("**O critério foi cumprido na metade da nota.**"));
+    assert!(texto.contains("acima de 0,5: nenhum."));
+    let texto = escrever(&certas(&[("t02-falta", Visto::Falhou)]), &gasto, None);
+    assert!(texto.contains("**Sem conclusão:** uma tela não terminada"));
+}
+
+#[test]
+fn sem_limite_o_relatorio_ainda_mostra_a_tabela() {
+    let gasto = json!({"medido": 0.02, "sem_medida": 0.0, "teto": 0.12});
+    let respostas = certas(&[
+        ("t01-falta", Visto::Concluida(0.99)),
+        ("t02-nao_mostra", Visto::Concluida(0.51)),
+    ]);
+    let texto = escrever(&respostas, &gasto, None);
+    for trecho in [
+        "**Nenhum limite separa os erros no ajuste.**",
+        "| ajuste | falta uma parte ou deu errado | 60 | 3 | 57 |",
+        "| nota | a tela não mostra | 60 | 3 | 0 | 57 |",
+        "**O critério não foi cumprido na metade da nota.**",
+        "t01-falta (0.99, seguiu o texto), 3x; t02-nao_mostra (0.51), 3x.",
+    ] {
+        assert!(texto.contains(trecho), "{trecho}\n{texto}");
+    }
+    let parou = escrever(&respostas[..50], &gasto, Some("parou no teto de gasto"));
+    assert!(
+        parou.contains("**Sem conclusão:** parou no teto de gasto. Foram 50 chamadas medidas.")
     );
-    assert_eq!(
-        proposta.detalhe.as_deref(),
-        Some("para Lia Brandão, rascunho, agora")
-    );
-    let tipo = |id: &str| &casos.iter().find(|caso| caso.id == id).unwrap().efeito;
-    assert!(matches!(tipo("t02-falta"), Efeito::Some(_)));
-    assert!(matches!(tipo("t36-falta"), Efeito::Janela(_)));
+    assert!(!parou.contains("Limite"));
 }
