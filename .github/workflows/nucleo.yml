@@ -61,7 +61,8 @@ jobs:
     # Runner padrão e gratuito. A fila do `macos-26` (arm64) está sem capacidade
     # e cancela jobs: https://github.com/orgs/community/discussions/211885
     runs-on: ${{ inputs.mac || 'macos-26-intel' }}
-    timeout-minutes: 20
+    # Numa máquina lenta, só o `cargo test` já passou de 12 minutos.
+    timeout-minutes: 30
     defaults:
       run:
         working-directory: mac
@@ -71,21 +72,22 @@ jobs:
           persist-credentials: false
       - run: rustup toolchain install
         working-directory: nucleo
-      # Cada passo tem o próprio limite, com folga de pelo menos metade sobre o maior tempo
-      # medido. Se um teste travar, o log diz qual. Se a máquina inteira parar, este limite
+      # Cada passo tem o próprio limite, bem acima do maior tempo medido, porque a máquina
+      # varia muito. Se um teste travar, o log diz qual. Se a máquina inteira parar, este limite
       # também não funciona: o job só acaba uns 5 minutos depois do limite dele, sem log.
-      - timeout-minutes: 12
+      - timeout-minutes: 20
         run: cargo test --locked -p estados -p comandos -p modelo -p plano -p risco -p interacoes -p gasto -p ponte
         working-directory: nucleo
-      - timeout-minutes: 8
+      - timeout-minutes: 10
         run: ./ponte.sh
-      - timeout-minutes: 5
+      - timeout-minutes: 7
         run: swift test 2>&1 | tee "$RUNNER_TEMP/testes.log"
         shell: bash
       - *fim
       - &estado
         name: Mostrar o estado da máquina
-        if: failure()
+        # `cancelled` cobre o limite do job, que chega antes se os passos somarem demais.
+        if: failure() || cancelled()
         run: |
           uptime
           df -h /
