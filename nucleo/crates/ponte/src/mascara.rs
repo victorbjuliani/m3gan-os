@@ -93,9 +93,9 @@ impl Mascara {
         let janela_fala = fala_de_segredo(&tela.janela);
         // Só o que pode virar uma busca pesa: perto de uma a cada oito bytes.
         let bytes: usize = pedacos.iter().map(|um| um.len()).sum();
-        let pesados = pedacos.iter().zip(&fala);
-        let pesados = pesados.filter(|(um, fala)| janela_fala || **fala || !sozinho(um).is_empty());
-        let buscas: usize = pesados.map(|(um, _)| 1 + um.len() / 8).sum();
+        let pesados = pedacos.iter();
+        let pesados = pesados.filter(|um| janela_fala || !sozinho(um).is_empty());
+        let buscas: usize = pesados.map(|um| 1 + um.len() / 8).sum();
         if buscas * (pedacos.len() + bytes / 32) > TETO {
             return Err(DEMAIS);
         }
@@ -205,9 +205,9 @@ fn sozinho(texto: &str) -> Vec<Range<usize>> {
 }
 
 /// O que procurar no resto da tela. Se o trecho fala do segredo, qualquer palavra dele pode ser o
-/// valor. Se está só ao lado, o trecho inteiro, o que vem depois de dois-pontos e os lados de "é".
+/// valor. Se está só ao lado, o que vem depois de dois-pontos e os lados de "é", ou ele inteiro.
 fn valores(trecho: &str, fala: bool) -> Vec<&str> {
-    let mut todos = vec![trecho];
+    let mut todos = Vec::new();
     if fala {
         todos.extend(trecho.split(|um: char| um.is_whitespace() || ":=".contains(um)));
     } else {
@@ -259,9 +259,7 @@ fn achar(
     unidades: &[Unidade],
     fala: &[bool],
 ) -> Vec<Vec<Range<usize>>> {
-    // "A" e "de" podem ser parte de um código.
-    let rotulo = |um: &str| so_rotulo(um) && (um.chars().count() > 2 || um == "OK");
-    let rotulos: Vec<_> = pedacos.iter().map(|um| rotulo(um)).collect();
+    let rotulos: Vec<_> = pedacos.iter().map(|um| so_rotulo(um)).collect();
     let mut achados: Vec<_> = pedacos.iter().map(|pedaco| sozinho(pedaco)).collect();
     // Junta as unidades, confere e devolve a cada pedaço a parte dele. Um rótulo continua à vista.
     let mut conferir = |antes: &str, quais: Range<usize>| {

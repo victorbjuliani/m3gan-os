@@ -715,6 +715,25 @@ async fn acao_como_rotulo_de_campo_anuncia() {
         (com_detalhe("margarida", "Cód. de segurança"), "margarida"),
         (com_detalhe("123", "Cód. de segurança"), "123"),
         (com_detalhe("margarida", "cód. de segurança"), "margarida"),
+        (com_detalhe("margarida", "CÓD. DE SEGURANÇA"), "margarida"),
+        (com_detalhe("margarida", "Cód. de Segurança"), "margarida"),
+        (
+            campos(
+                "Entrada",
+                &[("Senha", "Criar senha"), ("", "margarida")],
+                "",
+            ),
+            "margarida",
+        ),
+        (tela("Senha margarida", &["Abrir"], ""), "margarida"),
+        (
+            tela(
+                "Entrada",
+                &[],
+                "A senha da Profa. Dra. Sra. Ana é margarida",
+            ),
+            "margarida",
+        ),
         (com_detalhe("X7K9", "Cód. verificador"), "X7K9"),
         (tela("Definir código de acesso", &["X7K9"], ""), "X7K9"),
         (
@@ -802,6 +821,7 @@ async fn ao_lado_de_um_botao_de_acao_o_que_parece_senha_sai() {
 async fn pedido_que_diz_a_senha_nova_nao_vai() {
     for pedido in [
         "muda a senha para password",
+        "muda a senha !@#$",
         "muda a senha password",
         "muda a senha do wifi para acesso",
         "altera a senha: a#o!e",
@@ -868,6 +888,15 @@ async fn dica_ou_botao_entre_o_rotulo_e_o_valor_nao_atrapalha() {
         vec!["Mostrar", "Copiar", "Use letras e números"],
         vec!["Mostrar", "Copiar", "Ocultar", "Obrigatório"],
         vec!["-----", "Obrigatório"],
+        vec!["", " ", "›", "👁\u{fe0f}", "-----"],
+        vec!["👁\u{fe0f}"; 3],
+        vec!["-----"; 3],
+        vec![
+            "Mínimo de 8 letras",
+            "Use letras e números",
+            "Não repita a anterior",
+        ],
+        vec!["Mostrar"; 9],
     ] {
         for rotulo in ["Senha", "A senha é"] {
             let mut nomes = vec!["Topo", "Um", "Dois", "Três", rotulo];
@@ -1079,6 +1108,7 @@ async fn o_valor_escondido_com_o_rotulo_sai_dos_outros_lugares() {
         ("Usuário: ana\nSenha: margarida\nEntrar", "margarida"),
         ("Use a senha margarida hoje", "margarida"),
         ("Senha margarida", "margarida"),
+        ("Senha: sol", "sol"),
         ("Sua senha é\u{a0}margarida", "margarida"),
     ] {
         let longe = format!("Um\nDois\nTrês\nQuatro\nGuarde {valor} para depois\n{valor}\nSair");
@@ -1100,6 +1130,23 @@ async fn o_valor_escondido_com_o_rotulo_sai_dos_outros_lugares() {
             );
         }
     }
+    // O que está ao lado do rótulo também sai dos outros lugares.
+    for (ao_lado, valor) in [
+        ("rosa azul", "rosa azul"),
+        ("valor: margarida", "margarida"),
+        ("valor=margarida", "margarida"),
+        ("ela é margarida", "margarida"),
+        ("ela e\u{301} margarida", "margarida"),
+    ] {
+        let longe = format!("Senha\n{ao_lado}\nDois\nTrês\nQuatro\nGuarde o valor de {valor} hoje");
+        let enviado = enviado("lê", tela("Entrada", &[], &longe)).await;
+        assert!(!enviado.contains(valor), "{ao_lado}: {enviado}");
+        assert!(enviado.contains("Guarde o valor de"), "{enviado}");
+    }
+    // Uma palavra de até duas letras não vira busca.
+    let curta = "Sua senha é margarida, me avise\nUm\nDois\nTrês\nNo fim me ligue";
+    let enviado_curto = enviado("lê", tela("Entrada", &[], curta)).await;
+    assert!(enviado_curto.contains("No fim me ligue"), "{enviado_curto}");
     // O rótulo não é o valor, e continua nos outros lugares.
     let tela = tela(
         "Entrada",
@@ -1155,7 +1202,7 @@ async fn tela_com_segredos_demais_nao_vai() {
     }
     // Uma tela grande com poucos segredos vai.
     let linhas: Vec<_> = (0..4000).map(|um| format!("linha {um} ana")).collect();
-    let grande = tela("Entrada", &["Senha", "margarida"], &linhas.join("\n"));
+    let grande = tela("Entrada", &["Senha: margarida"], &linhas.join("\n"));
     let enviado = enviado("lê", grande).await;
     assert!(enviado.matches("ana").count() >= 3990 && !enviado.contains("margarida"));
 }
@@ -1310,6 +1357,18 @@ async fn item_todo_escondido_nao_e_clicado_por_palpite() {
             if pede { "confirmar" } else { "parar" },
             "{alvo}"
         );
+    }
+    // Um nome com algo à vista, ou só com colchetes, não é palpite.
+    for (item, pede) in [("rosa8azul9 Conta", "confirmar"), ("[Conta]", "agir")] {
+        let (tarefa, _) = tarefa_com(
+            "segue",
+            vec![plano(&[&passo("Conta")])],
+            Some((0, 0.95)),
+            &[],
+        );
+        let entrada = tela("Entrada", &[item, "Criar senha"], "");
+        let agora = seguir(&tarefa, &entrada, None).await.agora;
+        assert_eq!(nome(&agora), pede, "{item}");
     }
     // Um papel com algo escondido também pede o sim.
     let mut no_papel = tela("Entrada", &["Abrir", "Criar senha"], "");
