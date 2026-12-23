@@ -7,7 +7,9 @@ private let haiku = "claude-haiku-5-5"
 private let chave = "sk-inventada-1234567890"
 
 private func configuracao(limites: [String: Double] = [haiku: 0.9]) -> ConfiguracaoDoCerebro {
-    ConfiguracaoDoCerebro(modeloDoPlano: haiku, modeloDaEscolha: haiku, limites: limites)
+    ConfiguracaoDoCerebro(
+        modeloDoPlano: haiku, modeloDaEscolha: haiku, limites: limites,
+        modeloDaConferencia: haiku, limiteDaConferencia: 0.9)
 }
 
 @Suite("Comando simples pela ponte")
@@ -103,7 +105,7 @@ struct CerebroTests {
     @Test("Resposta ou erro que chega junto com o cancelamento é descartado", arguments: [true, false])
     func juntos(falha: Bool) async throws {
         let espera = Task {
-            try await ateCancelar({}) {
+            try await ateCancelar(Cancelamento()) {
                 withUnsafeCurrentTask { $0?.cancel() }
                 if falha { throw ErroCerebro.Interno }
                 return "resposta"
@@ -111,4 +113,23 @@ struct CerebroTests {
         }
         await #expect(throws: ErroCerebro.Cancelado) { try await espera.value }
     }
+
+    @Test("Preparar que termina com a thread da tela ocupada não responde depois de cancelado")
+    @MainActor
+    func prepararPronto() async throws {
+        let provedor = try ProvedorDeProva(preparo: .responderDepois)
+        let cerebro = try provedor.cerebro(configuracao: configuracao())
+        let espera = Task { @MainActor in try await cerebro.preparar() }
+        while try provedor.abertos() == 0 { try await Task.sleep(for: .milliseconds(1)) }
+        try responderComATelaOcupada(provedor)
+        espera.cancel()
+        await #expect(throws: ErroCerebro.Cancelado) { try await espera.value }
+    }
+}
+
+/// A resposta sai e volta ao Swift sem que a thread da tela, ocupada aqui, possa lê-la.
+@MainActor func responderComATelaOcupada(_ provedor: ProvedorDeProva) throws {
+    try provedor.liberar()
+    while try provedor.abertos() > 0 { usleep(1_000) }
+    usleep(100_000)
 }

@@ -6,14 +6,18 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use modelo::{
     Escolha, Falha, Ficha, Fluxo, Futuro, Medicao, Pedido, Pergunta, Preco, Provedor, Tarifa,
 };
+use tokio::sync::Notify;
 
 use crate::cerebro::{Cerebro, ConfiguracaoDoCerebro, ErroCerebro};
 
-/// O que o provedor faz quando o cérebro prepara a conexão. `Prender` vale também para o plano,
-/// que para depois das linhas dadas.
+/// O que o provedor faz quando o cérebro prepara a conexão ou pede uma escolha. Ao responder,
+/// escolhe sempre a primeira opção. `Prender` vale também para o plano, que para depois das
+/// linhas dadas.
 #[derive(Clone, Copy, uniffi::Enum)]
 pub enum Preparo {
     Responder,
+    /// Só responde depois de `liberar`.
+    ResponderDepois,
     RecusarChave,
     /// Nunca responde.
     Prender,
@@ -26,6 +30,7 @@ pub struct ProvedorDeProva {
     /// As linhas de todo plano.
     plano: Vec<String>,
     abertos: Arc<AtomicU32>,
+    liberado: Notify,
 }
 
 #[uniffi::export]
@@ -37,6 +42,7 @@ impl ProvedorDeProva {
             preparo,
             plano,
             abertos,
+            liberado: Notify::new(),
         }))
     }
 
@@ -45,6 +51,11 @@ impl ProvedorDeProva {
         configuracao: ConfiguracaoDoCerebro,
     ) -> Result<Arc<Cerebro>, ErroCerebro> {
         Cerebro::com(vec![self], configuracao)
+    }
+
+    pub fn liberar(&self) -> Result<(), ErroCerebro> {
+        self.liberado.notify_one();
+        Ok(())
     }
 
     /// Quantos pedidos ainda não foram fechados.
@@ -62,6 +73,20 @@ impl Drop for Aberto {
 }
 
 impl ProvedorDeProva {
+    async fn reagir(&self) -> Result<(), Falha> {
+        let _aberto = self.abrir();
+        match self.preparo {
+            Preparo::Responder => Ok(()),
+            Preparo::ResponderDepois => {
+                self.liberado.notified().await;
+                Ok(())
+            }
+            Preparo::RecusarChave => Err(Falha::ChaveInvalida),
+            Preparo::Prender => std::future::pending().await,
+            Preparo::EntrarEmPanico => panic!("falha proposital"),
+        }
+    }
+
     fn abrir(&self) -> Aberto {
         self.abertos.fetch_add(1, Ordering::SeqCst);
         Aberto(self.abertos.clone())
@@ -108,16 +133,7 @@ impl Provedor for ProvedorDeProva {
     }
 
     fn preparar(&self) -> Futuro<'_, ()> {
-        let aberto = self.abrir();
-        Box::pin(async move {
-            let _aberto = aberto;
-            match self.preparo {
-                Preparo::Responder => Ok(()),
-                Preparo::RecusarChave => Err(Falha::ChaveInvalida),
-                Preparo::Prender => std::future::pending().await,
-                Preparo::EntrarEmPanico => panic!("falha proposital"),
-            }
-        })
+        Box::pin(self.reagir())
     }
 
     fn planejar<'a>(&'a self, _: &'a str, _: &'a Pedido) -> Futuro<'a, Box<dyn Fluxo>> {
@@ -136,6 +152,12 @@ impl Provedor for ProvedorDeProva {
         _: &'a Pergunta,
         _: &'a mut Medicao,
     ) -> Futuro<'a, Escolha> {
-        Box::pin(async { Err(Falha::SemRede) })
+        Box::pin(async {
+            self.reagir().await?;
+            Ok(Escolha {
+                opcao: Some(0),
+                confianca: 1.0,
+            })
+        })
     }
 }

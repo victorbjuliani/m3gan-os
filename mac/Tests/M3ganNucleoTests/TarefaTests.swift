@@ -21,13 +21,23 @@ private func provedor(_ preparo: Preparo = .responder, _ plano: String...) throw
 private func tarefa(_ provedor: ProvedorDeProva) throws -> TarefaEmAndamento {
     let modelo = "claude-haiku-5-5"
     let configuracao = ConfiguracaoDoCerebro(
-        modeloDoPlano: modelo, modeloDaEscolha: modelo, limites: [modelo: 0.9])
+        modeloDoPlano: modelo, modeloDaEscolha: modelo, limites: [modelo: 0.9],
+        modeloDaConferencia: modelo, limiteDaConferencia: 0.9)
     return try provedor.cerebro(configuracao: configuracao).novaTarefa(pedido: "manda a mensagem")
+}
+
+/// Lê a mesma tela enquanto a ponte pedir para esperar.
+private func assentar(_ tarefa: TarefaEmAndamento, _ tela: Tela) async throws -> Agora {
+    while true {
+        let agora = try await tarefa.proximo(tela: tela).agora
+        guard case .esperar = agora else { return agora }
+        try await Task.sleep(for: .milliseconds(50))
+    }
 }
 
 @Suite("Tarefa pela ponte")
 struct TarefaTests {
-    @Test("O plano chega antes, e o passo liberado vale uma vez até o fim sem confirmação")
+    @Test("O plano chega antes, e o passo liberado vale uma vez até o fim conferido")
     func caminho() async throws {
         let tarefa = try tarefa(provedor(.responder, abrir))
         let entrada = tela(["Abrir"])
@@ -46,12 +56,20 @@ struct TarefaTests {
 
         try tarefa.identificar(citado: "Mail", identidade: nil)
         let lida = tela(["Abrir"], texto: "Lida")
-        var agora = try await tarefa.proximo(tela: lida).agora
-        while case .esperar = agora {
-            try await Task.sleep(for: .milliseconds(50))
-            agora = try await tarefa.proximo(tela: lida).agora
-        }
-        guard case .semConfirmacao = agora else { throw Inesperado() }
+        guard case .concluido = try await assentar(tarefa, lida) else { throw Inesperado() }
+    }
+
+    @Test("Falha na conferência chega como sem confirmação, com o motivo")
+    func falhaNoFim() async throws {
+        let tarefa = try tarefa(provedor(.recusarChave, abrir))
+        _ = try await tarefa.proximo(tela: tela(["Abrir"]))
+        guard case .agir(let liberado, _) = try await tarefa.proximo(tela: tela(["Abrir"])).agora
+        else { throw Inesperado() }
+        _ = try liberado.tirar()
+        guard case .semConfirmacao(let motivo) =
+            try await assentar(tarefa, tela(["Abrir"], texto: "Lida"))
+        else { throw Inesperado() }
+        #expect(motivo?.hasPrefix("A chave de acesso ao modelo de IA não foi aceita.") == true)
     }
 
     @Test("O sim da pessoa leva o número da pergunta")
@@ -122,6 +140,27 @@ struct TarefaTests {
         await #expect(throws: ErroCerebro.Cancelado) {
             try await tarefa.proximo(tela: tela(["Abrir"]))
         }
+    }
+
+    @Test("Cancelar com a resposta pronta e a thread da tela ocupada não entrega concluído", arguments: [true, false])
+    @MainActor
+    func respostaPronta(pelaTask: Bool) async throws {
+        let provedor = try provedor(.responderDepois, abrir)
+        let tarefa = try tarefa(provedor)
+        _ = try await tarefa.proximo(tela: tela(["Abrir"]))
+        guard case .agir(let liberado, _) = try await tarefa.proximo(tela: tela(["Abrir"])).agora
+        else { throw Inesperado() }
+        _ = try liberado.tirar()
+        let lida = tela(["Abrir"], texto: "Lida")
+        guard case .esperar = try await tarefa.proximo(tela: lida).agora else { throw Inesperado() }
+
+        let espera = Task { @MainActor in try await tarefa.proximo(tela: lida) }
+        while try provedor.abertos() == 0 { try await Task.sleep(for: .milliseconds(1)) }
+        // A conferência diz que terminou enquanto a thread da tela está ocupada.
+        try responderComATelaOcupada(provedor)
+        if pelaTask { espera.cancel() } else { try tarefa.cancelar() }
+        await #expect(throws: ErroCerebro.Cancelado) { try await espera.value }
+        await #expect(throws: ErroCerebro.Cancelado) { try await tarefa.proximo(tela: lida) }
     }
 }
 
