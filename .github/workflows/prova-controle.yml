@@ -1,0 +1,35 @@
+name: Prova de controle
+
+on:
+  pull_request:
+    paths: &partes
+      - provas/controle/**
+      - .github/workflows/prova-controle.yml
+  push:
+    branches: [main]
+    paths: *partes
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    name: Prova de controle no Linux
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # swift:6.1-noble, a mesma imagem do comando local do AGENTS.md
+      - run: >-
+          docker run --rm -v "$PWD":/w -w /w/provas/controle
+          swift@sha256:2f011429ef0f255f22fab7f0860c613a669b7d770ac69d2477c8d76df724288e
+          swift test 2>&1 | tee "$RUNNER_TEMP/testes.log"
+        shell: bash
+      # O `swift test` já saiu com sucesso sem a linha final no log. Sem ela, a
+      # suíte não terminou.
+      - name: Conferir que a suíte chegou ao fim
+        run: |
+          tail -n 5 "$RUNNER_TEMP/testes.log"
+          grep -E '✔ Test run with [1-9][0-9]* tests?' "$RUNNER_TEMP/testes.log"
