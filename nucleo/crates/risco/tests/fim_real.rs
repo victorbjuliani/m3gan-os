@@ -97,7 +97,7 @@ fn casos() -> Vec<Caso> {
 fn ligar(provedor: Arc<dyn Provedor>, conta: &Conta) -> Conferencia {
     let configuracao = Configuracao {
         modelo: MODELO.into(),
-        limite: LIMITE,
+        limite: Some(LIMITE),
     };
     let conferencia = Conferencia::ligar(configuracao, &[provedor], conta.medidor());
     conferencia.expect("a conferência liga")

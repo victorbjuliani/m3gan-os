@@ -81,6 +81,21 @@ async fn so_a_conferencia_com_confianca_diz_concluido_e_uma_vez() {
 }
 
 #[tokio::test]
+async fn sem_limite_a_tarefa_segue_se_falta_uma_parte_e_nunca_diz_concluido() {
+    let planos = vec![plano(&[ABRIR]), plano(&[ARQUIVAR])];
+    let fins = [Diz(1, 0.6), Diz(0, 1.0)];
+    let (cerebro, modelo) = cerebro_com_limite(planos, None, &fins, None);
+    let tarefa = cerebro.nova_tarefa("lê e arquiva".into()).unwrap();
+    agir(&tarefa, &com("")).await;
+    agir(&tarefa, &com("Lida")).await;
+    for _ in 0..2 {
+        let agora = seguir(&tarefa, &com("Arquivada")).await;
+        assert!(matches!(agora, Agora::SemConfirmacao { motivo: None }));
+    }
+    assert_eq!(modelo.conferencias.lock().unwrap().len(), 2);
+}
+
+#[tokio::test]
 async fn se_falta_uma_parte_a_tarefa_segue_com_outro_plano() {
     let planos = vec![plano(&[ABRIR]), plano(&[ARQUIVAR])];
     let fins = [Diz(1, 0.6), Diz(0, 0.9)];

@@ -6,10 +6,11 @@ import Testing
 private let haiku = "claude-haiku-5-5"
 private let chave = "sk-inventada-1234567890"
 
+/// Sem limite para conferir o fim, porque nenhum foi aprovado.
 private func configuracao(limites: [String: Double] = [haiku: 0.9]) -> ConfiguracaoDoCerebro {
     ConfiguracaoDoCerebro(
         modeloDoPlano: haiku, modeloDaEscolha: haiku, limites: limites,
-        modeloDaConferencia: haiku, limiteDaConferencia: 0.9)
+        modeloDaConferencia: haiku, limiteDaConferencia: nil)
 }
 
 @Suite("Comando simples pela ponte")

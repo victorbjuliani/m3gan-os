@@ -30,7 +30,8 @@ fn configuracao(limite: Option<f64>) -> ConfiguracaoDoCerebro {
             .into_iter()
             .collect(),
         modelo_da_conferencia: HAIKU.into(),
-        limite_da_conferencia: 0.9,
+        // Valor de teste. Nenhum limite da conferência foi aprovado.
+        limite_da_conferencia: Some(0.9),
     }
 }
 
@@ -251,28 +252,37 @@ async fn cada_papel_usa_o_modelo_da_configuracao() {
 }
 
 #[tokio::test]
-async fn a_conferencia_do_fim_exige_o_modelo_e_o_limite_dela() {
-    let com = |modelo: &str, limite| ConfiguracaoDoCerebro {
+async fn a_conferencia_do_fim_exige_o_modelo_e_recusa_limite_invalido() {
+    let com = |modelo: &str, limite: Option<f64>| ConfiguracaoDoCerebro {
         modelo_da_conferencia: modelo.into(),
         limite_da_conferencia: limite,
         ..configuracao(Some(0.9))
     };
     for limite in [0.0, -1.0, 0.5, 1.01, f64::NAN] {
-        let erro = Cerebro::ligar(CHAVE.into(), com(HAIKU, limite)).await;
+        let erro = Cerebro::ligar(CHAVE.into(), com(HAIKU, Some(limite))).await;
         let erro = erro.err().unwrap();
         let modelo = HAIKU.into();
-        assert_eq!(erro, ErroCerebro::SemLimiteDoFim { modelo }, "{limite}");
-        let texto = "O modelo claude-haiku-5-5 está sem um limite, acima de 0,5 e até 1, para conferir o fim.";
+        assert_eq!(
+            erro,
+            ErroCerebro::LimiteDoFimInvalido { modelo },
+            "{limite}"
+        );
+        let texto = "O limite do modelo claude-haiku-5-5 para conferir o fim precisa ser maior que 0,5 e no máximo 1.";
         assert_eq!(erro.to_string(), texto);
     }
-    for limite in [0.51, 1.0] {
+    for limite in [None, Some(0.51), Some(1.0)] {
         Cerebro::ligar(CHAVE.into(), com(HAIKU, limite))
             .await
             .unwrap();
     }
     // Sem modelo, ou com um que sempre raciocina.
-    for modelo in ["", SONNET] {
-        let erro = Cerebro::ligar(CHAVE.into(), com(modelo, 0.9)).await;
+    for (modelo, limite) in [
+        ("", None),
+        ("", Some(0.9)),
+        (SONNET, None),
+        (SONNET, Some(0.9)),
+    ] {
+        let erro = Cerebro::ligar(CHAVE.into(), com(modelo, limite)).await;
         assert_eq!(erro.err(), Some(Falha::Configuracao.into()), "{modelo}");
     }
 }

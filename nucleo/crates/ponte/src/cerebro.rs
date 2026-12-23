@@ -26,8 +26,10 @@ static RUNTIME: LazyLock<io::Result<Runtime>> = LazyLock::new(|| {
 pub enum ErroCerebro {
     #[error("O modelo {modelo} está sem um limite de confiança entre 0 e 1 na configuração.")]
     SemLimite { modelo: String },
-    #[error("O modelo {modelo} está sem um limite, acima de 0,5 e até 1, para conferir o fim.")]
-    SemLimiteDoFim { modelo: String },
+    #[error(
+        "O limite do modelo {modelo} para conferir o fim precisa ser maior que 0,5 e no máximo 1."
+    )]
+    LimiteDoFimInvalido { modelo: String },
     /// O texto é o que a pessoa lê.
     #[error("{texto}")]
     Modelo { texto: String },
@@ -60,8 +62,9 @@ pub struct ConfiguracaoDoCerebro {
     /// Quem confere se a tarefa terminou.
     pub modelo_da_conferencia: String,
     /// A menor confiança aceita para dizer "concluído", acima de 0,5. Não é o limite da escolha.
-    /// Nenhum valor foi aprovado: todos são provisórios até a medição da issue 88 passar.
-    pub limite_da_conferencia: f64,
+    /// Vazio, a tarefa nunca termina como `Concluido`. É o que o app usa até a issue 114 aprovar
+    /// um valor.
+    pub limite_da_conferencia: Option<f64>,
 }
 
 /// Cancela um pedido em andamento. Vale para um pedido só, e não tem volta.
@@ -160,9 +163,10 @@ impl Cerebro {
             modelo: modelo_da_conferencia,
             limite: limite_da_conferencia,
         };
-        if !(conferencia.limite > 0.5 && conferencia.limite <= 1.0) {
+        let valido = |limite: f64| limite > 0.5 && limite <= 1.0;
+        if !conferencia.limite.is_none_or(valido) {
             let modelo = conferencia.modelo;
-            return Err(ErroCerebro::SemLimiteDoFim { modelo });
+            return Err(ErroCerebro::LimiteDoFimInvalido { modelo });
         }
         let do_claude = |modelo| ModeloEscolhido {
             provedor: "claude".into(),

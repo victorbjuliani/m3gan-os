@@ -10,6 +10,8 @@ use plano::{Elemento, Passo, Tela};
 use risco::{Conferencia, Configuracao, Fim};
 
 const TAREFA: &str = "salvar o rascunho da proposta";
+/// Valor de teste. Nenhum limite da conferência foi aprovado.
+const LIMITE_DE_TESTE: f64 = 0.9;
 
 /// O modelo, as instruções, o conteúdo e as opções.
 type Recebida = (String, String, String, Vec<String>);
@@ -76,10 +78,13 @@ fn modelo(nome: &'static str, resposta: Result<Escolha, Falha>) -> Arc<Modelo> {
     })
 }
 
-fn ligar(limite: f64, provedores: &[Arc<dyn Provedor>]) -> Result<Conferencia, Falha> {
+fn ligar(
+    limite: impl Into<Option<f64>>,
+    provedores: &[Arc<dyn Provedor>],
+) -> Result<Conferencia, Falha> {
     let configuracao = Configuracao {
         modelo: "modelo-do-fim".into(),
-        limite,
+        limite: limite.into(),
     };
     Conferencia::ligar(configuracao, provedores, Arc::new(|_| {}))
 }
@@ -109,7 +114,7 @@ fn passo(intencao: &str, efeito: &str) -> Passo {
 async fn conferir(resposta: Result<Escolha, Falha>, tela: Option<&Tela>) -> (Fim, Arc<Modelo>) {
     let claude = modelo("claude", resposta);
     let provedores: [Arc<dyn Provedor>; 1] = [claude.clone()];
-    let conferencia = ligar(0.9, &provedores).ok().unwrap();
+    let conferencia = ligar(LIMITE_DE_TESTE, &provedores).ok().unwrap();
     let provados = [passo("salvar", r#"{"aparece": "Rascunho salvo"}"#)];
     (conferencia.conferir(TAREFA, &provados, tela).await, claude)
 }
@@ -132,6 +137,30 @@ async fn so_a_primeira_opcao_com_confianca_conclui() {
         (escolha(None, 0.99), Fim::SemConfirmacao(None)),
     ] {
         assert_eq!(conferir(resposta, Some(&na)).await.0, esperado);
+    }
+}
+
+/// Vale até um limite ser aprovado. A conferência ainda pergunta, para saber se falta uma parte.
+#[tokio::test]
+async fn sem_limite_nada_conclui() {
+    for (resposta, esperado) in [
+        (escolha(Some(0), 1.0), Fim::SemConfirmacao(None)),
+        (escolha(Some(0), 0.9), Fim::SemConfirmacao(None)),
+        (escolha(Some(1), 0.1), Fim::Falta),
+        (escolha(Some(2), 1.0), Fim::SemConfirmacao(None)),
+        (
+            Err(Falha::SemRede),
+            Fim::SemConfirmacao(Some(Falha::SemRede)),
+        ),
+    ] {
+        let claude = modelo("claude", resposta);
+        let provedores: [Arc<dyn Provedor>; 1] = [claude.clone()];
+        let conferencia = ligar(None, &provedores).ok().unwrap();
+        let provados = [passo("salvar", r#"{"aparece": "Rascunho salvo"}"#)];
+        let na = tela("Rascunho salvo");
+        let fim = conferencia.conferir(TAREFA, &provados, Some(&na)).await;
+        assert_eq!(fim, esperado, "{resposta:?}");
+        assert_eq!(claude.recebidas.lock().unwrap().len(), 1);
     }
 }
 
@@ -225,7 +254,7 @@ async fn os_passos_vao_em_ordem_como_dado_e_sem_a_acao() {
     let (_, sem_ordem) = conferir(escolha(Some(2), 0.9), Some(&tela(""))).await;
     let claude = modelo("claude", escolha(Some(2), 0.9));
     let provedores: [Arc<dyn Provedor>; 1] = [claude.clone()];
-    let conferencia = ligar(0.9, &provedores).ok().unwrap();
+    let conferencia = ligar(LIMITE_DE_TESTE, &provedores).ok().unwrap();
     let fim = conferencia
         .conferir(TAREFA, &provados, Some(&tela("")))
         .await;
@@ -283,7 +312,7 @@ async fn as_instrucoes_trazem_as_regras_e_as_opcoes_na_ordem() {
 async fn sem_nenhum_passo_provado_nem_pergunta() {
     let claude = modelo("claude", escolha(Some(0), 1.0));
     let provedores: [Arc<dyn Provedor>; 1] = [claude.clone()];
-    let conferencia = ligar(0.9, &provedores).ok().unwrap();
+    let conferencia = ligar(LIMITE_DE_TESTE, &provedores).ok().unwrap();
     let fim = conferencia
         .conferir(TAREFA, &[], Some(&tela("Rascunho salvo")))
         .await;
@@ -296,9 +325,9 @@ async fn quem_confere_e_sempre_o_claude() {
     let outro = modelo("gemini", escolha(Some(0), 1.0));
     let claude = modelo("claude", escolha(Some(1), 1.0));
     let provedores: [Arc<dyn Provedor>; 2] = [outro.clone(), claude];
-    let so_o_outro = ligar(0.9, &provedores[..1]);
+    let so_o_outro = ligar(LIMITE_DE_TESTE, &provedores[..1]);
     assert_eq!(so_o_outro.err(), Some(Falha::Configuracao));
-    let conferencia = ligar(0.9, &provedores).ok().unwrap();
+    let conferencia = ligar(LIMITE_DE_TESTE, &provedores).ok().unwrap();
     let fim = conferencia
         .conferir(
             TAREFA,
@@ -326,9 +355,12 @@ fn o_limite_precisa_ficar_acima_do_meio() {
 }
 
 #[test]
-fn a_configuracao_nao_aceita_outro_provedor_nem_falta_de_limite() {
+fn a_configuracao_nao_aceita_outro_provedor_nem_limite_com_o_nome_errado() {
     let ler = |texto| serde_json::from_str::<Configuracao>(texto);
-    assert!(ler(r#"{"modelo": "m", "limite": 0.9}"#).is_ok());
-    assert!(ler(r#"{"modelo": "m"}"#).is_err());
+    let limite = |texto| ler(texto).unwrap().limite;
+    assert_eq!(limite(r#"{"modelo": "m", "limite": 0.9}"#), Some(0.9));
+    assert_eq!(limite(r#"{"modelo": "m"}"#), None);
+    assert!(ler(r#"{"modelo": "m", "limites": 0.9}"#).is_err());
+    assert!(ler(r#"{"modelo": "m", "limite": "0.9"}"#).is_err());
     assert!(ler(r#"{"modelo": "m", "limite": 0.9, "provedor": "gemini"}"#).is_err());
 }

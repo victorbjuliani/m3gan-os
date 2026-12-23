@@ -185,10 +185,22 @@ pub fn tarefa_com(
     (cerebro.nova_tarefa(pedido.into()).unwrap(), modelo)
 }
 
+/// Para a conferência do fim, que não tem limite aprovado.
+pub const LIMITE_DE_TESTE: f64 = 0.8;
+
 pub fn cerebro_com(
     planos: Vec<Plano>,
     escolha: Option<(usize, f64)>,
     fins: &[Resposta],
+) -> (Arc<Cerebro>, Modelo) {
+    cerebro_com_limite(planos, escolha, fins, Some(LIMITE_DE_TESTE))
+}
+
+pub fn cerebro_com_limite(
+    planos: Vec<Plano>,
+    escolha: Option<(usize, f64)>,
+    fins: &[Resposta],
+    limite_da_conferencia: Option<f64>,
 ) -> (Arc<Cerebro>, Modelo) {
     let (comecou, comecos) = unbounded_channel();
     let (soltou, soltos) = unbounded_channel();
@@ -212,7 +224,7 @@ pub fn cerebro_com(
         modelo_da_escolha: "m".into(),
         limites: [("m".to_string(), 0.9)].into(),
         modelo_da_conferencia: "fim".into(),
-        limite_da_conferencia: 0.8,
+        limite_da_conferencia,
     };
     let cerebro = Cerebro::com(vec![Arc::new(falso)], configuracao).unwrap();
     (cerebro, modelo)

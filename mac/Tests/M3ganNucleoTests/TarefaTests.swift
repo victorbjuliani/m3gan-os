@@ -18,11 +18,14 @@ private func provedor(_ preparo: Preparo = .responder, _ plano: String...) throw
     try ProvedorDeProva(preparo: preparo, plano: plano)
 }
 
-private func tarefa(_ provedor: ProvedorDeProva) throws -> TarefaEmAndamento {
+/// O limite da conferência é valor de teste. Nenhum foi aprovado.
+private func tarefa(
+    _ provedor: ProvedorDeProva, limiteDaConferencia: Double? = 0.9
+) throws -> TarefaEmAndamento {
     let modelo = "claude-haiku-5-5"
     let configuracao = ConfiguracaoDoCerebro(
         modeloDoPlano: modelo, modeloDaEscolha: modelo, limites: [modelo: 0.9],
-        modeloDaConferencia: modelo, limiteDaConferencia: 0.9)
+        modeloDaConferencia: modelo, limiteDaConferencia: limiteDaConferencia)
     return try provedor.cerebro(configuracao: configuracao).novaTarefa(pedido: "manda a mensagem")
 }
 
@@ -57,6 +60,17 @@ struct TarefaTests {
         try tarefa.identificar(citado: "Mail", identidade: nil)
         let lida = tela(["Abrir"], texto: "Lida")
         guard case .concluido = try await assentar(tarefa, lida) else { throw Inesperado() }
+    }
+
+    @Test("Sem limite para conferir o fim, a tarefa roda e nunca chega como concluída")
+    func semLimite() async throws {
+        let tarefa = try tarefa(provedor(.responder, abrir), limiteDaConferencia: nil)
+        _ = try await tarefa.proximo(tela: tela(["Abrir"]))
+        guard case .agir(let liberado, _) = try await tarefa.proximo(tela: tela(["Abrir"])).agora
+        else { throw Inesperado() }
+        _ = try liberado.tirar()
+        let fim = try await assentar(tarefa, tela(["Abrir"], texto: "Lida"))
+        guard case .semConfirmacao(motivo: nil) = fim else { throw Inesperado() }
     }
 
     @Test("Falha na conferência chega como sem confirmação, com o motivo")
