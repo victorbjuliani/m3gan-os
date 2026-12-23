@@ -10,10 +10,13 @@ use serde_json::json;
 
 use crate::espera::{Leituras, Prazos, Reacao};
 use crate::tela::{Achado, uma_linha};
+use crate::tetos::{Contas, Teto, Tetos};
 use crate::{Acao, Decisor, Efeito, Elemento, Passo, Proposta, Risco, SemAvaliacao, Tela};
 
 const PLANOS_SEM_AVANCO: u8 = 2;
 const SINS_PERDIDOS: u8 = 2;
+/// O que o modelo lê sobre um passo sem o efeito esperado.
+const SEM_PROVA: &str = " (feito, sem prova na tela)";
 
 const COMO_PLANEJAR: &str = r#"Você planeja como atender ao pedido de uma pessoa num computador.
 Escreva o plano inteiro, um passo por linha. Cada linha é um objeto JSON, sem nada antes nem depois:
@@ -35,13 +38,16 @@ const OPCOES_MAXIMAS: usize = 50;
 #[serde(deny_unknown_fields)]
 pub struct Configuracao {
     pub modelos: modelo::Configuracao,
-    /// Desligado, pede um plano a cada passo e não usa a escolha rápida. Serve para comparar.
+    /// Desligado, pede um plano a cada passo e não usa a escolha rápida. Serve para comparar, e
+    /// precisa de um teto de planos do tamanho do de passos.
     pub caminho_rapido: bool,
     /// A menor confiança aceita na escolha rápida, pelo nome do modelo. A confiança de um
     /// não equivale à do outro, então cada um precisa do seu limite medido.
     pub limites: BTreeMap<String, f64>,
     #[serde(default)]
     pub prazos: Prazos,
+    #[serde(default)]
+    pub tetos: Tetos,
 }
 
 /// O que as tarefas usam em comum.
@@ -50,6 +56,7 @@ pub struct Planejador {
     /// Vazio com o caminho rápido desligado.
     limite: Option<f64>,
     prazos: Prazos,
+    tetos: Tetos,
     decisor: Arc<dyn Decisor>,
 }
 
@@ -82,6 +89,8 @@ pub enum Resposta {
     Sim,
     /// A posição na lista de [`Volta::Perguntar`].
     Opcao(usize),
+    /// Sim, dado pela pessoa, ao que [`Motivo::Teto`] perguntou. Libera os mesmos tetos de novo.
+    Continuar,
 }
 
 pub enum Motivo {
@@ -91,6 +100,13 @@ pub enum Motivo {
     SemAvaliacao,
     /// A tela mudou de novo entre a pergunta e o sim.
     TelaInstavel,
+    /// A tarefa só segue com [`Resposta::Continuar`].
+    Teto {
+        teto: Teto,
+        feitos: Vec<String>,
+        /// O último passo que não deu certo.
+        travou: Option<String>,
+    },
 }
 
 impl Motivo {
@@ -103,6 +119,11 @@ impl Motivo {
             }
             Self::Recusado(motivo) => format!("Parei porque não posso fazer isto: {motivo}."),
             Self::SemAvaliacao => "Parei porque não consegui checar o risco do passo.".into(),
+            Self::Teto {
+                teto,
+                feitos,
+                travou,
+            } => teto.texto(feitos, travou.as_ref()),
             Self::TelaInstavel => "Parei porque a tela mudou de novo depois do seu sim. \
                 Confira o que está nela e peça outra vez."
                 .into(),
@@ -117,6 +138,8 @@ enum Espera {
     Efeito(Leituras),
     /// A tela que a pessoa viu, a hora da leitura e o motivo.
     Sim(Tela, Duration, String),
+    /// O sim da pessoa para continuar depois de um teto.
+    Continuar,
 }
 
 /// Um pedido da pessoa. Para interromper, solte a tarefa.
@@ -131,6 +154,9 @@ pub struct Tarefa {
     /// As opções que o modelo ou a pessoa viu e a escolhida, vazia enquanto a pessoa não diz.
     escolhido: Option<(Vec<Elemento>, Option<Elemento>)>,
     planos_sem_avanco: u8,
+    contas: Contas,
+    /// O elemento em que o passo atual foi feito.
+    alvo: Option<Elemento>,
     /// Quantas vezes a tela mudou entre a pergunta e o sim, desde o último passo que deu certo.
     sins_perdidos: u8,
     tempo_de_espera: Duration,
@@ -152,12 +178,14 @@ impl Planejador {
         if configuracao.caminho_rapido && limite.is_none() {
             return Err(Falha::Configuracao);
         }
-        let prazos = configuracao.prazos;
-        if prazos.acao == 0 || prazos.abrir == 0 {
+        let (prazos, tetos) = (configuracao.prazos, configuracao.tetos);
+        let zero = prazos.acao == 0 || prazos.abrir == 0;
+        if zero || tetos.planos == 0 || tetos.passos == 0 {
             return Err(Falha::Configuracao);
         }
         Ok(Self {
             prazos,
+            tetos,
             modelos: Modelos::ligar(configuracao.modelos, provedores, medidor)?,
             limite: limite.filter(|_| configuracao.caminho_rapido),
             decisor,
@@ -181,6 +209,8 @@ impl Tarefa {
             espera: Espera::Nada,
             escolhido: None,
             planos_sem_avanco: 0,
+            contas: Contas::default(),
+            alvo: None,
             sins_perdidos: 0,
             tempo_de_espera: Duration::ZERO,
             feitos: Vec::new(),
@@ -247,6 +277,10 @@ impl Tarefa {
                     }
                 }
             }
+            (Espera::Continuar, Resposta::Continuar) => {
+                self.contas = Contas::default();
+                self.planos_sem_avanco = 0;
+            }
             (_, Resposta::Opcao(posicao)) => {
                 if let Some((vistas, um @ None)) = &mut self.escolhido {
                     *um = vistas.get(posicao).cloned();
@@ -258,11 +292,25 @@ impl Tarefa {
             self.descartar("a janela mudou antes do passo");
         }
         loop {
+            let tetos = self.planejador.tetos;
+            if let Some(teto) = self.contas.teto(tetos, self.passos.is_empty()) {
+                self.espera = Espera::Continuar;
+                let feitos = self.feitos.iter();
+                let feitos =
+                    feitos.map(|feito| feito.replace(SEM_PROVA, ", mas não vi o resultado"));
+                return Ok(Volta::Parar(Motivo::Teto {
+                    teto,
+                    feitos: feitos.collect(),
+                    travou: self.travou.as_ref().map(|(passo, _)| passo.clone()),
+                }));
+            }
             let Some(passo) = self.passos.front() else {
                 if self.planos_sem_avanco == PLANOS_SEM_AVANCO {
                     let passo = self.travou.as_ref().map(|(passo, _)| passo.clone());
                     return Ok(Volta::Parar(Motivo::SemAvanco(passo)));
                 }
+                // Antes do pedido, que é cobrado mesmo se falhar ou for cancelado.
+                self.contas.planos += 1;
                 self.passos = self.planejar(tela).await?;
                 self.planos_sem_avanco += 1;
                 self.lugar = lugar(tela);
@@ -298,6 +346,7 @@ impl Tarefa {
                             self.escolhido = Some((opcoes.clone(), None));
                             return Ok(Volta::Perguntar(opcoes));
                         }
+                        self.contas.falhas.push(passo.falha(&self.lugar.0, None));
                         self.descartar("o alvo não foi achado na tela");
                         continue;
                     }
@@ -387,6 +436,8 @@ impl Tarefa {
                 Volta::Confirmar(passo, alvo, motivo)
             }
             Ok(Risco::Livre | Risco::Confirmar(_)) => {
+                self.contas.passos += 1;
+                self.alvo = alvo.clone();
                 let prazos = self.planejador.prazos;
                 self.espera = Espera::Efeito(Leituras::nova(match passo.acao {
                     Acao::Abrir(_) => prazos.abrir,
@@ -418,8 +469,10 @@ impl Tarefa {
     fn passar_adiante(&mut self, tela: &Tela, porque: &'static str) -> bool {
         let passo = &self.passos[0];
         if !self.apareceu(tela) {
-            let feito = format!("{} (feito, sem prova na tela)", passo.intencao);
+            let feito = format!("{}{SEM_PROVA}", passo.intencao);
             self.feitos.push(feito);
+            let falha = passo.falha(&self.lugar.0, self.alvo.as_ref());
+            self.contas.falhas.push(falha);
             self.descartar(porque);
             return false;
         }

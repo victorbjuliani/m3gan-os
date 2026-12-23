@@ -2,8 +2,9 @@
 
 use serde::Deserialize;
 
-use crate::Tela;
-use crate::tela::palavras;
+use crate::tela::{palavras, sem_caixa};
+use crate::tetos::Falha;
+use crate::{Elemento, Tela};
 
 /// Não guarda o número do elemento, que muda a cada tela.
 #[derive(Clone, PartialEq, Eq, Deserialize)]
@@ -66,6 +67,26 @@ impl Passo {
         // Um efeito sem palavra estaria em qualquer tela.
         let efeito = !palavras(efeito).trim().is_empty();
         (cheio(&passo.intencao) && acao && efeito).then_some(passo)
+    }
+
+    /// O que identifica o passo que falhou em `app`: não entram a intenção, a caixa do alvo
+    /// nem a ordem das teclas. `achado` é o elemento em que ele foi feito.
+    pub(crate) fn falha(&self, app: &str, achado: Option<&Elemento>) -> Falha {
+        let com = |alvo: &str| match &self.acao {
+            Acao::Abrir(nome) => format!("abrir {}", sem_caixa(nome)),
+            Acao::Clicar(_) => format!("{app}: clicar {}", sem_caixa(alvo)),
+            Acao::Escrever { texto, .. } => format!("{app}: escrever {}: {texto}", sem_caixa(alvo)),
+            Acao::Apertar(teclas) => {
+                let mut teclas: Vec<_> = teclas.iter().map(|tecla| sem_caixa(tecla)).collect();
+                teclas.sort();
+                format!("{app}: apertar {}", teclas.join(" "))
+            }
+            Acao::Rolar(linhas) => format!("{app}: rolar {}", linhas.signum()),
+        };
+        Falha {
+            escrito: com(self.acao.alvo().unwrap_or_default()),
+            achado: achado.map(|achado| (com(&achado.nome), achado.descricao())),
+        }
     }
 }
 

@@ -148,6 +148,10 @@ async fn as_regras_valem_para_toda_acao_e_todo_efeito() {
         let abriu = acao.contains("abrir");
         let volta = if abriu { "esperar" } else { "olhar" };
         assert_eq!(cena.ler(&outra, 100, Nenhuma).await, volta, "{caso}");
+        let pedidos = cena.modelo.pedidos.lock().unwrap();
+        let motivo = "apareceu uma janela que o plano não previa";
+        let ultimo = &pedidos.last().unwrap().1;
+        assert_eq!(ultimo.contains(motivo), !abriu, "{caso}");
     }
 }
 

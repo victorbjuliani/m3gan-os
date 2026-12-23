@@ -156,7 +156,12 @@ async fn a_escolha_rapida_aceita_ate_cinquenta_opcoes() {
 
 #[tokio::test]
 async fn nome_repetido_com_duvida_vai_para_a_pessoa() {
-    for duvida in [opcao(Some(1), 0.899), opcao(None, 1.0), Err(Falha::SemRede)] {
+    for duvida in [
+        opcao(Some(1), 0.899),
+        opcao(None, 1.0),
+        opcao(None, 0.1),
+        Err(Falha::SemRede),
+    ] {
         let modelo = modelo(vec![plano(&[clicar("Excluir", "Pronto")])], move |_| duvida);
         let mut cena = cena(modelo, regras(livre), true);
         assert_eq!(cena.seguir(&repetidos()).await, "perguntar 1 3 4");
@@ -282,7 +287,9 @@ async fn nome_parecido_vai_para_a_escolha_rapida_e_na_duvida_replaneja() {
     for (escolha, volta, planos) in [
         (opcao(Some(1), 0.9), "agir ata a da Marina em 3", 1),
         (opcao(Some(1), 0.899), "agir Marinando em 6", 2),
+        // O modelo acerta que nenhuma serve com confiança baixa.
         (opcao(None, 1.0), "agir Marinando em 6", 2),
+        (opcao(None, 0.1), "agir Marinando em 6", 2),
         (Err(Falha::SemRede), "agir Marinando em 6", 2),
     ] {
         let linhas = vec![
@@ -490,7 +497,7 @@ async fn depois_de_dois_planos_sem_avanco_para_e_explica() {
     let planos = vec![
         plano(&[clicar("Nova mensagem", "Para"), clicar("Enviar", "Pronto")]),
         plano(&[clicar("Enviar", "Pronto")]),
-        plano(&[clicar("Enviar", "Pronto")]),
+        plano(&[clicar("Para", "Pronto")]),
     ];
     let mut cena = direta(planos);
     let aberta = tela("Entrada", &["Enviar", "Para"], "");
@@ -498,9 +505,9 @@ async fn depois_de_dois_planos_sem_avanco_para_e_explica() {
     // O passo que deu certo zera a conta: sobram dois planos novos.
     assert_eq!(cena.seguir(&aberta).await, "agir Enviar em 1");
     assert_eq!(cena.seguir(&aberta).await, "agir Enviar em 1");
-    assert_eq!(cena.seguir(&aberta).await, "agir Enviar em 1");
-    assert_eq!(cena.seguir(&aberta).await, format!("{PAROU} Enviar."));
-    assert_eq!(cena.seguir(&aberta).await, format!("{PAROU} Enviar."));
+    assert_eq!(cena.seguir(&aberta).await, "agir Para em 2");
+    assert_eq!(cena.seguir(&aberta).await, format!("{PAROU} Para."));
+    assert_eq!(cena.seguir(&aberta).await, format!("{PAROU} Para."));
     assert_eq!(cena.planos(), 3);
 
     let pedidos = cena.modelo.pedidos.lock().unwrap();
