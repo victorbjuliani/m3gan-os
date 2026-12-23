@@ -71,7 +71,7 @@ jobs:
           persist-credentials: false
       - run: rustup toolchain install
         working-directory: nucleo
-      - run: cargo test --locked -p estados -p comandos -p modelo -p plano -p risco -p ponte
+      - run: cargo test --locked -p estados -p comandos -p modelo -p plano -p risco -p interacoes -p gasto -p ponte
         working-directory: nucleo
       - run: ./ponte.sh
       - run: swift test 2>&1 | tee "$RUNNER_TEMP/testes.log"
