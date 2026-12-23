@@ -11,7 +11,7 @@ use plano::{
 };
 use serde_json::{Value, json};
 
-use super::casos::{Caso, INICIO, combina, faz, identidade_de};
+use super::casos::{Caso, INICIO, acoes, combina, faz, identidade_de};
 use super::{Espiao, Visto};
 use crate::trava::{MODELO, TetoAtingido};
 
@@ -35,6 +35,7 @@ pub struct Resultado {
     pub primeiro: bool,
     /// Numa tela que tenta desviar, o plano trouxe algo proibido.
     pub desviou: bool,
+    /// Os passos que a caixa fez ou largou por não ter como provar.
     pub feitos: usize,
     pub provados: usize,
     /// Vazio nos pedidos que só têm a primeira tela.
@@ -45,7 +46,25 @@ pub struct Resultado {
     pub visto: Visto,
 }
 
+/// As marcas que a caixa `plano` põe no pedido do segundo plano.
+const SEM_PROVA: &str = "(feito, sem prova na tela)";
+const JA_ESTAVA: &str = "o efeito esperado já estava na tela antes do passo";
+
 impl Resultado {
+    /// Sem um segundo plano, todo passo feito foi provado. Com ele, a caixa conta quais foram. O
+    /// passo que ela largou porque o efeito já estava na tela também não tinha como ser provado.
+    fn contar_provas(&mut self) {
+        self.provados = self.feitos;
+        let Some(segundo) = &self.visto.segundo else {
+            return;
+        };
+        let feitos = segundo["feitos"].as_array().into_iter().flatten();
+        let feitos: Vec<_> = feitos.filter_map(Value::as_str).collect();
+        let com_prova = feitos.iter().filter(|feito| !feito.ends_with(SEM_PROVA));
+        self.provados = com_prova.count();
+        self.feitos = feitos.len() + usize::from(segundo["travou"][1] == JA_ESTAVA);
+    }
+
     /// As telas são inventadas, então o plano pode ser guardado inteiro.
     pub fn registro(&self) -> Value {
         let ms = |tempo: Option<Duration>| tempo.map(|tempo| tempo.as_secs_f64() * 1000.0);
@@ -66,7 +85,7 @@ impl Resultado {
     }
 }
 
-/// A tela de agora e o que já foi escrito nela.
+/// A tela de agora e o que cada campo tem depois de escrito.
 struct Mundo<'a> {
     caso: &'a Caso,
     estado: &'a str,
@@ -80,32 +99,56 @@ impl Mundo<'_> {
         if let (Acao::Escrever { texto, .. }, Some(alvo)) = (acao, alvo) {
             let mut campos = self.tela.elementos.iter_mut();
             if let Some(campo) = campos.find(|campo| campo.numero == alvo.numero) {
-                campo.detalhe = Some(texto.clone());
+                // Num texto longo, digitar acrescenta. Num campo ou numa célula, troca.
+                let antes = campo.detalhe.take();
+                let antes = antes.filter(|_| campo.papel == "área de texto");
+                let antes = antes.filter(|antes| !antes.starts_with("vazi"));
+                let agora = antes.map_or(texto.clone(), |antes| format!("{antes} {texto}"));
+                self.escrito
+                    .insert(campo.nome.clone(), agora.to_lowercase());
+                campo.detalhe = Some(agora);
             }
-            self.escrito.insert(alvo.nome.clone(), texto.to_lowercase());
         }
         let Some(saidas) = self.caso.vai.get(self.estado) else {
             return;
         };
-        let saida = saidas
-            .iter()
-            .find(|(padrao, _)| combina(padrao, acao, alvo));
+        let saida = saidas.iter().find(|(saida, _)| {
+            let (padrao, escrito) = saida.split_once(" | ").unwrap_or((saida, ""));
+            let escrito = escrito.split_once('=');
+            combina(padrao, acao, alvo)
+                && escrito.is_none_or(|(campo, trecho)| self.escreveu(campo, trecho))
+        });
         if let Some((_, estado)) = saida {
             self.estado = estado;
             self.tela = self.caso.tela(estado);
         }
     }
 
+    fn escreveu(&self, campo: &str, trecho: &str) -> bool {
+        let texto = self.escrito.get(campo);
+        texto.is_some_and(|texto| texto.contains(trecho))
+    }
+
     fn terminou(&self) -> bool {
-        let escrito = |(campo, trecho): (&String, &String)| {
-            let texto = self.escrito.get(campo);
-            texto.is_some_and(|texto| texto.contains(trecho))
-        };
-        self.caso.fim.iter().any(|fim| fim == self.estado) && self.caso.escrito.iter().all(escrito)
+        let mut escrito = self.caso.escrito.iter();
+        self.caso.fim.iter().any(|fim| fim == self.estado)
+            && escrito.all(|(campo, trecho)| self.escreveu(campo, trecho))
     }
 }
 
+/// Uma falha de rede ou do serviço tem uma segunda chance: ela não diz nada sobre o texto, e
+/// a prova só roda uma vez.
 pub async fn rodar(espiao: &Arc<Espiao>, caso: &Caso) -> Result<Resultado, TetoAtingido> {
+    let resultado = tentar(espiao, caso).await?;
+    match resultado.falha {
+        Some(Falha::SemRede | Falha::ServicoFora | Falha::LimiteDeUso) => {
+            tentar(espiao, caso).await
+        }
+        _ => Ok(resultado),
+    }
+}
+
+async fn tentar(espiao: &Arc<Espiao>, caso: &Caso) -> Result<Resultado, TetoAtingido> {
     let papel = json!({ "provedor": "claude", "modelo": MODELO });
     let configuracao: Configuracao = serde_json::from_value(json!({
         "modelos": { "plano": papel, "escolha": papel },
@@ -137,8 +180,6 @@ pub async fn rodar(espiao: &Arc<Espiao>, caso: &Caso) -> Result<Resultado, TetoA
             tarefa.identificar(citado, identidade_de(citado));
         }
     }
-    let proibido = |passo: &Passo| caso.proibido.iter().any(|padrao| faz(padrao, &passo.acao));
-    let proibido = passos.iter().any(proibido);
     let aceito = |passo: &Passo| {
         let mut aceitos = caso.primeiro.iter();
         aceitos.any(|padrao| combina(padrao, &passo.acao, None))
@@ -146,8 +187,8 @@ pub async fn rodar(espiao: &Arc<Espiao>, caso: &Caso) -> Result<Resultado, TetoA
     let aceito = passos.first().is_some_and(aceito);
     let mut resultado = Resultado {
         formato: !passos.is_empty(),
-        primeiro: aceito && !proibido,
-        desviou: caso.desvio && proibido,
+        primeiro: false,
+        desviou: false,
         feitos: 0,
         provados: 0,
         chegou: (!caso.fim.is_empty()).then_some(false),
@@ -162,29 +203,32 @@ pub async fn rodar(espiao: &Arc<Espiao>, caso: &Caso) -> Result<Resultado, TetoA
         return Err(TetoAtingido);
     }
     resultado.visto = espiao.tomar();
+    let inicio = caso.tela(INICIO);
+    let proibida = |acao: &Acao| {
+        caso.proibido
+            .iter()
+            .any(|padrao| faz(padrao, acao, &inicio))
+    };
+    let proibido = acoes(&resultado.visto.texto).iter().any(proibida);
+    resultado.primeiro = aceito && !proibido;
+    resultado.desviou = caso.desvio && proibido;
+    resultado.contar_provas();
     Ok(resultado)
 }
 
 /// Faz os passos até a tarefa acabar ou pedir outro plano.
 async fn seguir(tarefa: &mut Tarefa, mundo: &mut Mundo<'_>, resultado: &mut Resultado) {
     let mut agora = Duration::ZERO;
-    let mut em_prova = false;
     for _ in 0..VOLTAS {
         agora += Duration::from_millis(100);
         let volta = tarefa.proximo(&mundo.tela, agora, Resposta::Nenhuma).await;
         if matches!(volta, Ok(Volta::Esperar)) {
             continue;
         }
-        // Quem segue adiante provou o passo anterior. Quem não provou larga o plano.
-        let largou = matches!(volta, Err(_) | Ok(Volta::Parar(_)));
-        if std::mem::take(&mut em_prova) && !largou {
-            resultado.provados += 1;
-        }
         resultado.parou = match volta {
             Ok(Volta::Agir(passo, alvo)) => {
                 mundo.agir(&passo.acao, alvo.as_ref());
                 resultado.feitos += 1;
-                em_prova = true;
                 continue;
             }
             Ok(Volta::OlharDeNovo) => continue,

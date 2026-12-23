@@ -11,6 +11,8 @@ use std::time::{Duration, Instant};
 
 use modelo::{Escolha, Falha, Ficha, Fluxo, Futuro, Medicao, Medidor, Pedido, Pergunta, Provedor};
 
+use serde_json::Value;
+
 use crate::trava::{Conta, tamanho};
 
 type Trocar = Box<dyn Fn(&str) -> String + Send + Sync>;
@@ -26,6 +28,8 @@ pub struct Visto {
     /// Em bilionésimos de dólar.
     pub custo: u64,
     pub no_teto: bool,
+    /// O que a caixa contou ao pedir o segundo plano: os passos feitos e o que travou.
+    pub segundo: Option<Value>,
 }
 
 /// Fica entre a caixa `plano` e o provedor. Troca as instruções, reserva o gasto de cada
@@ -150,6 +154,7 @@ impl Provedor for Espiao {
             };
             // O segundo plano já responde o que se quer saber, e custaria mais que o primeiro.
             if planos > 1 {
+                self.visto.lock().unwrap().segundo = serde_json::from_str(&pedido.conteudo).ok();
                 return Err(self.recusar(Falha::PedidoInvalido));
             }
             let pedido = Pedido {

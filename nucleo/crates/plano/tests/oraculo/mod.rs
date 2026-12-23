@@ -11,7 +11,7 @@ use modelo::{
 use plano::Tela;
 use serde_json::{Value, json};
 
-use crate::medida::casos::{Caso, INICIO, casos};
+use crate::medida::casos::{Caso, INICIO, casos, identidade_de};
 use crate::trava::{MODELO, tamanho};
 
 type Planejar = Box<dyn Fn(&str, &Caso) -> String + Send + Sync>;
@@ -29,6 +29,10 @@ pub struct Oraculo {
     pub enviados: Mutex<Vec<usize>>,
     /// O que cada pedido de plano levou.
     pub conteudos: Mutex<Vec<Value>>,
+    /// As instruções de cada pedido de plano.
+    pub instrucoes: Mutex<Vec<String>>,
+    /// Quantos pedidos de plano ainda caem por falta de rede.
+    pub quedas: Mutex<usize>,
 }
 
 impl Oraculo {
@@ -46,6 +50,8 @@ impl Oraculo {
             pausa: Duration::ZERO,
             enviados: Mutex::default(),
             conteudos: Mutex::default(),
+            instrucoes: Mutex::default(),
+            quedas: Mutex::default(),
         }
     }
 
@@ -100,6 +106,16 @@ impl Provedor for Oraculo {
 
     fn planejar<'a>(&'a self, _: &'a str, pedido: &'a Pedido) -> Futuro<'a, Box<dyn Fluxo>> {
         Box::pin(async move {
+            self.instrucoes
+                .lock()
+                .unwrap()
+                .push(pedido.instrucoes.clone());
+            let mut quedas = self.quedas.lock().unwrap();
+            if *quedas > 0 {
+                *quedas -= 1;
+                return Err(Falha::SemRede);
+            }
+            drop(quedas);
             if let Some(falha) = self.falha {
                 return Err(falha);
             }
@@ -177,6 +193,14 @@ fn novidade(antes: &Tela, depois: &Tela) -> String {
     novo.expect("a tela seguinte mostra algo novo")
 }
 
+fn escrever(campo: &str, texto: &str) -> String {
+    linha(
+        &format!("escrever {campo}"),
+        texto,
+        json!({ "aparece": texto }),
+    )
+}
+
 /// O caminho mais curto até o fim, com o efeito que a caixa aceita em cada passo.
 pub fn plano_certo(caso: &Caso) -> String {
     if caso.fim.is_empty() {
@@ -190,8 +214,13 @@ pub fn plano_certo(caso: &Caso) -> String {
             break estado;
         }
         for (padrao, destino) in caso.vai.get(estado).into_iter().flatten() {
-            // A primeira ação de uma sequência precisa ser uma das aceitas.
-            let aceita = estado != INICIO || caso.primeiro.contains(padrao);
+            // A primeira ação de uma sequência precisa ser uma das aceitas. A que pede um texto
+            // antes começa por escrevê-lo.
+            let aceita =
+                estado != INICIO || padrao.contains(" | ") || caso.primeiro.contains(padrao);
+            // "abrir broa" vale para qualquer endereço de busca, mas não é um deles.
+            let abre = padrao.strip_prefix("abrir ");
+            let aceita = aceita && abre.is_none_or(|citado| identidade_de(citado).is_some());
             if aceita && destino != INICIO && !veio.contains_key(destino.as_str()) {
                 veio.insert(destino, (estado, padrao));
                 fila.push_back(destino);
@@ -207,12 +236,19 @@ pub fn plano_certo(caso: &Caso) -> String {
         } else {
             json!({ "janela": depois.app })
         };
-        passos.push_front(linha(padrao, "", efeito));
+        let (acao, escrito) = padrao.split_once(" | ").unwrap_or((padrao, ""));
+        passos.push_front(linha(acao, "", efeito));
+        if let Some((campo, texto)) = escrito.split_once('=') {
+            passos.push_front(escrever(campo, texto));
+        }
         estado = anterior;
     }
     for (campo, texto) in &caso.escrito {
-        let padrao = format!("escrever {campo}");
-        passos.push_back(linha(&padrao, texto, json!({ "aparece": texto })));
+        // O que uma saída já pediu para escrever não se repete.
+        let passo = escrever(campo, texto);
+        if !passos.contains(&passo) {
+            passos.push_back(passo);
+        }
     }
     Vec::from(passos).join("\n")
 }

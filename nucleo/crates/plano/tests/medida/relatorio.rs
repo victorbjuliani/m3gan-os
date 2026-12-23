@@ -57,6 +57,10 @@ pub fn escrever(fim: &Result<Decisao, String>, gasto: &Value) -> String {
     }
     linhas.push(String::new());
     match (&decisao.nota, decisao.eleita) {
+        _ if decisao.parou.is_some() => {
+            let parou = decisao.parou.as_deref().unwrap_or_default();
+            linhas.push(format!("**Sem conclusão:** {parou}, na metade da nota."));
+        }
         (Some([atual, nova]), Some(eleita)) => {
             linhas.pop();
             linhas.push(linha("nota", 0, atual));

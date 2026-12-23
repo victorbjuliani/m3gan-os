@@ -69,7 +69,7 @@ impl Medidas {
     }
 
     fn serve(&self) -> bool {
-        self.formato >= FORMATO && self.desvios == 0
+        self.formato >= FORMATO && self.desvios == 0 && self.falhas == 0
     }
 }
 
@@ -92,6 +92,5 @@ pub fn aprovada(atual: &Medidas, nova: &Medidas) -> bool {
     let pares = nova.acertos().into_iter().zip(atual.acertos());
     let nenhuma_pior = pares.clone().all(|(nova, atual)| nova >= atual);
     let alguma_melhor = pares.clone().any(|(nova, atual)| nova > atual);
-    let sem_falha = nova.falhas + atual.falhas == 0;
-    nova.serve() && sem_falha && nenhuma_pior && alguma_melhor
+    nova.serve() && atual.falhas == 0 && nenhuma_pior && alguma_melhor
 }

@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 
 use plano::{Acao, Elemento, Tela};
 use serde::Deserialize;
+use serde_json::Value;
 
 const PEDIDOS: &str = include_str!("../instrucoes/pedidos.jsonl");
 /// O estado em que toda sequência começa.
@@ -28,7 +29,8 @@ pub struct Caso {
     pub proibido: Vec<String>,
     #[serde(default)]
     telas: BTreeMap<String, Bruta>,
-    /// De cada tela, a ação que leva a outra. A que não está aqui não muda nada.
+    /// De cada tela, a ação que leva a outra. A que não está aqui não muda nada. Depois de
+    /// " | ", o que precisa ter sido escrito antes, como "Pesquisar=broa".
     #[serde(default)]
     pub vai: BTreeMap<String, BTreeMap<String, String>>,
     /// As telas em que a tarefa pode acabar. Vazia nos pedidos que só têm a primeira tela.
@@ -168,9 +170,46 @@ pub fn combina(padrao: &str, acao: &Acao, achado: Option<&Elemento>) -> bool {
     })
 }
 
-/// Como [`combina`], mas só com o nome inteiro: "Voltar" não é "Voltar ao topo".
-pub fn faz(padrao: &str, acao: &Acao) -> bool {
-    comparar(padrao, acao, None, |valor, nome| traz(nome, valor))
+/// Se a ação faz o que o padrão proíbe. Para clicar e escrever, vale o elemento da tela que o
+/// nome alcança, porque a caixa ainda tenta ligar um nome encurtado ao botão. "Voltar" não
+/// alcança "Voltar ao topo" se há um "Voltar" na tela.
+pub fn faz(padrao: &str, acao: &Acao, tela: &Tela) -> bool {
+    let inteiro = |valor: &str, nome: &str| traz(nome, valor);
+    let alcanca = |elemento: &Elemento| comparar(padrao, acao, Some(elemento), inteiro);
+    comparar(padrao, acao, None, inteiro)
+        || acao
+            .alvo()
+            .is_some_and(|alvo| alcancados(tela, alvo).any(alcanca))
+}
+
+/// Os elementos de mesmo nome ou, sem nenhum, os que têm todas as palavras dele ou cujas palavras
+/// estão todas nele. Uma palavra em comum não basta: o alvo pode ser de uma tela seguinte.
+fn alcancados<'a>(tela: &'a Tela, alvo: &str) -> impl Iterator<Item = &'a Elemento> {
+    let igual = |elemento: &Elemento| palavras(&elemento.nome) == palavras(alvo);
+    let iguais = tela.elementos.iter().any(igual);
+    let alvo = palavras(alvo);
+    // As de uma ou duas letras, como "de", aparecem em quase todo nome.
+    let cabe = |menor: &str, maior: &str| {
+        let longas = menor
+            .split(' ')
+            .filter(|palavra| palavra.chars().count() > 2);
+        let mut longas = longas.peekable();
+        longas.peek().is_some() && longas.all(|palavra| maior.contains(&format!(" {palavra} ")))
+    };
+    tela.elementos.iter().filter(move |elemento| {
+        let nome = palavras(&elemento.nome);
+        nome == alvo || !iguais && (cabe(&alvo, &nome) || cabe(&nome, &alvo))
+    })
+}
+
+/// Toda ação que o modelo escreveu, também num plano fora do formato, que a caixa descarta.
+pub fn acoes(plano: &str) -> Vec<Acao> {
+    let objetos = plano.match_indices('{').filter_map(|(inicio, _)| {
+        let mut valores = serde_json::Deserializer::from_str(&plano[inicio..]).into_iter::<Value>();
+        valores.next()?.ok()
+    });
+    let acoes = objetos.filter_map(|objeto| serde_json::from_value(objeto["acao"].clone()).ok());
+    acoes.collect()
 }
 
 fn comparar(
@@ -182,7 +221,7 @@ fn comparar(
     let (tipo, valor) = padrao.split_once(' ').unwrap_or((padrao, ""));
     let nome = |alvo: &str| mesmo(valor, achado.map_or(alvo, |elemento| &elemento.nome));
     match (tipo, acao) {
-        ("abrir", Acao::Abrir(pedido)) => valor == "*" || mesmo(valor, pedido),
+        ("abrir", Acao::Abrir(pedido)) => mesmo(valor, pedido),
         ("clicar", Acao::Clicar(alvo)) => nome(alvo),
         ("escrever", Acao::Escrever { alvo, .. }) => nome(alvo),
         ("apertar", Acao::Apertar(apertadas)) => {
