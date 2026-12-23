@@ -63,7 +63,8 @@ for vista: NSView in [
 }
 let cidade = rotulo("Cidade", 20)
 let lisboa = campo(NSTextField(), "Lisboa", em: NSRect(x: 380, y: 230, width: 100, height: 24))
-lisboa.setAccessibilityTitleUIElement(cidade)
+// Quem o macOS mostra à Acessibilidade é a célula, e não o campo.
+lisboa.cell?.setAccessibilityTitleUIElement(cidade.cell)
 janela.contentView?.addSubview(cidade)
 janela.contentView?.addSubview(lisboa)
 // Outra janela do mesmo app, atrás da primeira, que não pode ser lida.
