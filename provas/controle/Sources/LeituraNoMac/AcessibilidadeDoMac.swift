@@ -1,21 +1,17 @@
 import AppKit
 import Percurso
 
-/// O ajuste que faz um app Electron ou um navegador Chromium mostrar a janela à Acessibilidade.
-/// É a única mudança que este pacote faz em outro app.
+/// O ajuste que faz um app Electron mostrar a janela à Acessibilidade. É a única mudança que este
+/// pacote faz em outro app. O Chrome não o tem: ele se abre sozinho quando alguém pergunta o papel
+/// do app, e fica assim até ser fechado.
 public struct AcessibilidadeDoMac: Acessibilidade {
     private static let ajuste = "AXManualAccessibility"
-    private static let navegadores: Set = [
-        "com.google.Chrome", "org.chromium.Chromium", "com.microsoft.edgemac", "com.brave.Browser",
-        "company.thebrowser.Browser", "com.vivaldi.Vivaldi", "com.operasoftware.Opera",
-    ]
 
-    public init() {}
+    public init() { NoDoMac.prazoCurto() }
 
     public static func precisa(_ app: NSRunningApplication) -> Bool {
         let electron = app.bundleURL?.appendingPathComponent("Contents/Frameworks/Electron Framework.framework")
-        return app.bundleIdentifier.map(navegadores.contains) ?? false
-            || electron.map { FileManager.default.fileExists(atPath: $0.path) } ?? false
+        return electron.map { FileManager.default.fileExists(atPath: $0.path) } ?? false
     }
 
     public func processo(_ pid: Int32) -> Processo? {
@@ -28,19 +24,17 @@ public struct AcessibilidadeDoMac: Acessibilidade {
         return Processo(pid: pid, inicio: Int64(inicio.tv_sec) * 1_000_000 + Int64(inicio.tv_usec))
     }
 
-    public func jaLigada(_ pid: Int32) -> Bool {
+    public func jaLigada(_ pid: Int32) -> Bool? {
         var valor: CFTypeRef?
-        let resposta = AXUIElementCopyAttributeValue(app(pid), Self.ajuste as CFString, &valor)
-        return resposta == .success && valor as? Bool == true
+        switch AXUIElementCopyAttributeValue(AXUIElementCreateApplication(pid), Self.ajuste as CFString, &valor) {
+        case .success: return valor as? Bool == true
+        case .noValue, .attributeUnsupported: return false
+        default: return nil
+        }
     }
 
     public func mudar(_ pid: Int32, ligada: Bool) -> Bool {
-        AXUIElementSetAttributeValue(app(pid), Self.ajuste as CFString, ligada as CFBoolean) == .success
-    }
-
-    private func app(_ pid: Int32) -> AXUIElement {
         let app = AXUIElementCreateApplication(pid)
-        AXUIElementSetMessagingTimeout(app, 0.5)
-        return app
+        return AXUIElementSetAttributeValue(app, Self.ajuste as CFString, ligada as CFBoolean) == .success
     }
 }

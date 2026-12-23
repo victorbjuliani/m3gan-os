@@ -11,13 +11,13 @@ struct SoOlhaTests {
         #"AXUIElementSet(?!MessagingTimeout)"#, #"AXUIElementPost"#, #"\.perform\b"#, #"\.set\("#, #"\.post\("#,
         // Rede, voz e captura de tela.
         #"\bURLSession"#, #"\bURLRequest\b"#, #"\bNW[A-Z]\w+"#, #"\bCFSocket"#, #"\bCFStream"#, #"\bsocket\("#,
-        #"\bAV[A-Z]\w+"#, #"\bSF[A-Z]\w+"#, #"\bSC[A-Z]\w+"#, #"CreateImage"#, #"contentsOf: url"#,
+        #"\bAV[A-Z]\w+"#, #"\bSF[A-Z]\w+"#, #"\bSC[A-Z]\w+"#, #"CreateImage"#, #"contentsOf: (url|URL\()"#, #""https?:"#,
         // Abrir, fechar, esconder e trazer para a frente.
         #"\bopen\w*\("#, #"\bLSOpen"#, #"\.activate\b"#, #"\bterminate\b"#, #"\bforceTerminate\b"#, #"\.hide\b"#,
         #"\.unhide\b"#,
         // Rodar outra coisa ou chegar a uma função pelo nome.
         #"\bProcess\("#, #"AppleScript"#, #"\bOSA\w+"#, #"osascript"#, #"\bposix_spawn"#, #"\bexecv"#, #"\bpopen\b"#,
-        #"\bsystem\("#, #"\bdlopen\b"#, #"\bdlsym\b"#, #"NSClassFromString"#, #"NSSelectorFromString"#, #"#selector"#,
+        #"\bsystem\("#, #"\bkill\("#, #"\bdlopen\b"#, #"\bdlsym\b"#, #"NSClassFromString"#, #"NSSelectorFromString"#, #"#selector"#,
         #"\bunsafeBitCast\b"#, #"@_silgen_name"#,
     ]
     /// Módulo novo entra aqui por decisão.
@@ -46,7 +46,7 @@ struct SoOlhaTests {
             var codigo = try String(contentsOf: fontes.appendingPathComponent(arquivo), encoding: .utf8)
             // A única mudança em outro app: o ajuste que deixa a janela ser lida, num lugar só.
             if arquivo == "LeituraNoMac/AcessibilidadeDoMac.swift" {
-                let ajuste = "AXUIElementSetAttributeValue(app(pid), Self.ajuste as CFString, "
+                let ajuste = "AXUIElementSetAttributeValue(app, Self.ajuste as CFString, "
                 #expect(codigo.contains(#"let ajuste = "AXManualAccessibility""#))
                 #expect(codigo.components(separatedBy: ajuste).count == 2)
                 codigo = codigo.replacingOccurrences(of: ajuste, with: "")
@@ -65,7 +65,8 @@ struct SoOlhaTests {
             "no.perform(kAXPressAction)", "no.set(kAXValueAttribute, texto)", "URLSession.shared", "URLRequest(url: u)",
             "NWConnection(to: a, using: .tcp)", "CFSocketCreate()", "CFStreamCreatePairWithSocket()", "socket(2, 1, 0)",
             "AVAudioEngine()", "SFSpeechRecognizer()", "SCStream()", "CGWindowListCreateImage(a, b, c, d)",
-            "CGDisplayCreateImage(d)", "try Data(contentsOf: url)", "NSWorkspace.shared.open(url)",
+            "CGDisplayCreateImage(d)", "try Data(contentsOf: url)", #"String(contentsOf: URL(string: s)!)"#, #"let u = "https://exemplo.com""#,
+            "kill(pid, SIGKILL)", "NSWorkspace.shared.open(url)",
             "NSWorkspace.shared.openApplication(at: url)", "LSOpenCFURLRef(url, nil)", "app.activate()",
             "app.terminate()", "app.forceTerminate()", "app.hide()", "app.unhide()", "Process()",
             "NSAppleScript(source: texto)", "OSAScript(source: texto)", #"let a = "/usr/bin/osascript""#,

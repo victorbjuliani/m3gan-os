@@ -13,9 +13,14 @@ public struct Processo: Codable, Hashable, Sendable {
 public protocol Acessibilidade {
     /// O processo que tem este número agora.
     func processo(_ pid: Int32) -> Processo?
-    func jaLigada(_ pid: Int32) -> Bool
+    /// `nil` se o app não respondeu.
+    func jaLigada(_ pid: Int32) -> Bool?
+    /// Se o app confirmou. Sem a confirmação, a mudança ainda pode ter sido feita.
     func mudar(_ pid: Int32, ligada: Bool) -> Bool
 }
+
+/// Como ficou o ajuste no app que ia ser lido.
+public enum Ajuste: String, Codable, Sendable { case semNecessidade, jaLigado, ligado, semResposta }
 
 /// Liga o ajuste de acessibilidade em outros apps e o desfaz sempre. Cada app é anotado em disco
 /// antes da mudança, para uma queda no meio não deixar o ajuste para trás. A ideia vem do
@@ -30,22 +35,26 @@ public final class Ajustes<A: Acessibilidade> {
         try desfazer()
     }
 
-    /// Devolve se o ajuste foi ligado agora. Quem já o tinha ligado fica como está.
-    public func ligar(em pid: Int32) throws -> Bool {
-        guard let processo = acessibilidade.processo(pid), !acessibilidade.jaLigada(pid) else { return false }
-        let anotados = try anotados()
-        try anotar(anotados + [processo])
-        if acessibilidade.mudar(pid, ligada: true) { return true }
-        try anotar(anotados)
-        return false
+    /// Quem já o tinha ligado fica como está. Sem confirmação, o app continua anotado, para o ajuste
+    /// ser desfeito se tiver sido feito.
+    public func ligar(em pid: Int32) throws -> Ajuste {
+        guard let processo = acessibilidade.processo(pid), let ligada = acessibilidade.jaLigada(pid) else {
+            return .semResposta
+        }
+        if ligada { return .jaLigado }
+        try anotar(try anotados() + [processo])
+        return acessibilidade.mudar(pid, ligada: true) ? .ligado : .semResposta
     }
 
-    /// Só mexe no mesmo processo em que ligou. O que não aceitar a mudança continua anotado.
-    public func desfazer() throws {
+    /// Só mexe no mesmo processo em que ligou. O que não confirmar continua anotado. Devolve se
+    /// não sobrou nenhum.
+    @discardableResult
+    public func desfazer() throws -> Bool {
         let restantes = try anotados().filter { processo in
             acessibilidade.processo(processo.pid) == processo && !acessibilidade.mudar(processo.pid, ligada: false)
         }
         try anotar(restantes)
+        return restantes.isEmpty
     }
 
     private func anotados() throws -> [Processo] {

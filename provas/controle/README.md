@@ -13,17 +13,43 @@ O conteúdo de um campo de senha não tem lugar nesses tipos: o item diz só que
 
 ## Contar uma janela no Mac
 
-Num Mac com macOS 26 e as ferramentas de linha de comando da Apple, com o app aberto:
+O programa lê a janela da frente de um app e grava só números. Não usa a internet, não clica e não digita. Precisa de um Mac com macOS 26 e das ferramentas de linha de comando da Apple (`xcode-select --install`).
 
-```sh
-swift run --package-path provas/controle -c release ContarJanela com.apple.Safari
-```
+1. No Terminal, baixe o repositório e entre nele. A primeira compilação leva alguns minutos.
 
-Na primeira vez, ele diz como dar a permissão de Acessibilidade ao Terminal. Ela vale para tudo o que o Terminal rodar, então desligue ao terminar.
+   ```sh
+   git clone https://github.com/victorbjuliani/m3gan-os.git
+   cd m3gan-os
+   swift build --package-path provas/controle -c release --product ContarJanela
+   ```
 
-O programa lê a janela da frente dez vezes, mostra as contagens e as grava em `~/Library/Application Support/M3gan OS Contagem`. São só números: não há texto, título, nome do app nem captura, e nada sai do Mac. Ctrl+C para na hora e não grava. Em apps feitos com Electron e em navegadores Chromium, ele liga um ajuste de acessibilidade para a janela poder ser lida e o desfaz ao sair. Se o programa cair, a próxima abertura desfaz.
+2. Abra o app que vai ser contado e deixe a janela dele aberta. Diga o nome que aparece no Dock, com aspas:
 
-Para remover tudo, apague essa pasta e desligue a permissão do Terminal.
+   ```sh
+   provas/controle/.build/release/ContarJanela "Microsoft Outlook"
+   ```
+
+3. Na primeira vez, ele pede a permissão de Acessibilidade para o Terminal, em Ajustes do Sistema, Privacidade e Segurança, Acessibilidade. Se o Terminal não estiver na lista, use o botão "+" e escolha-o na pasta Utilitários. Depois, rode de novo.
+4. Cada contagem leva uns 5 segundos e termina com o nome do arquivo, como `contagem-1.json`. Anote de qual app ele é: o arquivo não diz, de propósito.
+
+Os arquivos ficam em `~/Library/Application Support/M3gan OS Contagem`. Neles não há texto, título, nome do app nem captura, e nada sai do Mac.
+
+| Campo | O que quer dizer |
+| --- | --- |
+| `itensPorPapel` | Quantos botões, campos, links, textos e outros itens a janela tem |
+| `camposSemRotulo`, `itensSemNome` | Itens que só a posição identifica |
+| `itensDeNomeRepetido` | Itens com o mesmo tipo e o mesmo nome de outro |
+| `controlesAlemDoCorte` | Quantos ficariam fora de uma lista de 150 |
+| `itensForaDosMonitores`, `monitores` | Itens que não aparecem em nenhum monitor, e quantos monitores há |
+| `segundos`, `picoDeMemoriaMB` | O tempo de dez leituras seguidas e a memória usada |
+| `parada` | Só aparece se a leitura parou antes do fim: por `tempo`, 3 segundos, ou por quantidade de `itens` ou `nos` |
+| `semResposta` | Pedaços da janela que o app não respondeu a tempo |
+| `parouDeMudar` | `false` se a janela ainda mudava depois de 15 segundos |
+| `ajuste` | `semResposta` quer dizer que o app não confirmou o ajuste de acessibilidade, e a contagem pode sair quase vazia |
+
+Ctrl+C para na hora e não grava. Apps feitos com Electron só mostram a janela com um ajuste de acessibilidade. O programa o liga, anota em `ajustes.json` e o desfaz ao sair. Se ele cair, a próxima vez que rodar desfaz. O Chrome se abre sozinho para quem pergunta, e fica assim até ser fechado.
+
+Para remover tudo, rode o programa mais uma vez e confira que `ajustes.json` não está na pasta. Depois, apague a pasta e desligue a permissão do Terminal, que vale para tudo o que ele rodar.
 
 ## Testes
 

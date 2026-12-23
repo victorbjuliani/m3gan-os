@@ -5,27 +5,46 @@ import Leitura
 @testable import Percurso
 
 /// Uma árvore inventada. Conta quando alguém pede o conteúdo.
-final class NoDeMentira: No {
-    var papel, subpapel, titulo, descricao, dica, rotulo: String
-    var lugar: Retangulo?
-    var filhos: [NoDeMentira]
-    private let texto: String
-    private(set) var pedidos = 0
-
-    var conteudo: String {
-        pedidos += 1
-        return texto
-    }
+final class NoDeMentira: No, @unchecked Sendable {
+    private let valores: [String: String]
+    private let onde: Retangulo?
+    private let dentro: [NoDeMentira]
+    /// As perguntas a que o app não responde.
+    var mudo: Set<String> = []
+    /// Roda antes de cada resposta.
+    var aoPedir: (String) -> Void = { _ in }
+    private(set) var pedidos: [String] = []
 
     init(
         _ papel: String, _ conteudo: String = "", subpapel: String = "", titulo: String = "", descricao: String = "",
         dica: String = "", rotulo: String = "", _ x: Double = 0, _ y: Double = 0, _ largura: Double = 80,
         _ altura: Double = 20, lugar: Bool = true, filhos: [NoDeMentira] = []
     ) {
-        (self.papel, self.subpapel, self.titulo, self.descricao) = (papel, subpapel, titulo, descricao)
-        (self.dica, self.rotulo, self.filhos, texto) = (dica, rotulo, filhos, conteudo)
-        self.lugar = lugar ? Retangulo(x: x, y: y, largura: largura, altura: altura) : nil
+        valores = [
+            "papel": papel, "conteudo": conteudo, "subpapel": subpapel, "titulo": titulo, "descricao": descricao,
+            "dica": dica, "rotulo": rotulo,
+        ]
+        dentro = filhos
+        onde = lugar ? Retangulo(x: x, y: y, largura: largura, altura: altura) : nil
     }
+
+    private func pedir<T>(_ nome: String, _ valor: T) throws -> T {
+        pedidos.append(nome)
+        aoPedir(nome)
+        if mudo.contains(nome) { throw SemResposta() }
+        return valor
+    }
+    private func texto(_ nome: String) throws -> String { try pedir(nome, valores[nome] ?? "") }
+
+    var papel: String { get throws { try texto("papel") } }
+    var subpapel: String { get throws { try texto("subpapel") } }
+    var titulo: String { get throws { try texto("titulo") } }
+    var descricao: String { get throws { try texto("descricao") } }
+    var dica: String { get throws { try texto("dica") } }
+    var rotulo: String { get throws { try texto("rotulo") } }
+    var conteudo: String { get throws { try texto("conteudo") } }
+    var lugar: Retangulo? { get throws { try pedir("lugar", onde) } }
+    var filhos: [NoDeMentira] { get throws { try pedir("filhos", dentro) } }
 }
 
 func janela(_ filhos: [NoDeMentira]) -> NoDeMentira {
@@ -88,7 +107,7 @@ struct PercursoTests {
             ([texto("Do outro", 400, 60), NoDeMentira("AXButton", titulo: "Buscar", 400, 79)], nil),
         ] as [([NoDeMentira], String?)] {
             let lido = try lidos(textos + [campo()]).first { $0.tipo == .controle(papel: "campo") }
-            #expect(lido?.detalhe == esperado, "\(textos.map(\.papel)) \(esperado ?? "nenhum")")
+            #expect(lido?.detalhe == esperado, "\(esperado ?? "nenhum")")
         }
     }
 
@@ -100,9 +119,79 @@ struct PercursoTests {
             let campo = NoDeMentira(papel, flor, subpapel: subpapel, titulo: flor, 100, 50, filhos: [dentro])
             let itens = try lidos([texto("Senha", 10, 50), campo])
             #expect(itens.map(\.tipo) == [.texto, .senha])
-            #expect(campo.pedidos == 0 && dentro.pedidos == 0)
+            // O papel já basta. Sem ele, só mais o subpapel.
+            #expect(campo.pedidos == (papel == protegido ? ["papel", "lugar"] : ["papel", "subpapel", "lugar"]))
+            #expect(dentro.pedidos.isEmpty)
             #expect(!"\(itens)".contains(flor))
         }
+    }
+
+    @Test("Sem resposta sobre o tipo do item, nada mais é pedido a ele, e a leitura conta a falta")
+    func semResposta() throws {
+        for (mudo, pedidos) in [("papel", ["papel"]), ("subpapel", ["papel", "subpapel"])] {
+            let campo = NoDeMentira("AXTextField", "margarida", subpapel: protegido, titulo: "margarida", 100, 50)
+            campo.mudo = [mudo]
+            let lido = try Percurso.ler(janela([texto("Senha", 10, 50), campo]))
+            #expect(lido.itens.map(\.nome) == ["Senha"] && lido.semResposta == 1)
+            #expect(campo.pedidos == pedidos)
+        }
+        // Um pedaço que não respondeu some, e o resto da janela continua.
+        for mudo in ["filhos", "lugar", "titulo"] {
+            let grupo = NoDeMentira(mudo == "filhos" ? "AXGroup" : "AXButton", titulo: "Um", filhos: [texto("a", 0, 0)])
+            grupo.mudo = [mudo]
+            let lido = try Percurso.ler(janela([grupo, texto("b", 0, 40)]))
+            #expect(lido.itens.map(\.nome) == ["b"] && lido.semResposta == 1 && lido.parada == nil, "\(mudo)")
+        }
+    }
+
+    @Test("O tempo e o cancelamento valem entre uma pergunta e outra do mesmo item")
+    func entrePerguntas() async throws {
+        let campo = NoDeMentira("AXTextField", "ana", 100, 50)
+        campo.aoPedir = { if $0 == "titulo" { Thread.sleep(forTimeInterval: 0.2) } }
+        let lido = try Percurso.ler(janela([texto("a", 0, 0), campo, texto("b", 0, 90)]), teto: Teto(tempo: .milliseconds(150)))
+        #expect(lido.itens.map(\.nome) == ["a"] && lido.parada == .tempo && lido.semResposta == 0)
+        #expect(campo.pedidos.last == "titulo")
+
+        let outro = NoDeMentira("AXTextField", "ana", 100, 50)
+        let leitura = Task { [outro] in
+            outro.aoPedir = { nome in if nome == "titulo" { withUnsafeCurrentTask { $0?.cancel() } } }
+            return try Percurso.ler(janela([outro]))
+        }
+        await #expect(throws: CancellationError.self) { try await leitura.value }
+        #expect(outro.pedidos.last == "titulo")
+    }
+
+    @Test("O link de um título e a célula de uma tabela aparecem uma vez")
+    func titulosETabelas() throws {
+        let link = NoDeMentira("AXLink", titulo: "Notícia", 0, 0)
+        let botao = NoDeMentira("AXButton", titulo: "Abrir", 0, 40)
+        let celula = NoDeMentira("AXCell", filhos: [botao])
+        let itens = try lidos([
+            NoDeMentira("AXHeading", titulo: "Notícia", filhos: [link]),
+            NoDeMentira("AXTable", filhos: [NoDeMentira("AXRow", filhos: [celula]), NoDeMentira("AXColumn", filhos: [celula])]),
+            NoDeMentira("AXHeading", titulo: "Fim", 0, 80, filhos: [texto("Fim", 0, 80)]),
+        ])
+        #expect(itens.map(\.nome) == ["Notícia", "Abrir", "Fim"])
+        #expect(itens.map(\.tipo) == [.controle(papel: "link"), .controle(papel: "botão"), .texto])
+    }
+
+    @Test("Espera a janela parar de mudar, com um mínimo e um limite")
+    func parar() async throws {
+        func esperar(_ contagens: [Int], minimo: Int = 0, limite: Int = 400) async throws -> (Bool, Int) {
+            var vezes = 0
+            let parou = try await Percurso.esperarParar(
+                minimo: .milliseconds(minimo), limite: .milliseconds(limite), passo: .milliseconds(10)
+            ) {
+                vezes += 1
+                return vezes <= contagens.count ? contagens[vezes - 1] : contagens.last! + (contagens.count > 3 ? vezes : 0)
+            }
+            return (parou, vezes)
+        }
+        #expect(try await esperar([1, 5, 5]) == (true, 3))
+        // Vazia no começo não é parada: o app ainda não montou nada.
+        let (parou, vezes) = try await esperar([0, 0], minimo: 100)
+        #expect(parou && vezes > 3)
+        #expect(try await esperar([1, 2, 3, 4]).0 == false)
     }
 
     @Test("Cada papel tem um nome nosso, e o resto da árvore só é atravessado")
@@ -153,9 +242,10 @@ struct PercursoTests {
         ]
         let monitor = Monitor(nome: "Tela da Ana", lugar: Retangulo(x: 0, y: 0, largura: 1440, altura: 900))
         let lido = try Percurso.ler(janela(filhos), teto: Teto(itens: 5))
-        let contagem = Contagem(lido, monitores: [monitor], segundos: [0.5, 0.4], picoDeMemoriaMB: 42)
+        let contagem = Contagem(lido, monitores: [monitor], segundos: [0.5, 0.4], picoDeMemoriaMB: 42, parouDeMudar: false, ajuste: .ligado)
         #expect(contagem.itensPorPapel == ["texto": 1, "campo": 2, "senha": 1, "botão": 1])
         #expect(contagem.camposSemRotulo == 1 && contagem.itensForaDosMonitores == 1 && contagem.monitores == 1)
+        #expect(contagem.semResposta == 0 && !contagem.parouDeMudar && contagem.ajuste == .ligado)
         #expect(contagem.segundos == [0.5, 0.4] && contagem.picoDeMemoriaMB == 42)
         let gravado = String(decoding: try JSONEncoder().encode(contagem), as: UTF8.self)
         for segredo in ["Usuário", "ana", "solto", "margarida", "Entrar", "Tela da Ana"] {
@@ -163,13 +253,15 @@ struct PercursoTests {
         }
         // Um papel que não é da lista não leva o texto dele.
         let estranho = Percurso(itens: [.controle("papel da Ana", "x")], parada: nil)
-        #expect(Contagem(estranho, monitores: [], segundos: [], picoDeMemoriaMB: 0).itensPorPapel == ["outro": 1])
+        #expect(Contagem(estranho, monitores: [], segundos: [], picoDeMemoriaMB: 0, parouDeMudar: true,
+                ajuste: .semNecessidade).itensPorPapel == ["outro": 1])
     }
 
     @Test("Conta os sem nome, os de nome repetido e os que passam do corte")
     func paraPlanejar() {
         func contar(_ itens: [ItemLido]) -> Contagem {
-            Contagem(Percurso(itens: itens, parada: nil), monitores: [], segundos: [], picoDeMemoriaMB: 0)
+            Contagem(Percurso(itens: itens, parada: nil), monitores: [], segundos: [], picoDeMemoriaMB: 0, parouDeMudar: true,
+                ajuste: .semNecessidade)
         }
         let contagem = contar([
             .controle("botão", ""), .controle("campo", "", detalhe: "Nome"), .controle("campo", "ana"), .senha(), .texto("Abrir"),

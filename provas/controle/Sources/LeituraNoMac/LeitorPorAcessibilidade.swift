@@ -3,7 +3,7 @@ import Leitura
 import Percurso
 
 public enum FaltaParaLer: Error, Equatable, CustomStringConvertible {
-    case permissao, appFechado, janela
+    case permissao, appFechado, doisAbertos, semResposta, janela
 
     public var description: String {
         switch self {
@@ -14,6 +14,8 @@ public enum FaltaParaLer: Error, Equatable, CustomStringConvertible {
             novo. Nada foi lido.
             """
         case .appFechado: "Este app não está aberto. Nada foi lido."
+        case .doisAbertos: "Há mais de um app aberto com este nome. Feche um deles. Nada foi lido."
+        case .semResposta: "O app não respondeu. Veja se ele está travado e tente de novo. Nada foi lido."
         case .janela: "Este app não tem uma janela aberta que eu possa ler. Nada foi lido."
         }
     }
@@ -39,26 +41,31 @@ public struct LeitorPorAcessibilidade: LeitorDoMac {
     /// com o nome e a identidade que o macOS dá a ele.
     public func percorrer(_ app: AppDoMac) async throws -> (app: AppDoMac, titulo: String, lido: Percurso) {
         guard permitido() else { throw FaltaParaLer.permissao }
-        guard let aberto = Self.aberto(app) else { throw FaltaParaLer.appFechado }
+        let abertos = Self.abertos(app)
+        guard let aberto = abertos.first else { throw FaltaParaLer.appFechado }
+        guard abertos.count == 1 else { throw FaltaParaLer.doisAbertos }
         let (pid, dele) = (aberto.processIdentifier, AppDoMac(nome: aberto.localizedName ?? app.nome, identidade: aberto.bundleIdentifier))
         let leitura = Task.detached { [teto] in
             let raiz = NoDoMac(elemento: AXUIElementCreateApplication(pid))
-            AXUIElementSetMessagingTimeout(raiz.elemento, 0.5)
-            let janela =
-                raiz.no(kAXFocusedWindowAttribute) ?? raiz.no(kAXMainWindowAttribute) ?? raiz.nos(kAXWindowsAttribute).first
-            guard let janela else { throw FaltaParaLer.janela }
-            return (dele, janela.titulo, try Percurso.ler(janela, teto: teto))
+            NoDoMac.prazoCurto()
+            do {
+                // Esta pergunta faz o Chrome mostrar a página.
+                _ = try raiz.papel
+                let daFrente = try raiz.no(kAXFocusedWindowAttribute) ?? raiz.no(kAXMainWindowAttribute)
+                let janela = try daFrente ?? raiz.nos(kAXWindowsAttribute).first
+                guard let janela else { throw FaltaParaLer.janela }
+                return (dele, try janela.titulo, try Percurso.ler(janela, teto: teto))
+            } catch is SemResposta { throw FaltaParaLer.semResposta }
         }
         return try await withTaskCancellationHandler { try await leitura.value } onCancel: { leitura.cancel() }
     }
 
-    /// Pela identidade, se houver uma, ou pelo nome que o macOS mostra. Dois com o mesmo nome não servem.
-    public static func aberto(_ app: AppDoMac) -> NSRunningApplication? {
-        let abertos = NSWorkspace.shared.runningApplications.filter {
+    /// Pela identidade, se houver uma, ou pelo nome que o macOS mostra.
+    public static func abertos(_ app: AppDoMac) -> [NSRunningApplication] {
+        NSWorkspace.shared.runningApplications.filter {
             app.identidade.map { [atual = $0.bundleIdentifier] in atual?.lowercased() == $0.lowercased() }
                 ?? ($0.localizedName?.lowercased() == app.nome.lowercased())
         }
-        return abertos.count == 1 ? abertos[0] : nil
     }
 
     public static func monitores() -> [Monitor] {

@@ -8,12 +8,13 @@ import Percurso
 
 /// Um app de verdade, com a janela inventada. A pasta do Electron faz a leitura pedir o ajuste.
 final class AppDeTeste {
-    let identidade = "com.exemplo.janela-\(UUID().uuidString.prefix(8))"
+    let identidade: String
     let processo = Process()
     private let saida = Pipe()
     private let pasta = FileManager.default.temporaryDirectory.appendingPathComponent("janela-\(UUID().uuidString)")
 
-    init(electron: Bool = false) throws {
+    init(electron: Bool = false, identidade: String? = nil) throws {
+        self.identidade = identidade ?? "com.exemplo.janela-\(UUID().uuidString.prefix(8))"
         let conteudo = pasta.appendingPathComponent("Janela.app/Contents")
         let programa = conteudo.appendingPathComponent("MacOS/JanelaDeTeste")
         let arquivos = FileManager.default
@@ -24,7 +25,7 @@ final class AppDeTeste {
         }
         try arquivos.copyItem(at: produto("JanelaDeTeste"), to: programa)
         let dados: [String: Any] = [
-            "CFBundleIdentifier": identidade, "CFBundleName": "Janela", "CFBundleExecutable": "JanelaDeTeste",
+            "CFBundleIdentifier": self.identidade, "CFBundleName": "Janela", "CFBundleExecutable": "JanelaDeTeste",
             "CFBundlePackageType": "APPL",
         ]
         try PropertyListSerialization.data(fromPropertyList: dados, format: .xml, options: 0)
@@ -52,7 +53,11 @@ final class AppDeTeste {
         }
     }
 
+    /// Como um app travado: existe, e não responde a nada.
+    func travar(_ sim: Bool) { kill(processo.processIdentifier, sim ? SIGSTOP : SIGCONT) }
+
     func fechar() {
+        travar(false)
         processo.terminate()
         processo.waitUntilExit()
         try? FileManager.default.removeItem(at: pasta)
@@ -104,6 +109,29 @@ struct LeituraNoMacTests {
         #expect(lido.itens.count == 2 && lido.parada == .itens)
     }
 
+    @Test("Um app travado não prende a leitura")
+    func travado() async throws {
+        let app = try AppDeTeste()
+        defer { app.fechar() }
+        app.travar(true)
+        let inicio = ContinuousClock.now
+        await #expect(throws: FaltaParaLer.semResposta) {
+            try await LeitorPorAcessibilidade().janela(de: AppDoMac(nome: "x", identidade: app.identidade))
+        }
+        #expect(ContinuousClock.now - inicio < .seconds(3))
+    }
+
+    @Test("Com dois apps iguais abertos, não escolhe um")
+    func doisIguais() async throws {
+        let app = try AppDeTeste()
+        defer { app.fechar() }
+        let outro = try AppDeTeste(identidade: app.identidade)
+        defer { outro.fechar() }
+        await #expect(throws: FaltaParaLer.doisAbertos) {
+            try await LeitorPorAcessibilidade().janela(de: AppDoMac(nome: "x", identidade: app.identidade))
+        }
+    }
+
     @Test("Um app que não está aberto é dito, e nada é lido")
     func fechado() async throws {
         await #expect(throws: FaltaParaLer.appFechado) {
@@ -145,22 +173,47 @@ struct ContarJanelaTests {
         let gravado = try String(contentsOf: pasta.appendingPathComponent("contagem-1.json"), encoding: .utf8)
         let contado = try JSONDecoder().decode(Contagem.self, from: Data(gravado.utf8))
         #expect(contado.itensPorPapel["senha"] == 1 && contado.itensPorPapel["campo"] == 2, "\(gravado)")
+        // O botão que só apareceu 2 segundos depois do ajuste também entra.
+        #expect(contado.itensPorPapel["botão"] == 5, "\(gravado)")
+        #expect(contado.parouDeMudar && contado.ajuste == .ligado && contado.semResposta == 0, "\(gravado)")
         #expect(contado.segundos.count == 10 && contado.picoDeMemoriaMB > 0 && contado.monitores > 0)
-        for texto in ["ana-inventada", "rosa azul", "Apelido", "Código", "Bem-vinda", "Continuar", "Entrar na conta", app.identidade] {
+        for texto in ["ana-inventada", "rosa azul", "Apelido", "Código", "Bem-vinda", "Continuar", "Lisboa", "Entrar na conta", app.identidade] {
             #expect(!gravado.contains(texto), "\(texto): \(gravado)")
         }
     }
 
-    @Test("Ctrl+C para na hora, desfaz o ajuste e não grava")
-    func cancelar() async throws {
+    @Test("Ctrl+C, fechar o Terminal e encerrar param na hora, desfazem o ajuste e não gravam", arguments: [SIGINT, SIGHUP, SIGTERM])
+    func cancelar(sinal: Int32) async throws {
+        let app = try AppDeTeste(electron: true)
+        defer { app.fechar() }
+        // Pelo nome que o macOS mostra, como a pessoa escreveria.
+        let nome = NSRunningApplication(processIdentifier: app.processo.processIdentifier)?.localizedName
+        let contagem = try contar(sinal == SIGHUP ? try #require(nome) : app.identidade)
+        try app.esperar("ligado")
+        kill(contagem.processIdentifier, sinal)
+        try app.esperar("desligado")
+        contagem.waitUntilExit()
+        #expect(contagem.terminationStatus == 1 && gravados().isEmpty, "\(gravados())")
+    }
+
+    @Test("Com o app travado, Ctrl+C ainda para, e o ajuste é desfeito quando ele volta")
+    func travadoNoMeio() async throws {
         let app = try AppDeTeste(electron: true)
         defer { app.fechar() }
         let contagem = try contar(app.identidade)
         try app.esperar("ligado")
+        app.travar(true)
+        try await Task.sleep(for: .milliseconds(300))
+        let inicio = ContinuousClock.now
         contagem.interrupt()
-        try app.esperar("desligado")
         contagem.waitUntilExit()
-        #expect(contagem.terminationStatus == 1 && gravados().isEmpty, "\(gravados())")
+        #expect(ContinuousClock.now - inicio < .seconds(2))
+        #expect(gravados() == ["ajustes.json"])
+        app.travar(false)
+        let proxima = try contar("com.exemplo.nenhum")
+        try app.esperar("desligado")
+        proxima.waitUntilExit()
+        #expect(gravados().isEmpty, "\(gravados())")
     }
 
     @Test("Depois de uma queda, a próxima abertura desfaz o ajuste")

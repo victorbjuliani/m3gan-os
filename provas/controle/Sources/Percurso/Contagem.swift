@@ -12,6 +12,11 @@ public struct Contagem: Codable, Equatable, Sendable {
     public private(set) var itensDeNomeRepetido = 0
     /// Os controles que ficariam fora de uma lista cortada em `corte`.
     public private(set) var controlesAlemDoCorte = 0
+    /// O que o app não respondeu a tempo. Com muitos, a contagem está incompleta.
+    public let semResposta: Int
+    /// `false` se a janela ainda mudava quando foi contada.
+    public let parouDeMudar: Bool
+    public let ajuste: Ajuste
     public let monitores: Int
     public let parada: Percurso.Parada?
     /// De cada leitura seguida da mesma janela.
@@ -20,9 +25,13 @@ public struct Contagem: Codable, Equatable, Sendable {
 
     static let corte = 150
 
-    public init(_ lido: Percurso, monitores: [Monitor], segundos: [Double], picoDeMemoriaMB: Int) {
-        (self.monitores, parada) = (monitores.count, lido.parada)
-        (self.segundos, self.picoDeMemoriaMB) = (segundos, picoDeMemoriaMB)
+    public init(
+        _ lido: Percurso, monitores: [Monitor], segundos: [Double], picoDeMemoriaMB: Int, parouDeMudar: Bool,
+        ajuste: Ajuste
+    ) {
+        (self.monitores, parada, semResposta) = (monitores.count, lido.parada, lido.semResposta)
+        (self.segundos, self.picoDeMemoriaMB, self.parouDeMudar) = (segundos, picoDeMemoriaMB, parouDeMudar)
+        self.ajuste = ajuste
         var iguais: [ItemLido: Int] = [:]
         for item in lido.itens {
             let papel =

@@ -1,20 +1,27 @@
 import Leitura
 
+/// O app não disse se tem o valor. É diferente de não ter: pode ser um campo de senha.
+public struct SemResposta: Error {
+    public init() {}
+}
+
+private struct SemTempo: Error {}
+
 /// Um pedaço da janela, como a API de Acessibilidade o descreve. Quem implementa só busca cada
-/// valor quando ele é pedido.
+/// valor quando ele é pedido, vazio se o app não o tem, e lança `SemResposta` se o app não disse.
 public protocol No {
-    var papel: String { get }
-    var subpapel: String { get }
-    var titulo: String { get }
-    var descricao: String { get }
+    var papel: String { get throws }
+    var subpapel: String { get throws }
+    var titulo: String { get throws }
+    var descricao: String { get throws }
     /// O texto que mostra o que pôr num campo vazio.
-    var dica: String { get }
+    var dica: String { get throws }
     /// O que está escrito. Nunca é pedido a um campo de senha.
-    var conteudo: String { get }
+    var conteudo: String { get throws }
     /// O texto que o app diz ser o rótulo deste item.
-    var rotulo: String { get }
-    var lugar: Retangulo? { get }
-    var filhos: [Self] { get }
+    var rotulo: String { get throws }
+    var lugar: Retangulo? { get throws }
+    var filhos: [Self] { get throws }
 }
 
 /// Quanto uma leitura pode custar. Um app travado não pode prender a nossa.
@@ -35,6 +42,8 @@ public struct Percurso: Sendable {
     public let itens: [ItemLido]
     /// `nil` se a janela foi lida até o fim.
     public let parada: Parada?
+    /// Os pedaços que o app não deixou ler a tempo. Eles e o que está dentro ficam de fora.
+    public var semResposta = 0
 
     /// O nome de cada papel é nosso, de uma lista fechada: o texto do app não chega ao papel.
     static let papeis = [
@@ -52,39 +61,67 @@ extension Percurso {
     /// Lê a árvore de cima para baixo. Lança `CancellationError` se a `Task` for cancelada.
     public static func ler<N: No>(_ janela: N, teto: Teto = Teto()) throws -> Percurso {
         let fim = ContinuousClock.now + teto.tempo
-        var (pilha, achados, vistos) = ([janela], [Achado](), 0)
-        var parada: Parada?
-        while let no = pilha.popLast() {
+        /// Confere entre uma pergunta e outra. Um app travado só prende a que está em andamento.
+        func pedir<T>(_ valor: @autoclosure () throws -> T) throws -> T {
             try Task.checkCancellation()
+            guard ContinuousClock.now < fim else { throw SemTempo() }
+            return try valor()
+        }
+        var (pilha, achados, vistos, semResposta) = ([janela], [Achado](), 0, 0)
+        var parada: Parada?
+        while parada == nil, let no = pilha.popLast() {
             if vistos == teto.nos { parada = .nos }
             if achados.count == teto.itens { parada = .itens }
-            if ContinuousClock.now >= fim { parada = .tempo }
             if parada != nil { break }
             vistos += 1
-            let papel = no.papel
-            // Nada é lido de um campo de senha nem do que está dentro dele.
-            if papel == "AXSecureTextField" || no.subpapel == "AXSecureTextField" {
-                achados.append(Achado(tipo: .senha, nome: "", lugar: no.lugar))
-                continue
-            }
-            if let achado = achado(no, papel) { achados.append(achado) }
-            // O texto de um botão se repete dentro dele.
-            if papeis[papel] == nil && !comTexto.contains(papel) { pilha += no.filhos.reversed() }
+            do {
+                let papel = try pedir(no.papel)
+                // Nada é lido de um campo de senha nem do que está dentro dele.
+                let protegido = "AXSecureTextField"
+                if try papel == protegido || pedir(no.subpapel) == protegido {
+                    achados.append(Achado(tipo: .senha, nome: "", lugar: try pedir(no.lugar)))
+                    continue
+                }
+                // A tabela da web dá cada célula pela linha e de novo pela coluna.
+                if papel == "AXColumn" { continue }
+                // O texto de um botão se repete dentro dele. O de um título, nos filhos.
+                let filhos = papeis[papel] == nil && papel != "AXStaticText" ? try pedir(no.filhos) : []
+                if papel != "AXHeading" || filhos.isEmpty {
+                    let lugar = try pedir(no.lugar)
+                    let temTamanho = lugar.map { $0.largura > 1 && $0.altura > 1 } ?? false
+                    if comTexto.contains(papel), temTamanho {
+                        let textos = [try pedir(no.conteudo), try pedir(no.titulo), try pedir(no.descricao)]
+                        let texto = textos.first { !$0.isEmpty }
+                        achados += texto.map { [Achado(tipo: .texto, nome: $0, lugar: lugar)] } ?? []
+                    } else if let nosso = papeis[papel], temTamanho {
+                        let nomes = [try pedir(no.rotulo), try pedir(no.titulo), try pedir(no.descricao)]
+                        let rotulo = try nomes.first { !$0.isEmpty } ?? pedir(no.dica)
+                        var achado = Achado(tipo: .controle(papel: nosso), nome: rotulo, lugar: lugar)
+                        if achado.temValor { (achado.nome, achado.rotulo) = (try pedir(no.conteudo), rotulo) }
+                        achados.append(achado)
+                    }
+                }
+                pilha += filhos.reversed()
+            } catch is SemResposta { semResposta += 1 } catch is SemTempo { parada = .tempo }
         }
-        return Percurso(itens: rotular(emOrdem(achados)).map(\.item), parada: parada)
+        return Percurso(itens: rotular(emOrdem(achados)).map(\.item), parada: parada, semResposta: semResposta)
     }
 
-    private static func achado<N: No>(_ no: N, _ papel: String) -> Achado? {
-        guard let lugar = no.lugar, lugar.largura > 1, lugar.altura > 1 else { return nil }
-        if comTexto.contains(papel) {
-            let texto = [no.conteudo, no.titulo, no.descricao].first { !$0.isEmpty }
-            return texto.map { Achado(tipo: .texto, nome: $0, lugar: lugar) }
+    /// Espera a janela parar de mudar: a mesma contagem duas vezes seguidas, depois do `minimo`. Um
+    /// app feito com Chromium só começa a montar a árvore 2 segundos depois do primeiro pedido.
+    /// Devolve se ela parou antes do `limite`.
+    public static func esperarParar(
+        minimo: Duration = .seconds(3), limite: Duration = .seconds(15), passo: Duration = .milliseconds(500),
+        contar: () async throws -> Int
+    ) async throws -> Bool {
+        let inicio = ContinuousClock.now
+        var anterior: Int?
+        while ContinuousClock.now - inicio < limite {
+            let agora = try await contar()
+            if agora == anterior, ContinuousClock.now - inicio >= minimo { return true }
+            anterior = agora
+            try await Task.sleep(for: passo)
         }
-        guard let nosso = papeis[papel] else { return nil }
-        let rotulos = [no.rotulo, no.titulo, no.descricao, no.dica]
-        let rotulo = rotulos.first { !$0.isEmpty } ?? ""
-        let achado = Achado(tipo: .controle(papel: nosso), nome: rotulo, lugar: lugar)
-        guard achado.temValor else { return achado }
-        return Achado(tipo: achado.tipo, nome: no.conteudo, rotulo: rotulo, lugar: lugar)
+        return false
     }
 }

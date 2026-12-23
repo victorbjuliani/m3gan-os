@@ -21,6 +21,13 @@ final class App: NSApplication {
         guard nome.rawValue == "AXManualAccessibility" else { return super.accessibilitySetValue(valor, forAttribute: nome) }
         ligado = valor as? Bool ?? false
         dizer(ligado ? "ligado" : "desligado")
+        // Como o Electron, que só monta a janela 2 segundos depois do pedido.
+        guard ligado else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+            let atrasado = NSButton(title: "Chegou depois", target: nil, action: nil)
+            atrasado.frame = NSRect(x: 260, y: 60, width: 120, height: 30)
+            janela.contentView?.addSubview(atrasado)
+        }
     }
 }
 
@@ -54,7 +61,8 @@ for vista: NSView in [
 ] {
     janela.contentView?.addSubview(vista)
 }
-let (cidade, lisboa) = (rotulo("Cidade", 20), campo(NSTextField(), "Lisboa", em: NSRect(x: 380, y: 230, width: 100, height: 24)))
+let cidade = rotulo("Cidade", 20)
+let lisboa = campo(NSTextField(), "Lisboa", em: NSRect(x: 380, y: 230, width: 100, height: 24))
 lisboa.setAccessibilityTitleUIElement(cidade)
 janela.contentView?.addSubview(cidade)
 janela.contentView?.addSubview(lisboa)
