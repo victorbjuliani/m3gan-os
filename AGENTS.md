@@ -21,7 +21,7 @@ Valem para pessoas e agentes de IA. O que o produto pretende ser está em [PRODU
 ## Revisão e merge
 
 - Quem escreveu não aprova. A revisão é um comentário na PR que começa com `Veredito: APPROVE no SHA <completo>` ou `Veredito: REQUEST CHANGES no SHA <completo>`.
-- Ferramenta de medição em `provas/`, que não vai para o produto e não age em outro app, passa por uma revisão só, contra a lista de segurança da issue, na seção Revisão. A aprovação no SHA atual continua obrigatória. Se a revisão pedir correção, a volta confere só os pontos pedidos e o que mudou. O que ficar fora da lista vira issue e não segura o merge, salvo falha de segurança. Essa regra nunca vale para `nucleo/`, `mac/`, workflow que recebe segredo ou código que age em outro app.
+- Ferramenta de medição passa por uma revisão só, contra a lista de segurança da issue, na seção Revisão. Isso vale para PR que só mexe em `provas/` e no workflow da ferramenta, com código que não vai para o produto e não age em outro app: não clica, não digita, não abre nada e não muda ajuste. Se a revisão pedir correção, a volta confere só os pontos pedidos e o que mudou. A aprovação no SHA atual continua obrigatória. A regra nunca vale para `nucleo/`, `mac/`, workflow que recebe segredo ou código que age em outro app.
 - O merge é por squash e exige PR fora de rascunho, sem conflito, com a base em dia, aprovação no SHA atual, conversas resolvidas e checks verdes.
 - Enquanto não houver CI, a verificação local colada na PR e repetida pelo revisor no mesmo SHA substitui os checks. A primeira PR com código executável cria a CI.
 - PR de fora precisa do ok do dono do repositório.
