@@ -1,0 +1,176 @@
+import AppKit
+import Foundation
+import Testing
+
+import Leitura
+@testable import LeituraNoMac
+import Percurso
+
+/// Um app de verdade, com a janela inventada. A pasta do Electron faz a leitura pedir o ajuste.
+final class AppDeTeste {
+    let identidade = "com.exemplo.janela-\(UUID().uuidString.prefix(8))"
+    let processo = Process()
+    private let saida = Pipe()
+    private let pasta = FileManager.default.temporaryDirectory.appendingPathComponent("janela-\(UUID().uuidString)")
+
+    init(electron: Bool = false) throws {
+        let conteudo = pasta.appendingPathComponent("Janela.app/Contents")
+        let programa = conteudo.appendingPathComponent("MacOS/JanelaDeTeste")
+        let arquivos = FileManager.default
+        try arquivos.createDirectory(at: programa.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if electron {
+            let framework = conteudo.appendingPathComponent("Frameworks/Electron Framework.framework")
+            try arquivos.createDirectory(at: framework, withIntermediateDirectories: true)
+        }
+        try arquivos.copyItem(at: produto("JanelaDeTeste"), to: programa)
+        let dados: [String: Any] = [
+            "CFBundleIdentifier": identidade, "CFBundleName": "Janela", "CFBundleExecutable": "JanelaDeTeste",
+            "CFBundlePackageType": "APPL",
+        ]
+        try PropertyListSerialization.data(fromPropertyList: dados, format: .xml, options: 0)
+            .write(to: conteudo.appendingPathComponent("Info.plist"))
+        processo.executableURL = programa
+        processo.standardOutput = saida
+        try processo.run()
+        try esperar("pronta")
+    }
+
+    /// Lê o que o app diz, uma linha por vez.
+    func esperar(_ linha: String) throws {
+        #expect(proximaLinha() == linha)
+    }
+
+    func proximaLinha() -> String {
+        var linha = Data()
+        while true {
+            let letra = saida.fileHandleForReading.readData(ofLength: 1)
+            if letra.isEmpty || letra == Data("\n".utf8) { return String(decoding: linha, as: UTF8.self) }
+            linha += letra
+        }
+    }
+
+    func fechar() {
+        processo.terminate()
+        processo.waitUntilExit()
+        try? FileManager.default.removeItem(at: pasta)
+    }
+}
+
+/// O programa que o `swift test` compilou junto com os testes.
+func produto(_ nome: String) -> URL {
+    URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+        .appendingPathComponent("../../.build/debug/\(nome)").standardizedFileURL
+}
+
+@Suite("Leitura no Mac", .serialized, .timeLimit(.minutes(2)))
+struct LeituraNoMacTests {
+    @Test("Lê só a janela da frente, em ordem, e nunca o conteúdo do campo de senha")
+    func janela() async throws {
+        let app = try AppDeTeste()
+        defer { app.fechar() }
+        let lida = try await LeitorPorAcessibilidade().janela(de: AppDoMac(nome: "x", identidade: app.identidade))
+        #expect(lida.app.identidade == app.identidade && lida.titulo == "Entrar na conta")
+        #expect(!lida.monitores.isEmpty)
+        let nomes = lida.itens.filter { !$0.nome.isEmpty }.map(\.nome)
+        #expect(nomes.filter(["Bem-vinda", "Apelido", "ana-inventada", "Código", "Continuar"].contains)
+            == ["Bem-vinda", "Apelido", "ana-inventada", "Código", "Continuar"], "\(lida.itens)")
+        #expect(lida.itens.first { $0.nome == "ana-inventada" }?.detalhe == "Apelido")
+        #expect(lida.itens.filter { $0.tipo == .senha }.count == 1)
+        #expect(!"\(lida)".contains("rosa azul") && !"\(lida)".contains("texto-de-tras"), "\(lida.itens)")
+        for item in lida.itens { #expect(Posicao(de: item.lugar, em: lida.monitores) != nil, "\(item)") }
+    }
+
+    @Test("Sem a permissão, diz o que falta e não lê")
+    func semPermissao() async throws {
+        let app = try AppDeTeste()
+        defer { app.fechar() }
+        await #expect(throws: FaltaParaLer.permissao) {
+            try await LeitorPorAcessibilidade(permitido: { false }).janela(de: AppDoMac(nome: "x", identidade: app.identidade))
+        }
+        #expect(FaltaParaLer.permissao.description.contains("Privacidade e Segurança"))
+    }
+
+    @Test("O teto para a leitura de um app de verdade")
+    func teto() async throws {
+        let app = try AppDeTeste()
+        defer { app.fechar() }
+        let leitor = LeitorPorAcessibilidade(teto: Teto(itens: 2))
+        let lido = try await leitor.percorrer(AppDoMac(nome: "x", identidade: app.identidade)).lido
+        #expect(lido.itens.count == 2 && lido.parada == .itens)
+    }
+
+    @Test("Um app que não está aberto é dito, e nada é lido")
+    func fechado() async throws {
+        await #expect(throws: FaltaParaLer.appFechado) {
+            try await LeitorPorAcessibilidade().janela(de: AppDoMac(nome: "x", identidade: "com.exemplo.nenhum"))
+        }
+    }
+}
+
+@Suite("Programa de contagem", .serialized, .timeLimit(.minutes(2)))
+struct ContarJanelaTests {
+    private let casa = FileManager.default.temporaryDirectory.appendingPathComponent("casa-\(UUID().uuidString)")
+    private var pasta: URL { casa.appendingPathComponent("Library/Application Support/M3gan OS Contagem") }
+
+    private func gravados() -> [String] {
+        ((try? FileManager.default.contentsOfDirectory(atPath: pasta.path)) ?? []).sorted()
+    }
+
+    /// Numa pasta de usuário só do teste.
+    private func contar(_ identidade: String) throws -> Process {
+        try FileManager.default.createDirectory(at: casa, withIntermediateDirectories: true)
+        let processo = Process()
+        processo.executableURL = produto("ContarJanela")
+        processo.arguments = [identidade]
+        processo.environment = ProcessInfo.processInfo.environment.merging(["CFFIXED_USER_HOME": casa.path]) { $1 }
+        processo.standardOutput = FileHandle.nullDevice
+        try processo.run()
+        return processo
+    }
+
+    @Test("Grava só números, e desfaz o ajuste ao sair")
+    func grava() async throws {
+        let app = try AppDeTeste(electron: true)
+        defer { app.fechar() }
+        let contagem = try contar(app.identidade)
+        try app.esperar("ligado")
+        try app.esperar("desligado")
+        contagem.waitUntilExit()
+        #expect(contagem.terminationStatus == 0 && gravados() == ["contagem-1.json"])
+        let gravado = try String(contentsOf: pasta.appendingPathComponent("contagem-1.json"), encoding: .utf8)
+        let contado = try JSONDecoder().decode(Contagem.self, from: Data(gravado.utf8))
+        #expect(contado.itensPorPapel["senha"] == 1 && contado.itensPorPapel["campo"] == 1, "\(gravado)")
+        #expect(contado.segundos.count == 10 && contado.picoDeMemoriaMB > 0 && contado.monitores > 0)
+        for texto in ["ana-inventada", "rosa azul", "Apelido", "Código", "Bem-vinda", "Continuar", "Entrar na conta", app.identidade] {
+            #expect(!gravado.contains(texto), "\(texto): \(gravado)")
+        }
+    }
+
+    @Test("Ctrl+C para na hora, desfaz o ajuste e não grava")
+    func cancelar() async throws {
+        let app = try AppDeTeste(electron: true)
+        defer { app.fechar() }
+        let contagem = try contar(app.identidade)
+        try app.esperar("ligado")
+        contagem.interrupt()
+        try app.esperar("desligado")
+        contagem.waitUntilExit()
+        #expect(contagem.terminationStatus == 1 && gravados().isEmpty, "\(gravados())")
+    }
+
+    @Test("Depois de uma queda, a próxima abertura desfaz o ajuste")
+    func queda() async throws {
+        let app = try AppDeTeste(electron: true)
+        defer { app.fechar() }
+        let caiu = try contar(app.identidade)
+        try app.esperar("ligado")
+        kill(caiu.processIdentifier, SIGKILL)
+        caiu.waitUntilExit()
+        #expect(gravados() == ["ajustes.json"])
+        // Mesmo que o app pedido agora seja outro.
+        let proxima = try contar("com.exemplo.nenhum")
+        try app.esperar("desligado")
+        proxima.waitUntilExit()
+        #expect(gravados().isEmpty, "\(gravados())")
+    }
+}
