@@ -54,10 +54,10 @@ pub(crate) struct Contas {
 
 impl Falha {
     /// Uma falha sem identidade não junta dois apps que a têm: só quem tem serve de `referencia`
-    /// para quem não tem.
+    /// para quem não tem. Abrir é de qualquer app, mas não junta as falhas dos outros.
     fn no_app_de(&self, referencia: &Self) -> bool {
         let (Some((nome, dela)), Some((outro, dele))) = (&self.app, &referencia.app) else {
-            return true;
+            return self.app.is_none();
         };
         let (dela, dele) = (dela.as_deref(), dele.as_deref());
         let junta = conhecida(dele).is_some() || conhecida(dela).is_none();

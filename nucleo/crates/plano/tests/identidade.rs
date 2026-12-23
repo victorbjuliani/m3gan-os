@@ -407,23 +407,32 @@ async fn o_que_ja_estava_na_tela_nao_prova_mesmo_se_a_identidade_chega_depois() 
 
 #[tokio::test]
 async fn o_que_mudou_entre_o_plano_e_o_passo_nao_conta_como_ja_visto() {
-    for acao in ACOES.into_iter().chain([r#"{"abrir": "Mail"}"#]) {
-        for (efeito, com, sem) in [(APARECE, "Pronto", "Nada"), (SOME, "Nada", "Rascunho")] {
-            if efeito == SOME && acao.contains("abrir") {
-                continue;
-            }
-            let caso = format!("{acao} {efeito}");
+    let no_texto = |texto: &str| em(MAIL, "Entrada", texto);
+    let num_elemento = |nome: &str| {
+        let mut tela = tela("Entrada", &["Abrir", "Seguir", nome], "");
+        (tela.app, tela.identidade) = (MAIL.0.into(), Some(MAIL.1.into()));
+        tela
+    };
+    let onde: [&dyn Fn(&str) -> Tela; 2] = [&no_texto, &num_elemento];
+    let aparece = (APARECE, "Pronto", "Nada");
+    let mut casos = vec![(r#"{"abrir": "Mail"}"#, aparece)];
+    for acao in ACOES {
+        casos.extend([(acao, aparece), (acao, (SOME, "Nada", "Rascunho"))]);
+    }
+    for (acao, (efeito, com, sem)) in casos {
+        for (n, com_o_nome) in onde.iter().enumerate() {
+            let caso = format!("{acao} {efeito} {n}");
             let planos = vec![plano(&[
                 passo("primeiro", acao, efeito),
                 clicar("Seguir", "Fim"),
             ])];
             let mut cena = cena(modelo(planos, sem_escolha), regras(livre), true);
             // O efeito estava na tela do plano, sumiu antes do passo e voltou por causa dele.
-            let volta = cena.ler(&em(MAIL, "Entrada", com), 100, Nenhuma).await;
+            let volta = cena.ler(&com_o_nome(com), 100, Nenhuma).await;
             assert_eq!(volta, "olhar", "{caso}");
-            let agir = cena.ler(&em(MAIL, "Entrada", sem), 100, Nenhuma).await;
+            let agir = cena.ler(&com_o_nome(sem), 100, Nenhuma).await;
             assert!(agir.starts_with("agir primeiro"), "{caso}: {agir}");
-            conferir(cena, &em(MAIL, "Entrada", com), Segue, &caso).await;
+            conferir(cena, &com_o_nome(com), Segue, &caso).await;
         }
     }
 }

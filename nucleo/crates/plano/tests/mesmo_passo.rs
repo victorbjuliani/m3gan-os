@@ -172,6 +172,11 @@ fn no_alvo(alvo: &str) -> [Tentativa; 2] {
     ]
 }
 
+/// Abrir um app falha sem ser de app nenhum, e não pode juntar as falhas dos outros.
+fn abrir_loja() -> Tentativa {
+    tentativa(r#"{"abrir": "Loja"}"#)
+}
+
 const ANA: &str = "botão: Excluir (Ana)";
 const BIA: &str = "botão: Excluir (Bia)";
 const SALVAR: &str = "botão: Salvar (na barra)";
@@ -257,6 +262,8 @@ async fn tres_falhas_do_mesmo_passo_param_escrito_de_qualquer_jeito() {
         for com_aviso in [false, true] {
             let tentativas = iguais.clone().map(|uma| Tentativa { com_aviso, ..uma });
             assert_eq!(parou_na(&tentativas).await, Some(3), "{tentativas:#?}");
+            let com_abrir = [&[abrir_loja()], &tentativas[..]].concat();
+            assert_eq!(parou_na(&com_abrir).await, Some(4), "{com_abrir:#?}");
         }
     }
 }
@@ -320,6 +327,12 @@ async fn passos_diferentes_nao_se_somam() {
             }
             let tentativas = [um.clone(), outro.clone(), um.clone()];
             assert_eq!(parou_na(&tentativas).await, None, "{tentativas:#?}");
+            for com_abrir in [
+                [&[abrir_loja()], &tentativas[..]].concat(),
+                [&tentativas[..], &[abrir_loja()]].concat(),
+            ] {
+                assert_eq!(parou_na(&com_abrir).await, None, "{com_abrir:#?}");
+            }
         }
     }
 }
