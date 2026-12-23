@@ -1,0 +1,525 @@
+use std::fs;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::mpsc;
+use std::thread;
+use std::time::{Duration, Instant, SystemTime};
+
+use rusqlite::Connection;
+
+use crate::banco::{ARQUIVO, Banco, migrar};
+use crate::canal::Ordem;
+use crate::*;
+
+/// Pasta própria de cada teste, apagada no fim.
+struct Pasta(PathBuf);
+
+impl Pasta {
+    fn nova() -> Self {
+        static PROXIMA: AtomicU32 = AtomicU32::new(0);
+        let nome = format!(
+            "interacoes-{}-{}",
+            std::process::id(),
+            PROXIMA.fetch_add(1, Ordering::Relaxed)
+        );
+        let pasta = std::env::temp_dir().join(nome);
+        fs::create_dir(&pasta).unwrap();
+        Self(pasta)
+    }
+
+    fn abrir(&self) -> CanalDaPessoa {
+        CanalDaPessoa::abrir(&self.0).unwrap()
+    }
+
+    fn arquivo(&self) -> PathBuf {
+        self.0.join(ARQUIVO)
+    }
+
+    /// Procura nos bytes de tudo o que está na pasta, incluindo o diário do SQLite.
+    fn contem(&self, trecho: &str) -> bool {
+        fs::read_dir(&self.0).unwrap().any(|arquivo| {
+            let bytes = fs::read(arquivo.unwrap().path()).unwrap();
+            bytes
+                .windows(trecho.len())
+                .any(|parte| parte == trecho.as_bytes())
+        })
+    }
+}
+
+impl Drop for Pasta {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn dados() -> Dados {
+    Dados {
+        quando: SystemTime::now(),
+        apps: vec![App::novo("com.exemplo.Agenda").unwrap()],
+        passos: 3,
+        resultado: Resultado::Concluido,
+        duracao: Duration::from_millis(1500),
+        custo_em_microdolares: Some(420),
+        leu_de_fora: false,
+    }
+}
+
+fn pedidos(canal: &CanalDaPessoa) -> Vec<String> {
+    let lista = canal.listar().unwrap();
+    lista
+        .into_iter()
+        .map(|interacao| interacao.pedido)
+        .collect()
+}
+
+#[test]
+fn guarda_todos_os_campos_e_sobrevive_a_reabertura() {
+    let pasta = Pasta::nova();
+    let canal = pasta.abrir();
+    let mut esperados = dados();
+    esperados
+        .apps
+        .push(App::novo("com.exemplo.Correio").unwrap());
+    esperados.leu_de_fora = true;
+    let id = canal.registrar(Meio::Voz, "abre a agenda".into(), esperados.clone());
+    canal.avaliar(id, Avaliacao::Boa);
+    canal.indicar_trabalho(id, "Projeto Girassol".into());
+    drop(canal);
+
+    let lista = pasta.abrir().listar().unwrap();
+    assert_eq!(lista.len(), 1);
+    let lida = &lista[0];
+    assert_eq!(lida.id, id);
+    assert_eq!(lida.origem, Origem::Voz);
+    assert_eq!(lida.pedido, "abre a agenda");
+    assert_eq!(lida.avaliacao, Some(Avaliacao::Boa));
+    assert_eq!(lida.trabalho.as_deref(), Some("Projeto Girassol"));
+    assert_eq!(lida.corrige, None);
+    let diferenca = esperados.quando.duration_since(lida.dados.quando).unwrap();
+    assert!(diferenca < Duration::from_millis(1), "{diferenca:?}");
+    esperados.quando = lida.dados.quando;
+    assert_eq!(lida.dados, esperados);
+}
+
+#[test]
+fn guarda_cada_resultado_e_o_custo_vazio() {
+    let pasta = Pasta::nova();
+    let canal = pasta.abrir();
+    let todos = [
+        Resultado::Concluido,
+        Resultado::SemConfirmacao,
+        Resultado::Parado,
+        Resultado::Recusado,
+        Resultado::Travou,
+    ];
+    for resultado in todos {
+        let sem_custo = Dados {
+            resultado,
+            custo_em_microdolares: None,
+            ..dados()
+        };
+        canal.registrar(Meio::Texto, "x".into(), sem_custo);
+    }
+    let lista = canal.listar().unwrap();
+    let lidos: Vec<_> = lista.iter().rev().map(|i| i.dados.resultado).collect();
+    assert_eq!(lidos, todos);
+    assert!(
+        lista
+            .iter()
+            .all(|i| i.dados.custo_em_microdolares.is_none())
+    );
+}
+
+#[test]
+fn so_o_canal_da_pessoa_grava_voz_ou_texto() {
+    let pasta = Pasta::nova();
+    let canal = pasta.abrir();
+    canal.registrar(Meio::Voz, "a".into(), dados());
+    canal.registrar(Meio::Texto, "b".into(), dados());
+    canal.canal_de_fora().registrar("c".into(), dados());
+    let origens: Vec<_> = canal.listar().unwrap().iter().map(|i| i.origem).collect();
+    assert_eq!(origens, [Origem::OutroPrograma, Origem::Texto, Origem::Voz]);
+}
+
+#[test]
+fn correcao_fica_ligada_e_sobrevive_ao_fim_da_corrigida() {
+    let pasta = Pasta::nova();
+    let canal = pasta.abrir();
+    let errada = canal.registrar(Meio::Voz, "abre o correio".into(), dados());
+    let certa = canal.corrigir(errada, Meio::Voz, "não, a agenda".into(), dados());
+    assert_eq!(canal.listar().unwrap()[0].corrige, Some(errada));
+
+    assert!(canal.apagar(errada).unwrap());
+    let atrasada = canal.corrigir(errada, Meio::Texto, "a agenda".into(), dados());
+    let lista = canal.listar().unwrap();
+    assert_eq!(
+        lista.iter().map(|i| i.id).collect::<Vec<_>>(),
+        [atrasada, certa]
+    );
+    assert_eq!(lista[0].origem, Origem::Texto);
+    assert_eq!(lista[1].origem, Origem::Voz);
+    assert!(lista.iter().all(|i| i.corrige.is_none()));
+    assert_eq!(canal.falhas(), 0);
+}
+
+#[test]
+fn gravar_nao_espera_o_banco() {
+    let pasta = Pasta::nova();
+    let canal = pasta.abrir();
+    let (soltar, preso) = mpsc::channel::<()>();
+    let segurar = move |_: &mut Banco| {
+        let _ = preso.recv();
+    };
+    canal.porta.mandar(Ordem::Controlar(Box::new(segurar)));
+    let (avisar, voltaram) = mpsc::channel();
+    let no_prazo = thread::scope(|escopo| {
+        escopo.spawn(|| {
+            let id = canal.registrar(Meio::Voz, "um".into(), dados());
+            canal.corrigir(id, Meio::Voz, "dois".into(), dados());
+            canal.avaliar(id, Avaliacao::Ruim);
+            canal.indicar_trabalho(id, "Projeto".into());
+            canal.canal_de_fora().registrar("três".into(), dados());
+            avisar.send(()).unwrap();
+        });
+        // A gravação só é solta depois desta espera.
+        let no_prazo = voltaram.recv_timeout(Duration::from_secs(5)).is_ok();
+        soltar.send(()).unwrap();
+        no_prazo
+    });
+    assert!(no_prazo, "alguma gravação esperou o banco");
+    assert_eq!(pedidos(&canal), ["três", "dois", "um"]);
+}
+
+#[test]
+fn canal_fechado_nao_trava_quem_pede() {
+    let pasta = Pasta::nova();
+    let canal = pasta.abrir();
+    let de_fora = canal.canal_de_fora();
+    let (avisar, fechou) = mpsc::channel();
+    thread::spawn(move || {
+        drop(canal);
+        avisar.send(()).unwrap();
+    });
+    let no_prazo = fechou.recv_timeout(Duration::from_secs(5)).is_ok();
+    assert!(no_prazo, "o canal não fechou");
+    de_fora.registrar("tarde demais".into(), dados());
+    assert_eq!(de_fora.porta.falhas.load(Ordering::Relaxed), 1);
+    assert!(matches!(
+        de_fora.porta.pedir(|_| Ok(())),
+        Err(Erro::Fechado)
+    ));
+}
+
+/// Textos de vários tamanhos, dos que cabem numa página aos que ocupam a página inteira.
+fn encher(canal: &CanalDaPessoa) -> Vec<Id> {
+    let registrar = |n: usize| {
+        let pedido = format!("girassol {}", "azul ".repeat(n * 7 % 90));
+        let id = canal.registrar(Meio::Voz, pedido, dados());
+        canal.indicar_trabalho(id, "Projeto Margarida".into());
+        id
+    };
+    (0..120).map(registrar).collect()
+}
+
+#[test]
+fn apagar_uma_remove_do_arquivo_e_so_ela() {
+    let pasta = Pasta::nova();
+    let canal = pasta.abrir();
+    canal.registrar(Meio::Voz, "fica".into(), dados());
+    let id = canal.registrar(Meio::Voz, "girassol".into(), dados());
+    assert_eq!(canal.listar().unwrap().len(), 2);
+    assert!(pasta.contem("girassol"), "o teste precisa enxergar o texto");
+    assert!(canal.apagar(id).unwrap());
+    // Com o banco ainda aberto, quando o diário do SQLite está na pasta.
+    assert!(!pasta.contem("girassol"));
+    assert!(!canal.apagar(id).unwrap());
+    assert_eq!(pedidos(&canal), ["fica"]);
+}
+
+#[test]
+fn apagar_uma_a_uma_nao_deixa_resto() {
+    let pasta = Pasta::nova();
+    let canal = pasta.abrir();
+    let mut ids = encher(&canal);
+    // Fora de ordem, para o SQLite juntar e dividir páginas no caminho.
+    ids.sort_by_key(|id| id.0 * 37 % 101);
+    for id in ids {
+        assert!(canal.apagar(id).unwrap());
+    }
+    assert!(!pasta.contem("girassol"));
+    assert!(!pasta.contem("Margarida"));
+}
+
+#[test]
+fn trocar_o_trabalho_nao_deixa_o_nome_antigo_no_arquivo() {
+    let pasta = Pasta::nova();
+    let canal = pasta.abrir();
+    let id = canal.registrar(Meio::Voz, "x".into(), dados());
+    canal.indicar_trabalho(id, "Projeto Margarida".into());
+    canal.indicar_trabalho(id, "Outro".into());
+    canal.listar().unwrap();
+    assert!(!pasta.contem("Margarida"));
+}
+
+#[test]
+fn numero_apagado_nao_volta() {
+    let pasta = Pasta::nova();
+    let canal = pasta.abrir();
+    let antiga = canal.registrar(Meio::Voz, "x".into(), dados());
+    canal.apagar_tudo().unwrap();
+    drop(canal);
+    let nova = pasta.abrir().registrar(Meio::Voz, "y".into(), dados());
+    assert!(nova.0 > antiga.0);
+}
+
+#[test]
+fn marca_de_leitura_e_origem_nao_mudam() {
+    for leu_de_fora in [true, false] {
+        let pasta = Pasta::nova();
+        let canal = pasta.abrir();
+        let dados = Dados {
+            leu_de_fora,
+            ..dados()
+        };
+        canal.canal_de_fora().registrar("x".into(), dados);
+        drop(canal);
+        let direto = Connection::open(pasta.arquivo()).unwrap();
+        for troca in ["leu_de_fora = NOT leu_de_fora", "origem = 'voz'"] {
+            let feito = direto.execute(&format!("UPDATE interacoes SET {troca}"), []);
+            assert!(feito.is_err(), "{troca}");
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn so_o_dono_le_o_banco_e_o_diario() {
+    use std::os::unix::fs::PermissionsExt;
+    let pasta = Pasta::nova();
+    let conferir = || {
+        let mut vistos = 0;
+        for arquivo in fs::read_dir(&pasta.0).unwrap() {
+            let arquivo = arquivo.unwrap();
+            let modo = arquivo.metadata().unwrap().permissions().mode() & 0o777;
+            assert_eq!(modo, 0o600, "{:?}", arquivo.file_name());
+            vistos += 1;
+        }
+        vistos
+    };
+    let canal = pasta.abrir();
+    canal.registrar(Meio::Voz, "x".into(), dados());
+    canal.listar().unwrap();
+    assert_eq!(conferir(), 2, "banco e diário");
+    drop(canal);
+
+    fs::set_permissions(pasta.arquivo(), fs::Permissions::from_mode(0o644)).unwrap();
+    let canal = pasta.abrir();
+    canal.registrar(Meio::Voz, "y".into(), dados());
+    canal.listar().unwrap();
+    assert_eq!(conferir(), 2, "banco e diário");
+}
+
+#[test]
+fn segunda_copia_do_app_nao_abre_o_mesmo_banco() {
+    let pasta = Pasta::nova();
+    let canal = pasta.abrir();
+    let inicio = Instant::now();
+    let segunda = CanalDaPessoa::abrir(&pasta.0);
+    assert!(matches!(segunda, Err(Erro::Banco(_))));
+    // O SQLite espera 5 segundos se ninguém disser quanto.
+    assert!(inicio.elapsed() < Duration::from_secs(4));
+    canal.registrar(Meio::Voz, "x".into(), dados());
+    assert_eq!(pedidos(&canal), ["x"]);
+}
+
+#[test]
+fn migracao_leva_os_dados_e_desfaz_se_falhar() {
+    let versao = |conexao: &Connection| -> u32 {
+        let ler = |linha: &rusqlite::Row<'_>| linha.get(0);
+        conexao
+            .pragma_query_value(None, "user_version", ler)
+            .unwrap()
+    };
+    let mut conexao = Connection::open_in_memory().unwrap();
+    let v1 = "CREATE TABLE t (a TEXT); INSERT INTO t VALUES ('dado');";
+    let v2 = "ALTER TABLE t ADD COLUMN b INTEGER NOT NULL DEFAULT 7;";
+    migrar(&mut conexao, &[v1]).unwrap();
+    assert_eq!(versao(&conexao), 1);
+
+    assert!(migrar(&mut conexao, &[v1, v2, "NADA"]).is_err());
+    assert_eq!(versao(&conexao), 1);
+    assert!(conexao.prepare("SELECT b FROM t").is_err());
+
+    // Aqui só o COMMIT falha.
+    let orfa = "CREATE TABLE f (a INTEGER REFERENCES p (a) DEFERRABLE INITIALLY DEFERRED);
+        CREATE TABLE p (a INTEGER PRIMARY KEY); INSERT INTO f VALUES (9);";
+    assert!(migrar(&mut conexao, &[v1, orfa]).is_err());
+    assert_eq!(versao(&conexao), 1);
+
+    for _ in 0..2 {
+        migrar(&mut conexao, &[v1, v2]).unwrap();
+        assert_eq!(versao(&conexao), 2);
+        let ler = |linha: &rusqlite::Row<'_>| Ok((linha.get(0)?, linha.get(1)?));
+        let lido: (String, i64) = conexao.query_row("SELECT * FROM t", [], ler).unwrap();
+        assert_eq!(lido, ("dado".into(), 7));
+    }
+    assert!(matches!(
+        migrar(&mut conexao, &[v1]),
+        Err(Erro::VersaoMaisNova)
+    ));
+}
+
+#[test]
+fn segredo_nao_chega_ao_arquivo() {
+    let pasta = Pasta::nova();
+    let canal = pasta.abrir();
+    let segredo = "a minha senha é girassol";
+    let id = canal.registrar(Meio::Voz, segredo.into(), dados());
+    canal.corrigir(id, Meio::Texto, segredo.into(), dados());
+    canal.canal_de_fora().registrar(segredo.into(), dados());
+    canal.indicar_trabalho(id, segredo.into());
+    let lista = canal.listar().unwrap();
+    assert!(lista.iter().all(|i| i.pedido == MARCA));
+    assert_eq!(lista[2].trabalho.as_deref(), Some(MARCA));
+    assert!(!pasta.contem("girassol"));
+}
+
+#[test]
+fn falha_ao_gravar_so_soma_no_contador() {
+    let pasta = Pasta::nova();
+    let canal = pasta.abrir();
+    let rodar = |sql: &'static str| {
+        let feito = canal
+            .porta
+            .pedir(move |banco| Ok(banco.conexao.execute_batch(sql)?));
+        feito.unwrap();
+    };
+    let id = canal.registrar(Meio::Voz, "guardado".into(), dados());
+    rodar(
+        "CREATE TEMP TRIGGER i BEFORE INSERT ON interacoes BEGIN SELECT RAISE(ABORT, 'i'); END;
+         CREATE TEMP TRIGGER u BEFORE UPDATE ON interacoes BEGIN SELECT RAISE(ABORT, 'u'); END;
+         CREATE TEMP TRIGGER d BEFORE DELETE ON interacoes BEGIN SELECT RAISE(ABORT, 'd'); END;",
+    );
+    canal.registrar(Meio::Voz, "perdido".into(), dados());
+    canal.avaliar(id, Avaliacao::Boa);
+    canal.indicar_trabalho(id, "Projeto".into());
+    // Apagar que falha é erro, e não "já não existia".
+    assert!(matches!(canal.apagar(id), Err(Erro::Banco(_))));
+    assert!(matches!(canal.apagar_tudo(), Err(Erro::Banco(_))));
+    assert_eq!(canal.falhas(), 3);
+    rodar("DROP TRIGGER i; DROP TRIGGER u; DROP TRIGGER d;");
+    canal.registrar(Meio::Voz, "depois".into(), dados());
+    assert_eq!(pedidos(&canal), ["depois", "guardado"]);
+    assert_eq!(canal.falhas(), 3);
+}
+
+#[test]
+fn abre_no_modo_que_apaga_de_verdade() {
+    let pasta = Pasta::nova();
+    let canal = pasta.abrir();
+    let modo = canal.porta.pedir(|banco| {
+        let texto = |linha: &rusqlite::Row<'_>| linha.get::<_, String>(0);
+        let ler = |nome| banco.conexao.pragma_query_value(None, nome, texto);
+        let apaga = |linha: &rusqlite::Row<'_>| linha.get::<_, i64>(0);
+        let apaga = banco
+            .conexao
+            .pragma_query_value(None, "secure_delete", apaga)?;
+        Ok((apaga, ler("journal_mode")?, ler("locking_mode")?))
+    });
+    assert_eq!(modo.unwrap(), (1, "truncate".into(), "exclusive".into()));
+}
+
+#[test]
+fn banco_mais_novo_que_o_app_nao_abre() {
+    let pasta = Pasta::nova();
+    drop(pasta.abrir());
+    let direto = Connection::open(pasta.arquivo()).unwrap();
+    direto.pragma_update(None, "user_version", 99).unwrap();
+    drop(direto);
+    let aberto = CanalDaPessoa::abrir(&pasta.0);
+    assert!(matches!(aberto, Err(Erro::VersaoMaisNova)));
+}
+
+#[test]
+fn linha_que_nao_da_para_ler_e_erro_e_nao_some() {
+    let pasta = Pasta::nova();
+    let canal = pasta.abrir();
+    canal.registrar(Meio::Voz, "x".into(), dados());
+    drop(canal);
+    for troca in ["resultado = 'outro'", "resultado = 'parado', apps = 'x'"] {
+        let direto = Connection::open(pasta.arquivo()).unwrap();
+        let sql = format!("UPDATE interacoes SET {troca}");
+        direto.execute(&sql, []).unwrap();
+        drop(direto);
+        assert!(pasta.abrir().listar().is_err(), "{troca}");
+    }
+}
+
+#[test]
+fn queda_da_gravacao_nao_derruba_quem_pede() {
+    let pasta = Pasta::nova();
+    let canal = pasta.abrir();
+    let caiu = canal.porta.pedir::<()>(|_| panic!("queda de propósito"));
+    assert!(matches!(caiu, Err(Erro::Fechado)));
+    assert!(matches!(canal.listar(), Err(Erro::Fechado)));
+}
+
+#[test]
+fn apagar_tudo_nao_deixa_resto() {
+    let pasta = Pasta::nova();
+    let canal = pasta.abrir();
+    encher(&canal);
+    assert_eq!(canal.listar().unwrap().len(), 120);
+    assert!(
+        pasta.contem("Margarida"),
+        "o teste precisa enxergar o texto"
+    );
+    canal.apagar_tudo().unwrap();
+    assert!(canal.listar().unwrap().is_empty());
+    for texto in ["girassol", "Margarida", "com.exemplo"] {
+        assert!(!pasta.contem(texto), "{texto}");
+    }
+}
+
+#[test]
+fn pasta_que_nao_existe_e_erro() {
+    let pasta = Pasta::nova();
+    let aberto = CanalDaPessoa::abrir(&pasta.0.join("outra"));
+    assert!(matches!(aberto, Err(Erro::Arquivo(_))));
+}
+
+#[cfg(unix)]
+#[test]
+fn pasta_fechada_diz_que_falta_permissao() {
+    use std::io::ErrorKind;
+    use std::os::unix::fs::PermissionsExt;
+    let pasta = Pasta::nova();
+    let trocar = |modo| fs::set_permissions(&pasta.0, fs::Permissions::from_mode(modo)).unwrap();
+    trocar(0o500);
+    let aberto = CanalDaPessoa::abrir(&pasta.0);
+    trocar(0o700);
+    let Err(Erro::Arquivo(erro)) = aberto else {
+        panic!("abriu numa pasta fechada");
+    };
+    assert_eq!(erro.kind(), ErrorKind::PermissionDenied);
+}
+
+#[test]
+fn fechar_espera_o_que_esta_na_fila() {
+    let pasta = Pasta::nova();
+    let canal = pasta.abrir();
+    let (soltar, preso) = mpsc::channel::<()>();
+    let segurar = move |_: &mut Banco| {
+        let _ = preso.recv();
+    };
+    canal.porta.mandar(Ordem::Controlar(Box::new(segurar)));
+    let fechar = thread::spawn(move || {
+        canal.registrar(Meio::Voz, "girassol".into(), dados());
+        drop(canal);
+    });
+    thread::sleep(Duration::from_millis(300));
+    assert!(!fechar.is_finished(), "fechou sem esperar a fila");
+    soltar.send(()).unwrap();
+    fechar.join().unwrap();
+    assert!(pasta.contem("girassol"));
+}
