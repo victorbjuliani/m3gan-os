@@ -1,8 +1,9 @@
 //! Tira senha, código e número de cartão do texto. Na dúvida, tira a mais.
 
+use std::ops::Range;
 use std::sync::LazyLock;
 
-use regex::{Captures, Regex};
+use regex::Regex;
 
 /// O que fica no lugar do segredo.
 pub const MARCA: &str = "[oculto]";
@@ -21,9 +22,23 @@ const LETRAS: &str = "[b-df-np-z]|be|ce|efe|ge|aga|jota|ka|eme|ene|pe|erre|dabli
 /// Letra que também é palavra comum. Só conta no meio dos outros.
 const COMUNS: &str = "a|e|o|de|ele|esse|que|te|ve";
 
+/// O que vem antes de "keys", depois de "chave", depois de "código" e antes de "code" quando se fala
+/// de um segredo. Os números, como em "código de 6 dígitos", entram pelas ligações.
+const CHAVES_EM_INGLES: &str = "private|access|security|encryption|master|recovery|ssh";
+const CHAVES: &str = "recupera|criptogra|mestra|ssh";
+const LIGACOES: &str = "de|do|para|p/|que|por|app|\\d+|tres|quatro|seis";
+const CODIGOS: &str = "acess|seguran|verifica|confirma|autentica|autoriza|valida|libera|ativa|\
+    entrada|login|uso|[uú]nico|recupera|backup|reserva|temporari|enviad|enviamos|recebid|sms|digitos";
+const CODIGOS_EM_INGLES: &str = "access|security|verification|verify|confirmation|authentication|\
+    authenticator|auth|login|sign in|one time|backup|recovery|activation|unlock|pass";
+
 struct Regras {
     /// O segredo pode vir antes ou depois destas palavras.
     segredo: Regex,
+    /// Outros nomes de segredo, para saber se uma tela fala de um.
+    outros_nomes: Regex,
+    /// As palavras que abrem uma carteira ou uma conta.
+    frase: Regex,
     /// Palavras comuns, que só contam com um indício de que o segredo está no pedido.
     suspeita: Regex,
     indicio: Regex,
@@ -49,6 +64,14 @@ static REGRAS: LazyLock<Regras> = LazyLock::new(|| {
         segredo: regex(format!(
             r"\b(?:(?:contras)?senha\w*|palavras?[- ]passe|\w*password\w*|passcodes?|pins?\d*|cvvs?|cvcs?|tokens?|otp|api[ -]?key|segredos?|palavras? secretas?|frases? de recuperacao|credencia(?:l|is)|(?:chaves? (?:d[aeo] )?(?:{chave_de})|codigos? (?:d[aeo] )?(?:{codigo_de}))\w*)\b"
         )),
+        // Já com espaço no lugar de `_` e de `-`.
+        outros_nomes: regex(format!(
+            r"\b(?:contrase(?:nh?|ñ)as?|passphrases?|passkeys?|passwd|pwd|credentials?|secrets?|otps|(?:cvv|cvc)2|puk|api ?keys|(?:{CHAVES_EM_INGLES}) keys?|chaves? (?:de |do )?(?:{CHAVES})\w*|2fa|mfa|(?:2|two|multi) ?(?:factor|step)|(?:2|dois|duas) (?:fatores|passos|etapas)|segundo fator|(?:codigos?|cod\.?)(?: (?:{LIGACOES}))* ?(?:{CODIGOS})\w*|seu codigo eh|(?:envi|mand)(?:amos|aram)(?: \w+)? codigo|(?:{CODIGOS_EM_INGLES}|\d+ digit) codes?|codes? we (?:sent|texted|emailed))\b|\bp\.i\.n\b"
+        )),
+        frase: regex(
+            r"\b(?:mnem[oô]nic(?:s|[ao]s?)?|(?:frases?|palavras?)(?: chave)? (?:de (?:recuperacao|seguranca|backup)|secretas?|semente)|(?:seed|recovery|secret|backup) (?:phrases?|words?))\b"
+                .into(),
+        ),
         suspeita: regex(r"\b(?:codigos?|chaves?)\b".into()),
         indicio: regex(format!(
             r"\d|[:=]|\b(?:eh|sao|sera|era|foi|como (?:\w+ )?(?:codigo|chave)|(?:digit|inform)(?:a|e|o|ar|ei|ou|ando)|insir[ao]|inser(?:e|ir|i|iu|indo)|preench(?:a|e|o|er|i|eu|endo)|{DEZENAS}|{CENTENAS}|mil)\b"
@@ -77,29 +100,73 @@ static REGRAS: LazyLock<Regras> = LazyLock::new(|| {
 /// sem outro indício, um símbolo só ditado perto dela e um número curto sem nada que o
 /// anuncie.
 pub fn mascarar(texto: &str) -> String {
+    let texto = trocar(texto, &segredos(texto), |_| MARCA.into());
+    texto.chars().take(LIMITE).collect()
+}
+
+/// Onde estão os segredos, em bytes e em ordem. Vale o que [`mascarar`] reconhece.
+pub fn segredos(texto: &str) -> Vec<Range<usize>> {
     let regras = &*REGRAS;
     let simples = simplificar(texto);
+    let inteiro = 0..texto.len();
     if regras.segredo.is_match(&simples) {
-        return MARCA.into();
+        return vec![inteiro];
     }
     if regras.suspeita.is_match(&simples) {
         let resto = simplificar(&regras.sem_indicio.replace_all(texto, " "));
         let indicios = [&regras.indicio, &regras.ditado];
         if indicios.iter().any(|regra| regra.is_match(&resto)) || regras.sigla.is_match(texto) {
-            return MARCA.into();
+            return vec![inteiro];
         }
     }
-    let sem_chaves = regras.longa.replace_all(texto, |achado: &Captures<'_>| {
-        // "otorrinolaringologista" também passa de 20 letras.
-        let comum = regras.palavra_comum.is_match(&achado[0]);
-        if comum {
-            achado[0].to_owned()
-        } else {
-            MARCA.to_owned()
-        }
-    });
-    let sem_numeros = trocar_numeros(&sem_chaves, regras.cartao.is_match(&simples));
-    sem_numeros.chars().take(LIMITE).collect()
+    formatos(texto)
+}
+
+/// Onde estão os números de seis algarismos ou mais, os de cartão e as chaves compridas, que se
+/// conhecem pela forma. Em bytes e em ordem.
+pub fn formatos(texto: &str) -> Vec<Range<usize>> {
+    let regras = &*REGRAS;
+    // "otorrinolaringologista" também passa de 20 letras.
+    let chaves = regras.longa.find_iter(texto).map(|achado| achado.range());
+    let comum = |onde: &Range<usize>| regras.palavra_comum.is_match(&texto[onde.clone()]);
+    let mut achados: Vec<_> = chaves.filter(|onde| !comum(onde)).collect();
+    // Os números de uma chave já saíram. O que fica no lugar dela tem o mesmo tamanho.
+    let sem_chaves = trocar(texto, &achados, |chave| "\0".repeat(chave.len()));
+    achados.extend(numeros(
+        &sem_chaves,
+        regras.cartao.is_match(&simplificar(texto)),
+    ));
+    achados.sort_by_key(|onde| onde.start);
+    achados
+}
+
+/// Troca cada trecho pelo que `marca` devolver.
+pub fn trocar(
+    texto: &str,
+    trechos: &[Range<usize>],
+    mut marca: impl FnMut(&str) -> String,
+) -> String {
+    let mut saida = String::new();
+    let mut copiado = 0;
+    for onde in trechos {
+        saida += &texto[copiado..onde.start];
+        saida += &marca(&texto[onde.clone()]);
+        copiado = onde.end;
+    }
+    saida + &texto[copiado..]
+}
+
+/// Se o texto fala de senha, PIN, chave de API ou código de acesso, com ou sem o segredo. "Código",
+/// "chave" e "cartão" sozinhos são comuns demais.
+pub fn fala_de_segredo(texto: &str) -> bool {
+    let simples = simplificar(texto).replace(['_', '-'], " ");
+    REGRAS.segredo.is_match(&simples) || REGRAS.outros_nomes.is_match(&simples)
+}
+
+/// Se o texto fala de uma frase de recuperação. Cada palavra dela é comum, e nenhuma regra acha
+/// onde ela termina.
+pub fn fala_de_frase(texto: &str) -> bool {
+    REGRAS.frase.is_match(&simplificar(texto).replace('-', " "))
 }
 
 /// Minúsculas com um espaço só entre palavras, sem os acentos que o vocabulário usa. Aceita
@@ -125,19 +192,16 @@ fn simplificar(texto: &str) -> String {
     texto.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// Troca pela marca cada sequência de seis algarismos ou mais, contando os ditos por
+/// Acha cada sequência de seis algarismos ou mais, contando os ditos por
 /// extenso. Perto de "cartão" bastam três, para pegar o final do número e o código de trás.
-fn trocar_numeros(texto: &str, perto_de_cartao: bool) -> String {
+fn numeros(texto: &str, perto_de_cartao: bool) -> Vec<Range<usize>> {
     let (minimo, mil) = if perto_de_cartao { (3, 3) } else { (6, 1) };
-    let mut saida = String::new();
-    let mut copiado = 0;
+    let mut achados = Vec::new();
     // Início, fim, algarismos da sequência e algarismos do último número dela.
     let mut atual = (0, 0, 0, 0);
     let mut fechar = |(inicio, fim, soma, _): (usize, usize, usize, usize)| {
         if soma >= minimo {
-            saida.push_str(&texto[copiado..inicio]);
-            saida.push_str(MARCA);
-            copiado = fim;
+            achados.push(inicio..fim);
         }
     };
     for achado in REGRAS.numero.captures_iter(texto) {
@@ -171,5 +235,5 @@ fn trocar_numeros(texto: &str, perto_de_cartao: bool) -> String {
         };
     }
     fechar(atual);
-    saida + &texto[copiado..]
+    achados
 }

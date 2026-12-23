@@ -1,4 +1,4 @@
-use crate::{LIMITE, MARCA, mascarar};
+use crate::{LIMITE, MARCA, fala_de_frase, fala_de_segredo, formatos, mascarar, segredos, trocar};
 
 #[test]
 fn pedido_que_fala_de_segredo_sai_inteiro() {
@@ -315,6 +315,14 @@ fn numero_comprido_sai_sem_palavra_nenhuma() {
         ("usa 22-12-4826", "usa [oculto]"),
         ("usa A2026-12-22", "usa A[oculto]"),
         ("usa ABCDEFGHIJKLMNOPQRST", "usa [oculto]"),
+        (
+            "usa sk-inventada-1234567890 e 482913",
+            "usa [oculto] e [oculto]",
+        ),
+        (
+            "usa 482913 e sk-inventada-1234567890",
+            "usa [oculto] e [oculto]",
+        ),
     ] {
         assert_eq!(mascarar(pedido), esperado, "{pedido}");
     }
@@ -471,4 +479,211 @@ fn texto_longo_e_cortado_so_depois_da_mascara() {
     // O corte cairia no meio do número e deixaria "4829".
     let no_corte = format!("{}482913", "á ".repeat((LIMITE - 4) / 2));
     assert!(!mascarar(&no_corte).contains('4'));
+}
+
+#[test]
+fn os_nomes_de_um_segredo_ligam_a_regra_da_tela() {
+    let falas = [
+        "Senha",
+        "SENHAS SALVAS",
+        "Nova_senha",
+        "Sua senha expira em 3 dias",
+        "PIN",
+        "P.I.N.",
+        "PIN_CODE",
+        "PUK",
+        "CVV",
+        "CVV2",
+        "CVC2",
+        "Token",
+        "access_token",
+        "ACCESS_TOKEN",
+        "token_api",
+        "OTP",
+        "OTPs",
+        "Passwd",
+        "PWD",
+        "API key",
+        "API keys",
+        "API_KEY",
+        "secret_key",
+        "Client secret",
+        "API secret",
+        "Credentials",
+        "Passkey",
+        "Passkeys",
+        "Passphrase",
+        "Password",
+        "Contrasenha",
+        "Contraseña",
+        "Contrasena",
+        "Cód. de confirmação",
+        "Cód. de ativação",
+        "Contra-senha",
+        "Chave de API",
+        "Private key",
+        "Access keys",
+        "Security key",
+        "Encryption key",
+        "Master key",
+        "Recovery key",
+        "SSH key",
+        "Chave de recuperação",
+        "Chave de criptografia",
+        "Chaves mestras",
+        "Chave SSH",
+        "2FA",
+        "MFA code",
+        "Two-factor",
+        "2-factor authentication",
+        "Multi-factor authentication",
+        "2-step verification",
+        "Two-step verification",
+        "Autenticação de dois fatores",
+        "Verificação em dois passos",
+        "Verificação em duas etapas",
+        "Verificação em 2 etapas",
+        "O segundo fator é margarida",
+        "Código de acesso",
+        "Códigos de acesso",
+        "Código para acesso",
+        "Código de segurança",
+        "Cód. de segurança",
+        "Cód de segurança",
+        "Cod. verificação",
+        "Código de verificação",
+        "Código p/ verificação",
+        "Código de confirmação",
+        "Código de autenticação",
+        "Código do app autenticador",
+        "Código de autorização",
+        "Código de validação",
+        "Código de liberação",
+        "Código de ativação",
+        "Código de entrada",
+        "Código de login",
+        "Código único",
+        "Código de uso único",
+        "Código de recuperação",
+        "Códigos de backup",
+        "Códigos de reserva",
+        "Código temporário",
+        "Código enviado por SMS",
+        "Código que enviamos",
+        "Código recebido",
+        "Código por SMS",
+        "Digite o código que enviamos para o seu celular",
+        "Código de 6 dígitos",
+        "Código de três dígitos",
+        "Código de quatro dígitos",
+        "Código de seis dígitos",
+        "Seu código é",
+        "Enviamos um código para você",
+        "Mandaram seu código",
+        "Access code",
+        "Security code",
+        "Verification code",
+        "Verify code",
+        "Confirmation code",
+        "Authentication code",
+        "Authenticator code",
+        "Auth code",
+        "Login code",
+        "Sign-in code",
+        "One-time code",
+        "Backup codes",
+        "Recovery codes",
+        "Activation code",
+        "Unlock code",
+        "Pass code",
+        "Enter the 6-digit code",
+        "Enter the code we sent you",
+        "The code we texted",
+        "Codes we emailed",
+    ];
+    let calados: Vec<_> = falas.iter().filter(|uma| !fala_de_segredo(uma)).collect();
+    assert!(calados.is_empty(), "{calados:?}");
+    let comuns = [
+        "Código",
+        "Código do produto",
+        "Código postal",
+        "Código-fonte",
+        "Código\nAções\nEnviar",
+        "O código é aberto",
+        "Code",
+        "Codes of conduct",
+        "Source code",
+        "Key",
+        "Keyboard keys",
+        "Chave",
+        "Palavra-chave",
+        "Chaveiro",
+        "Cartão de visita",
+        "Secretária",
+        "Segundo fato",
+        "Dois fatos",
+        "Passagem",
+        "Compartilhar",
+        "Spinner",
+        "Enviamos um convite",
+        "Digitos",
+        "Mandamos um presente",
+    ];
+    let ligados: Vec<_> = comuns.iter().filter(|uma| fala_de_segredo(uma)).collect();
+    assert!(ligados.is_empty(), "{ligados:?}");
+}
+
+#[test]
+fn os_nomes_de_uma_frase_de_recuperacao_sao_conhecidos() {
+    let falas = [
+        "Frase de recuperação",
+        "Frase de segurança",
+        "Frase de backup",
+        "Frase secreta",
+        "Frases secretas",
+        "Frase-semente",
+        "Palavras secretas",
+        "Palavras-chave de recuperação",
+        "Mnemônica",
+        "Mnemônico",
+        "Mnemonic",
+        "Mnemonics",
+        "Seed phrase",
+        "Seed words",
+        "Recovery phrase",
+        "Secret phrase",
+        "Backup phrase",
+    ];
+    let calados: Vec<_> = falas.iter().filter(|uma| !fala_de_frase(uma)).collect();
+    assert!(calados.is_empty(), "{calados:?}");
+    let comuns = [
+        "Frase do dia",
+        "Palavra-chave",
+        "Segurança",
+        "Passphrase",
+        "Key words",
+    ];
+    let ligados: Vec<_> = comuns.iter().filter(|uma| fala_de_frase(uma)).collect();
+    assert!(ligados.is_empty(), "{ligados:?}");
+}
+
+#[test]
+fn acha_os_formatos_em_qualquer_ponto_de_um_texto_longo() {
+    let longo = "Oi, Ana. ".repeat(200);
+    let chave = "sk-inventada-1234567890abc";
+    let texto = format!("{longo}Pedido 482913, senha nova, {chave}, dia 14:30");
+    let achados = formatos(&texto);
+    let achados: Vec<_> = achados.iter().map(|onde| &texto[onde.clone()]).collect();
+    assert_eq!(achados, ["482913", chave]);
+    // Já `segredos` esconde o texto inteiro, como `mascarar`.
+    assert_eq!(segredos(&texto).first(), Some(&(0..texto.len())));
+    let mut vistos = Vec::new();
+    let trocado = trocar("a bc d", &[2..4, 5..6], |um| {
+        vistos.push(um.to_string());
+        vistos.len().to_string()
+    });
+    assert_eq!(
+        (trocado.as_str(), vistos.join(",").as_str()),
+        ("a 1 2", "bc,d")
+    );
 }
