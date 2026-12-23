@@ -15,11 +15,17 @@ mod cerebro;
 mod comando;
 #[cfg(feature = "prova")]
 mod prova;
+mod tarefa;
 
 pub use cerebro::{Cancelamento, Cerebro, ConfiguracaoDoCerebro, ErroCerebro};
 pub use comando::{ComandoSimples, FalaReconhecida, reconhecer_fala_a_assistente};
 #[cfg(feature = "prova")]
 pub use prova::{Preparo, ProvedorDeProva};
+
+pub use tarefa::{
+    Agora, Andamento, Escolha, Execucao, PassoDoPlano, PassoLiberado, RespostaDaPessoa,
+    TarefaEmAndamento,
+};
 
 uniffi::setup_scaffolding!();
 

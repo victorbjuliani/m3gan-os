@@ -1,0 +1,72 @@
+use modelo::{Claude, ModeloEscolhido};
+use plano::{Planejador, Prazos, Tetos};
+use risco::Regras;
+
+use super::*;
+
+fn dentro(pergunta: Option<(u64, Pergunta)>) -> Dentro {
+    let modelo = || ModeloEscolhido {
+        provedor: "claude".into(),
+        modelo: "claude-haiku-5-5".into(),
+    };
+    let configuracao = plano::Configuracao {
+        modelos: modelo::Configuracao {
+            plano: modelo(),
+            escolha: modelo(),
+        },
+        caminho_rapido: false,
+        limites: [].into(),
+        prazos: Prazos::default(),
+        tetos: Tetos::default(),
+    };
+    let claude = Claude::novo(&modelo::Chave::nova("inventada").unwrap()).unwrap();
+    let regras = Arc::new(Regras::default());
+    let planejador =
+        Planejador::ligar(configuracao, &[Arc::new(claude)], Arc::new(|_| {}), regras).unwrap();
+    Dentro {
+        tarefa: Tarefa::nova(Arc::new(planejador), String::new()),
+        pergunta,
+        acabou: false,
+    }
+}
+
+fn nome(resposta: Resposta) -> String {
+    match resposta {
+        Resposta::Nenhuma => "nenhuma".into(),
+        Resposta::Sim => "sim".into(),
+        Resposta::Opcao(n) => format!("opção {n}"),
+        Resposta::Continuar => "continuar".into(),
+    }
+}
+
+/// Cada tipo de pergunta só aceita a resposta dela, com o número dela, uma vez.
+#[test]
+fn cada_pergunta_so_aceita_a_resposta_dela_e_uma_vez() {
+    use Escolha::{Opcao, Sim};
+    use Pergunta::{Confirmar, Continuar, Escolher};
+    let opcao = Opcao { posicao: 3 };
+    for (tipo, escolha, certa) in [
+        (Confirmar, Sim, "sim"),
+        (Confirmar, opcao, "nenhuma"),
+        (Escolher, Sim, "nenhuma"),
+        (Escolher, opcao, "opção 3"),
+        (Continuar, Sim, "continuar"),
+        (Continuar, opcao, "nenhuma"),
+    ] {
+        for (pergunta, esperada) in [(6, "nenhuma"), (7, certa), (8, "nenhuma")] {
+            let mut dentro = dentro(Some((7, tipo)));
+            let resposta = Some(RespostaDaPessoa { pergunta, escolha });
+            assert_eq!(nome(dentro.traduzir(resposta)), esperada);
+            // Depois de uma leitura, nem a resposta certa vale.
+            let certo = RespostaDaPessoa {
+                pergunta: 7,
+                escolha,
+            };
+            assert_eq!(nome(dentro.traduzir(Some(certo))), "nenhuma");
+        }
+        // Uma leitura sem resposta também tira a pergunta.
+        let mut calado = dentro(Some((7, tipo)));
+        assert_eq!(nome(calado.traduzir(None)), "nenhuma");
+        assert!(calado.pergunta.is_none());
+    }
+}

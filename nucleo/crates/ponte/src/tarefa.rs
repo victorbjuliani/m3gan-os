@@ -1,0 +1,357 @@
+//! Uma tarefa conduzida pelo Swift: ele lê a tela, e a ponte diz o próximo passo.
+//!
+//! Nada aqui clica nem abre. A execução em apps de verdade continua proibida até a conferência
+//! do fim e as outras travas da issue 4 entrarem.
+
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Instant;
+
+use plano::{Acao, Efeito, Elemento, Motivo, Passo, Resposta, Tarefa, Tela, Volta};
+
+use crate::cerebro::{Cancelamento, Cerebro, ErroCerebro, fora_da_tela};
+
+#[cfg(test)]
+mod testes;
+
+#[uniffi::remote(Record)]
+pub struct Elemento {
+    pub numero: u32,
+    /// "botão", "campo", "link".
+    pub papel: String,
+    pub nome: String,
+    /// O que separa dois elementos de mesmo nome, como a linha em que cada um está.
+    pub detalhe: Option<String>,
+}
+
+/// O que está no app da frente. Deixe de fora as janelas do M3gan OS que ficam por cima dele: as
+/// regras de risco não sabem de que app é cada elemento.
+#[uniffi::remote(Record)]
+pub struct Tela {
+    pub app: String,
+    /// A do app da frente, como `com.apple.iCal`. Vazia (`nil`) se não se sabe.
+    pub identidade: Option<String>,
+    pub janela: String,
+    pub elementos: Vec<Elemento>,
+    /// O texto que não é botão nem campo.
+    pub texto: String,
+}
+
+#[uniffi::remote(Enum)]
+pub enum Acao {
+    /// Um app ou um endereço. Um nome solto, como "localhost" ou "intranet", passou pelas regras
+    /// de risco como app. Se não houver app com ele, a abertura falha: não o abra como endereço.
+    Abrir(String),
+    Clicar(String),
+    Escrever {
+        alvo: String,
+        texto: String,
+    },
+    /// As teclas, apertadas juntas.
+    Apertar(Vec<String>),
+    /// Em linhas. Positivo desce.
+    Rolar(i32),
+}
+
+/// O que a tela precisa mostrar depois do passo.
+#[uniffi::remote(Enum)]
+pub enum Efeito {
+    Janela(String),
+    Aparece(String),
+    Some(String),
+}
+
+/// Um passo para mostrar à pessoa. Só um [`PassoLiberado`] pode ser executado.
+#[derive(uniffi::Record)]
+pub struct PassoDoPlano {
+    pub intencao: String,
+    pub acao: Acao,
+    pub efeito: Efeito,
+}
+
+impl From<Passo> for PassoDoPlano {
+    fn from(passo: Passo) -> Self {
+        Self {
+            intencao: passo.intencao,
+            acao: passo.acao,
+            efeito: passo.efeito,
+        }
+    }
+}
+
+/// O que fazer agora e o que falta do plano, só para mostrar. Logo depois de planejar, é o plano
+/// inteiro.
+#[derive(uniffi::Record)]
+pub struct Andamento {
+    pub agora: Agora,
+    pub faltam: Vec<PassoDoPlano>,
+}
+
+#[derive(uniffi::Enum)]
+pub enum Agora {
+    /// Leia a tela de novo e chame outra vez. Pensar levou tempo, e ela pode ter mudado.
+    OlharDeNovo,
+    /// O app ainda está reagindo. Leia a tela de novo daqui a pouco, sem fazer mais nada.
+    Esperar,
+    /// Execute e chame de novo com a tela lida depois da ação.
+    Agir {
+        liberado: Arc<PassoLiberado>,
+        passo: PassoDoPlano,
+    },
+    /// Mostre o motivo à pessoa. O sim dela ainda não libera o passo.
+    Confirmar {
+        pergunta: u64,
+        passo: PassoDoPlano,
+        alvo: Option<Elemento>,
+        motivo: String,
+    },
+    /// Pergunte à pessoa qual destes é o alvo.
+    Escolher {
+        pergunta: u64,
+        opcoes: Vec<Elemento>,
+    },
+    /// A tarefa chegou a um teto. O texto pergunta à pessoa se ela continua.
+    Continuar { pergunta: u64, texto: String },
+    /// O plano acabou, e nada conferiu se a tarefa terminou.
+    SemConfirmacao,
+    /// A tarefa parou. O texto diz à pessoa por quê.
+    Parar { texto: String },
+}
+
+/// O que a pessoa respondeu à pergunta que viu. Se ela disse não, cancele a tarefa.
+#[derive(Clone, Copy, uniffi::Record)]
+pub struct RespostaDaPessoa {
+    /// O número que veio com a pergunta. Se ela já saiu da tela, a resposta é descartada.
+    pub pergunta: u64,
+    pub escolha: Escolha,
+}
+
+#[derive(Clone, Copy, uniffi::Enum)]
+pub enum Escolha {
+    Sim,
+    /// A posição na lista de [`Agora::Escolher`].
+    Opcao {
+        posicao: u32,
+    },
+}
+
+/// O único passo que pode ser executado. Só a ponte cria um, e ele vale uma vez, até a próxima
+/// leitura da tela ou o cancelamento. Quem executa recebe este tipo, e nunca uma [`Execucao`],
+/// que qualquer código pode montar.
+#[derive(uniffi::Object)]
+pub struct PassoLiberado {
+    numero: u64,
+    acao: Acao,
+    alvo: Option<Elemento>,
+    controle: Arc<Controle>,
+}
+
+#[derive(uniffi::Record)]
+pub struct Execucao {
+    pub acao: Acao,
+    /// O elemento da ação, na tela que acabou de ser lida.
+    pub alvo: Option<Elemento>,
+}
+
+#[uniffi::export]
+impl PassoLiberado {
+    /// Entrega a ação, imediatamente antes de executar. A segunda vez é erro.
+    pub fn tirar(&self) -> Result<Execucao, ErroCerebro> {
+        let liberado = &self.controle.liberado;
+        let vale = liberado.compare_exchange(self.numero, 0, Ordering::SeqCst, Ordering::SeqCst);
+        if self.controle.cancelamento.cancelado() {
+            return Err(ErroCerebro::Cancelado);
+        }
+        vale.map_err(|_| ErroCerebro::PassoVencido)?;
+        Ok(Execucao {
+            acao: self.acao.clone(),
+            alvo: self.alvo.clone(),
+        })
+    }
+}
+
+struct Controle {
+    cancelamento: Arc<Cancelamento>,
+    /// O número do passo que pode ser executado. Zero é nenhum.
+    liberado: AtomicU64,
+}
+
+/// Os números não se repetem entre tarefas, para a resposta de uma não valer em outra.
+static NUMEROS: AtomicU64 = AtomicU64::new(1);
+
+fn numero() -> u64 {
+    NUMEROS.fetch_add(1, Ordering::SeqCst)
+}
+
+/// Um pedido da pessoa em andamento.
+#[derive(uniffi::Object)]
+pub struct TarefaEmAndamento {
+    dentro: tokio::sync::Mutex<Dentro>,
+    /// As identidades que chegaram desde a última leitura.
+    citados: Mutex<Vec<(String, Option<String>)>>,
+    controle: Arc<Controle>,
+    /// Só avança, ao contrário da hora do dia.
+    inicio: Instant,
+}
+
+struct Dentro {
+    tarefa: Tarefa,
+    /// A pergunta que está na tela e o que o sim a ela quer dizer.
+    pergunta: Option<(u64, Pergunta)>,
+    acabou: bool,
+}
+
+#[derive(Clone, Copy)]
+enum Pergunta {
+    Confirmar,
+    Escolher,
+    Continuar,
+}
+
+#[uniffi::export]
+impl Cerebro {
+    /// `pedido` é a fala da pessoa, e nunca um texto lido na tela.
+    pub fn nova_tarefa(&self, pedido: String) -> Result<Arc<TarefaEmAndamento>, ErroCerebro> {
+        let planejador = Arc::new(self.planejador()?);
+        Ok(Arc::new(TarefaEmAndamento {
+            dentro: tokio::sync::Mutex::new(Dentro {
+                tarefa: Tarefa::nova(planejador, pedido),
+                pergunta: None,
+                acabou: false,
+            }),
+            citados: Mutex::default(),
+            controle: Arc::new(Controle {
+                cancelamento: Cancelamento::new()?,
+                liberado: AtomicU64::new(0),
+            }),
+            inicio: Instant::now(),
+        }))
+    }
+}
+
+#[uniffi::export]
+impl TarefaEmAndamento {
+    /// Diz de quem é o app que o macOS abriu, ou abriria, para `citado`: o app, o endereço ou a
+    /// janela que está num passo. Pode ser antes ou depois de executar. Sem saber, passe `nil`.
+    pub fn identificar(
+        &self,
+        citado: String,
+        identidade: Option<String>,
+    ) -> Result<(), ErroCerebro> {
+        self.citados().push((citado, identidade));
+        Ok(())
+    }
+
+    /// Para a tarefa e não tem volta: fecha o pedido ao modelo, nada mais é entregue, e o passo
+    /// que ainda não foi tirado deixa de valer.
+    pub fn cancelar(&self) -> Result<(), ErroCerebro> {
+        self.controle.cancelamento.cancelar()
+    }
+
+    /// No Swift, use `proximo(tela:resposta:)`, que cancela a tarefa junto com a `Task`. Uma
+    /// falha do modelo não acaba com a tarefa, e chamar de novo tenta outra vez.
+    pub async fn proximo_ate(
+        self: Arc<Self>,
+        tela: Tela,
+        resposta: Option<RespostaDaPessoa>,
+    ) -> Result<Andamento, ErroCerebro> {
+        let agora = self.inicio.elapsed();
+        let cancelamento = self.controle.cancelamento.clone();
+        let proximo = async move {
+            let mut dentro = self.dentro.try_lock().map_err(|_| ErroCerebro::Ocupada)?;
+            self.controle.liberado.store(0, Ordering::SeqCst);
+            for (citado, identidade) in std::mem::take(&mut *self.citados()) {
+                dentro.tarefa.identificar(&citado, identidade);
+            }
+            let resposta = dentro.traduzir(resposta);
+            let agora = if dentro.acabou {
+                Agora::SemConfirmacao
+            } else {
+                let volta = dentro.tarefa.proximo(&tela, agora, resposta).await?;
+                dentro.mostrar(volta, &self.controle)
+            };
+            let faltam = dentro.tarefa.passos().cloned().map(Into::into).collect();
+            Ok(Andamento { agora, faltam })
+        };
+        let fim = fora_da_tela(&cancelamento, proximo).await;
+        if matches!(fim, Err(ErroCerebro::Interno)) {
+            // Um pânico pode ter deixado a tarefa pela metade.
+            cancelamento.cancelar()?;
+        }
+        fim
+    }
+}
+
+impl TarefaEmAndamento {
+    fn citados(&self) -> MutexGuard<'_, Vec<(String, Option<String>)>> {
+        self.citados.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl Dentro {
+    /// Cada pergunta vale até a próxima leitura da tela.
+    fn traduzir(&mut self, resposta: Option<RespostaDaPessoa>) -> Resposta {
+        let pergunta = self.pergunta.take();
+        let Some((RespostaDaPessoa { pergunta, escolha }, (atual, tipo))) = resposta.zip(pergunta)
+        else {
+            return Resposta::Nenhuma;
+        };
+        match (tipo, escolha) {
+            _ if pergunta != atual => Resposta::Nenhuma,
+            (Pergunta::Confirmar, Escolha::Sim) => Resposta::Sim,
+            (Pergunta::Continuar, Escolha::Sim) => Resposta::Continuar,
+            (Pergunta::Escolher, Escolha::Opcao { posicao }) => Resposta::Opcao(posicao as usize),
+            _ => Resposta::Nenhuma,
+        }
+    }
+
+    fn perguntar(&mut self, tipo: Pergunta) -> u64 {
+        let numero = numero();
+        self.pergunta = Some((numero, tipo));
+        numero
+    }
+
+    fn mostrar(&mut self, volta: Volta, controle: &Arc<Controle>) -> Agora {
+        match volta {
+            Volta::OlharDeNovo => Agora::OlharDeNovo,
+            Volta::Esperar => Agora::Esperar,
+            Volta::Agir(passo, alvo) => {
+                let numero = numero();
+                controle.liberado.store(numero, Ordering::SeqCst);
+                let controle = controle.clone();
+                let liberado = Arc::new(PassoLiberado {
+                    numero,
+                    acao: passo.acao.clone(),
+                    alvo,
+                    controle,
+                });
+                let passo = passo.into();
+                Agora::Agir { liberado, passo }
+            }
+            Volta::Confirmar(passo, alvo, motivo) => Agora::Confirmar {
+                pergunta: self.perguntar(Pergunta::Confirmar),
+                passo: passo.into(),
+                alvo,
+                motivo,
+            },
+            Volta::Perguntar(opcoes) => Agora::Escolher {
+                pergunta: self.perguntar(Pergunta::Escolher),
+                opcoes,
+            },
+            Volta::Conferir { .. } => {
+                self.acabou = true;
+                Agora::SemConfirmacao
+            }
+            Volta::Parar(motivo) => {
+                let texto = motivo.texto();
+                match motivo {
+                    Motivo::Teto { .. } => Agora::Continuar {
+                        pergunta: self.perguntar(Pergunta::Continuar),
+                        texto,
+                    },
+                    _ => Agora::Parar { texto },
+                }
+            }
+        }
+    }
+}

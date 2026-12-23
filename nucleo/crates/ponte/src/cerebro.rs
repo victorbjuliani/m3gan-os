@@ -29,6 +29,10 @@ pub enum ErroCerebro {
     Modelo { texto: String },
     #[error("O pedido foi cancelado.")]
     Cancelado,
+    #[error("A tarefa ainda está respondendo à leitura anterior.")]
+    Ocupada,
+    #[error("Este passo já foi executado ou a tela foi lida de novo depois dele.")]
+    PassoVencido,
     #[error("Algo deu errado dentro da assistente. Tente de novo.")]
     Interno,
 }
@@ -55,6 +59,12 @@ pub struct ConfiguracaoDoCerebro {
 #[derive(uniffi::Object)]
 pub struct Cancelamento(watch::Sender<bool>);
 
+impl Cancelamento {
+    pub(crate) fn cancelado(&self) -> bool {
+        *self.0.borrow()
+    }
+}
+
 #[uniffi::export]
 impl Cancelamento {
     #[uniffi::constructor]
@@ -70,12 +80,12 @@ impl Cancelamento {
 
 /// Roda `pedido` fora da thread de quem chama. Cancelar, ou soltar este futuro, solta o pedido,
 /// o que fecha a conexão com o provedor. Um pânico vira erro.
-async fn fora_da_tela<T: Send + 'static>(
+pub(crate) async fn fora_da_tela<T: Send + 'static>(
     cancelamento: &Cancelamento,
     pedido: impl Future<Output = Result<T, ErroCerebro>> + Send + 'static,
 ) -> Result<T, ErroCerebro> {
     // Sem isto, o pedido poderia começar antes de ser solto.
-    if *cancelamento.0.borrow() {
+    if cancelamento.cancelado() {
         return Err(ErroCerebro::Cancelado);
     }
     let runtime = RUNTIME.as_ref().map_err(|_| ErroCerebro::Interno)?;
@@ -159,7 +169,7 @@ impl Cerebro {
     }
 
     /// Um novo a cada uso, porque o medidor do gasto será de cada passo. A conexão é a mesma.
-    fn planejador(&self) -> Result<Planejador, ErroCerebro> {
+    pub(crate) fn planejador(&self) -> Result<Planejador, ErroCerebro> {
         let sem_medidor = Arc::new(|_| {});
         let regras = Arc::new(Regras::default());
         let configuracao = self.configuracao.clone();
