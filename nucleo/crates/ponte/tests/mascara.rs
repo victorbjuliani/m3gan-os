@@ -76,11 +76,20 @@ async fn nenhum_segredo_chega_ao_plano_a_escolha_ou_a_conferencia() {
     ];
     let com = |texto: &str| {
         let texto = format!(
-            "Pedido da Ana\nCartão 4111 1111 1111 1111\nUse sk-inventada-1234567890abc\nSenha:\nmargarida\nAté logo\n{texto}"
+            "Pedido da Ana\nUm\nDois\nTrês\nCartão 4111 1111 1111 1111\nUse sk-inventada-1234567890abc\nSenha:\nmargarida\nAté logo\nCinco\nSeis\n{texto}"
         );
         let mut tela = tela(
             "Conta 77665544",
-            &["Abrir", "Abrir", "Código 482913", "Sair"],
+            &[
+                "Abrir",
+                "Abrir",
+                "Um",
+                "Dois",
+                "Código 482913",
+                "Sair",
+                "Sete",
+                "Oito",
+            ],
             &texto,
         );
         tela.elementos[0].detalhe = Some("da Ana".into());
@@ -123,54 +132,54 @@ async fn no_texto_longo_so_sai_o_trecho_do_segredo_e_os_vizinhos() {
     for (texto, sai, fica) in [
         // O segredo no trecho vizinho, antes ou depois, com linha em branco no meio.
         (
-            "Oi, Ana\nBom dia\nSenha:\nmargarida\nAté logo\nTchau",
+            "Oi, Ana\nBom dia\nUm\nDois\nTrês\nSenha:\nmargarida\nAté logo\nQuatro\nCinco\nTchau",
             "margarida",
             "Oi, Ana",
         ),
         (
-            "Oi, Ana\nBom dia\nSenha:\n\n  \nmargarida\nAté logo\nTchau",
+            "Oi, Ana\nBom dia\nUm\nDois\nTrês\nSenha:\n\n  \nmargarida\nAté logo\nQuatro\nCinco\nTchau",
             "margarida",
             "Tchau",
         ),
         (
-            "Oi, Ana\nBom dia\nmargarida\né a sua senha\nAté logo\nTchau",
+            "Oi, Ana\nBom dia\nUm\nDois\nTrês\nmargarida\né a sua senha\nAté logo\nQuatro\nCinco\nTchau",
             "margarida",
             "Tchau",
         ),
         (
-            "Oi, Ana. Bom dia! A senha é esta. margarida. Até logo. Tchau",
+            "Oi, Ana. Bom dia! Um! Dois! Três! A senha é esta. margarida. Até logo. Quatro! Cinco! Tchau",
             "margarida",
             "Tchau",
         ),
         (
-            "Oi, Ana. Bom dia! A senha é esta? margarida? Até logo. Tchau",
+            "Oi, Ana. Bom dia! Um! Dois! Três! A senha é esta? margarida? Até logo. Quatro! Cinco! Tchau",
             "margarida",
-            "Até logo",
+            "Tchau",
         ),
         (
-            "Um! Dois! A senha é margarida! Três! Quatro!",
+            "Um! Dois! Três! A senha é margarida! Quatro! Cinco! Seis!",
             "margarida",
             "Um! ",
         ),
         // Um número no trecho não encurta o que sai.
         (
-            "Oi, Ana\nBom dia\nSenha:\n482913 margarida\nAté logo\nTchau",
+            "Oi, Ana\nBom dia\nUm\nDois\nTrês\nSenha:\n482913 margarida\nAté logo\nQuatro\nCinco\nTchau",
             "margarida",
             "Tchau",
         ),
         // O código partido em duas linhas.
         (
-            "Oi, Ana\nBom dia\nCódigo de barras\n48 29\nAté logo",
+            "Oi, Ana\nBom dia\nUm\nDois\nTrês\nCódigo de barras\n48 29\nQuatro\nCinco\nSeis\nAté logo",
             "48 29",
             "Oi, Ana",
         ),
         (
-            "Oi, Ana\nBom dia\nfinal do cartão\n1234\nAté logo",
+            "Oi, Ana\nBom dia\nUm\nDois\nTrês\nfinal do cartão\n1234\nQuatro\nCinco\nSeis\nAté logo",
             "1234",
             "Até logo",
         ),
         (
-            "Oi, Ana\nBom dia\n4111 1111\n1111 1111\nAté logo",
+            "Oi, Ana\nBom dia\nUm\nDois\nTrês\n4111 1111\n1111 1111\nQuatro\nCinco\nSeis\nAté logo",
             "1111",
             "Bom dia",
         ),
@@ -223,22 +232,21 @@ async fn elemento_com_segredo_ou_ao_lado_do_rotulo_dele_nao_vai() {
         assert!(!enviado.contains(sai), "{elementos:?}: {enviado}");
         assert!(enviado.contains(r#""Sair""#), "{elementos:?}: {enviado}");
     }
-    // Sem ninguém que anuncie, dois números vizinhos ficam: é uma planilha. E o segredo do
-    // anterior não mexe no nome do seguinte.
-    let elementos = ["1500", "2300", "Total", "cartão final 1234", "Fatura"];
+    // O segredo do anterior não mexe no nome do seguinte.
+    let elementos = ["Caderno", "Caneta", "Total", "cartão final 1234", "Fatura"];
     let planilha = enviado("lê", tela("Entrada", &elementos, "")).await;
-    for fica in ["1500", "2300", "Fatura"] {
+    for fica in ["Caderno", "Caneta", "Fatura"] {
         assert!(
             planilha.contains(&format!(r#""{fica}""#)),
             "{fica}: {planilha}"
         );
     }
     assert!(!planilha.contains("1234"), "{planilha}");
-    // O anúncio vale para o seguinte, mesmo se o próprio nome foi escondido, e só para ele.
-    let elementos = ["Sua senha é margarida", "X7K9", "Sala B12"];
+    // O anúncio vale para os dois seguintes, mesmo se o próprio nome foi escondido.
+    let elementos = ["Sua senha é margarida", "X7K9", "Um", "Sala azul"];
     let depois = enviado("lê", tela("Entrada", &elementos, "")).await;
     assert!(
-        !depois.contains("X7K9") && depois.contains("Sala B12"),
+        !depois.contains("X7K9") && depois.contains("Sala azul"),
         "{depois}"
     );
     // O papel vem do app lido, e também passa pelas regras.
@@ -749,17 +757,41 @@ async fn ao_lado_de_um_botao_de_acao_o_que_parece_senha_sai() {
             "KQZABWVX",
             "rosaAzul",
             "482",
+            "x7",
         ] {
-            let tela = tela("Entrada", &[acao, senha, "Fatura"], "");
+            // Em qualquer ordem, e longe também.
+            for nomes in [
+                vec![acao, senha, "Fatura"],
+                vec![senha, acao, "Fatura"],
+                vec![acao, "Copiar", senha, "Fatura"],
+                vec![acao, "Um", "Dois", "Três", "Quatro", senha, "Fatura"],
+            ] {
+                let enviado = enviado("lê", tela("Entrada", &nomes, "")).await;
+                assert!(!enviado.contains(senha), "{nomes:?}: {enviado}");
+                assert!(
+                    enviado.contains(acao) && enviado.contains("Fatura"),
+                    "{enviado}"
+                );
+            }
+            let janela = format!("{senha} em Notas");
+            let mut tela = tela(
+                &janela,
+                &[acao, "Fatura"],
+                &format!("Oi, Ana\nuse ({senha}) hoje"),
+            );
+            tela.elementos[1].papel = format!("campo {senha}");
             let enviado = enviado("lê", tela).await;
             assert!(!enviado.contains(senha), "{acao}, {senha}: {enviado}");
-            assert!(
-                enviado.contains(acao) && enviado.contains("Fatura"),
-                "{enviado}"
-            );
         }
         // Uma palavra comum, ou mais de uma, é o próximo item do menu.
-        for item in ["Notificações", "Aparência...", "Tela de Bloqueio 2"] {
+        for item in [
+            "Notificações",
+            "Aparência...",
+            "Bem-vinda",
+            "Tela de Bloqueio",
+            "Wi-Fi",
+            "E-mail",
+        ] {
             let enviado = enviado("lê", tela("Ajustes", &[acao, item], "")).await;
             assert!(enviado.contains(item), "{acao}, {item}: {enviado}");
         }
@@ -824,91 +856,78 @@ async fn so_um_botao_ou_menu_pode_ter_uma_acao_sem_esconder_o_vizinho() {
 
 #[tokio::test]
 async fn dica_ou_botao_entre_o_rotulo_e_o_valor_nao_atrapalha() {
-    // Depois de um rótulo que não é botão saem dois vizinhos, porque a dica pode ser curta.
-    for (nomes, fica) in [
-        (vec!["Senha", "margarida", "Nota", "Fatura"], "Fatura"),
-        (
-            vec!["Senha", "Obrigatório", "margarida", "Fatura"],
-            "Fatura",
-        ),
-        (
-            vec!["Senha", "8 caracteres", "margarida", "Fatura"],
-            "Fatura",
-        ),
-        (
-            vec!["Senha", "Mostrar", "margarida", "Nota", "Fatura"],
-            "Fatura",
-        ),
-        (
-            vec!["Senha", "Mostrar", "Obrigatório", "margarida", "Fatura"],
-            "Fatura",
-        ),
-        (
-            vec![
-                "Senha",
-                "Mínimo de 8 letras",
-                "Obrigatório",
-                "margarida",
-                "Fatura",
-            ],
-            "Fatura",
-        ),
-        (
-            vec![
-                "Senha",
-                "Mostrar",
-                "Copiar",
-                "Use letras e números",
-                "margarida",
-                "Nota",
-                "Fatura",
-            ],
-            "Fatura",
-        ),
-        (
-            vec!["A senha é", "Mostrar", "margarida", "Nota", "Fatura"],
-            "Fatura",
-        ),
-        (
-            vec![
-                "Senha",
-                "Mostrar",
-                "Copiar",
-                "Ocultar",
-                "Obrigatório",
-                "margarida",
-                "Fatura",
-            ],
-            "Fatura",
-        ),
-        (
-            vec!["Senha", "-----", "Obrigatório", "margarida", "Fatura"],
-            "Fatura",
-        ),
-        // Rótulos e dicas longas contam só até três, para um rótulo não apagar a tela.
-        (
-            vec![
-                "Senha", "Mostrar", "Copiar", "Ocultar", "Ver", "Nota", "Fatura",
-            ],
-            "Fatura",
-        ),
-        // Quem já diz a senha só esconde o vizinho.
-        (
-            vec!["A senha é margarida", "Até logo, Ana e Bia", "Fatura"],
-            "Fatura",
-        ),
+    // Perto de um rótulo saem três itens de cada lado. Outros rótulos e dicas longas não contam.
+    for meio in [
+        vec![],
+        vec!["Obrigatório"],
+        vec!["8 caracteres"],
+        vec!["Mostrar"],
+        vec!["Mostrar", "Obrigatório"],
+        vec!["Mínimo de 8 letras", "Obrigatório"],
+        vec!["Obrigatório", "8 caracteres"],
+        vec!["Mostrar", "Copiar", "Use letras e números"],
+        vec!["Mostrar", "Copiar", "Ocultar", "Obrigatório"],
+        vec!["-----", "Obrigatório"],
     ] {
-        let mut no_campo = tela("Entrada", &nomes, "");
-        no_campo.elementos[0].papel = "campo".into();
-        for tela in [no_campo, tela("Entrada", &[], &nomes.join("\n"))] {
-            let enviado = enviado("lê", tela).await;
-            assert!(!enviado.contains("margarida"), "{nomes:?}: {enviado}");
-            assert!(enviado.contains(fica), "{nomes:?}: {enviado}");
+        for rotulo in ["Senha", "A senha é"] {
+            let mut nomes = vec!["Topo", "Um", "Dois", "Três", rotulo];
+            nomes.extend(&meio);
+            nomes.extend(["margarida", "Quatro", "Cinco", "Seis", "Fatura"]);
+            // O valor também pode vir antes.
+            let ao_contrario: Vec<_> = nomes.iter().rev().copied().collect();
+            for nomes in [nomes, ao_contrario] {
+                let mut em_campo = tela("Entrada", &nomes, "");
+                em_campo
+                    .elementos
+                    .iter_mut()
+                    .for_each(|um| um.papel = "campo".into());
+                for tela in [
+                    em_campo,
+                    tela("Entrada", &nomes, ""),
+                    tela("Entrada", &[], &nomes.join("\n")),
+                ] {
+                    let enviado = enviado("lê", tela).await;
+                    assert!(!enviado.contains("margarida"), "{nomes:?}: {enviado}");
+                    for fica in [rotulo, "Topo", "Fatura"] {
+                        assert!(enviado.contains(fica), "{nomes:?}, {fica}: {enviado}");
+                    }
+                }
+            }
         }
     }
-    // Um botão ou menu chamado "Senha" esconde só o seguinte.
-    let ajustes = tela("Ajustes", &["Senha", "Tela de bloqueio", "Teclado"], "");
-    assert!(enviado("lê", ajustes).await.contains("Teclado"));
+    // Só até dez itens, para um rótulo não apagar a tela.
+    let mut nomes = vec!["Senha"];
+    nomes.extend(["Mostrar"; 10]);
+    nomes.extend(["Fatura"]);
+    assert!(
+        enviado("lê", tela("Entrada", &nomes, ""))
+            .await
+            .contains("Fatura")
+    );
+    // Uma frase que fala do segredo costuma trazer o valor, e só dois itens de cada lado saem.
+    let frase = [
+        "Topo",
+        "Um dia de sol",
+        "Dois",
+        "Sua senha é esta",
+        "Mostrar",
+        "Três",
+        "margarida",
+        "Hoje faz sol",
+        "Fatura",
+    ];
+    for tela in [
+        tela("Entrada", &frase, ""),
+        tela("Entrada", &[], &frase.join("\n")),
+    ] {
+        let enviado = enviado("lê", tela).await;
+        for some in ["margarida", "Um dia de sol", "Dois", "Três"] {
+            assert!(!enviado.contains(some), "{some}: {enviado}");
+        }
+        for fica in ["Topo", "Hoje faz sol", "Fatura"] {
+            assert!(enviado.contains(fica), "{fica}: {enviado}");
+        }
+    }
 }
 
 #[tokio::test]
@@ -949,6 +968,9 @@ async fn tela_com_frase_de_recuperacao_nao_vai() {
         tela("Wallet", &["Secret words", "banana"], ""),
         tela("Wallet", &["Your mnemonic phrase", "banana"], ""),
         tela("Wallet", &["Backup-phrase", "banana"], ""),
+        tela("Wallet", &["Mnemonic", "banana"], ""),
+        tela("Carteira", &["Frase de backup", "banana"], ""),
+        tela("Carteira", &["Palavras-chave de recuperação", "banana"], ""),
         tela("Wallet", &["Sair"], "Your seed\nphrase\nbanana\ngirafa"),
         no_papel,
     ] {
@@ -1007,7 +1029,7 @@ async fn o_segredo_escondido_num_lugar_sai_dos_outros() {
             ("Dica", "Margaridas"),
             ("CVV", "123"),
             ("", "Fatura"),
-            ("", "1234"),
+            ("", "Nota"),
             ("", "Sala 123"),
         ],
         "Bem-vinda\nEntre com margarida, agora\nmargaridas do campo, supermargarida\nRosa Azul\nSair",
@@ -1029,7 +1051,7 @@ async fn o_segredo_escondido_num_lugar_sai_dos_outros() {
         "Entre com",
         "Margaridas",
         "margaridas do campo, supermargarida",
-        "\"1234\"",
+        "\"Nota\"",
     ] {
         assert!(enviado.contains(fica), "{fica}: {enviado}");
     }
@@ -1047,22 +1069,33 @@ async fn o_valor_escondido_com_o_rotulo_sai_dos_outros_lugares() {
         (&igual, "margarida"),
         ("A senha é margarida.", "margarida"),
         ("Use a senha rosaAzul7 hoje", "rosaAzul7"),
+        ("Seu código é \"X7K9\"", "X7K9"),
+        ("Seu código é “X7K9”", "X7K9"),
+        ("Seu código (X7K9) expira em 5 minutos", "X7K9"),
+        ("Código de acesso [X7K9]", "X7K9"),
+        ("Sua senha é \"margarida\"", "margarida"),
+        ("Sua senha é margarida, troque hoje", "margarida"),
+        ("Senha: margarida (temporária)", "margarida"),
+        ("Usuário: ana\nSenha: margarida\nEntrar", "margarida"),
+        ("Use a senha margarida hoje", "margarida"),
+        ("Senha margarida", "margarida"),
+        ("Sua senha é\u{a0}margarida", "margarida"),
     ] {
-        let longe = format!("Um\nDois\nTrês\nUse {valor} para entrar\n{valor}\nSair");
+        let longe = format!("Um\nDois\nTrês\nQuatro\nGuarde {valor} para depois\n{valor}\nSair");
         let copiar = format!("Copiar {valor}");
-        let nomes = [diz, "Fatura", "Sair", &copiar, valor];
+        let nomes = [diz, "Fatura", "Nota", &copiar, valor];
         for tela in [
             tela("Entrada", &nomes, &longe),
             tela(
                 "Entrada",
-                &["Fatura", &copiar, valor],
+                &[&copiar, valor, "Fatura", "Nota"],
                 &format!("{diz}\n{longe}"),
             ),
         ] {
             let enviado = enviado("lê", tela).await;
             assert!(!enviado.contains(valor), "{diz}: {enviado}");
             assert!(
-                enviado.contains("para entrar") && enviado.contains("Copiar"),
+                enviado.contains("para depois") && enviado.contains("Copiar"),
                 "{enviado}"
             );
         }
@@ -1083,23 +1116,48 @@ async fn o_valor_escondido_com_o_rotulo_sai_dos_outros_lugares() {
 
 #[tokio::test]
 async fn tela_com_segredos_demais_nao_vai() {
-    let linhas: Vec<_> = (0..6000).map(|um| format!("senha x{um}")).collect();
-    let cheia = tela("Entrada", &["Abrir"], &linhas.join("\n"));
-    let (tarefa, modelo) = tarefa("lê", vec![]);
-    let Agora::Parar { texto } = seguir(&tarefa, &cheia, None).await.agora else {
-        panic!("não parou");
+    let linhas = |quantas, linha: &dyn Fn(usize) -> String| {
+        (0..quantas).map(linha).collect::<Vec<_>>().join("\n")
     };
-    assert_eq!(
-        texto,
-        "Parei porque esta tela tem segredos demais para eu esconder com segurança, e ela não vai \
-        para o modelo de IA. Faça esta parte você."
-    );
-    assert!(modelo.pedidos.lock().unwrap().is_empty());
+    let flor = "é uma flor ".repeat(400);
+    for (janela, texto) in [
+        ("Entrada", linhas(6000, &|um| format!("senha rosa{um}"))),
+        // Quem fala é a janela, ou cada linha traz um número comprido.
+        ("Senha", linhas(6000, &|um| format!("linha {um}"))),
+        ("Entrada", linhas(9000, &|um| format!("119{um:08}"))),
+        // O tamanho também conta: linhas compridas, e o resto da tela.
+        (
+            "Entrada",
+            linhas(500, &|um| format!("senha rosa{um} {flor}")),
+        ),
+        (
+            "Entrada",
+            linhas(1200, &|um| {
+                if um < 800 {
+                    format!("senha rosa{um}")
+                } else {
+                    flor.clone()
+                }
+            }),
+        ),
+    ] {
+        let (tarefa, modelo) = tarefa("lê", vec![]);
+        let cheia = tela(janela, &["Abrir"], &texto);
+        let Agora::Parar { texto } = seguir(&tarefa, &cheia, None).await.agora else {
+            panic!("não parou");
+        };
+        assert_eq!(
+            texto,
+            "Parei porque esta tela tem segredos demais para eu esconder com segurança, e ela não \
+            vai para o modelo de IA. Faça esta parte você."
+        );
+        assert!(modelo.pedidos.lock().unwrap().is_empty());
+    }
     // Uma tela grande com poucos segredos vai.
-    let linhas: Vec<_> = (0..4000).map(|um| format!("linha {um}")).collect();
+    let linhas: Vec<_> = (0..4000).map(|um| format!("linha {um} ana")).collect();
     let grande = tela("Entrada", &["Senha", "margarida"], &linhas.join("\n"));
     let enviado = enviado("lê", grande).await;
-    assert!(enviado.contains("linha 3999") && !enviado.contains("margarida"));
+    assert!(enviado.matches("ana").count() >= 3990 && !enviado.contains("margarida"));
 }
 
 #[tokio::test]
@@ -1115,19 +1173,6 @@ async fn o_que_nao_e_segredo_continua_na_tela() {
             vec!["Notificações", "Alterar senha", "Aparência"],
         ),
         (tela("Entrada", &["Senha", "OK"], ""), vec!["\"OK\""]),
-        // Depois de um código, o que não parece parte dele.
-        (
-            tela(
-                "Entrada",
-                &["Código de verificação", "482", "relatorio-2026.pdf"],
-                "",
-            ),
-            vec!["relatorio-2026.pdf"],
-        ),
-        (
-            tela("Entrada", &["Código de verificação", "482", "NOTAS"], ""),
-            vec!["NOTAS"],
-        ),
         (
             tela("Vendas", &["Cód. do produto", "Descrição", "Fatura"], ""),
             vec!["Cód. do produto", "Descrição", "Fatura"],
@@ -1158,47 +1203,45 @@ async fn o_que_nao_e_segredo_continua_na_tela() {
         (
             tela(
                 "Entrada",
-                &["Nota fiscal", "Nova senha...", "margarida"],
+                &[
+                    "Nota fiscal",
+                    "Um",
+                    "Dois",
+                    "Três",
+                    "Nova senha...",
+                    "margarida",
+                ],
                 "",
             ),
             vec!["Nota fiscal", "Nova senha..."],
         ),
         (
-            tela("Entrada", &["Fatura"], "A senha é margarida"),
+            tela("Entrada", &["Fatura", "Um", "Dois"], "A senha é margarida"),
             vec!["Fatura"],
         ),
         (
             campos(
                 "Entrada",
-                &[("Criar senha", "margarida"), ("", "YouTube")],
+                &[("Criar senha", "margarida"), ("", "Notícias")],
                 "",
             ),
-            vec!["YouTube"],
-        ),
-        // Só o valor sai dos outros lugares, e não cada palavra da frase.
-        (
-            tela(
-                "Entrada",
-                &["Fatura"],
-                "Sua senha expira em 5 dias\nUm\nDois\nA conta expira hoje",
-            ),
-            vec!["A conta expira hoje"],
+            vec!["Notícias"],
         ),
         // O rótulo fica, e o que não está ao lado do valor também.
         (com_detalhe("margarida", "Senha"), vec!["Senha", "Fatura"]),
         (
             tela(
                 "Entrada",
-                &["Código de verificação", "482", "913", "Fatura", "2300"],
+                &["Código de verificação", "482", "913", "Fatura", "Nota"],
                 "",
             ),
-            vec!["Código de verificação", "Fatura", "2300"],
+            vec!["Código de verificação", "Nota"],
         ),
         (
             tela(
                 "Entrada",
                 &["Fatura"],
-                "Acabou a aula. Oi, Ana. Tudo bem? A senha é margarida. Até logo. Tchau",
+                "Acabou a aula. Oi, Ana. Tudo bem? Que bom! A senha é margarida. Até logo. Beijo! Tchau",
             ),
             vec!["Acabou a aula.", "Tchau"],
         ),
@@ -1208,11 +1251,17 @@ async fn o_que_nao_e_segredo_continua_na_tela() {
             assert!(enviado.contains(texto), "{texto}: {enviado}");
         }
     }
-    // Uma tela inteira de pedaços curtos não some por causa de um rótulo: ele vale para o
-    // vizinho e até vinte partes depois.
-    let nomes: Vec<_> = ["Código"].into_iter().chain(["B7"; 25]).collect();
-    let enviado_curto = enviado("lê", tela("Entrada", &nomes, "")).await;
-    assert_eq!(enviado_curto.matches(r#""B7""#).count(), 4);
+    // O custo: numa tela que fala de segredo, some o que só parece senha. Nas outras, fica.
+    for util in ["YouTube", "14:30", "ana@exemplo.com", "NOTAS"] {
+        for (janela, fica) in [
+            ("Notas", true),
+            ("Conta", true),
+            ("Código de acesso", false),
+        ] {
+            let enviado = enviado("lê", tela(janela, &["Fatura"], &format!("Oi\n{util}"))).await;
+            assert_eq!(enviado.contains(util), fica, "{janela}, {util}: {enviado}");
+        }
+    }
 }
 
 #[tokio::test]
@@ -1227,7 +1276,7 @@ async fn alvo_escondido_que_saiu_da_tela_nao_vira_outro() {
         };
         assert_eq!(
             texto,
-            "Parei porque não posso fazer isto: o item escondido que o plano cita não está na tela."
+            "Parei porque não posso fazer isto: o item que o plano cita está escondido do modelo de IA ou saiu da tela."
         );
     }
 }
@@ -1242,4 +1291,30 @@ async fn nome_sem_marca_ainda_acha_o_elemento_com_algo_escondido() {
         panic!("veio {}", nome(&andamento.agora));
     };
     assert_eq!(alvo.unwrap().nome, "Conta [oculto 1]");
+}
+
+#[tokio::test]
+async fn item_todo_escondido_nao_e_clicado_por_palpite() {
+    let passo = |alvo: &str| {
+        format!(
+            r#"{{"intencao": "seguir", "acao": {{"clicar": "{alvo}"}}, "efeito": {{"aparece": "Lida"}}}}"#
+        )
+    };
+    // O modelo só vê a marca do primeiro item, e a escolha rápida palpita nele.
+    let entrada = tela("Entrada", &["rosa8azul9", "Criar senha"], "");
+    for (alvo, pede) in [("item oculto", false), ("[oculto 1]", true)] {
+        let (tarefa, _) = tarefa_com("segue", vec![plano(&[&passo(alvo)])], Some((0, 0.95)), &[]);
+        let agora = seguir(&tarefa, &entrada, None).await.agora;
+        assert_eq!(
+            nome(&agora),
+            if pede { "confirmar" } else { "parar" },
+            "{alvo}"
+        );
+    }
+    // Um papel com algo escondido também pede o sim.
+    let mut no_papel = tela("Entrada", &["Abrir", "Criar senha"], "");
+    no_papel.elementos[0].papel = "botão rosa8azul9".into();
+    let (tarefa, _) = tarefa("abre", vec![plano(&[ABRIR])]);
+    let agora = seguir(&tarefa, &no_papel, None).await.agora;
+    assert_eq!(nome(&agora), "confirmar");
 }

@@ -1,8 +1,10 @@
 //! Esconde do modelo o que na tela e no pedido tem jeito de senha, código, chave ou cartão. As
 //! regras são as da caixa `interacoes`.
 //!
-//! Na tela, o segredo e a palavra que fala dele costumam vir separados: em outro campo, em outra
-//! linha ou no título da janela. Aqui cada pedaço é conferido junto com quem o anuncia.
+//! O segredo e a palavra que fala dele costumam vir separados. Três regras escondem a mais:
+//! - se a tela fala de segredo, toda palavra com jeito de senha sai, onde estiver;
+//! - perto de um rótulo de segredo, só outros rótulos continuam à vista;
+//! - o que foi escondido num lugar sai dos outros.
 
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
@@ -27,8 +29,9 @@ const FRASE: &str = "Parei porque esta tela fala de uma frase de recuperação, 
 const DEMAIS: &str = "Parei porque esta tela tem segredos demais para eu esconder com segurança, \
     e ela não vai para o modelo de IA. Faça esta parte você.";
 
-/// Comparações na busca de repetições. Leva perto de um segundo.
-const TETO: usize = 30_000_000;
+/// Comparações para procurar cada segredo no resto da tela, estimadas pelo tamanho dos textos.
+/// Leva perto de um segundo.
+const TETO: usize = 60_000_000;
 
 /// Se a tela fala de uma frase de recuperação. Ela não pode ir ao modelo nem mascarada.
 fn tem_frase(tela: &Tela) -> bool {
@@ -79,7 +82,6 @@ impl Mascara {
         }
         // Um elemento sem nome não pode ficar entre o rótulo e o valor.
         unidades.retain(|unidade| !unidade.pedacos.is_empty());
-        let elementos = unidades.len();
         for linha in &linhas {
             unidades.push(Unidade {
                 pedacos: pedacos.len()..pedacos.len() + 1,
@@ -87,35 +89,43 @@ impl Mascara {
             });
             pedacos.push(&texto[linha.clone()]);
         }
-        let mut achados = achar(&tela.janela, &pedacos, &unidades, elementos);
-
-        // O mesmo segredo pode aparecer em outro lugar da tela, sem ninguém que o anuncie.
-        let escondidos = pedacos.iter().zip(&achados).flat_map(|(pedaco, achados)| {
-            let trechos = achados.iter().map(|onde| &pedaco[onde.clone()]);
-            trechos.flat_map(valores)
-        });
-        let escondidos: HashSet<_> = escondidos.map(str::to_owned).collect();
-        if escondidos.len() * pedacos.len() > TETO {
+        let fala: Vec<_> = pedacos.iter().map(|um| fala_de_segredo(um)).collect();
+        let janela_fala = fala_de_segredo(&tela.janela);
+        // Só o que pode virar uma busca pesa: perto de uma a cada oito bytes.
+        let bytes: usize = pedacos.iter().map(|um| um.len()).sum();
+        let pesados = pedacos.iter().zip(&fala);
+        let pesados = pesados.filter(|(um, fala)| janela_fala || **fala || !sozinho(um).is_empty());
+        let buscas: usize = pesados.map(|(um, _)| 1 + um.len() / 8).sum();
+        if buscas * (pedacos.len() + bytes / 32) > TETO {
             return Err(DEMAIS);
         }
-        for (pedaco, achados) in pedacos.iter().zip(&mut achados) {
-            achados.extend(repetidos(pedaco, &escondidos));
-        }
-        let com_repetidos = |texto: &str| {
-            let mut achados = sozinho(texto);
+        let achados = achar(&tela.janela, &pedacos, &unidades, &fala);
+
+        // O mesmo segredo pode aparecer em outro lugar da tela, sem ninguém que o anuncie.
+        let escondidos = pedacos.iter().zip(&achados).zip(&fala);
+        let escondidos = escondidos.flat_map(|((pedaco, achados), fala)| {
+            let trechos = achados.iter().map(|onde| &pedaco[onde.clone()]);
+            trechos.flat_map(move |trecho| valores(trecho, *fala))
+        });
+        let escondidos: HashSet<_> = escondidos.map(str::to_owned).collect();
+        let alguem_fala = janela_fala || fala.contains(&true);
+        let no_resto = |texto: &str, mut achados: Vec<_>| {
             achados.extend(repetidos(texto, &escondidos));
+            if alguem_fala {
+                achados.extend(com_jeito_de_senha(texto));
+            }
             unir(achados)
         };
-
-        let mut achados = achados.into_iter().map(unir);
+        let com_o_resto = |texto: &str| no_resto(texto, sozinho(texto));
+        let achados = pedacos.iter().zip(achados);
+        let achados: Vec<_> = achados.map(|(um, achados)| no_resto(um, achados)).collect();
+        let mut achados = achados.into_iter();
         for elemento in &mut tela.elementos {
-            let papel = &mut elemento.papel;
-            let papel = if fala_de_segredo(papel) {
-                Some(papel)
-            } else {
-                *papel = self.esconder(papel, &com_repetidos(papel));
-                None
-            };
+            let papel_fala = fala_de_segredo(&elemento.papel);
+            if !papel_fala {
+                elemento.papel = self.esconder(&elemento.papel, &com_o_resto(&elemento.papel));
+            }
+            let papel = papel_fala.then_some(&mut elemento.papel);
             let campos = papel.into_iter().chain(&mut elemento.detalhe);
             let campos = campos.chain([&mut elemento.nome]);
             for campo in campos.filter(|um| !vazio(um)) {
@@ -127,7 +137,7 @@ impl Mascara {
             achados.into_iter().map(aqui).collect::<Vec<_>>()
         });
         tela.texto = self.esconder(&texto, &no_texto.collect::<Vec<_>>());
-        tela.janela = self.esconder(&tela.janela, &com_repetidos(&tela.janela));
+        tela.janela = self.esconder(&tela.janela, &com_o_resto(&tela.janela));
         Ok(tela)
     }
 
@@ -151,15 +161,18 @@ impl Decisor for RegrasComMascara {
         let Some(elemento) = proposta.elemento else {
             return Ok(risco);
         };
-        // A procura pelas palavras do alvo acharia "Mostrar item oculto" ou outro escondido.
+        // A procura pelas palavras do alvo acharia "Mostrar item oculto" ou outro escondido, e a
+        // escolha rápida pode palpitar num item de que o modelo só vê a marca.
         let do_elemento = marcas(&elemento.nome);
         let citadas = proposta.passo.acao.alvo().map(marcas).unwrap_or_default();
-        if citadas.iter().any(|uma| !do_elemento.contains(uma)) {
-            let motivo = "o item escondido que o plano cita não está na tela";
+        let so_marca = elemento.nome.starts_with('[') && elemento.nome.ends_with(']');
+        let palpite = citadas.is_empty() && !do_elemento.is_empty() && so_marca;
+        if palpite || citadas.iter().any(|uma| !do_elemento.contains(uma)) {
+            let motivo = "o item que o plano cita está escondido do modelo de IA ou saiu da tela";
             return Ok(Risco::Recusar(motivo.into()));
         }
-        let escondido =
-            tem_marca(&elemento.nome) || elemento.detalhe.as_deref().is_some_and(tem_marca);
+        let campos = [&elemento.papel, &elemento.nome].into_iter();
+        let escondido = campos.chain(&elemento.detalhe).any(|um| tem_marca(um));
         Ok(match risco {
             Risco::Livre if escondido => Risco::Confirmar(
                 "Este passo mexe num item com um texto que eu escondi, porque parece um segredo. \
@@ -191,23 +204,41 @@ fn sozinho(texto: &str) -> Vec<Range<usize>> {
     segredos(texto)
 }
 
-/// O que procurar no resto da tela: o trecho escondido, o que vem depois de dois-pontos ou de "é",
-/// e as palavras com jeito de senha.
-fn valores(trecho: &str) -> impl Iterator<Item = &str> {
-    let depois = trecho.split([':', '=']).skip(1);
-    let lados = trecho.split(" é ").chain(trecho.split(" e\u{301} "));
-    let palavras = trecho.split_whitespace().filter(|um| parece_senha(um));
-    let todos = depois.chain(lados).chain(palavras);
-    let todos = todos.map(|um| um.trim_matches(|um| " \n\t.,;!?".contains(um)));
-    let todos = [trecho.trim()].into_iter().chain(todos);
-    todos.filter(|um| um.chars().count() > 2 && !so_rotulo(um))
+/// O que procurar no resto da tela. Se o trecho fala do segredo, qualquer palavra dele pode ser o
+/// valor. Se está só ao lado, o trecho inteiro, o que vem depois de dois-pontos e os lados de "é".
+fn valores(trecho: &str, fala: bool) -> Vec<&str> {
+    let mut todos = vec![trecho];
+    if fala {
+        todos.extend(trecho.split(|um: char| um.is_whitespace() || ":=".contains(um)));
+    } else {
+        todos.extend(trecho.split([':', '=']).skip(1));
+        todos.extend(trecho.split(" é ").chain(trecho.split(" e\u{301} ")));
+    }
+    let todos = todos.into_iter().map(|um| um.trim_matches(PONTAS));
+    let todos = todos.filter(|um| um.chars().count() > 2 && !so_rotulo(um));
+    todos.collect()
 }
 
-/// Uma palavra só, com algarismo, símbolo ou maiúscula no meio.
-fn parece_senha(texto: &str) -> bool {
-    let miolo = texto.trim().trim_end_matches([':', '.', ',', '…']);
-    let estranha = |um: char| !um.is_lowercase();
-    !miolo.contains(char::is_whitespace) && miolo.chars().skip(1).any(estranha)
+/// O que cerca uma palavra sem ser parte dela.
+const PONTAS: &[char] = &[
+    ' ', '\n', '\t', '\u{a0}', '.', ',', ':', ';', '!', '?', '…', '"', '\'', '“', '”', '‘', '’',
+    '(', ')', '[', ']', '*',
+];
+
+/// As palavras com algarismo, símbolo ou maiúscula no meio, e um pedaço de até dois caracteres,
+/// que pode ser uma caixa de um código.
+fn com_jeito_de_senha(texto: &str) -> Vec<Range<usize>> {
+    let inteiro = texto.trim();
+    let caixa = inteiro.chars().count() < 3 && inteiro != "OK";
+    let estranha = |um: char| !um.is_lowercase() && !"-/'’".contains(um);
+    let palavras = texto.split_whitespace().filter(|uma| {
+        let miolo = uma.trim_matches(PONTAS);
+        caixa || miolo.chars().skip(1).any(estranha) && !so_rotulo(uma)
+    });
+    let onde = |uma: &str| uma.as_ptr() as usize - texto.as_ptr() as usize;
+    palavras
+        .map(|uma| onde(uma)..onde(uma) + uma.len())
+        .collect()
 }
 
 /// Onde o texto repete algo já escondido na mesma tela, sem ser parte de outra palavra.
@@ -221,24 +252,18 @@ fn repetidos(texto: &str, escondidos: &HashSet<String>) -> Vec<Range<usize>> {
     soltos.collect()
 }
 
-/// Onde estão os segredos de cada pedaço da tela, em ordem de leitura. As `elementos` primeiras
-/// unidades são os elementos, e as outras, as linhas.
+/// Onde estão os segredos de cada pedaço da tela, em ordem de leitura.
 fn achar(
     janela: &str,
     pedacos: &[&str],
     unidades: &[Unidade],
-    elementos: usize,
+    fala: &[bool],
 ) -> Vec<Vec<Range<usize>>> {
-    let fala: Vec<_> = pedacos.iter().map(|um| fala_de_segredo(um)).collect();
     // "A" e "de" podem ser parte de um código.
     let rotulo = |um: &str| so_rotulo(um) && (um.chars().count() > 2 || um == "OK");
     let rotulos: Vec<_> = pedacos.iter().map(|um| rotulo(um)).collect();
-    let do_nome = |unidade: usize| unidades[unidade].pedacos.end - 1;
-    let codigos = (0..unidades.len()).map(|um| de_codigo(pedacos[do_nome(um)]));
-    let codigos: Vec<_> = codigos.collect();
     let mut achados: Vec<_> = pedacos.iter().map(|pedaco| sozinho(pedaco)).collect();
-    // Junta as unidades, confere e devolve a cada pedaço a parte dele. Um rótulo continua à
-    // vista, e uma parte de código sai inteira.
+    // Junta as unidades, confere e devolve a cada pedaço a parte dele. Um rótulo continua à vista.
     let mut conferir = |antes: &str, quais: Range<usize>| {
         let quais = unidades[quais.start].pedacos.start..unidades[quais.end - 1].pedacos.end;
         let mut junto = antes.to_owned();
@@ -249,14 +274,12 @@ fn achar(
             junto += pedaco;
         }
         // "Cód. de segurança" vira algo que as regras conhecem, com os mesmos bytes.
-        let junto = junto.replace('-', " ").replace("Cód. de s", "senha de s");
-        let segredos = segredos(&junto.replace("cód. de s", "senha de s"));
+        for forma in ["Cód. de s", "cód. de s", "CÓD. DE S", "Cód. de S"] {
+            junto = junto.replace(forma, "senha de s");
+        }
+        let segredos = segredos(&junto.replace('-', " "));
         for (qual, inicio) in quais.zip(inicios).filter(|(qual, _)| !rotulos[*qual]) {
-            let tamanho = pedacos[qual].len();
-            if de_codigo(pedacos[qual]) || parece_senha(pedacos[qual]) {
-                achados[qual].push(0..tamanho);
-            }
-            let fim = inicio + tamanho;
+            let fim = inicio + pedacos[qual].len();
             let dele = segredos
                 .iter()
                 .map(|onde| onde.start.max(inicio)..onde.end.min(fim));
@@ -268,36 +291,33 @@ fn achar(
     if fala_de_segredo(janela) {
         (0..total).for_each(|qual| conferir(janela, qual..qual + 1));
     }
+    let do_nome = |unidade: usize| unidades[unidade].pedacos.end - 1;
     for qual in (0..total).filter(|qual| unidades[*qual].pedacos.clone().any(|um| fala[um])) {
         let nome = do_nome(qual);
         let detalhe_fala = (unidades[qual].pedacos.start..nome).any(|um| fala[um]);
-        // O valor já está no campo, ou é um botão no meio de outros: só um código continua ali.
-        let fechado = match detalhe_fala {
-            true => !fala[nome] && !rotulos[nome],
-            false => unidades[qual].botao && so_acao(pedacos[nome]),
+        let alcance = match () {
+            // O valor já está no campo.
+            _ if detalhe_fala && !fala[nome] && !rotulos[nome] => 0,
+            // "Alterar senha" num menu. Uma senha com jeito de senha já saiu.
+            _ if !detalhe_fala && unidades[qual].botao && so_acao(pedacos[nome]) => 0,
+            _ if rotulos[nome] => 3,
+            // Uma frase costuma trazer o valor.
+            _ => 2,
         };
-        // A senha que o botão "Gerar senha" criou.
-        let ao_lado = !detalhe_fala && qual + 1 < total && parece_senha(pedacos[do_nome(qual + 1)]);
-        // Entre o rótulo e o valor pode haver uma dica ou um botão como "Mostrar".
-        let no_meio = (qual + 1..total)
-            .take(3)
-            .map(do_nome)
-            .take_while(|um| rotulos[*um] || pedacos[*um].split_whitespace().count() > 2);
-        let vizinho = match () {
-            _ if fechado && !ao_lado => qual + 1,
-            _ if rotulos[nome] && !unidades[qual].botao => qual + 3 + no_meio.count(),
-            _ => qual + 2,
+        // Quantas unidades cabem no alcance. Um rótulo, como "Mostrar", não conta. Perto de um
+        // rótulo de segredo, uma dica de três palavras ou mais também não.
+        let ate_onde = |lado: &mut dyn Iterator<Item = usize>| {
+            let mut restam = alcance;
+            let cabem = lado.take(10).map(do_nome).take_while(|um| {
+                let cabe = restam > 0;
+                let dica = alcance == 3 && pedacos[*um].split_whitespace().count() > 2;
+                restam -= usize::from(cabe && !dica && !rotulos[*um]);
+                cabe
+            });
+            cabem.count()
         };
-        let vizinho = vizinho.min(total);
-        let fim = vizinho + partes(codigos[vizinho..].iter());
-        let inicio = match () {
-            _ if fechado => qual,
-            // Um rótulo pode vir depois do código, mas não de um texto qualquer.
-            _ if rotulos[nome] => qual - partes(codigos[..qual].iter().rev()),
-            _ if qual == 0 || qual == elementos => qual,
-            // Uma frase pode vir depois do valor: "margarida" e "é a sua senha".
-            _ => qual - 1,
-        };
+        let inicio = qual - ate_onde(&mut (0..qual).rev());
+        let fim = qual + 1 + ate_onde(&mut (qual + 1..total));
         conferir("", inicio..fim);
     }
     let nomes: Vec<_> = (0..total).map(do_nome).collect();
@@ -305,23 +325,6 @@ fn achar(
         onde.for_each(|qual| achados[nomes[qual]].push(0..pedacos[nomes[qual]].len()));
     }
     achados
-}
-
-/// Quantas unidades seguidas parecem partes de um código. O teto segura uma tela feita para esta
-/// conta demorar.
-fn partes<'a>(codigos: impl Iterator<Item = &'a bool>) -> usize {
-    codigos.take(20).take_while(|um| **um).count()
-}
-
-/// Um pedaço curto, sem espaço, como "482", "K" ou "ABCD".
-fn de_codigo(texto: &str) -> bool {
-    let texto = texto.trim();
-    let limite = match () {
-        _ if texto.contains(|letra: char| letra.is_ascii_digit()) => 12,
-        _ if !texto.contains(char::is_lowercase) => 4,
-        _ => 2,
-    };
-    !texto.contains(char::is_whitespace) && (1..=limite).contains(&texto.chars().count())
 }
 
 /// Vizinhos só de algarismos que, juntos, têm o tamanho, o começo e o dígito de controle de um

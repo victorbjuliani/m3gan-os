@@ -66,7 +66,7 @@ static REGRAS: LazyLock<Regras> = LazyLock::new(|| {
         ),
         cartao: regex(r"cart(?:ao|oes)".into()),
         frase: regex(
-            r"\b(?:(?:frases?|palavras?)[ -](?:de[ -](?:recuperacao|seguranca)|secretas?|semente|mnem[oô]nicas?)|(?:seed|recovery|secret|mnemonic|backup)[ -](?:phrases?|words?))\b"
+            r"\b(?:mnemonics?|(?:frases?|palavras?)(?:[ -]chave)?[ -](?:de[ -](?:recuperacao|seguranca|backup)|secretas?|semente|mnem[oô]nicas?)|(?:seed|recovery|secret|backup)[ -](?:phrases?|words?))\b"
                 .into(),
         ),
         numero: regex(format!(
