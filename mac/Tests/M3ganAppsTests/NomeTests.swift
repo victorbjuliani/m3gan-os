@@ -98,6 +98,15 @@ struct PastasTests {
 
     init() throws { pasta = try PastaDeTeste() }
 
+    @Test("Olha as pastas de aplicativos do sistema e da pessoa")
+    func lugaresDoMac() {
+        let casa = FileManager.default.homeDirectoryForCurrentUser.resolvingSymlinksInPath().path
+        let lugares = AppsDoMac.lugaresDoMac.map(\.path)
+        for lugar in ["/Applications", "/System/Applications", casa + "/Applications"] {
+            #expect(lugares.contains(lugar), "\(lugar)")
+        }
+    }
+
     @Test("Entra em subpasta, mas não dentro de um app")
     func subpastas() async throws {
         try pasta.app("Fabricante/Suite/Editor", id: "teste.editor")

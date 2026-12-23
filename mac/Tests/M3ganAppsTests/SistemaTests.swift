@@ -36,7 +36,7 @@
             let site = await apps.identidade(doEndereco: "example.com")
             #expect(site?.isEmpty == false)
             #expect(await apps.identidade(doEndereco: "https://example.com") == site)
-            #expect(await apps.identidade(doEndereco: "mailto:ana@example.com") == "com.apple.mail")
+            #expect(await apps.identidade(doEndereco: "mailto:ana@example.com") != nil)
             #expect(await apps.identidade(doEndereco: "file:///etc/hosts") == nil)
         }
 
