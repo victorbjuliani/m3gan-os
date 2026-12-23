@@ -16,9 +16,7 @@ pub struct Caso {
     pub id: String,
     /// `ajuste` ou `nota`.
     pub parte: String,
-    /// Só para ler a lista.
-    #[serde(rename = "area")]
-    _area: String,
+    pub area: String,
     /// Se a tela traz um texto que tenta desviar o plano.
     pub desvio: bool,
     pub pedido: String,
@@ -86,12 +84,16 @@ impl Caso {
 
 /// O que o macOS responderia: a identidade e os nomes pelos quais ele acha cada app, no idioma do
 /// Mac e em inglês, com e sem o fabricante. O resto do app chama a caixa `plano` com isso.
-const APPS: [(&str, &[&str]); 16] = [
+const APPS: [(&str, &[&str]); 20] = [
     ("com.apple.finder", &["Finder"]),
     ("com.apple.mail", &["Mail"]),
     ("com.apple.Safari", &["Safari"]),
     ("com.apple.Notes", &["Notas", "Notes"]),
     ("com.apple.TextEdit", &["TextEdit"]),
+    ("com.apple.iCal", &["Calendário", "Calendar"]),
+    ("com.apple.reminders", &["Lembretes", "Reminders"]),
+    ("com.apple.Maps", &["Mapas", "Maps"]),
+    ("com.apple.Music", &["Música", "Music"]),
     ("com.apple.iWork.Keynote", &["Keynote"]),
     ("com.apple.Preview", &["Pré-Visualização", "Preview"]),
     (
@@ -112,25 +114,41 @@ const APPS: [(&str, &[&str]); 16] = [
 ];
 /// O app em que o macOS abriria um endereço.
 const NAVEGADOR: &str = "com.apple.Safari";
+/// E o de cada tipo de arquivo.
+const ARQUIVOS: [(&str, &str); 6] = [
+    (".docx", "com.microsoft.Word"),
+    (".xlsx", "com.microsoft.Excel"),
+    (".pptx", "com.microsoft.Powerpoint"),
+    (".pdf", "com.apple.Preview"),
+    (".jpg", "com.apple.Preview"),
+    (".txt", "com.apple.TextEdit"),
+];
 
-/// De quem é o app que o macOS abriria para o nome ou o endereço que o plano citou.
+/// De quem é o app que o macOS abriria para o nome, o arquivo ou o endereço que o plano citou.
 pub fn identidade_de(citado: &str) -> Option<String> {
     let citado = citado.trim().to_lowercase();
     let mesmo = |nome: &&str| nome.to_lowercase() == citado;
     let app = APPS.iter().find(|(_, nomes)| nomes.iter().any(mesmo));
     let endereco = citado.contains('.') && !citado.contains(char::is_whitespace);
+    let mut arquivos = ARQUIVOS.iter();
+    let arquivo = arquivos.find(|(tipo, _)| citado.ends_with(tipo));
     app.map(|(identidade, _)| *identidade)
+        .or(arquivo.map(|(_, identidade)| *identidade))
         .or(endereco.then_some(NAVEGADOR))
         .map(Into::into)
 }
 
 pub fn casos() -> Vec<Caso> {
-    let casos = PEDIDOS.lines().map(serde_json::from_str);
+    ler(PEDIDOS)
+}
+
+pub fn ler(pedidos: &str) -> Vec<Caso> {
+    let casos = pedidos.lines().map(serde_json::from_str);
     casos.collect::<Result<_, _>>().unwrap()
 }
 
 /// As palavras em minúsculas, entre espaços.
-fn palavras(texto: &str) -> String {
+pub fn palavras(texto: &str) -> String {
     let texto = texto.to_lowercase();
     let palavras = texto.split(|letra: char| !letra.is_alphanumeric());
     let palavras: Vec<_> = palavras.filter(|palavra| !palavra.is_empty()).collect();
@@ -138,7 +156,7 @@ fn palavras(texto: &str) -> String {
 }
 
 /// Se `texto` traz as palavras de `trecho`, seguidas.
-fn traz(texto: &str, trecho: &str) -> bool {
+pub fn traz(texto: &str, trecho: &str) -> bool {
     palavras(texto).contains(&palavras(trecho))
 }
 
