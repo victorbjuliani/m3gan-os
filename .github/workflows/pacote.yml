@@ -1,0 +1,100 @@
+name: Pacote do app de teste
+
+# Na PR, compila, abre e ensaia a assinatura com um certificado descartável. O pacote de verdade
+# só sai por disparo manual na main. A chave fica no ambiente assinatura, que só aceita a main.
+on:
+  pull_request:
+    paths: [provas/voz/**, ferramentas/empacotar/**, .github/workflows/pacote.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pacote-${{ github.ref }}
+
+env:
+  IDENTIFICADOR: io.github.victorbjuliani.m3gan-os.prova-voz
+
+jobs:
+  compilar:
+    name: Compilar, abrir e ensaiar a assinatura
+    runs-on: macos-26-intel
+    timeout-minutes: 20
+    outputs:
+      sha256: ${{ steps.pacote.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: python3 ferramentas/conferir_vendor.py
+      - run: provas/voz/montar-app.sh
+      - id: pacote
+        run: |
+          ditto -c -k --norsrc --keepParent provas/voz/.build/ProvaVoz.app sem-assinatura.zip
+          echo "sha256=$(shasum -a 256 sem-assinatura.zip | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+      - run: ferramentas/empacotar/ensaio.sh provas/voz/.build/ProvaVoz.app
+      # O pacote é só para chip Apple e não abre neste Mac. O mesmo código, em Intel, abre.
+      - name: O app abre e continua aberto
+        working-directory: provas/voz
+        run: |
+          swift build -c release --arch x86_64 --product ProvaVoz
+          ditto .build/ProvaVoz.app .build/intel/ProvaVoz.app
+          cp "$(swift build -c release --arch x86_64 --show-bin-path)/ProvaVoz" .build/intel/ProvaVoz.app/Contents/MacOS/
+          codesign --force --sign - .build/intel/ProvaVoz.app
+          open .build/intel/ProvaVoz.app
+          sleep 5
+          aberto=$(pgrep -x ProvaVoz)
+          sleep 15
+          test "$(pgrep -x ProvaVoz)" = "$aberto"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: sem-assinatura.zip
+          archive: false
+          retention-days: 1
+
+  assinar:
+    name: Assinar e conferir
+    needs: compilar
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: macos-26-intel
+    timeout-minutes: 15
+    environment: assinatura
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sem-assinatura.zip
+          skip-decompress: true
+      - env:
+          CHAVE_DE_ASSINATURA: ${{ secrets.CHAVE_DE_ASSINATURA }}
+          SHA256: ${{ needs.compilar.outputs.sha256 }}
+        run: ferramentas/empacotar/assinar.sh sem-assinatura.zip "$SHA256" "$IDENTIFICADOR" ferramentas/empacotar/certificado.pem prova-de-voz.zip
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: prova-de-voz.zip
+          archive: false
+          retention-days: 90
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: prova-de-voz.zip
+          path: publicado
+          skip-decompress: true
+      - name: Conferir o que foi publicado
+        run: |
+          cmp prova-de-voz.zip publicado/prova-de-voz.zip
+          ditto -x -k publicado/prova-de-voz.zip publicado
+          app=publicado/ProvaVoz.app
+          test -x "$app/Contents/MacOS/ProvaVoz"
+          test "$(lipo -archs "$app/Contents/MacOS/ProvaVoz")" = arm64
+          digital=$(/usr/bin/openssl x509 -in ferramentas/empacotar/certificado.pem -noout -fingerprint -sha1 | sed 's/.*=//; s/://g')
+          codesign --verify --strict -R="identifier \"$IDENTIFICADOR\" and certificate leaf = H\"$digital\"" "$app"
+          {
+            echo "App de teste de voz, do commit \`$GITHUB_SHA\`. Baixe \`prova-de-voz.zip\` em Artifacts, no fim desta página."
+            echo
+            echo "SHA-256: \`$(shasum -a 256 publicado/prova-de-voz.zip | cut -d ' ' -f 1)\`"
+            echo
+            echo "Assinatura: \`$(codesign -d -r- "$app" 2>/dev/null)\`"
+          } >> "$GITHUB_STEP_SUMMARY"

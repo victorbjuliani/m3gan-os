@@ -1,0 +1,11 @@
+# Usado para criar o certificado do projeto e os descartáveis do ensaio.
+[req]
+distinguished_name = nome
+x509_extensions = assinatura
+prompt = no
+[nome]
+CN = M3gan OS, app de teste
+[assinatura]
+basicConstraints = critical, CA:false
+keyUsage = critical, digitalSignature
+extendedKeyUsage = critical, codeSigning

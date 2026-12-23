@@ -1,0 +1,76 @@
+#!/bin/bash
+# Testa o assinar.sh num Mac, com um certificado descartável e cópias alteradas do app.
+# Uso: ensaio.sh <app compilado>
+set -euo pipefail
+original=$(cd "$1" && pwd)
+assinar=$(cd "$(dirname "$0")" && pwd)/assinar.sh
+nome=$(basename "$original")
+identificador=$(plutil -extract CFBundleIdentifier raw "$original/Contents/Info.plist")
+programa=$(plutil -extract CFBundleExecutable raw "$original/Contents/Info.plist")
+pasta=$(mktemp -d)
+trap 'rm -rf "$pasta"' EXIT
+cd "$pasta"
+
+for quem in dono outro; do
+  /usr/bin/openssl req -x509 -newkey rsa:2048 -nodes -days 2 \
+    -config "$(dirname "$assinar")/certificado.cnf" -keyout "$quem.key" -out "$quem.pem" 2>req.log || { cat req.log && exit 1; }
+done
+
+# Uma cópia nova do app em $pasta/caso, pronta para ser alterada.
+copiar() {
+  rm -rf caso pacote.zip saida.zip
+  mkdir caso
+  ditto "$original" "caso/$nome"
+}
+empacotar() { ditto -c -k --norsrc --keepParent "caso/$nome" pacote.zip; }
+assinar() {
+  CHAVE_DE_ASSINATURA=$(cat "${chave:-dono}.key") "$assinar" pacote.zip \
+    "${sha256:-$(shasum -a 256 pacote.zip | cut -d ' ' -f 1)}" "$identificador" dono.pem saida.zip
+}
+recusar() {
+  if assinar >log 2>&1; then
+    echo "FALHOU: assinou com $1" && exit 1
+  fi
+  grep -qF "$2" log || { echo "FALHOU: $1 parou por outro motivo:" && cat log && exit 1; }
+  [ ! -e saida.zip ] || { echo "FALHOU: $1 deixou um pacote" && exit 1; }
+  echo "ok: recusa $1"
+}
+
+# O macOS guarda as permissões pelo requisito da assinatura. Se ele mudar, pede todas de novo.
+requisito=
+for versao in 1.0 2.0; do
+  copiar
+  plutil -replace CFBundleShortVersionString -string "$versao" "caso/$nome/Contents/Info.plist"
+  empacotar
+  assinar
+  ditto -x -k saida.zip "assinado-$versao"
+  test -x "assinado-$versao/$nome/Contents/MacOS/$programa"
+  codesign --verify --strict "assinado-$versao/$nome"
+  atual=$(codesign -d -r- "assinado-$versao/$nome" 2>/dev/null)
+  [ "${requisito:=$atual}" = "$atual" ] || { echo "FALHOU: a versão $versao mudou de identidade" && exit 1; }
+done
+digital=$(/usr/bin/openssl x509 -in dono.pem -noout -fingerprint -sha1 | sed 's/.*=//; s/://g' | tr A-F a-f)
+[ "$requisito" = "designated => identifier \"$identificador\" and certificate leaf = H\"$digital\"" ] ||
+  { echo "FALHOU: o requisito não está preso ao certificado: $requisito" && exit 1; }
+echo "ok: duas versões com o mesmo requisito, preso ao certificado"
+
+copiar && empacotar
+sha256=$(printf '0%.0s' {1..64}) recusar "outro SHA-256" "não é o que a compilação entregou"
+chave=outro recusar "a chave de outro certificado" "a chave não é a do certificado"
+copiar && touch "caso/$nome/Contents/MacOS/extra" && empacotar
+recusar "um arquivo a mais" "arquivos fora da lista"
+copiar && ln -s /etc/hosts "caso/$nome/Contents/atalho" && empacotar
+recusar "um link" "arquivos fora da lista"
+copiar && plutil -replace CFBundleIdentifier -string outro.app "caso/$nome/Contents/Info.plist" && empacotar
+recusar "outro identificador" "o identificador do app não é"
+copiar && lipo /usr/bin/true -thin x86_64 -output intel
+lipo -create "$original/Contents/MacOS/$programa" intel -output "caso/$nome/Contents/MacOS/$programa"
+empacotar
+recusar "um programa que também tem Intel" "não é só para chip Apple"
+# A chave falsa é montada aqui para a busca do GitHub não a confundir com uma de verdade.
+for falsa in "sk-ant-""api03-0000" "ghp_""$(printf '0%.0s' {1..36})" "-----BEGIN PRIVATE ""KEY-----"; do
+  copiar && plutil -replace CFBundleName -string "$falsa" "caso/$nome/Contents/Info.plist" && empacotar
+  recusar "um segredo (${falsa:0:6})" "parece conter um segredo"
+done
+head -c 41943041 /dev/urandom >pacote.zip
+recusar "um pacote de mais de 40 MB" "passa de 40 MB"
