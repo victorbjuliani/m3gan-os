@@ -19,29 +19,17 @@ pub struct Elemento {
     pub detalhe: Option<String>,
 }
 
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct Tela {
     pub app: String,
+    /// O que o macOS dá ao app da frente e não muda com o idioma, como `com.apple.iCal`. Não vai
+    /// para o modelo nem para o texto que a pessoa lê.
+    pub identidade: Option<String>,
     pub janela: String,
     pub elementos: Vec<Elemento>,
     /// O texto que não é botão nem campo.
     pub texto: String,
 }
-
-/// Pelo nome no macOS. Num navegador fora desta lista, abrir um endereço espera o prazo.
-const NAVEGADORES: [&str; 11] = [
-    "Arc",
-    "Brave Browser",
-    "ChatGPT Atlas",
-    "Chromium",
-    "Comet",
-    "Firefox",
-    "Google Chrome",
-    "Microsoft Edge",
-    "Opera",
-    "Safari",
-    "Vivaldi",
-];
 
 /// Quem pode ser o alvo.
 pub(crate) enum Achado {
@@ -95,8 +83,25 @@ impl Tela {
         tem(&self.texto) || elementos.any(|elemento| tem(&elemento.descricao()))
     }
 
-    pub(crate) fn lugar(&self) -> (&str, &str) {
-        (&self.app, &self.janela)
+    pub(crate) fn e_o_app(&self, nome: &str, identidade: Option<&str>) -> bool {
+        mesmo_app((&self.app, self.identidade.as_deref()), (nome, identidade))
+    }
+
+    /// Esta leitura com a identidade da anterior, se ela veio sem nenhuma no mesmo app.
+    pub(crate) fn lembrando(&self, antes: &Self) -> Self {
+        let mut tela = self.clone();
+        if conhecida(self.identidade.as_deref()).is_none() && self.mesmo_app(antes) {
+            tela.identidade.clone_from(&antes.identidade);
+        }
+        tela
+    }
+
+    pub(crate) fn mesmo_app(&self, outra: &Self) -> bool {
+        self.e_o_app(&outra.app, outra.identidade.as_deref())
+    }
+
+    pub(crate) fn mesma_janela(&self, outra: &Self) -> bool {
+        self.mesmo_app(outra) && self.janela == outra.janela
     }
 
     /// Se é a tela que a pessoa viu, fora o app e a janela, conferidos à parte.
@@ -104,19 +109,24 @@ impl Tela {
         self.elementos == vista.elementos && mesmo_texto(&self.texto, &vista.texto, passou)
     }
 
-    pub(crate) fn e_de(&self, nome: &str) -> bool {
-        self.e_o_app(nome) || palavras(&self.janela).contains(&palavras(nome))
+    pub(crate) fn tem_titulo(&self, titulo: &str) -> bool {
+        palavras(&self.janela).contains(&palavras(titulo))
     }
+}
 
-    pub(crate) fn e_o_app(&self, nome: &str) -> bool {
-        palavras(&self.app).contains(&palavras(nome))
+/// Compara o nome e a identidade de dois apps. O nome só conta quando falta uma das identidades,
+/// e aí precisa ser igual por inteiro. Um app sem nada não é igual a nenhum.
+pub(crate) fn mesmo_app(um: (&str, Option<&str>), outro: (&str, Option<&str>)) -> bool {
+    match (conhecida(um.1), conhecida(outro.1)) {
+        (Some(um), Some(outro)) => um == outro,
+        _ => !sem_caixa(um.0).is_empty() && sem_caixa(um.0) == sem_caixa(outro.0),
     }
+}
 
-    /// Se este app é o que abre `pedido`: ele mesmo ou, para um endereço, um navegador.
-    pub(crate) fn abre(&self, pedido: &str) -> bool {
-        let endereco = pedido.contains('.') && !pedido.contains(char::is_whitespace);
-        self.e_o_app(pedido) || endereco && NAVEGADORES.contains(&self.app.as_str())
-    }
+/// Uma identidade vazia é o mesmo que nenhuma.
+pub(crate) fn conhecida(identidade: Option<&str>) -> Option<String> {
+    let identidade = identidade.map(sem_caixa);
+    identidade.filter(|identidade| !identidade.is_empty())
 }
 
 /// Só a caixa e os espaços não contam. O acento conta: "avó" e "avô" são pessoas diferentes.

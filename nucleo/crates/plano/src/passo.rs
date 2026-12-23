@@ -69,33 +69,25 @@ impl Passo {
         (cheio(&passo.intencao) && acao && efeito).then_some(passo)
     }
 
-    /// O que identifica o passo que falhou em `app`: não entram a intenção, a caixa do alvo
+    /// O que identifica o passo que falhou em `lugar`: não entram a intenção, a caixa do alvo
     /// nem a ordem das teclas. `achado` é o elemento em que ele foi feito.
-    pub(crate) fn falha(&self, app: &str, achado: Option<&Elemento>) -> Falha {
+    pub(crate) fn falha(&self, lugar: &Tela, achado: Option<&Elemento>) -> Falha {
         let com = |alvo: &str| match &self.acao {
             Acao::Abrir(nome) => format!("abrir {}", sem_caixa(nome)),
-            Acao::Clicar(_) => format!("{app}: clicar {}", sem_caixa(alvo)),
-            Acao::Escrever { texto, .. } => format!("{app}: escrever {}: {texto}", sem_caixa(alvo)),
+            Acao::Clicar(_) => format!("clicar {}", sem_caixa(alvo)),
+            Acao::Escrever { texto, .. } => format!("escrever {}: {texto}", sem_caixa(alvo)),
             Acao::Apertar(teclas) => {
                 let mut teclas: Vec<_> = teclas.iter().map(|tecla| sem_caixa(tecla)).collect();
                 teclas.sort();
-                format!("{app}: apertar {}", teclas.join(" "))
+                format!("apertar {}", teclas.join(" "))
             }
-            Acao::Rolar(linhas) => format!("{app}: rolar {}", linhas.signum()),
+            Acao::Rolar(linhas) => format!("rolar {}", linhas.signum()),
         };
+        let abre = matches!(self.acao, Acao::Abrir(_));
         Falha {
+            app: (!abre).then(|| (lugar.app.clone(), lugar.identidade.clone())),
             escrito: com(self.acao.alvo().unwrap_or_default()),
             achado: achado.map(|achado| (com(&achado.nome), achado.descricao())),
-        }
-    }
-}
-
-impl Efeito {
-    pub(crate) fn vale(&self, tela: &Tela) -> bool {
-        match self {
-            Self::Janela(nome) => tela.e_de(nome),
-            Self::Aparece(texto) => tela.mostra(texto),
-            Self::Some(texto) => !tela.mostra(texto),
         }
     }
 }

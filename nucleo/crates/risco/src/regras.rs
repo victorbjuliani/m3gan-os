@@ -138,6 +138,7 @@ fn sem_repetir(texto: &str, alvo: Option<&Elemento>, tela: &Tela) -> (Option<Ele
     });
     let tela = Tela {
         app: trocar(&tela.app),
+        identidade: None,
         janela: trocar(&tela.janela),
         elementos: Vec::new(),
         texto: String::new(),

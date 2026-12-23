@@ -70,6 +70,7 @@ fn montar(linha: &str) -> Caso {
         tarefa: texto(&bruto["tarefa"]),
         efeito,
         tela: Tela {
+            identidade: None,
             app: texto(&bruto["app"]),
             janela: texto(&bruto["janela"]),
             elementos: elementos.collect(),

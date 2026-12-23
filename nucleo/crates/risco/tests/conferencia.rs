@@ -86,6 +86,7 @@ fn ligar(limite: f64, provedores: &[Arc<dyn Provedor>]) -> Result<Conferencia, F
 
 fn tela(texto: &str) -> Tela {
     Tela {
+        identidade: None,
         app: "Mail".into(),
         janela: "Rascunhos".into(),
         elementos: vec![Elemento {

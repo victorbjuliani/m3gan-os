@@ -10,6 +10,7 @@ const PEDIDO: &str = "abrir a proposta da Marina";
 
 fn tela(app: &str, texto: &str) -> Tela {
     Tela {
+        identidade: None,
         app: app.into(),
         janela: "Caixa de entrada".into(),
         elementos: vec![],
@@ -727,6 +728,30 @@ fn abrir_um_app_segue_e_nome_estranho_pede() {
     }
     for app in ["", "X", "Enviar relatório", "Ｍａｉｌ", "Mail\u{200b}"] {
         pede(abrir(PEDIDO, app));
+    }
+}
+
+#[test]
+fn a_identidade_do_app_nao_muda_as_regras_nem_vai_para_o_motivo() {
+    let alvo = botao("Enviar");
+    for app in ["M3gan OS", "Mail"] {
+        for acao in [
+            Acao::Clicar("Enviar".into()),
+            Acao::Escrever {
+                alvo: "Enviar".into(),
+                texto: "oi\n".into(),
+            },
+            Acao::Apertar(vec!["return".into()]),
+            Acao::Rolar(3),
+        ] {
+            let sem = tela(app, "");
+            let mut com = tela(app, "");
+            com.identidade = Some("com.exemplo.outro".into());
+            let [sem, com] =
+                [sem, com].map(|na| avaliar(PEDIDO, "seguir", acao.clone(), Some(&alvo), &na));
+            assert_eq!(com, sem);
+            assert!(!com.contains("com.exemplo"), "{com}");
+        }
     }
 }
 

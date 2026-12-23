@@ -75,7 +75,7 @@ impl Leituras {
         let ultima = self.ultima.replace((tela.clone(), agora));
         let ultima = ultima.as_ref().map(|(ultima, _)| ultima);
         let mesma_lista = ultima.is_some_and(|ultima| ultima.elementos == tela.elementos);
-        let mesma_janela = ultima.is_some_and(|ultima| ultima.lugar() == tela.lugar());
+        let mesma_janela = ultima.is_some_and(|ultima| ultima.mesma_janela(tela));
         // Cada janela assenta sozinha: a nova ainda pode estar pela metade.
         let anteriores = if mesma_janela { self.com_efeito } else { 0 };
         self.com_efeito = if efeito { anteriores + 1 } else { 0 };

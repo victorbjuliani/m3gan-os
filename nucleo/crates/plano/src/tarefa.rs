@@ -9,7 +9,7 @@ use serde::Deserialize;
 use serde_json::json;
 
 use crate::espera::{Leituras, Prazos, Reacao};
-use crate::tela::{Achado, uma_linha};
+use crate::tela::{Achado, sem_caixa, uma_linha};
 use crate::tetos::{Contas, Teto, Tetos};
 use crate::{Acao, Decisor, Efeito, Elemento, Passo, Proposta, Risco, SemAvaliacao, Tela};
 
@@ -148,8 +148,11 @@ pub struct Tarefa {
     pedido: String,
     /// O primeiro é o passo atual.
     passos: VecDeque<Passo>,
-    /// Onde o passo atual vale: o app, a janela e se a lista estava vazia.
-    lugar: (String, String, bool),
+    /// A tela em que o passo atual vale.
+    lugar: Tela,
+    ultima: Tela,
+    /// A identidade de cada app, endereço ou janela que os passos citam.
+    citados: BTreeMap<String, String>,
     espera: Espera,
     /// As opções que o modelo ou a pessoa viu e a escolhida, vazia enquanto a pessoa não diz.
     escolhido: Option<(Vec<Elemento>, Option<Elemento>)>,
@@ -205,7 +208,9 @@ impl Tarefa {
             planejador,
             pedido,
             passos: VecDeque::new(),
-            lugar: Default::default(),
+            lugar: Tela::default(),
+            ultima: Tela::default(),
+            citados: BTreeMap::new(),
             espera: Espera::Nada,
             escolhido: None,
             planos_sem_avanco: 0,
@@ -224,6 +229,15 @@ impl Tarefa {
         self.passos.iter()
     }
 
+    /// Diz de quem é o app que o macOS abriu, ou abriria, para `citado`: o app, o endereço ou a
+    /// janela que está num passo. Sem saber, vale só o nome igual por inteiro.
+    pub fn identificar(&mut self, citado: &str, identidade: Option<String>) {
+        match identidade {
+            Some(identidade) => self.citados.insert(sem_caixa(citado), identidade),
+            None => self.citados.remove(&sem_caixa(citado)),
+        };
+    }
+
     /// Quanto a tarefa já esperou pelos apps. Não inclui o tempo do modelo nem o das ações.
     pub fn tempo_de_espera(&self) -> Duration {
         self.tempo_de_espera
@@ -240,6 +254,9 @@ impl Tarefa {
         agora: Duration,
         resposta: Resposta,
     ) -> Result<Volta, Falha> {
+        // Um aviso de outro app pode ficar entre esta leitura e a última do mesmo app.
+        self.ultima = tela.lembrando(&self.ultima).lembrando(&self.lugar);
+        let tela = &self.ultima.clone();
         let mut confirmado = None;
         match (std::mem::replace(&mut self.espera, Espera::Nada), resposta) {
             (Espera::Efeito(mut leituras), _) => {
@@ -248,9 +265,9 @@ impl Tarefa {
                 // montando. Nos dois casos, quem decide é o prazo.
                 let outra = !matches!(self.passos[0].acao, Acao::Abrir(_))
                     && !tela.elementos.is_empty()
-                    && tela.app != self.lugar.0;
+                    && !tela.mesmo_app(&self.lugar);
                 // Uma janela nova do mesmo app pode ser uma página que ainda carrega.
-                if tela.app == self.lugar.0 && tela.janela != self.lugar.1 {
+                if tela.mesmo_app(&self.lugar) && tela.janela != self.lugar.janela {
                     leituras.alongar(self.planejador.prazos.abrir);
                 }
                 let reacao = leituras.ler(tela, agora, self.apareceu(tela), outra);
@@ -288,8 +305,12 @@ impl Tarefa {
             }
             _ => {}
         }
-        if self.lugar != lugar(tela) {
+        let vazia_mudou = tela.elementos.is_empty() != self.lugar.elementos.is_empty();
+        if vazia_mudou || !tela.mesma_janela(&self.lugar) {
             self.descartar("a janela mudou antes do passo");
+        } else {
+            // Agora se sabe de quem é a janela, e outro app de mesmo nome já não serve.
+            self.lugar.identidade.clone_from(&tela.identidade);
         }
         loop {
             let tetos = self.planejador.tetos;
@@ -313,11 +334,11 @@ impl Tarefa {
                 self.contas.planos += 1;
                 self.passos = self.planejar(tela).await?;
                 self.planos_sem_avanco += 1;
-                self.lugar = lugar(tela);
+                self.lugar = tela.clone();
                 return Ok(Volta::OlharDeNovo);
             };
             // Sem isto, o passo seria feito sem um jeito de saber se deu certo.
-            if passo.efeito.vale(tela) {
+            if self.prova(tela) {
                 self.descartar("o efeito esperado já estava na tela antes do passo");
                 continue;
             }
@@ -346,7 +367,7 @@ impl Tarefa {
                             self.escolhido = Some((opcoes.clone(), None));
                             return Ok(Volta::Perguntar(opcoes));
                         }
-                        self.contas.falhas.push(passo.falha(&self.lugar.0, None));
+                        self.contas.falhas.push(passo.falha(&self.lugar, None));
                         self.descartar("o alvo não foi achado na tela");
                         continue;
                     }
@@ -436,6 +457,7 @@ impl Tarefa {
                 Volta::Confirmar(passo, alvo, motivo)
             }
             Ok(Risco::Livre | Risco::Confirmar(_)) => {
+                self.lugar = tela.clone();
                 self.contas.passos += 1;
                 self.alvo = alvo.clone();
                 let prazos = self.planejador.prazos;
@@ -448,20 +470,32 @@ impl Tarefa {
         }
     }
 
+    fn identidade(&self, citado: &str) -> Option<&str> {
+        self.citados.get(&sem_caixa(citado)).map(String::as_str)
+    }
+
     /// O efeito do passo atual está na tela, numa janela que pode provar que ele deu certo.
-    fn apareceu(&self, tela: &Tela) -> bool {
+    fn prova(&self, tela: &Tela) -> bool {
         let Passo { acao, efeito, .. } = &self.passos[0];
-        let mesmo_app = tela.app == self.lugar.0;
-        let prova = match (acao, efeito) {
-            // Numa janela nova o texto falta porque ela é outra.
-            (_, Efeito::Some(_)) => mesmo_app && tela.janela == self.lugar.1,
-            (Acao::Abrir(pedido), Efeito::Aparece(_)) => tela.abre(pedido),
-            (_, Efeito::Aparece(_)) => mesmo_app,
-            // Fora desses, outro app só se o plano deu o nome dele. O título não basta.
-            (Acao::Abrir(pedido), Efeito::Janela(nome)) => tela.abre(pedido) || tela.e_o_app(nome),
-            (_, Efeito::Janela(nome)) => mesmo_app || tela.e_o_app(nome),
+        let no_app = match acao {
+            Acao::Abrir(pedido) => tela.e_o_app(pedido, self.identidade(pedido)),
+            _ => tela.mesmo_app(&self.lugar),
         };
-        !tela.elementos.is_empty() && prova && efeito.vale(tela)
+        match efeito {
+            // Numa janela nova o texto falta porque ela é outra.
+            Efeito::Some(texto) => tela.mesma_janela(&self.lugar) && !tela.mostra(texto),
+            Efeito::Aparece(texto) => no_app && tela.mostra(texto),
+            // Em outro app só se o plano o citou. O título não basta.
+            Efeito::Janela(nome) => {
+                tela.e_o_app(nome, self.identidade(nome)) || no_app && tela.tem_titulo(nome)
+            }
+        }
+    }
+
+    /// Uma lista vazia pode ser uma janela que ainda carrega, e não prova nada. Nem o que já
+    /// estava na tela do passo, se só agora se sabe de quem é o app.
+    fn apareceu(&self, tela: &Tela) -> bool {
+        !tela.elementos.is_empty() && self.prova(tela) && !self.prova(&self.lugar.lembrando(tela))
     }
 
     /// Com o efeito na tela, passa para o passo seguinte e diz se não há mais nenhum. Sem ele,
@@ -471,14 +505,14 @@ impl Tarefa {
         if !self.apareceu(tela) {
             let feito = format!("{}{SEM_PROVA}", passo.intencao);
             self.feitos.push(feito);
-            let falha = passo.falha(&self.lugar.0, self.alvo.as_ref());
+            let falha = passo.falha(&self.lugar, self.alvo.as_ref());
             self.contas.falhas.push(falha);
             self.descartar(porque);
             return false;
         }
         self.feitos.push(passo.intencao.clone());
         self.passos.pop_front();
-        self.lugar = lugar(tela);
+        self.lugar = tela.clone();
         self.escolhido = None;
         self.travou = None;
         self.planos_sem_avanco = 0;
@@ -498,9 +532,4 @@ impl Tarefa {
         self.passos.clear();
         self.escolhido = None;
     }
-}
-
-fn lugar(tela: &Tela) -> (String, String, bool) {
-    let vazia = tela.elementos.is_empty();
-    (tela.app.clone(), tela.janela.clone(), vazia)
 }

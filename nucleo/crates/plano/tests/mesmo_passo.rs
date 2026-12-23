@@ -13,6 +13,7 @@ use Resposta::Nenhuma;
 struct Tentativa {
     acao: String,
     app: &'static str,
+    identidade: Option<&'static str>,
     /// O que há na tela, como "papel: nome" ou "papel: nome | detalhe".
     na_tela: Vec<&'static str>,
     /// A descrição do elemento que o modelo escolhe, se for perguntado.
@@ -34,6 +35,7 @@ fn tentativa(acao: &str) -> Tentativa {
     Tentativa {
         acao: acao.into(),
         app: "Mail",
+        identidade: None,
         na_tela: TUDO.into(),
         escolhe: "",
         com_aviso: false,
@@ -54,6 +56,11 @@ impl Tentativa {
         Self { app, ..self }
     }
 
+    fn de(self, identidade: &'static str) -> Self {
+        let identidade = Some(identidade);
+        Self { identidade, ..self }
+    }
+
     fn tela(&self, etapa: usize) -> Tela {
         let nomes: Vec<_> = self
             .na_tela
@@ -68,6 +75,7 @@ impl Tentativa {
             elemento.papel = papel.into();
         }
         tela.app = self.app.into();
+        tela.identidade = self.identidade.map(Into::into);
         tela
     }
 }
@@ -89,7 +97,18 @@ async fn parou_na(tentativas: &[Tentativa]) -> Option<usize> {
             r#"{"aparece": "Fim"}"#,
         );
         // Se a janela muda depois da falha, o plano feito nela é largado, e vem outro igual.
-        let muda = n > 0 && (tentativas[n - 1].com_aviso || tentativas[n - 1].app != tentativa.app);
+        let muda = n > 0 && {
+            let antes = &tentativas[n - 1];
+            let sabe = [antes, tentativa]
+                .iter()
+                .all(|uma| uma.identidade.is_some_and(|de| de != " "));
+            let mudou = if sabe {
+                antes.identidade != tentativa.identidade
+            } else {
+                antes.app != tentativa.app
+            };
+            antes.com_aviso || mudou
+        };
         planos.extend(vec![plano(&[avanca, falha]); 1 + usize::from(muda)]);
     }
     let fim = clicar("Abrir", &format!("Etapa{}", tentativas.len() + 1));
@@ -153,6 +172,11 @@ fn no_alvo(alvo: &str) -> [Tentativa; 2] {
     ]
 }
 
+/// Abrir um app falha sem ser de app nenhum, e não pode juntar as falhas dos outros.
+fn abrir_loja() -> Tentativa {
+    tentativa(r#"{"abrir": "Loja"}"#)
+}
+
 const ANA: &str = "botão: Excluir (Ana)";
 const BIA: &str = "botão: Excluir (Bia)";
 const SALVAR: &str = "botão: Salvar (na barra)";
@@ -191,6 +215,16 @@ fn iguais() -> Vec<[Tentativa; 3]> {
                 no("Excluir").escolhe(BIA),
             ],
             [no("Excluir").escolhe(BIA), sozinha(), sozinha()],
+            // O mesmo app com dois nomes.
+            ["Mail", "Correio", "Mail"].map(|app| no("Enviar").em(app).de("com.apple.mail")),
+            // A identidade só chega depois da primeira ou da segunda falha, ou some no meio.
+            [no("Enviar"), no("Enviar").de("um"), no("Enviar").de("um")],
+            [no("Enviar"), no("Enviar"), no("Enviar").de("um")],
+            [no("Enviar").de("um"), no("Enviar"), no("Enviar").de("um")],
+            [no("Falta"), no("Falta").de("um"), no("Falta").de("um")],
+            // Uma identidade em branco é como nenhuma.
+            [" ", " ", " "].map(|de| no("Enviar").de(de)),
+            [no("Enviar"), no("Enviar").de(" "), no("Enviar")],
             // O alvo que nunca aparece, e o que falta só em algumas.
             [no("Falta"), no("falta"), no("Falta")],
             [sem("Salvar"), no("Salvar"), no("Salvar")],
@@ -210,6 +244,10 @@ fn iguais() -> Vec<[Tentativa; 3]> {
         [r#"["cmd", "s"]"#, r#"["S", "cmd"]"#, r#"["Cmd", "s"]"#]
             .map(|teclas| tentativa(&format!(r#"{{"apertar": {teclas}}}"#))),
         ["3", "10", "1"].map(|linhas| tentativa(&format!(r#"{{"rolar": {linhas}}}"#))),
+        ["", "um", "um"].map(|de| {
+            let tecla = tentativa(r#"{"apertar": ["enter"]}"#);
+            if de.is_empty() { tecla } else { tecla.de("um") }
+        }),
         ["-3", "-10", "-1"].map(|linhas| tentativa(&format!(r#"{{"rolar": {linhas}}}"#))),
         ["Agenda", "agenda", " AGENDA "].map(|app| tentativa(&format!(r#"{{"abrir": "{app}"}}"#))),
         // Abrir é o mesmo passo, venha de onde vier.
@@ -224,6 +262,8 @@ async fn tres_falhas_do_mesmo_passo_param_escrito_de_qualquer_jeito() {
         for com_aviso in [false, true] {
             let tentativas = iguais.clone().map(|uma| Tentativa { com_aviso, ..uma });
             assert_eq!(parou_na(&tentativas).await, Some(3), "{tentativas:#?}");
+            let com_abrir = [&[abrir_loja()], &tentativas[..]].concat();
+            assert_eq!(parou_na(&com_abrir).await, Some(4), "{com_abrir:#?}");
         }
     }
 }
@@ -254,6 +294,11 @@ async fn passos_diferentes_nao_se_somam() {
             buscar(verbo, "botão: Buscar"),
             no("Enviar").em("Notas"),
             no("Falta").em("Notas"),
+            // Dois apps de mesmo nome.
+            no("Enviar").de("um"),
+            no("Enviar").de("outro"),
+            no("Falta").de("um"),
+            no("Falta").de("outro"),
         ]);
     }
     for acao in [
@@ -272,8 +317,65 @@ async fn passos_diferentes_nao_se_somam() {
             .enumerate()
             .filter(|(outro, _)| *outro != n)
         {
+            // Sem uma das identidades, o mesmo nome é o mesmo app: estão em `iguais`.
+            let falta = um.identidade.is_none() != outro.identidade.is_none();
+            if falta
+                && (&um.acao, um.app) == (&outro.acao, outro.app)
+                && um.escolhe == outro.escolhe
+            {
+                continue;
+            }
             let tentativas = [um.clone(), outro.clone(), um.clone()];
             assert_eq!(parou_na(&tentativas).await, None, "{tentativas:#?}");
+            for com_abrir in [
+                [&[abrir_loja()], &tentativas[..]].concat(),
+                [&tentativas[..], &[abrir_loja()]].concat(),
+            ] {
+                assert_eq!(parou_na(&com_abrir).await, None, "{com_abrir:#?}");
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_terceira_falha_para_com_qualquer_mistura_de_alvo_e_identidade() {
+    for alvo in ["Salvar", "Salvar agora"] {
+        for verbo in [0, 1] {
+            let achou = no_alvo(alvo)[verbo].clone().escolhe(SALVAR);
+            let faltou = achou.clone().sem("botão: Salvar | na barra");
+            let formas = [
+                achou.clone(),
+                faltou.clone(),
+                achou.de("um"),
+                faltou.de("um"),
+            ];
+            // As 64 ordens de três falhas.
+            for n in 0..64 {
+                let tentativas = [n / 16, n / 4 % 4, n % 4].map(|forma| formas[forma].clone());
+                assert_eq!(parou_na(&tentativas).await, Some(3), "{tentativas:#?}");
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn uma_falha_sem_identidade_nao_junta_dois_apps_de_mesmo_nome() {
+    for acao in [
+        r#"{"clicar": "Enviar"}"#,
+        r#"{"clicar": "Falta"}"#,
+        r#"{"apertar": ["enter"]}"#,
+        r#"{"rolar": 3}"#,
+    ] {
+        for vazia in [None, Some(" ")] {
+            let sem = Tentativa {
+                identidade: vazia,
+                ..tentativa(acao)
+            };
+            let [um, outro] = ["um", "outro"].map(|de| tentativa(acao).de(de));
+            let tentativas = [sem.clone(), um.clone(), outro.clone()];
+            assert_eq!(parou_na(&tentativas).await, None, "{acao}");
+            let tentativas = [sem, um, outro.clone(), outro];
+            assert_eq!(parou_na(&tentativas).await, Some(4), "{acao}");
         }
     }
 }
@@ -293,5 +395,31 @@ async fn alvo_que_faltou_nao_junta_dois_elementos_de_mesmo_nome() {
         let sem = |alvo: &str| no_alvo(alvo)[verbo].clone().sem("botão: Salvar | na barra");
         let faltas = ["Salvar", "Salvar agora", "Salvar"].map(sem);
         assert_eq!(parou_na(&faltas).await, None);
+        // E o elemento de outro app não os junta.
+        let [um, outro, mais_um] = faltas;
+        let fora = no_alvo("Salvar agora")[verbo]
+            .clone()
+            .escolhe(SALVAR)
+            .em("Notas");
+        assert_eq!(parou_na(&[fora, um, outro, mais_um]).await, None);
+    }
+}
+
+#[tokio::test]
+async fn a_identidade_conhecida_antes_de_outro_app_ainda_junta_as_falhas() {
+    for acao in [
+        r#"{"clicar": "Enviar"}"#,
+        r#"{"clicar": "Falta"}"#,
+        r#"{"rolar": 3}"#,
+    ] {
+        let sem = tentativa(acao);
+        // Depois de passar por outro app, a leitura já não herda a identidade.
+        let tentativas = [
+            sem.clone().de("um"),
+            sem.clone().em("Notas"),
+            sem.clone(),
+            sem,
+        ];
+        assert_eq!(parou_na(&tentativas).await, Some(4), "{acao}");
     }
 }

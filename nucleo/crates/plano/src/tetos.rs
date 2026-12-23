@@ -2,6 +2,8 @@
 
 use serde::Deserialize;
 
+use crate::tela::{conhecida, mesmo_app};
+
 /// Contados desde o pedido da pessoa ou do último sim dela para continuar. Um passo que dá
 /// certo não zera a conta.
 #[derive(Clone, Copy, Debug, Deserialize)]
@@ -31,8 +33,9 @@ pub enum Teto {
 const FALHAS: usize = 3;
 
 /// Um passo que falhou.
-#[derive(PartialEq)]
 pub(crate) struct Falha {
+    /// O nome e a identidade do app. Vazio para abrir, que é o mesmo passo em qualquer um.
+    pub app: Option<(String, Option<String>)>,
     /// O passo com o alvo que o modelo escreveu.
     pub escrito: String,
     /// O passo com o nome do elemento achado, e a descrição dele. Vazio se o alvo faltou.
@@ -49,10 +52,34 @@ pub(crate) struct Contas {
     pub falhas: Vec<Falha>,
 }
 
+impl Falha {
+    /// Uma falha sem identidade não junta dois apps que a têm: só quem tem serve de `referencia`
+    /// para quem não tem. Abrir é de qualquer app, mas não junta as falhas dos outros.
+    fn no_app_de(&self, referencia: &Self) -> bool {
+        let (Some((nome, dela)), Some((outro, dele))) = (&self.app, &referencia.app) else {
+            return self.app.is_none();
+        };
+        let (dela, dele) = (dela.as_deref(), dele.as_deref());
+        let junta = conhecida(dele).is_some() || conhecida(dela).is_none();
+        junta && mesmo_app((nome, dela), (outro, dele))
+    }
+
+    /// No mesmo elemento ou, se o alvo faltou, com o nome que levou a ele ou que é o dele.
+    fn no_alvo_de(&self, referencia: &Self) -> bool {
+        match &self.achado {
+            Some(_) => self.achado == referencia.achado,
+            None => {
+                let dele = referencia.achado.as_ref().map(|(dele, _)| dele);
+                self.escrito == referencia.escrito || Some(&self.escrito) == dele
+            }
+        }
+    }
+}
+
 impl Contas {
     /// `sem_plano` diz se o próximo passo depende de um plano novo.
     pub fn teto(&self, tetos: Tetos, sem_plano: bool) -> Option<Teto> {
-        if self.falhas.iter().any(|falha| self.vezes(falha) >= FALHAS) {
+        if self.repetiu() {
             Some(Teto::MesmoPasso)
         } else if self.passos >= tetos.passos {
             Some(Teto::Passos(tetos.passos))
@@ -63,17 +90,13 @@ impl Contas {
         }
     }
 
-    /// Quantas vezes o mesmo passo falhou: no mesmo elemento ou, se o alvo faltou, com o nome
-    /// que levou a ele ou que é o dele.
-    fn vezes(&self, falha: &Falha) -> usize {
-        let mesmo = |outra: &&Falha| match &outra.achado {
-            Some(_) => outra.achado == falha.achado,
-            None => {
-                let dele = falha.achado.as_ref().map(|(dele, _)| dele);
-                outra.escrito == falha.escrito || Some(&outra.escrito) == dele
-            }
-        };
-        self.falhas.iter().filter(mesmo).count()
+    /// O app pode ser conhecido por uma falha, e o elemento, por outra.
+    fn repetiu(&self) -> bool {
+        let falhas = || self.falhas.iter();
+        falhas().any(|app| {
+            let no_app = || falhas().filter(|falha| falha.no_app_de(app));
+            no_app().any(|alvo| no_app().filter(|falha| falha.no_alvo_de(alvo)).count() >= FALHAS)
+        })
     }
 }
 
