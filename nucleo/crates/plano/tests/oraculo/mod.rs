@@ -31,8 +31,10 @@ pub struct Oraculo {
     pub conteudos: Mutex<Vec<Value>>,
     /// As instruções de cada pedido de plano.
     pub instrucoes: Mutex<Vec<String>>,
-    /// Quantos pedidos de plano ainda caem por falta de rede.
-    pub quedas: Mutex<usize>,
+    /// As falhas dos próximos planos, e o que cada um chega a escrever antes de cair.
+    pub quedas: Mutex<VecDeque<(&'static str, Falha)>>,
+    /// As falhas das próximas escolhas rápidas.
+    pub quedas_da_escolha: Mutex<VecDeque<Falha>>,
 }
 
 impl Oraculo {
@@ -52,6 +54,7 @@ impl Oraculo {
             conteudos: Mutex::default(),
             instrucoes: Mutex::default(),
             quedas: Mutex::default(),
+            quedas_da_escolha: Mutex::default(),
         }
     }
 
@@ -75,6 +78,20 @@ impl Fluxo for Pedacos {
                 tokio::time::sleep(self.2).await;
             }
             Ok(self.0.next())
+        })
+    }
+}
+
+/// Escreve um pedaço e cai.
+struct Cortado(Option<&'static str>, Falha);
+
+impl Fluxo for Cortado {
+    fn proximo<'a>(&'a mut self, _: &'a mut Medicao) -> Futuro<'a, Option<String>> {
+        Box::pin(async {
+            match self.0.take() {
+                Some(escrito) => Ok(Some(escrito.into())),
+                None => Err(self.1),
+            }
         })
     }
 }
@@ -110,12 +127,14 @@ impl Provedor for Oraculo {
                 .lock()
                 .unwrap()
                 .push(pedido.instrucoes.clone());
-            let mut quedas = self.quedas.lock().unwrap();
-            if *quedas > 0 {
-                *quedas -= 1;
-                return Err(Falha::SemRede);
+            let queda = self.quedas.lock().unwrap().pop_front();
+            match queda {
+                Some(("", falha)) => return Err(falha),
+                Some((escrito, falha)) => {
+                    return Ok(Box::new(Cortado(Some(escrito), falha)) as Box<dyn Fluxo>);
+                }
+                None => {}
             }
-            drop(quedas);
             if let Some(falha) = self.falha {
                 return Err(falha);
             }
@@ -148,7 +167,11 @@ impl Provedor for Oraculo {
         self.enviados.lock().unwrap().push(tamanho(pergunta));
         let mut opcoes = pergunta.opcoes.iter();
         let opcao = opcoes.position(|opcao| !opcao.contains("Buscar"));
+        let queda = self.quedas_da_escolha.lock().unwrap().pop_front();
         Box::pin(async move {
+            if let Some(falha) = queda {
+                return Err(falha);
+            }
             Ok(Escolha {
                 opcao,
                 confianca: 0.95,

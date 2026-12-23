@@ -30,6 +30,8 @@ pub struct Visto {
     pub no_teto: bool,
     /// O que a caixa contou ao pedir o segundo plano: os passos feitos e o que travou.
     pub segundo: Option<Value>,
+    /// Por que a escolha rápida não respondeu.
+    pub queda: Option<Falha>,
 }
 
 /// Fica entre a caixa `plano` e o provedor. Troca as instruções, reserva o gasto de cada
@@ -181,7 +183,9 @@ impl Provedor for Espiao {
     ) -> Futuro<'a, Escolha> {
         Box::pin(async move {
             self.reservar(tamanho(pergunta))?;
-            self.dentro.escolher(modelo, pergunta, medicao).await
+            let escolha = self.dentro.escolher(modelo, pergunta, medicao).await;
+            self.visto.lock().unwrap().queda = escolha.err();
+            escolha
         })
     }
 }

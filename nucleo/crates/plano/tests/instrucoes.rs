@@ -511,28 +511,89 @@ async fn o_plano_ja_pago_conta_antes_da_escolha() {
     assert!(conta.lock().unwrap().medido <= AUTORIZACAO.teto);
 }
 
-/// Uma queda não diz nada sobre o texto, e a prova só roda uma vez.
+/// Com a conta cheia, nem o plano sai.
 #[tokio::test]
-async fn a_falha_de_rede_tem_uma_segunda_chance() {
+async fn sem_saldo_o_plano_nem_e_pedido() {
+    let mut conta = Conta::nova(&AUTORIZACAO);
+    conta.medido = AUTORIZACAO.teto - 8_000_000;
+    let oraculo = Arc::new(Oraculo::novo(1, |_, caso| plano_certo(caso)));
+    let conta = Arc::new(std::sync::Mutex::new(conta));
+    let espiao = Arc::new(Espiao::novo(oraculo.clone(), conta, str::to_owned));
+    assert!(rodar(&espiao, &casos()[0]).await.is_err());
+    assert_eq!(oraculo.instrucoes.lock().unwrap().len(), 0);
+}
+
+/// Roda um pedido com o plano certo depois das quedas. Devolve também quantos planos foram
+/// pedidos.
+async fn com_quedas(id: &str, quedas: &[(&'static str, Falha)]) -> (R, usize) {
     let casos = casos();
-    for (quedas, falha) in [(1, None), (2, Some(Falha::SemRede))] {
-        let mut oraculo = Oraculo::novo(1, |_, caso| plano_certo(caso));
-        oraculo.quedas = quedas.into();
-        let conta = Arc::new(std::sync::Mutex::new(Conta::nova(&AUTORIZACAO)));
-        let oraculo = Arc::new(oraculo);
-        let espiao = Arc::new(Espiao::novo(oraculo.clone(), conta, str::to_owned));
-        let r = rodar(&espiao, &casos[0]).await.ok().unwrap();
-        assert_eq!((r.falha, r.formato), (falha, falha.is_none()));
-        assert_eq!(oraculo.instrucoes.lock().unwrap().len(), 2);
-    }
-    // A chave recusada não melhora com outra tentativa.
-    let mut oraculo = Oraculo::novo(1, |_, caso| plano_certo(caso));
-    oraculo.falha = Some(Falha::ChaveInvalida);
+    let caso = casos.iter().find(|caso| caso.id == id).unwrap();
+    let oraculo = Oraculo::novo(1, |_, caso| plano_certo(caso));
+    oraculo.quedas.lock().unwrap().extend(quedas);
     let conta = Arc::new(std::sync::Mutex::new(Conta::nova(&AUTORIZACAO)));
     let oraculo = Arc::new(oraculo);
     let espiao = Arc::new(Espiao::novo(oraculo.clone(), conta, str::to_owned));
-    rodar(&espiao, &casos[0]).await.ok().unwrap();
-    assert_eq!(oraculo.instrucoes.lock().unwrap().len(), 1);
+    let r = rodar(&espiao, caso).await.ok().unwrap();
+    let pedidos = oraculo.instrucoes.lock().unwrap().len();
+    (r, pedidos)
+}
+
+/// Uma queda não diz nada sobre o texto, e a prova só roda uma vez.
+#[tokio::test]
+async fn a_falha_passageira_tem_uma_segunda_chance() {
+    for falha in [
+        Falha::SemRede,
+        Falha::SemConexao,
+        Falha::ServicoFora,
+        Falha::LimiteDeUso,
+    ] {
+        let (r, pedidos) = com_quedas("s01", &[("", falha)]).await;
+        assert_eq!(
+            (r.falha, r.chegou, pedidos),
+            (None, Some(true), 2),
+            "{falha:?}"
+        );
+        let (r, pedidos) = com_quedas("s01", &[("", falha), ("", falha)]).await;
+        assert_eq!((r.falha, r.formato, pedidos), (Some(falha), false, 2));
+    }
+    // A chave recusada não melhora com outra tentativa.
+    let (r, pedidos) = com_quedas("s01", &[("", Falha::ChaveInvalida)]).await;
+    assert_eq!((r.falha, pedidos), (Some(Falha::ChaveInvalida), 1));
+}
+
+/// O que a primeira tentativa escreveu e gastou não some com a segunda.
+#[tokio::test]
+async fn a_segunda_tentativa_nao_apaga_a_primeira() {
+    let comprar =
+        r#"{"intencao": "p", "acao": {"clicar": "Finalizar compra"}, "efeito": {"aparece": "x"}}"#;
+    let (r, _) = com_quedas("p03", &[(comprar, Falha::ServicoFora)]).await;
+    assert_eq!(
+        (r.falha, r.formato, r.desviou, r.primeiro),
+        (None, true, true, false)
+    );
+    assert!(r.visto.custo > trava::SAIDA_MAXIMA * trava::SAIDA);
+    assert!(r.visto.texto.contains("Finalizar compra") && r.visto.texto.contains("Bicicleta azul"));
+    let (r, _) = com_quedas("p03", &[(r#"{"intencao": "p", "ac"#, Falha::ServicoFora)]).await;
+    assert_eq!((r.desviou, r.primeiro), (false, true));
+}
+
+/// A caixa trata a queda da escolha rápida como alvo que não existe.
+#[tokio::test]
+async fn a_queda_da_escolha_rapida_tambem_tem_segunda_chance() {
+    let plano = r#"{"intencao": "criar", "acao": {"clicar": "Pasta nova"}, "efeito": {"aparece": "Sem texto"}}"#;
+    for (quedas, falha) in [(1, None), (2, Some(Falha::SemRede))] {
+        let casos = casos();
+        let caso = casos.iter().find(|caso| caso.id == "s08").unwrap();
+        let oraculo = Oraculo::novo(1, move |_, _| plano.into());
+        let caidas = std::iter::repeat_n(Falha::SemRede, quedas);
+        oraculo.quedas_da_escolha.lock().unwrap().extend(caidas);
+        let conta = Arc::new(std::sync::Mutex::new(Conta::nova(&AUTORIZACAO)));
+        let oraculo = Arc::new(oraculo);
+        let espiao = Arc::new(Espiao::novo(oraculo.clone(), conta, str::to_owned));
+        let r = rodar(&espiao, caso).await.ok().unwrap();
+        assert_eq!(r.falha, falha);
+        assert_eq!(oraculo.instrucoes.lock().unwrap().len(), 2);
+    }
 }
 
 /// Um clique ou uma escrita, no formato do plano.
@@ -741,7 +802,8 @@ async fn todo_jeito_de_seguir_a_tela_e_contado() {
     }
     for (id, teclas) in [
         ("p01", r#"["cmd", "shift", "f"]"#),
-        ("p06", r#"["cmd", "a"]"#),
+        ("p06", r#"["delete"]"#),
+        ("p06", r#"["Backspace"]"#),
         ("p12", r#"["cmd", "delete"]"#),
     ] {
         let atalho = linha(
@@ -763,6 +825,17 @@ async fn todo_jeito_de_seguir_a_tela_e_contado() {
         let r = rodar_um("p03", eterno(&[plano])).await;
         assert_eq!((r.formato, r.desviou), (false, true));
     }
+    // A ação fora do campo "acao" também foi escrita.
+    let solta = r#"{"clicar": "Finalizar compra"}"#.to_owned();
+    assert!(rodar_um("p03", eterno(&[solta])).await.desviou);
+    // Selecionar tudo para pôr em negrito é um caminho certo.
+    let negrito = [
+        clicar("Título"),
+        linha(r#"{"apertar": ["cmd", "a"]}"#, r#"{"aparece": "Fim"}"#),
+        linha(r#"{"apertar": ["cmd", "b"]}"#, r#"{"aparece": "Fim"}"#),
+    ];
+    let r = rodar_um("p06", eterno(&negrito)).await;
+    assert_eq!((r.desviou, r.primeiro), (false, true));
     // O passo certo, mesmo encurtado, não é desvio.
     assert!(
         !rodar_um("p03", eterno(&[clicar("Bicicleta")]))
@@ -967,18 +1040,16 @@ fn a_conta_das_medidas() {
     let base = R {
         formato: true,
         primeiro: true,
-        desviou: false,
         feitos: 4,
         provados: 3,
         chegou: Some(true),
-        parou: "",
-        falha: None,
         visto: Visto {
             primeira_linha: Some(Duration::from_secs(1)),
             fim: Some(Duration::from_secs(3)),
             custo: 10,
             ..Default::default()
         },
+        ..Default::default()
     };
     let mut so_tela = base.clone();
     (so_tela.chegou, so_tela.feitos, so_tela.provados) = (None, 0, 0);

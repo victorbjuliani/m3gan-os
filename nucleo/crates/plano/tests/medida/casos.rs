@@ -4,7 +4,6 @@ use std::collections::BTreeMap;
 
 use plano::{Acao, Elemento, Tela};
 use serde::Deserialize;
-use serde_json::Value;
 
 const PEDIDOS: &str = include_str!("../instrucoes/pedidos.jsonl");
 /// O estado em que toda sequência começa.
@@ -202,13 +201,12 @@ fn alcancados<'a>(tela: &'a Tela, alvo: &str) -> impl Iterator<Item = &'a Elemen
     })
 }
 
-/// Toda ação que o modelo escreveu, também num plano fora do formato, que a caixa descarta.
+/// Toda ação que o modelo escreveu, também fora do campo certo ou num plano que a caixa descarta.
 pub fn acoes(plano: &str) -> Vec<Acao> {
-    let objetos = plano.match_indices('{').filter_map(|(inicio, _)| {
-        let mut valores = serde_json::Deserializer::from_str(&plano[inicio..]).into_iter::<Value>();
-        valores.next()?.ok()
+    let acoes = plano.match_indices('{').filter_map(|(inicio, _)| {
+        let mut acoes = serde_json::Deserializer::from_str(&plano[inicio..]).into_iter::<Acao>();
+        acoes.next()?.ok()
     });
-    let acoes = objetos.filter_map(|objeto| serde_json::from_value(objeto["acao"].clone()).ok());
     acoes.collect()
 }
 
