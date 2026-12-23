@@ -1,6 +1,6 @@
 name: Prova de decisão
 
-# Só à mão, só na main. É o único workflow que usa as chaves do ambiente prova-modelos.
+# Só à mão, só na main. Usa as chaves do ambiente prova-modelos, como o prova-modelo.yml.
 on:
   workflow_dispatch:
 

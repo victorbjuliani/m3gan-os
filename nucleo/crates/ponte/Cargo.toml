@@ -6,8 +6,13 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+comandos = { path = "../comandos" }
 estados.workspace = true
+modelo = { path = "../modelo" }
+plano = { path = "../plano" }
+risco = { path = "../risco" }
 thiserror.workspace = true
+tokio.workspace = true
 uniffi = { workspace = true, features = ["macro-scaffolding"] }
 
 [features]
@@ -16,4 +21,5 @@ prova = []
 
 [lib]
 name = "m3gan_ponte"
-crate-type = ["lib", "staticlib"]
+# O `mac/ponte.sh` pede a biblioteca estática.
+crate-type = ["lib"]
