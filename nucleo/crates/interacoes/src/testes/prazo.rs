@@ -5,6 +5,7 @@ use rusqlite::Connection;
 use super::registro::{Pasta, dados, encher, pedidos};
 use crate::banco::migrar;
 use crate::canal::INTERVALO;
+use crate::dados::desde_1970;
 use crate::*;
 
 const DIA: Duration = Duration::from_secs(24 * 60 * 60);
@@ -16,12 +17,16 @@ fn dados_de(dias: u32) -> Dados {
     }
 }
 
-/// Vence em meio segundo, com o prazo de 90 dias.
-fn quase_vencida() -> Dados {
-    Dados {
-        quando: SystemTime::now() - DIA * 90 + Duration::from_millis(500),
-        ..dados()
-    }
+/// Muda o banco para todas as interações vencerem daqui a `falta`. A data muda numa ordem só,
+/// então nenhum teste corre contra o relógio para chegar antes do vencimento.
+fn vencer_daqui_a(canal: &CanalDaPessoa, falta: Duration) {
+    let feito = canal.porta.pedir(move |banco| {
+        let quando = desde_1970(SystemTime::now() - DIA * 90 + falta);
+        let sql = "UPDATE interacoes SET quando = ?1";
+        banco.conexao.execute(sql, [quando])?;
+        Ok(())
+    });
+    feito.unwrap();
 }
 
 #[test]
@@ -190,9 +195,11 @@ fn vence_com_o_app_parado() {
     assert!(INTERVALO <= Duration::from_secs(60 * 60));
     let pasta = Pasta::nova();
     let canal = CanalDaPessoa::abrir_com(&pasta.0, Duration::from_millis(20)).unwrap();
-    canal.registrar(Meio::Voz, "girassol".into(), quase_vencida());
+    canal.registrar(Meio::Voz, "girassol".into(), dados());
     assert_eq!(pedidos(&canal), ["girassol"]);
-    let limite = Instant::now() + Duration::from_secs(20);
+    vencer_daqui_a(&canal, Duration::ZERO);
+    // Nenhuma ordem depois desta. O limite só evita que o teste trave.
+    let limite = Instant::now() + Duration::from_secs(60);
     while pasta.contem("girassol") {
         assert!(Instant::now() < limite, "não venceu sozinha");
         std::thread::sleep(Duration::from_millis(20));
@@ -301,10 +308,10 @@ fn commit_recusado_ao_apagar_tudo_e_erro_e_nao_apaga() {
 fn commit_recusado_ao_vencer_nao_conta_nem_apaga() {
     let pasta = Pasta::nova();
     let canal = pasta.abrir();
-    canal.registrar(Meio::Voz, "x".into(), quase_vencida());
+    canal.registrar(Meio::Voz, "x".into(), dados());
     prender(&canal);
+    vencer_daqui_a(&canal, Duration::ZERO);
     assert_eq!(canal.falhas(), 0);
-    std::thread::sleep(Duration::from_millis(700));
     assert_eq!(pedidos(&canal), ["x"]);
     assert_eq!(canal.falhas(), 1);
     assert!(canal.totais().unwrap().is_empty());
@@ -387,9 +394,13 @@ fn sem_apagar_nao_soma_nos_totais() {
 fn a_primeira_lista_depois_de_vencer_ja_vem_sem_a_interacao() {
     let pasta = Pasta::nova();
     let canal = pasta.abrir();
-    canal.registrar(Meio::Voz, "x".into(), quase_vencida());
-    assert_eq!(pedidos(&canal), ["x"]);
-    std::thread::sleep(Duration::from_millis(700));
+    canal.registrar(Meio::Voz, "x".into(), dados());
+    vencer_daqui_a(&canal, Duration::from_secs(60));
+    assert_eq!(pedidos(&canal), ["x"], "venceu antes da hora");
+    // A folga existe para a troca da data não valer como a ordem que vence. Se a máquina
+    // demorar mais que ela, o resultado é o mesmo.
+    vencer_daqui_a(&canal, Duration::from_millis(300));
+    std::thread::sleep(Duration::from_millis(400));
     assert!(pedidos(&canal).is_empty());
 }
 

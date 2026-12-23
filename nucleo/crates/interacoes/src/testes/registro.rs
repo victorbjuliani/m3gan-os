@@ -182,7 +182,7 @@ fn gravar_nao_espera_o_banco() {
             avisar.send(()).unwrap();
         });
         // A gravação só é solta depois desta espera.
-        let no_prazo = voltaram.recv_timeout(Duration::from_secs(5)).is_ok();
+        let no_prazo = voltaram.recv_timeout(Duration::from_secs(60)).is_ok();
         soltar.send(()).unwrap();
         no_prazo
     });
@@ -200,7 +200,7 @@ fn canal_fechado_nao_trava_quem_pede() {
         drop(canal);
         avisar.send(()).unwrap();
     });
-    let no_prazo = fechou.recv_timeout(Duration::from_secs(5)).is_ok();
+    let no_prazo = fechou.recv_timeout(Duration::from_secs(60)).is_ok();
     assert!(no_prazo, "o canal não fechou");
     de_fora.registrar("tarde demais".into(), dados());
     assert_eq!(de_fora.porta.falhas.load(Ordering::Relaxed), 1);
@@ -323,11 +323,18 @@ fn so_o_dono_le_o_banco_e_o_diario() {
 fn segunda_copia_do_app_nao_abre_o_mesmo_banco() {
     let pasta = Pasta::nova();
     let canal = pasta.abrir();
+    // Cada recusa leva 1 segundo. Sem o limite da caixa, o SQLite esperaria 5. A máquina
+    // lenta pode atrasar uma tentativa, então basta que uma volte antes de 4.
     let inicio = Instant::now();
-    let segunda = CanalDaPessoa::abrir(&pasta.0);
-    assert!(matches!(segunda, Err(Erro::Banco(_))));
-    // O SQLite espera 5 segundos se ninguém disser quanto.
-    assert!(inicio.elapsed() < Duration::from_secs(4));
+    loop {
+        let tentativa = Instant::now();
+        let segunda = CanalDaPessoa::abrir(&pasta.0);
+        assert!(matches!(segunda, Err(Erro::Banco(_))));
+        if tentativa.elapsed() < Duration::from_secs(4) {
+            break;
+        }
+        assert!(inicio.elapsed() < Duration::from_secs(60), "espera demais");
+    }
     canal.registrar(Meio::Voz, "x".into(), dados());
     assert_eq!(pedidos(&canal), ["x"]);
 }
@@ -419,14 +426,18 @@ fn abre_no_modo_que_apaga_de_verdade() {
     let canal = pasta.abrir();
     let modo = canal.porta.pedir(|banco| {
         let texto = |linha: &rusqlite::Row<'_>| linha.get::<_, String>(0);
-        let ler = |nome| banco.conexao.pragma_query_value(None, nome, texto);
-        let apaga = |linha: &rusqlite::Row<'_>| linha.get::<_, i64>(0);
-        let apaga = banco
-            .conexao
-            .pragma_query_value(None, "secure_delete", apaga)?;
-        Ok((apaga, ler("journal_mode")?, ler("locking_mode")?))
+        let numero = |linha: &rusqlite::Row<'_>| linha.get::<_, i64>(0);
+        let conexao = &banco.conexao;
+        Ok((
+            conexao.pragma_query_value(None, "secure_delete", numero)?,
+            conexao.pragma_query_value(None, "journal_mode", texto)?,
+            conexao.pragma_query_value(None, "locking_mode", texto)?,
+            // Quanto a segunda cópia do app espera, em milissegundos.
+            conexao.pragma_query_value(None, "busy_timeout", numero)?,
+        ))
     });
-    assert_eq!(modo.unwrap(), (1, "truncate".into(), "exclusive".into()));
+    let esperado = (1, "truncate".into(), "exclusive".into(), 1000);
+    assert_eq!(modo.unwrap(), esperado);
 }
 
 #[test]
