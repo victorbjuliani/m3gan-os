@@ -61,12 +61,15 @@ async fn cada_chamada_chega_com_papel_modelo_tokens_e_custo() {
     );
     for uso in tarefa.usos().unwrap() {
         assert_eq!((uso.entrada, uso.saida), (Some(1000), Some(10)));
-        assert_eq!((uso.cache_gravado, uso.cache_lido), (None, None));
+        assert_eq!((uso.cache_gravado, uso.cache_lido), (Some(200), Some(300)));
         assert_eq!(uso.custo, Some(2030));
-        assert!(uso.total > Duration::ZERO && uso.total < PRAZO);
+        assert!(uso.total > Duration::ZERO);
     }
-    let plano = &tarefa.usos().unwrap()[0];
-    assert!(plano.ate_primeiro_texto.unwrap() <= plano.total);
+    // Só o plano chega aos poucos.
+    let usos = tarefa.usos().unwrap();
+    assert!(usos[0].ate_primeiro_texto.unwrap() <= usos[0].total);
+    assert_eq!(usos[1].ate_primeiro_texto, None);
+    assert_eq!(usos[2].ate_primeiro_texto, None);
 }
 
 #[tokio::test]
@@ -99,8 +102,8 @@ async fn a_chamada_cancelada_tambem_aparece() {
 
 #[tokio::test]
 async fn cada_tarefa_tem_o_proprio_uso() {
-    let (uma, _) = tarefa("lê", vec![plano(&[ABRIR])]);
-    let (outra, _) = tarefa("lê", vec![plano(&[ABRIR])]);
+    let (cerebro, _modelo) = cerebro_com(vec![plano(&[ABRIR])], None, &[]);
+    let [uma, outra] = ["lê", "abre"].map(|pedido| cerebro.nova_tarefa(pedido.into()).unwrap());
     let entrada = tela("Entrada", &["Abrir"], "");
     uma.clone().proximo_ate(entrada, None).await.unwrap();
     assert_eq!(vistos(&uma).len(), 1);

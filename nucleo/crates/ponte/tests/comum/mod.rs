@@ -54,10 +54,12 @@ pub struct Modelo {
     pub soltou: UnboundedReceiver<()>,
 }
 
-/// Cada chamada gasta mil tokens de entrada e dez de saída.
+/// Cada chamada gasta mil tokens de entrada e dez de saída, fora os do cache.
 fn medir(medicao: &mut Medicao) {
     medicao.tokens.entrada = Some(1000);
     medicao.tokens.saida = Some(10);
+    medicao.tokens.cache_gravado = Some(200);
+    medicao.tokens.cache_lido = Some(300);
 }
 
 struct Solto(UnboundedSender<()>);
@@ -179,6 +181,15 @@ pub fn tarefa_com(
     escolha: Option<(usize, f64)>,
     fins: &[Resposta],
 ) -> (Arc<TarefaEmAndamento>, Modelo) {
+    let (cerebro, modelo) = cerebro_com(planos, escolha, fins);
+    (cerebro.nova_tarefa(pedido.into()).unwrap(), modelo)
+}
+
+pub fn cerebro_com(
+    planos: Vec<Plano>,
+    escolha: Option<(usize, f64)>,
+    fins: &[Resposta],
+) -> (Arc<Cerebro>, Modelo) {
     let (comecou, comecos) = unbounded_channel();
     let (soltou, soltos) = unbounded_channel();
     let modelo = Modelo {
@@ -204,7 +215,7 @@ pub fn tarefa_com(
         limite_da_conferencia: 0.8,
     };
     let cerebro = Cerebro::com(vec![Arc::new(falso)], configuracao).unwrap();
-    (cerebro.nova_tarefa(pedido.into()).unwrap(), modelo)
+    (cerebro, modelo)
 }
 
 pub fn tela(janela: &str, botoes: &[&str], texto: &str) -> Tela {

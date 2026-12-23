@@ -188,7 +188,7 @@ impl Cerebro {
         Ok(Arc::new(cerebro))
     }
 
-    /// Um novo a cada uso, porque o medidor do gasto será de cada passo. A conexão é a mesma.
+    /// Um novo para cada tarefa, com o medidor dela. A conexão é a mesma.
     pub(crate) fn planejador(&self, medidor: Medidor) -> Result<Planejador, ErroCerebro> {
         let regras = Arc::new(Regras::default());
         let configuracao = self.configuracao.clone();
