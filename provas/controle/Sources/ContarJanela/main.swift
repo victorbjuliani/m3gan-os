@@ -25,8 +25,9 @@ do {
     let ajustes = try Ajustes(AcessibilidadeDoMac(), arquivo: pasta.appendingPathComponent("ajustes.json"))
     let leitura = Task {
         var ajuste = Ajuste.semNecessidade
-        if let aberto = LeitorPorAcessibilidade.abertos(app).first, AcessibilidadeDoMac.precisa(aberto) {
-            ajuste = try ajustes.ligar(em: aberto.processIdentifier)
+        let abertos = LeitorPorAcessibilidade.abertos(app)
+        if abertos.count == 1, AcessibilidadeDoMac.precisa(abertos[0]) {
+            ajuste = try ajustes.ligar(em: abertos[0].processIdentifier)
         }
         let leitor = LeitorPorAcessibilidade()
         let parou = try await Percurso.esperarParar {

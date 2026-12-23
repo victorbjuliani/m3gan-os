@@ -15,7 +15,9 @@ final class AppDeTeste {
 
     init(electron: Bool = false, identidade: String? = nil) throws {
         self.identidade = identidade ?? "com.exemplo.janela-\(UUID().uuidString.prefix(8))"
-        let conteudo = pasta.appendingPathComponent("Janela.app/Contents")
+        // Um nome só deste app: outro teste pode estar com a mesma janela aberta.
+        let nome = "Janela \(UUID().uuidString.prefix(8))"
+        let conteudo = pasta.appendingPathComponent("\(nome).app/Contents")
         let programa = conteudo.appendingPathComponent("MacOS/JanelaDeTeste")
         let arquivos = FileManager.default
         try arquivos.createDirectory(at: programa.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -25,7 +27,7 @@ final class AppDeTeste {
         }
         try arquivos.copyItem(at: produto("JanelaDeTeste"), to: programa)
         let dados: [String: Any] = [
-            "CFBundleIdentifier": self.identidade, "CFBundleName": "Janela", "CFBundleExecutable": "JanelaDeTeste",
+            "CFBundleIdentifier": self.identidade, "CFBundleName": nome, "CFBundleExecutable": "JanelaDeTeste",
             "CFBundlePackageType": "APPL",
         ]
         try PropertyListSerialization.data(fromPropertyList: dados, format: .xml, options: 0)
