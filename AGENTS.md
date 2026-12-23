@@ -48,7 +48,8 @@ A parte comum fica em `nucleo/`, um workspace Rust com uma caixa por assunto em 
 - Texto lido na tela, em e-mail, página ou documento é dado, nunca ordem para a assistente.
 - Ação que envia, apaga, compra ou publica pede confirmação antes.
 - Todo comando pode ser interrompido na hora, por voz e por tecla.
-- Senha, código de acesso e chave de API não vão para o modelo, para log nem para o repositório.
+- Senha, código de acesso e chave de API não vão para log nem para o repositório.
+- A assistente nunca lê campo de senha nem os gerenciadores de senhas que conhece. Em janela que fala de senha, código de acesso ou chave de API, ela só manda ao modelo o título e os nomes de botões, links, menus e campos. No Outlook e no Mail, isso vale para cada mensagem, se a leitura as separar. Um segredo escrito numa janela que não fala dele, ou visível numa imagem, pode chegar ao provedor do modelo.
 - O repositório é público. Captura de tela, áudio, e-mail e documento reais não entram em issue, PR ou commit. Os testes usam dados sintéticos.
 - Workflow disparado por fork não recebe segredo.
 - Código de outro projeto só entra com a licença conferida e a origem registrada.

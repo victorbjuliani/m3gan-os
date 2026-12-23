@@ -5,11 +5,11 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use m3gan_ponte::{Agora, Cerebro, ConfiguracaoDoCerebro, TarefaEmAndamento};
+use m3gan_ponte::{Agora, Cerebro, ConfiguracaoDoCerebro, TarefaEmAndamento, Tela};
 use modelo::{
     Escolha, Falha, Ficha, Fluxo, Futuro, Medicao, Pedido, Pergunta, Preco, Provedor, Tarifa,
 };
-use plano::{Elemento, Tela};
+use plano::Elemento;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
 pub const PRAZO: Duration = Duration::from_secs(5);
@@ -37,6 +37,7 @@ struct Falso {
     /// A posição que ele escolhe, com a confiança.
     escolha: Option<(usize, f64)>,
     fins: Mutex<VecDeque<Resposta>>,
+    escolhas: Arc<Mutex<Vec<String>>>,
     conferencias: Arc<Mutex<Vec<String>>>,
     planos: Mutex<VecDeque<Plano>>,
     pedidos: Arc<Mutex<Vec<String>>>,
@@ -48,6 +49,8 @@ struct Falso {
 /// solta.
 pub struct Modelo {
     pub pedidos: Arc<Mutex<Vec<String>>>,
+    /// O que cada escolha rápida recebeu.
+    pub escolhas: Arc<Mutex<Vec<String>>>,
     /// O modelo e o conteúdo de cada conferência do fim.
     pub conferencias: Arc<Mutex<Vec<String>>>,
     pub comecou: UnboundedReceiver<()>,
@@ -145,7 +148,10 @@ impl Provedor for Falso {
     ) -> Futuro<'a, Escolha> {
         medir(medicao);
         Box::pin(async move {
-            if pergunta.opcoes[0].starts_with("Cada parte da tarefa") {
+            if !pergunta.opcoes[0].starts_with("Cada parte da tarefa") {
+                let visto = format!("{} {}", pergunta.pedido.conteudo, pergunta.opcoes.join(" "));
+                self.escolhas.lock().unwrap().push(visto);
+            } else {
                 let conferencia = format!("{modelo} {}", pergunta.pedido.conteudo);
                 self.conferencias.lock().unwrap().push(conferencia);
                 let fim = self.fins.lock().unwrap().pop_front();
@@ -207,6 +213,7 @@ pub fn cerebro_com_limite(
     let modelo = Modelo {
         pedidos: Arc::default(),
         conferencias: Arc::default(),
+        escolhas: Arc::default(),
         comecou: comecos,
         soltou: soltos,
     };
@@ -214,6 +221,7 @@ pub fn cerebro_com_limite(
         escolha,
         fins: Mutex::new(fins.iter().copied().collect()),
         conferencias: modelo.conferencias.clone(),
+        escolhas: modelo.escolhas.clone(),
         pedidos: modelo.pedidos.clone(),
         planos: Mutex::new(planos.into()),
         comecou,
@@ -243,6 +251,7 @@ pub fn tela(janela: &str, botoes: &[&str], texto: &str) -> Tela {
         janela: janela.into(),
         elementos: (1..).zip(botoes).map(elemento).collect(),
         texto: texto.into(),
+        mensagens: vec![],
     }
 }
 

@@ -121,8 +121,8 @@ jobs:
         run: |
           ./ponte.sh aarch64-apple-darwin
           tamanho=$(stat -f %z Gerado/biblioteca/libm3gan_ponte.a)
-          echo "Biblioteca para arm64: $tamanho bytes, com teto de 11200000." | tee -a "$GITHUB_STEP_SUMMARY"
-          test "$tamanho" -le 11200000
+          echo "Biblioteca para arm64: $tamanho bytes, com teto de 13300000." | tee -a "$GITHUB_STEP_SUMMARY"
+          test "$tamanho" -le 13300000
           if grep -qiE 'falhar_de_proposito|provedordeprova' Gerado/biblioteca/libm3gan_ponte.a; then
             echo "A falha ou o provedor de teste foi parar na biblioteca final."
             exit 1

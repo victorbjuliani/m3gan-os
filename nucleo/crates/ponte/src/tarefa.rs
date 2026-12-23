@@ -7,10 +7,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
-use plano::{Acao, Efeito, Elemento, Motivo, Passo, Resposta, Tarefa, Tela, Volta};
+use plano::{Acao, Efeito, Elemento, Motivo, Passo, Planejador, Resposta, Tarefa, Volta};
 use risco::{Conferencia, Fim};
 
 use crate::cerebro::{Cancelamento, Cerebro, ErroCerebro, fora_da_tela};
+use crate::mascara::{Mascara, tem_marca};
 use crate::uso::{UsoDaChamada, Usos};
 
 #[cfg(test)]
@@ -28,7 +29,7 @@ pub struct Elemento {
 
 /// O que está no app da frente. Deixe de fora as janelas do M3gan OS que ficam por cima dele: as
 /// regras de risco não sabem de que app é cada elemento.
-#[uniffi::remote(Record)]
+#[derive(Clone, uniffi::Record)]
 pub struct Tela {
     pub app: String,
     /// A do app da frente, como `com.apple.iCal`. Vazia (`nil`) se não se sabe.
@@ -37,6 +38,29 @@ pub struct Tela {
     pub elementos: Vec<Elemento>,
     /// O texto que não é botão nem campo.
     pub texto: String,
+    /// No Outlook e no Mail, cada mensagem da lista e o painel de leitura. Se uma fala de senha,
+    /// some só ela. Sem isto, ou em outro app, some o texto da janela inteira.
+    #[uniffi(default)]
+    pub mensagens: Vec<Mensagem>,
+}
+
+#[derive(Clone, uniffi::Record)]
+pub struct Mensagem {
+    /// O número de cada elemento que é parte dela.
+    pub elementos: Vec<u32>,
+    /// O texto dela, que fica fora do texto da tela.
+    pub texto: String,
+}
+
+/// O que sairia desta tela para o modelo, para a pessoa ver antes do primeiro envio de cada app.
+#[derive(Default, uniffi::Record)]
+pub struct Previa {
+    pub pedido: String,
+    pub app: String,
+    pub janela: String,
+    pub elementos: Vec<Elemento>,
+    pub texto: String,
+    pub aviso: Option<String>,
 }
 
 #[uniffi::remote(Enum)]
@@ -89,6 +113,8 @@ pub struct Andamento {
     pub faltam: Vec<PassoDoPlano>,
     /// Quantos passos da tarefa já tiveram o efeito visto na tela.
     pub provados: u32,
+    /// Diz à pessoa que o texto da tela não foi lido, e por quê.
+    pub aviso: Option<String>,
 }
 
 #[derive(uniffi::Enum)]
@@ -208,7 +234,17 @@ pub struct TarefaEmAndamento {
     inicio: Instant,
 }
 
+const PEDIDO_COM_SEGREDO: &str = "Parei porque o seu pedido fala de senha ou traz um código, e \
+    isso não vai para o modelo de IA. Peça de outro jeito ou faça esta parte você.";
+const PASSO_COM_SEGREDO: &str = "Parei porque este passo usa um dado que eu escondi do modelo de \
+    IA. Faça esta parte você.";
+
 struct Dentro {
+    /// Até a primeira leitura, o pedido ainda não passou pela máscara, e a tarefa não o tem.
+    nova: Option<Arc<Planejador>>,
+    mascara: Mascara,
+    /// O motivo, se a tarefa parou por causa de um segredo.
+    parou: Option<&'static str>,
     pedido: String,
     tarefa: Tarefa,
     conferencia: Conferencia,
@@ -229,13 +265,18 @@ enum Pergunta {
 
 #[uniffi::export]
 impl Cerebro {
-    /// `pedido` é a fala da pessoa, e nunca um texto lido na tela.
+    /// `pedido` é a fala da pessoa, e nunca um texto lido na tela. O que não pode ir ao modelo é
+    /// escondido antes, e o nome de um elemento pode voltar como "[oculto 1]". Quem mostra ou
+    /// executa acha o elemento pelo número dele, para a pessoa ver o nome de verdade.
     pub fn nova_tarefa(&self, pedido: String) -> Result<Arc<TarefaEmAndamento>, ErroCerebro> {
         let usos = Usos::default();
         let planejador = Arc::new(self.planejador(usos.medidor(false))?);
         Ok(Arc::new(TarefaEmAndamento {
             dentro: tokio::sync::Mutex::new(Dentro {
-                tarefa: Tarefa::nova(planejador, pedido.clone()),
+                mascara: Mascara::default(),
+                parou: None,
+                tarefa: Tarefa::nova(planejador.clone(), String::new()),
+                nova: Some(planejador),
                 pedido,
                 conferencia: self.conferencia(usos.medidor(true))?,
                 pergunta: None,
@@ -283,6 +324,30 @@ impl TarefaEmAndamento {
         Ok(self.controle.cancelamento.clone())
     }
 
+    /// O que [`Self::proximo_ate`] mandaria desta tela, sem chamar o modelo. Se nada pode ir, só
+    /// vem o aviso.
+    pub async fn previa(self: Arc<Self>, tela: Tela) -> Result<Previa, ErroCerebro> {
+        let cancelamento = self.controle.cancelamento.clone();
+        let previa = async move {
+            let mut dentro = self.dentro.try_lock().map_err(|_| ErroCerebro::Ocupada)?;
+            Ok(match dentro.esconder(tela) {
+                Ok((tela, aviso)) => Previa {
+                    pedido: dentro.pedido.clone(),
+                    app: tela.app,
+                    janela: tela.janela,
+                    elementos: tela.elementos,
+                    texto: tela.texto,
+                    aviso: aviso.map(Into::into),
+                },
+                Err(motivo) => Previa {
+                    aviso: Some(motivo.into()),
+                    ..Previa::default()
+                },
+            })
+        };
+        fora_da_tela(&cancelamento, previa).await
+    }
+
     /// No Swift, use `proximo(tela:resposta:)`, que cancela a tarefa se a `Task` for cancelada
     /// durante a chamada. Uma falha do modelo ao planejar não acaba com a tarefa, e chamar de
     /// novo tenta outra vez. Na conferência do fim, ela vira `SemConfirmacao`. Depois de
@@ -300,16 +365,24 @@ impl TarefaEmAndamento {
             if std::mem::replace(&mut dentro.no_meio, true) {
                 return Err(ErroCerebro::Interno);
             }
+            let tela = dentro.esconder(tela);
             for (citado, identidade) in std::mem::take(&mut *self.citados()) {
                 dentro.tarefa.identificar(&citado, identidade);
             }
             let resposta = dentro.traduzir(resposta);
-            let agora = if let Some(fim) = dentro.fim {
-                Ok(acabar(fim))
-            } else {
-                match dentro.tarefa.proximo(&tela, agora, resposta).await {
-                    Ok(volta) => Ok(dentro.mostrar(volta, &tela, &self.controle).await),
-                    Err(falha) => Err(falha),
+            let aviso = tela.as_ref().ok().and_then(|(_, aviso)| *aviso);
+            let agora = match (dentro.fim, tela) {
+                (Some(fim), _) => Ok(acabar(fim)),
+                (None, Err(motivo)) => {
+                    dentro.parou = Some(motivo);
+                    let texto = motivo.into();
+                    Ok(Agora::Parar { texto })
+                }
+                (None, Ok((tela, _))) => {
+                    match dentro.tarefa.proximo(&tela, agora, resposta).await {
+                        Ok(volta) => Ok(dentro.mostrar(volta, &tela, &self.controle).await),
+                        Err(falha) => Err(falha),
+                    }
                 }
             };
             dentro.no_meio = false;
@@ -320,6 +393,7 @@ impl TarefaEmAndamento {
                 agora,
                 faltam,
                 provados,
+                aviso: aviso.map(Into::into),
             })
         };
         fora_da_tela(&cancelamento, proximo).await
@@ -333,6 +407,29 @@ impl TarefaEmAndamento {
 }
 
 impl Dentro {
+    /// O pedido, só na primeira vez, e a tela. Depois de parar por causa de um segredo, nenhuma
+    /// outra tela é lida.
+    fn esconder(
+        &mut self,
+        tela: Tela,
+    ) -> Result<(plano::Tela, Option<&'static str>), &'static str> {
+        if let Some(planejador) = self.nova.take() {
+            let pedido = self.mascara.pedido(&self.pedido);
+            self.parou = pedido.is_none().then_some(PEDIDO_COM_SEGREDO);
+            self.pedido = pedido.unwrap_or_default();
+            self.tarefa = Tarefa::nova(planejador, self.pedido.clone());
+        }
+        self.parou.map_or(Ok(()), Err)?;
+        let somem = self
+            .tarefa
+            .passos()
+            .filter_map(|passo| match &passo.efeito {
+                Efeito::Some(texto) => Some(texto.clone()),
+                Efeito::Janela(_) | Efeito::Aparece(_) => None,
+            });
+        self.mascara.tela(tela, &somem.collect::<Vec<_>>())
+    }
+
     /// Cada pergunta vale até a próxima leitura da tela.
     fn traduzir(&mut self, resposta: Option<RespostaDaPessoa>) -> Resposta {
         let pergunta = self.pergunta.take();
@@ -355,8 +452,19 @@ impl Dentro {
         numero
     }
 
-    async fn mostrar(&mut self, volta: Volta, tela: &Tela, controle: &Arc<Controle>) -> Agora {
+    async fn mostrar(
+        &mut self,
+        volta: Volta,
+        tela: &plano::Tela,
+        controle: &Arc<Controle>,
+    ) -> Agora {
         match volta {
+            Volta::Agir(passo, _) | Volta::Confirmar(passo, ..) if usa_escondido(&passo) => {
+                self.parou = Some(PASSO_COM_SEGREDO);
+                Agora::Parar {
+                    texto: PASSO_COM_SEGREDO.into(),
+                }
+            }
             Volta::OlharDeNovo => Agora::OlharDeNovo,
             Volta::Esperar => Agora::Esperar,
             Volta::Agir(passo, alvo) => {
@@ -419,5 +527,14 @@ fn acabar(fim: Fim) -> Agora {
         Fim::SemConfirmacao(falha) => Agora::SemConfirmacao {
             motivo: falha.map(|falha| falha.to_string()),
         },
+    }
+}
+
+/// Se o passo escreveria ou abriria um texto que foi escondido. O original não volta: as regras
+/// de risco não o viram.
+fn usa_escondido(passo: &Passo) -> bool {
+    match &passo.acao {
+        Acao::Abrir(texto) | Acao::Escrever { texto, .. } => tem_marca(texto),
+        Acao::Clicar(_) | Acao::Apertar(_) | Acao::Rolar(_) => false,
     }
 }

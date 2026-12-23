@@ -1,0 +1,991 @@
+//! O que chega ao modelo numa janela com segredo. Tudo aqui é inventado.
+
+mod comum;
+
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use comum::*;
+use m3gan_ponte::{
+    Agora, Andamento, Escolha, Mensagem, Previa, RespostaDaPessoa, TarefaEmAndamento, Tela,
+};
+use plano::Elemento;
+use tokio::time::sleep;
+
+const ABRIR: &str = r#"{"intencao": "abrir a mensagem", "acao": {"clicar": "Abrir"}, "efeito": {"aparece": "Lida"}}"#;
+/// Uma palavra comum. Nenhuma regra de texto sabe que ela é uma senha.
+const FLOR: &str = "margarida";
+const JANELA: &str = "Esta janela fala de senha ou código, então não li o texto dela.";
+const MENSAGEM: &str = "Uma mensagem fala de senha ou código, então não li o texto dela.";
+
+/// O papel, o detalhe e o nome de cada item, numerados a partir de 1.
+fn com(janela: &str, itens: &[(&str, &str, &str)], texto: &str) -> Tela {
+    let elemento = |(numero, (papel, detalhe, nome)): (u32, &(&str, &str, &str))| Elemento {
+        numero,
+        papel: papel.to_string(),
+        nome: nome.to_string(),
+        detalhe: Some(detalhe.to_string()).filter(|detalhe| !detalhe.is_empty()),
+    };
+    Tela {
+        app: "Notas".into(),
+        identidade: Some("com.exemplo.notas".into()),
+        janela: janela.into(),
+        elementos: (1..).zip(itens).map(elemento).collect(),
+        texto: texto.into(),
+        mensagens: vec![],
+    }
+}
+
+fn mensagem(elementos: &[u32], texto: &str) -> Mensagem {
+    Mensagem {
+        elementos: elementos.to_vec(),
+        texto: texto.into(),
+    }
+}
+
+fn nova() -> Arc<TarefaEmAndamento> {
+    tarefa("lê", vec![]).0
+}
+
+async fn previa(tela: Tela) -> Previa {
+    nova().previa(tela).await.unwrap()
+}
+
+/// Tudo o que iria ao modelo, num texto só.
+fn junto(previa: &Previa) -> String {
+    let itens = previa.elementos.iter().map(|um| {
+        let detalhe = um.detalhe.as_deref().unwrap_or_default();
+        format!("{}|{detalhe}|{}", um.papel, um.nome)
+    });
+    let itens = itens.collect::<Vec<_>>().join("\n");
+    format!("{}\n{itens}\n{}", previa.janela, previa.texto)
+}
+
+fn nomes(previa: &Previa) -> Vec<&str> {
+    previa.elementos.iter().map(|um| um.nome.as_str()).collect()
+}
+
+/// Lê a mesma tela até a ponte pedir algo além de olhar ou esperar.
+async fn seguir(
+    tarefa: &Arc<TarefaEmAndamento>,
+    tela: &Tela,
+    resposta: Option<RespostaDaPessoa>,
+) -> Andamento {
+    let mut resposta = resposta;
+    for _ in 0..500 {
+        let proximo = tarefa.clone().proximo_ate(tela.clone(), resposta.take());
+        let andamento = proximo.await.unwrap();
+        match andamento.agora {
+            Agora::OlharDeNovo => {}
+            Agora::Esperar => sleep(Duration::from_millis(20)).await,
+            _ => return andamento,
+        }
+    }
+    panic!("a tarefa não saiu do lugar");
+}
+
+#[tokio::test]
+async fn a_janela_que_fala_de_segredo_so_manda_nomes() {
+    // As palavras que ligam a regra têm teste na caixa `interacoes`.
+    for fala in [
+        "Senha",
+        "Código de verificação",
+        "Sua API_KEY",
+        "One-time code",
+        "O código chegou",
+    ] {
+        let com_titulo = com(fala, &[("campo", "", FLOR)], FLOR);
+        let com_nome = com("Conta", &[("botão", "", fala), ("campo", "", FLOR)], FLOR);
+        let com_rotulo = com("Conta", &[("campo", fala, FLOR)], FLOR);
+        let com_conteudo = com("Conta", &[("campo", "", fala)], FLOR);
+        let com_texto = com("Conta", &[("campo", "", FLOR)], &format!("{FLOR}\n{fala}"));
+        let com_papel = com("Conta", &[(fala, "", "x")], FLOR);
+        for tela in [
+            com_titulo,
+            com_nome,
+            com_rotulo,
+            com_conteudo,
+            com_texto,
+            com_papel,
+        ] {
+            let previa = previa(tela).await;
+            assert!(!junto(&previa).contains(FLOR), "{fala}: {}", junto(&previa));
+            assert_eq!(previa.aviso.as_deref(), Some(JANELA), "{fala}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn codigo_chave_e_cartao_sozinhos_nao_ligam_a_regra() {
+    for comum in [
+        "Código do produto",
+        "Cartão de visita",
+        "Palavra-chave",
+        "Codificar",
+        "Code",
+        "Compartilhar",
+    ] {
+        let previa = previa(com(
+            comum,
+            &[("campo", comum, FLOR)],
+            &format!("{FLOR} aqui"),
+        ))
+        .await;
+        assert_eq!(nomes(&previa), [FLOR], "{comum}");
+        assert_eq!(previa.texto, format!("{FLOR} aqui"));
+        assert_eq!(previa.elementos[0].detalhe.as_deref(), Some(comum));
+        assert_eq!(previa.aviso, None);
+    }
+}
+
+#[tokio::test]
+async fn so_o_papel_diz_se_o_nome_vai() {
+    let com_nome = [
+        "botão",
+        "item de menu",
+        "link",
+        "aba",
+        "caixa de seleção",
+        "opção",
+        "controle deslizante",
+    ];
+    for papel in com_nome {
+        let itens = [
+            ("botão", "", "Mudar senha"),
+            (papel, "linha da Ana", "Abrir conta"),
+        ];
+        let previa = previa(com("Conta", &itens, "")).await;
+        assert_eq!(nomes(&previa), ["Mudar senha", "Abrir conta"], "{papel}");
+        assert_eq!(previa.elementos[1].papel, papel);
+        // O detalhe de um botão pode ser a linha em que ele está.
+        assert_eq!(previa.elementos[1].detalhe.as_deref(), Some("[oculto 1]"));
+    }
+    for papel in ["campo", "lista"] {
+        let itens = [(papel, "Senha", ""), (papel, "Apelido", FLOR)];
+        let previa = previa(com("Conta", &itens, "")).await;
+        assert_eq!(nomes(&previa), ["", "[oculto 1]"], "{papel}");
+        assert_eq!(previa.elementos[1].papel, papel);
+        assert_eq!(previa.elementos[1].detalhe.as_deref(), Some("Apelido"));
+    }
+    for papel in ["texto", "linha", "célula", "Botão da Ana", FLOR] {
+        let itens = [("botão", "", "Mudar senha"), (papel, FLOR, "rosa")];
+        let previa = previa(com("Conta", &itens, "")).await;
+        let visto = junto(&previa);
+        assert!(!visto.contains(FLOR) && !visto.contains("rosa"), "{visto}");
+        assert!(papel == "texto" || !visto.contains(papel), "{visto}");
+    }
+}
+
+#[tokio::test]
+async fn sem_nada_para_esconder_nao_ha_aviso() {
+    let itens = [
+        ("item de menu", "", "Alterar senha"),
+        ("campo", "Busca", " "),
+    ];
+    let previa = previa(com("Conta", &itens, " \n")).await;
+    assert_eq!(nomes(&previa), ["Alterar senha", " "]);
+    assert_eq!(previa.aviso, None);
+}
+
+#[tokio::test]
+async fn basta_um_campo_ou_uma_linha_escondida_para_avisar() {
+    for (campo, texto) in [("Lisboa", ""), ("", "Lisboa")] {
+        let itens = [("campo", "Senha", ""), ("campo", "Cidade", campo)];
+        let previa = previa(com("Conta", &itens, texto)).await;
+        assert_eq!(previa.aviso.as_deref(), Some(JANELA), "{campo} {texto}");
+    }
+}
+
+#[tokio::test]
+async fn palavra_com_jeito_de_senha_sai_dos_nomes() {
+    for (nome, esperado) in [
+        ("Copiar 7margarida", "Copiar [oculto 1]"),
+        ("Copiar rosa8azul", "Copiar [oculto 1]"),
+        ("Copiar $margarida", "Copiar [oculto 1]"),
+        ("Copiar rosa_azul", "Copiar [oculto 1]"),
+        ("Copiar 4821", "Copiar [oculto 1]"),
+        ("Copiar 482x", "Copiar [oculto 1]"),
+        ("Usar 4821 e 9f3k", "Usar [oculto 1] e [oculto 2]"),
+        ("Entrar (nova conta), já!", "Entrar (nova conta), já!"),
+        (
+            "Bem-vinda à caixa-d’água e/ou loja…",
+            "Bem-vinda à caixa-d’água e/ou loja…",
+        ),
+        (
+            "“Ajuda” [novo] › Você & «eu»",
+            "“Ajuda” [novo] › Você & [oculto 1]",
+        ),
+    ] {
+        let tela = com(nome, &[("botão", "", nome), ("campo", "Senha", "")], "");
+        let ligada = previa(tela).await;
+        assert_eq!(
+            (ligada.janela.as_str(), nomes(&ligada)[0]),
+            (esperado, esperado)
+        );
+        let desligada = previa(com(nome, &[("botão", "", nome)], "")).await;
+        assert_eq!(nomes(&desligada), [nome]);
+    }
+    // Dois motivos para esconder, no mesmo lugar ou fora de ordem.
+    for (nome, esperado) in [
+        ("Copiar 482913ab", "Copiar [oculto 1]"),
+        ("Usar rosa$ 482913", "Usar [oculto 1] [oculto 2]"),
+    ] {
+        let tela = com("Conta", &[("botão", "", nome), ("campo", "Senha", "")], "");
+        assert_eq!(nomes(&previa(tela).await)[0], esperado);
+    }
+}
+
+#[tokio::test]
+async fn o_nome_que_diz_a_senha_sai_inteiro() {
+    for diz in [
+        "Sua senha é margarida",
+        "Sua senha e\u{301} margarida",
+        "Senha: margarida",
+        "senha=margarida",
+        "Senha = margarida",
+        "Your password is margarida",
+    ] {
+        let itens = [
+            ("botão", "", "Entrar"),
+            ("link", "", diz),
+            ("campo", diz, ""),
+        ];
+        let previa = previa(com(diz, &itens, "")).await;
+        assert!(!junto(&previa).contains(FLOR), "{}", junto(&previa));
+        assert_eq!(nomes(&previa), ["Entrar", "[oculto 1]", ""]);
+    }
+    let itens = [
+        ("campo", "Senha: *", ""),
+        ("link", "", "Aviso: leia"),
+        ("botão", "", "Isto é novo"),
+    ];
+    let previa = previa(com("Conta", &itens, "")).await;
+    assert_eq!(
+        junto(&previa),
+        "Conta\ncampo|Senha: *|\nlink||Aviso: leia\nbotão||Isto é novo\n"
+    );
+}
+
+#[tokio::test]
+async fn o_que_saiu_de_um_campo_sai_dos_nomes_e_do_titulo() {
+    let copiar = "Copiar margarida";
+    for (rotulo, conteudo, sai) in [
+        ("Senha", "margarida", true),
+        ("Senha", " margarida ", true),
+        ("Senha", "margarida (temporária)", true),
+        ("Senha", "ana/margarida", true),
+        ("Senha", "margaridas", false),
+        ("Senha", "garid", false),
+        ("Apelido", "margarida", true),
+        ("Apelido", " margarida ", true),
+        ("Senha", "MARGARIDA", true),
+        ("Senha", "$margarida!", true),
+        // Fora do campo da senha, só o conteúdo inteiro conta.
+        ("Apelido", "margarida azul", false),
+    ] {
+        let itens = [
+            ("campo", rotulo, conteudo),
+            ("botão", "", copiar),
+            ("link", "", "Senha"),
+        ];
+        let previa = previa(com(copiar, &itens, "")).await;
+        let escondeu = !junto(&previa).contains(FLOR);
+        assert_eq!(escondeu, sai, "{rotulo} {conteudo}: {}", junto(&previa));
+    }
+    // O começo ou o fim de outra palavra não conta.
+    let itens = [
+        ("campo", "Senha", "mar"),
+        ("botão", "", "Somar"),
+        ("botão", "", "Marina, mar e maré, marina"),
+    ];
+    let nomes_vistos = previa(com("Conta", &itens, "")).await;
+    let esperado = ["[oculto 1]", "Somar", "Marina, [oculto 1] e maré, marina"];
+    assert_eq!(nomes(&nomes_vistos), esperado);
+    // De dois campos que começam igual, sai o que o nome repete mais.
+    let itens = [
+        ("campo", "Senha", "x"),
+        ("campo", "Rua", "rosa azul"),
+        ("campo", "Vila", "rosa"),
+        ("botão", "", "Ver Rosa Azul no mapa"),
+    ];
+    assert_eq!(
+        nomes(&previa(com("Conta", &itens, "")).await)[3],
+        "Ver [oculto 4] no mapa"
+    );
+    // Um texto comprido num campo desses também: as palavras dele são comuns.
+    let documento = format!("Clique em Salvar. {}", "Texto comum. ".repeat(100));
+    let itens = [
+        ("campo", "Token", documento.as_str()),
+        ("botão", "", "Salvar"),
+    ];
+    assert_eq!(nomes(&previa(com("Conta", &itens, "")).await)[1], "Salvar");
+    // Um conteúdo de até duas letras apagaria nomes à toa.
+    let itens = [("campo", "Senha", "de"), ("botão", "", "Termos de uso")];
+    assert_eq!(
+        nomes(&previa(com("Conta", &itens, "")).await)[1],
+        "Termos de uso"
+    );
+}
+
+#[tokio::test]
+async fn a_regra_continua_ligada_naquela_janela() {
+    let tarefa = nova();
+    let ler = async |tela: Tela| tarefa.clone().previa(tela).await.unwrap().texto;
+    let com_senha = com("Entrar", &[("campo", "Senha", "")], "");
+    assert_eq!(ler(com("Entrar", &[], FLOR)).await, FLOR);
+    ler(com_senha).await;
+    assert_eq!(ler(com("Entrar", &[], FLOR)).await, "[oculto 1]");
+    assert_eq!(ler(com("Início", &[], FLOR)).await, FLOR);
+    let mut outro_app = com("Entrar", &[], FLOR);
+    outro_app.identidade = Some("com.exemplo.outro".into());
+    assert_eq!(ler(outro_app.clone()).await, FLOR);
+    // Sem a identidade, vale o nome do app.
+    outro_app.identidade = None;
+    assert_eq!(ler(outro_app).await, FLOR);
+    let mut sem_nada = com("Início", &[("botão", "", "Mudar senha")], "");
+    sem_nada.identidade = None;
+    ler(sem_nada.clone()).await;
+    sem_nada = Tela {
+        app: "Agenda".into(),
+        elementos: vec![],
+        texto: FLOR.into(),
+        ..sem_nada
+    };
+    assert_eq!(ler(sem_nada).await, FLOR);
+    // Em outra tarefa, começa de novo.
+    assert_eq!(previa(com("Entrar", &[], FLOR)).await.texto, FLOR);
+}
+
+#[tokio::test]
+async fn o_relogio_no_texto_escondido_nao_muda_a_marca() {
+    let tarefa = nova();
+    let ler = async |texto: &str| {
+        let tela = com("Conta", &[("campo", "Código de acesso", "")], texto);
+        tarefa.clone().previa(tela).await.unwrap().texto
+    };
+    let antes = ler("Expira em 00:59.\nPeça outro").await;
+    assert_eq!(ler("Expira em 00:58.\nPeça outro").await, antes);
+    for outro in [
+        "Expira em 58.\nPeça outro",
+        "Expira em a:58.\nPeça outro",
+        "Peça outro",
+    ] {
+        assert_ne!(ler(outro).await, antes, "{outro}");
+    }
+}
+
+fn caixa_de_entrada(identidade: &str, titulo: &str) -> Tela {
+    let itens = [
+        ("botão", "", "Responder"),
+        ("link", "", "Banco: redefinição de senha"),
+        ("texto", "", "margarida azul"),
+        ("botão", "Banco", "Sinalizar"),
+        ("link", "", "Ana: pauta de sexta"),
+        ("texto", "", "Levo o bolo"),
+        ("link", "", "Use rosa azul"),
+    ];
+    Tela {
+        identidade: Some(identidade.into()),
+        mensagens: vec![
+            mensagem(&[2, 3, 4, 7], "Use margarida azul"),
+            mensagem(&[5, 6], "Oi, a pauta vai amanhã"),
+            mensagem(&[], "Seu token é margarida"),
+        ],
+        ..com(titulo, &itens, "3 mensagens")
+    }
+}
+
+#[tokio::test]
+async fn no_correio_some_so_a_mensagem_que_fala_de_segredo() {
+    for identidade in ["com.microsoft.Outlook", "com.apple.mail"] {
+        let previa = previa(caixa_de_entrada(identidade, "Entrada")).await;
+        let visto = junto(&previa);
+        for some in [FLOR, "Banco", "rosa azul"] {
+            assert!(!visto.contains(some), "{some}: {visto}");
+        }
+        for fica in [
+            "Responder",
+            "Sinalizar",
+            "Ana: pauta de sexta",
+            "Levo o bolo",
+            "3 mensagens",
+        ] {
+            assert!(visto.contains(fica), "{fica}: {visto}");
+        }
+        assert_eq!(
+            previa.texto,
+            "3 mensagens\n[oculto 6]\nOi, a pauta vai amanhã\n[oculto 7]"
+        );
+        let vazias = Tela {
+            mensagens: vec![mensagem(&[], ""), mensagem(&[], "Oi")],
+            ..com("Entrada", &[], "")
+        };
+        let identidade = Some(identidade.to_string());
+        let vazias = Tela {
+            identidade,
+            ..vazias
+        };
+        assert_eq!(nova().previa(vazias).await.unwrap().texto, "Oi");
+        assert_eq!(previa.aviso.as_deref(), Some(MENSAGEM));
+    }
+    // Em outro app, ou com o assunto no título da janela, some o texto inteiro.
+    for (identidade, titulo) in [
+        ("com.exemplo.correio", "Entrada"),
+        ("com.apple.mail", "Sua senha"),
+    ] {
+        let previa = previa(caixa_de_entrada(identidade, titulo)).await;
+        let visto = junto(&previa);
+        for some in [FLOR, "Levo o bolo", "3 mensagens", "Oi, a pauta"] {
+            assert!(!visto.contains(some), "{some}: {visto}");
+        }
+        assert!(visto.contains("Responder") && visto.contains("Ana: pauta de sexta"));
+        assert_eq!(previa.aviso.as_deref(), Some(JANELA));
+    }
+}
+
+#[tokio::test]
+async fn no_correio_a_janela_e_as_mensagens_nao_se_ligam() {
+    // A busca fala de senha, e as mensagens continuam.
+    let mut tela = caixa_de_entrada("com.apple.mail", "Entrada");
+    tela.elementos.remove(1);
+    tela.mensagens = vec![mensagem(&[3, 4], FLOR), mensagem(&[5, 6], "Oi")];
+    tela.elementos.push(Elemento {
+        numero: 9,
+        papel: "campo".into(),
+        nome: "senha".into(),
+        detalhe: None,
+    });
+    let vista = previa(tela.clone()).await;
+    assert!(vista.texto.contains(FLOR) && !vista.texto.contains("3 mensagens"));
+    assert_eq!(vista.aviso.as_deref(), Some(JANELA));
+    // Um item de duas mensagens some se uma delas fala de segredo.
+    tela.elementos.pop();
+    tela.mensagens = vec![mensagem(&[6], "Oi"), mensagem(&[6], "Senha nova")];
+    assert!(!junto(&previa(tela).await).contains("Levo o bolo"));
+}
+
+#[tokio::test]
+async fn formatos_conhecidos_saem_de_qualquer_janela() {
+    let chave = "sk-inventada-1234567890abc";
+    let itens = [
+        ("botão", "pedido 99887766", "Conta 482913"),
+        ("campo", "Produto", "4111 1111 1111 1111"),
+        ("linha 551234567", "", "Caderno 1500"),
+    ];
+    let texto = format!("Cartão final 1234\nUse {chave} hoje\nSala B12, 14:30");
+    let previa = previa(com("Pedido 77665544", &itens, &texto)).await;
+    let visto = junto(&previa);
+    for sai in [
+        "99887766",
+        "482913",
+        "4111",
+        "551234567",
+        "1234",
+        chave,
+        "77665544",
+    ] {
+        assert!(!visto.contains(sai), "{sai}: {visto}");
+    }
+    for fica in [
+        "pedido",
+        "Conta",
+        "Produto",
+        "Caderno 1500",
+        "Use",
+        "Sala B12, 14:30",
+        "Pedido",
+    ] {
+        assert!(visto.contains(fica), "{fica}: {visto}");
+    }
+    assert_eq!(previa.aviso, None);
+}
+
+#[tokio::test]
+async fn a_marca_escrita_na_tela_nao_protege_o_que_vem_junto() {
+    let itens = [("botão", "", "[oculto 1] 4821"), ("campo", "Senha", "")];
+    let ligada = previa(com("[oculto 7] 482913", &itens, "[oculto 1] margarida")).await;
+    let visto = junto(&ligada);
+    for sai in ["4821", FLOR] {
+        assert!(!visto.contains(sai), "{visto}");
+    }
+}
+
+#[tokio::test]
+async fn frase_de_recuperacao_e_cofre_de_senhas_param_a_tarefa() {
+    let frase = "Parei porque esta janela fala de uma frase de recuperação";
+    let doze = "rosa lago mesa azul vento sol";
+    for fala in [
+        "Frase de recuperação",
+        "Frase-semente",
+        "Mnemônica",
+        "Palavras secretas",
+        "Recovery phrase",
+        "Seed words",
+    ] {
+        for tela in [
+            com(fala, &[], doze),
+            com("Carteira", &[("botão", "", fala)], doze),
+            com("Carteira", &[("campo", fala, doze)], ""),
+            com("Carteira", &[], &format!("{fala}\n{doze}")),
+        ] {
+            let previa = previa(tela).await;
+            assert!(
+                previa.aviso.as_deref().unwrap().starts_with(frase),
+                "{fala}"
+            );
+            assert_eq!(junto(&previa), "\n\n");
+        }
+    }
+    // Uma mensagem que fala disso some, e a caixa de entrada continua.
+    let mut correio = caixa_de_entrada("com.apple.mail", "Entrada");
+    correio.mensagens[1].texto = format!("Recovery phrase\n{doze}");
+    let previa_do_correio = previa(correio).await;
+    assert!(!junto(&previa_do_correio).contains(doze));
+    assert!(junto(&previa_do_correio).contains("3 mensagens"));
+
+    for (app, identidade) in [
+        ("Senhas", None),
+        ("1Password 8", None),
+        ("Chaves", Some("com.apple.Passwords")),
+        ("Chaves", Some("com.apple.keychainaccess")),
+        ("Acesso às Chaves", None),
+        ("Bitwarden", None),
+        ("KeePassXC", None),
+        ("LastPass", None),
+        ("Dashlane", None),
+        ("Enpass", None),
+        ("NordPass", None),
+        ("Proton Pass", None),
+        ("MacPass", None),
+        ("RoboForm", None),
+        ("Keeper Password Manager", None),
+        ("Cofre", Some("com.agilebits.onepassword7")),
+        ("Strongbox", None),
+        // Com o acento num caractere à parte.
+        ("Acesso a\u{300}s Chaves", None),
+    ] {
+        let mut tela = com("Todos os itens", &[("botão", "", "Copiar")], FLOR);
+        (tela.app, tela.identidade) = (app.into(), identidade.map(Into::into));
+        let previa = previa(tela).await;
+        let cofre = "Parei porque este app guarda senhas";
+        assert!(previa.aviso.as_deref().unwrap().starts_with(cofre), "{app}");
+        assert_eq!(junto(&previa), "\n\n");
+    }
+}
+
+#[tokio::test]
+async fn texto_acima_do_teto_nao_vai_nem_e_procurado() {
+    const TETO: usize = 64 * 1024;
+    let texto = |bytes: usize| "oi ".repeat(bytes / 3 + 1)[..bytes].to_string();
+    let botoes = [("botão", "", "Salvar")];
+    let cabe = previa(com("Livro", &botoes, &texto(TETO))).await;
+    assert_eq!((cabe.texto.len(), cabe.aviso), (TETO, None));
+
+    let inicio = Instant::now();
+    // Se fosse procurado, a frase pararia a tarefa.
+    let grande = format!("Frase de recuperação\n{}", texto(3_000_000));
+    let mut no_campo = com("Livro", &botoes, "");
+    no_campo
+        .elementos
+        .extend(com("", &[("campo", "Página", &grande)], "").elementos);
+    let nas_mensagens = Tela {
+        mensagens: vec![mensagem(&[], &grande)],
+        ..com("Livro", &botoes, "")
+    };
+    let no_limite = com("Livro", &botoes, &texto(TETO + 1));
+    for tela in [
+        com("Livro", &botoes, &grande),
+        no_campo,
+        nas_mensagens,
+        no_limite,
+    ] {
+        let previa = previa(tela).await;
+        assert_eq!(nomes(&previa)[0], "Salvar");
+        assert!(junto(&previa).len() < 200);
+        let aviso = "Esta janela tem texto demais";
+        assert!(previa.aviso.unwrap().starts_with(aviso));
+    }
+    // Só os nomes já passam do teto.
+    let nome = texto(TETO + 1);
+    for tela in [
+        com("Livro", &[("botão", "", &nome)], ""),
+        com("Livro", &[("campo", &nome, "")], ""),
+        com("Livro", &[(&nome, "", "")], ""),
+        com(&nome, &[], ""),
+    ] {
+        let previa = previa(tela).await;
+        let aviso = "Parei porque esta janela tem botões e campos demais";
+        assert!(previa.aviso.unwrap().starts_with(aviso));
+    }
+    assert!(
+        inicio.elapsed() < Duration::from_secs(5),
+        "{:?}",
+        inicio.elapsed()
+    );
+}
+
+#[tokio::test]
+async fn um_campo_de_senha_enorme_nao_prende_o_programa() {
+    // Cinco mil abas e um campo com palavras de quatro letras, dos dois lados do teto.
+    let palavra = |mut n: usize| {
+        let letra = |_| {
+            let letra = (b'a' + (n % 26) as u8) as char;
+            n /= 26;
+            letra
+        };
+        (0..4).map(letra).collect::<String>()
+    };
+    for palavras in [200, 12_000, 200_000] {
+        let valor = (0..palavras).map(|n| palavra(n) + " ").collect::<String>();
+        let nomes: Vec<_> = (0..5_000).map(|n| palavra(n * 7 + 3)).collect();
+        let mut itens = vec![("campo", "Token", valor.as_str())];
+        itens.extend(nomes.iter().map(|nome| ("aba", "", nome.as_str())));
+        // E mil campos curtos que começam com a mesma palavra.
+        let curtos: Vec<_> = nomes[..1_000]
+            .iter()
+            .map(|um| format!("aaaa {um}"))
+            .collect();
+        itens.extend(curtos.iter().map(|um| ("campo", "Nome", um.as_str())));
+        let tela = com("Conta", &itens, "");
+        let inicio = Instant::now();
+        let vista = previa(tela).await;
+        assert!(
+            inicio.elapsed() < Duration::from_secs(5),
+            "{palavras}: {:?}",
+            inicio.elapsed()
+        );
+        assert!(vista.elementos[0].nome.starts_with("[oculto "));
+    }
+}
+
+/// O primeiro passo espera que `some` suma. A janela muda, e a segunda leitura diz se ele valeu.
+async fn provou(some: &str, antes: Tela, depois: Tela) -> bool {
+    let um = format!(
+        r#"{{"intencao": "arquivar", "acao": {{"clicar": "Arquivar"}}, "efeito": {{"some": "{some}"}}}}"#
+    );
+    let dois =
+        r#"{"intencao": "fechar", "acao": {"clicar": "Fechar"}, "efeito": {"aparece": "Pronto"}}"#;
+    let mut planos = vec![plano(&[&um, dois])];
+    planos.extend((0..8).map(|_| plano(&[])));
+    let (tarefa, _) = tarefa_com("arquiva e fecha", planos, None, &[]);
+    let mut andamento = seguir(&tarefa, &antes, None).await;
+    if let Agora::Confirmar { pergunta, .. } = andamento.agora {
+        let escolha = Escolha::Sim;
+        let sim = Some(RespostaDaPessoa { pergunta, escolha });
+        andamento = seguir(&tarefa, &antes, sim).await;
+    }
+    let Agora::Agir { liberado, .. } = andamento.agora else {
+        panic!("veio {}", nome(&andamento.agora));
+    };
+    liberado.tirar_se(false).unwrap();
+    seguir(&tarefa, &depois, None).await.provados == 1
+}
+
+#[tokio::test]
+async fn o_que_a_regra_escondeu_nao_vale_como_sumido() {
+    let nota = "Nota da Ana";
+    let botoes = [("botão", "", "Arquivar"), ("botão", "", "Fechar")];
+    let com_item = |item: (&'static str, &'static str, &'static str), senha: bool| {
+        let mut itens = [botoes[0], botoes[1], item].to_vec();
+        itens.extend(senha.then_some(("campo", "Senha", "")));
+        com("Notas", &itens, "")
+    };
+    let correio = |texto: &str| Tela {
+        identidade: Some("com.apple.mail".into()),
+        mensagens: vec![mensagem(&[], texto)],
+        ..com("Entrada", &botoes, "")
+    };
+    let grande = format!("{nota}\n{}", "oi ".repeat(30_000));
+    for (some, antes, depois) in [
+        (
+            nota,
+            com("Notas", &botoes, nota),
+            com("Notas", &botoes, "nota da ana\nDigite sua senha"),
+        ),
+        (
+            nota,
+            com("Notas", &botoes, nota),
+            com("Notas", &botoes, &grande),
+        ),
+        (nota, correio(nota), correio("Nota da Ana\nsenha")),
+        (
+            "Casa 5G",
+            com_item(("link", "", "Casa 5G"), false),
+            com_item(("link", "", "Casa 5G"), true),
+        ),
+        (
+            "Lisboa",
+            com_item(("campo", "Cidade", "Lisboa"), false),
+            com_item(("campo", "Cidade", "Lisboa"), true),
+        ),
+        (
+            "Ana",
+            com_item(("link", "de Ana", "Nota"), false),
+            com_item(("link", "de Ana", "Nota"), true),
+        ),
+    ] {
+        assert!(!provou(some, antes, depois).await, "{some}");
+    }
+    // Outra palavra que começa igual não é o texto do plano.
+    let anabela = com("Notas", &botoes, "Anabela\nDigite sua senha");
+    assert!(provou("Ana", com("Notas", &botoes, "Ana"), anabela).await);
+    // O que continua à vista não se repete no que vai ao modelo.
+    let um = r#"{"intencao": "arquivar", "acao": {"clicar": "Arquivar"}, "efeito": {"some": "Nota da Ana"}}"#;
+    let (tarefa, _) = tarefa("arquiva", vec![plano(&[um])]);
+    seguir(&tarefa, &com("Notas", &botoes, nota), None).await;
+    let vista = tarefa
+        .clone()
+        .previa(com("Notas", &botoes, nota))
+        .await
+        .unwrap();
+    assert_eq!(vista.texto, nota);
+    let vista = tarefa.previa(com("Senha", &botoes, nota)).await.unwrap();
+    assert_eq!(vista.texto, "[oculto 1]\nNota da Ana");
+    // O que sumiu mesmo vale, com a regra ligada ou não.
+    for depois in ["Digite sua senha", "Pronto para outra"] {
+        let depois = com("Notas", &botoes, depois);
+        assert!(provou(nota, com("Notas", &botoes, nota), depois).await);
+    }
+}
+
+#[tokio::test]
+async fn pedido_que_fala_de_segredo_nao_vai() {
+    for pedido in [
+        "minha senha é margarida",
+        "digita margarida no campo do PIN",
+        "o código é 482",
+        "a passphrase é rosa azul",
+        "digita a frase secreta rosa lago mesa",
+    ] {
+        let (tarefa, modelo) = tarefa(pedido, vec![plano(&[ABRIR])]);
+        let vista = tarefa
+            .clone()
+            .previa(tela("Entrada", &["Abrir"], ""))
+            .await
+            .unwrap();
+        assert!(
+            vista
+                .aviso
+                .unwrap()
+                .starts_with("Parei porque o seu pedido")
+        );
+        assert_eq!(vista.pedido, "");
+        for _ in 0..2 {
+            let andamento = seguir(&tarefa, &tela("Entrada", &["Abrir"], ""), None).await;
+            let Agora::Parar { texto } = andamento.agora else {
+                panic!("veio {}", nome(&andamento.agora));
+            };
+            assert!(texto.starts_with("Parei porque o seu pedido fala de senha"));
+        }
+        assert!(modelo.pedidos.lock().unwrap().is_empty(), "{pedido}");
+    }
+    for (pedido, vai) in [
+        (
+            "abre o pedido 99887766 da Ana",
+            "abre o pedido [oculto 1] da Ana",
+        ),
+        ("revisa o código da PR", "revisa o código da PR"),
+    ] {
+        let (tarefa, _) = tarefa(pedido, vec![]);
+        let vista = tarefa.previa(tela("Entrada", &[], "")).await.unwrap();
+        assert_eq!((vista.pedido.as_str(), vista.app.as_str()), (vai, "Mail"));
+    }
+}
+
+#[tokio::test]
+async fn as_tres_chamadas_recebem_a_tela_da_previa() {
+    let ler = |texto: &str| {
+        let itens = [
+            ("botão", "da Ana", "Abrir"),
+            ("botão", "da Bia", "Abrir"),
+            ("campo", "Senha", FLOR),
+        ];
+        com("Conta 77665544", &itens, texto)
+    };
+    let fins = [Resposta::Diz(0, 0.9)];
+    let pedido = "lê o pedido 99887766";
+    let (tarefa, modelo) = tarefa_com(pedido, vec![plano(&[ABRIR])], Some((1, 0.95)), &fins);
+    let vista = tarefa.clone().previa(ler("rosa azul")).await.unwrap();
+    assert!(modelo.pedidos.lock().unwrap().is_empty());
+
+    let andamento = seguir(&tarefa, &ler("rosa azul"), None).await;
+    assert_eq!(andamento.aviso.as_deref(), Some(JANELA));
+    let Agora::Confirmar { pergunta, alvo, .. } = andamento.agora else {
+        panic!("veio {}", nome(&andamento.agora));
+    };
+    // O número é o do item de verdade.
+    assert_eq!(alvo.unwrap().numero, 2);
+    let escolha = Escolha::Sim;
+    let sim = Some(RespostaDaPessoa { pergunta, escolha });
+    let andamento = seguir(&tarefa, &ler("rosa azul"), sim).await;
+    let Agora::Agir { liberado, .. } = andamento.agora else {
+        panic!("veio {}", nome(&andamento.agora));
+    };
+    liberado.tirar_se(false).unwrap();
+    let mut depois = ler("rosa azul");
+    depois
+        .elementos
+        .extend(com("", &[("botão", "", "Lida")], "").elementos);
+    let fim = seguir(&tarefa, &depois, None).await;
+    assert_eq!(nome(&fim.agora), "concluído");
+
+    // Depois do fim, uma tela que pararia a tarefa não muda o que ela disse.
+    let carteira = com("Frase de recuperação", &[], "");
+    let depois = seguir(&tarefa, &carteira, None).await;
+    assert_eq!(nome(&depois.agora), "concluído");
+
+    let enviados = [&modelo.pedidos, &modelo.escolhas, &modelo.conferencias];
+    for lista in enviados.map(|lista| lista.lock().unwrap().clone()) {
+        let [enviado] = &lista[..] else {
+            panic!("chamou {} vezes", lista.len());
+        };
+        for segredo in [
+            FLOR,
+            "rosa azul",
+            "da Ana",
+            "da Bia",
+            "77665544",
+            "99887766",
+        ] {
+            assert!(!enviado.contains(segredo), "{segredo}: {enviado}");
+        }
+    }
+    let enviado = modelo.pedidos.lock().unwrap()[0].clone();
+    for visto in [
+        &vista.pedido,
+        &vista.janela,
+        &vista.texto,
+        &vista.elementos[2].nome,
+    ] {
+        assert!(
+            visto.contains("[oculto ") && enviado.contains(visto),
+            "{visto}: {enviado}"
+        );
+    }
+}
+
+/// Lê até a primeira pergunta ou ação, e devolve qual foi, com o motivo.
+async fn primeiro(passo: &str, escolha: Option<(usize, f64)>, tela: Tela) -> (String, String) {
+    let (tarefa, _) = tarefa_com("faz isso", vec![plano(&[passo])], escolha, &[]);
+    let andamento = seguir(&tarefa, &tela, None).await;
+    let motivo = match &andamento.agora {
+        Agora::Confirmar { motivo, .. } => motivo.clone(),
+        Agora::Parar { texto } => texto.clone(),
+        _ => String::new(),
+    };
+    (nome(&andamento.agora).into(), motivo)
+}
+
+fn clicar(alvo: &str) -> String {
+    format!(
+        r#"{{"intencao": "abrir", "acao": {{"clicar": "{alvo}"}}, "efeito": {{"aparece": "Lida"}}}}"#
+    )
+}
+
+#[tokio::test]
+async fn com_algo_escondido_nada_e_clicado_por_palpite() {
+    let parecido = "não achei um item com o nome que o plano cita";
+    let marcado = "foi escondida do modelo de IA, porque pode ser um segredo";
+    let itens = [("texto", "", "Notas da Ana"), ("link", "", "Notas do Rui")];
+    let senha = ("campo", "Senha", "");
+    for (tela, alvo, esperado) in [
+        // O item certo sumiu, e o plano só acha outro.
+        (
+            com("Conta", &[itens[0], itens[1], senha], ""),
+            "Notas da Ana",
+            parecido,
+        ),
+        (
+            com("Conta", &[itens[1], senha], "Notas"),
+            "Notas da Ana",
+            parecido,
+        ),
+        // A marca que o plano cita já saiu da tela.
+        (com("Conta", &[itens[1]], ""), "Notas [oculto 9]", parecido),
+        (
+            com("Conta", &[("link", "", "Notas 482913")], ""),
+            "Notas [oculto 1]",
+            marcado,
+        ),
+        (
+            com("Conta", &[("link 482913", "", "Notas")], ""),
+            "Notas",
+            marcado,
+        ),
+        (
+            com("Conta", &[("link", "de 482913", "Notas")], ""),
+            "Notas",
+            marcado,
+        ),
+    ] {
+        let (veio, motivo) = primeiro(&clicar(alvo), Some((0, 0.95)), tela).await;
+        assert_eq!(veio, "confirmar", "{alvo}");
+        assert!(motivo.contains(esperado), "{alvo}: {motivo}");
+    }
+    for (tela, alvo) in [
+        // O nome é o do plano.
+        (
+            com("Conta", &[itens[0], itens[1], senha], ""),
+            "notas do Rui ",
+        ),
+        // Nada foi escondido.
+        (com("Conta", &[itens[1]], ""), "Notas da Ana"),
+    ] {
+        let (veio, motivo) = primeiro(&clicar(alvo), Some((0, 0.95)), tela).await;
+        assert_eq!(veio, "agir", "{alvo}: {motivo}");
+    }
+    let outro = com(
+        "Conta",
+        &[("botão", "", "Enviar"), ("link", "", "Conta 482913")],
+        "",
+    );
+    let (veio, motivo) = primeiro(&clicar("Enviar"), None, outro).await;
+    assert!(veio == "confirmar" && !motivo.contains(marcado), "{motivo}");
+    // O que já pedia o sim continua com o motivo dele, e diz também o que falta no nome.
+    let enviar = com("Conta", &[("botão", "", "Enviar 482913")], "");
+    let (veio, motivo) = primeiro(&clicar("Enviar [oculto 1]"), None, enviar).await;
+    assert!(
+        veio == "confirmar" && motivo.starts_with("Clicar em"),
+        "{motivo}"
+    );
+    assert!(
+        motivo.contains("Uma parte de “Enviar [oculto 1]” foi escondida"),
+        "{motivo}"
+    );
+}
+
+#[tokio::test]
+async fn passo_que_escreve_ou_abre_algo_escondido_para_a_tarefa() {
+    let escrever = |texto: &str| {
+        format!(
+            r#"{{"intencao": "escrever", "acao": {{"escrever": {{"alvo": "Busca", "texto": "{texto}"}}}}, "efeito": {{"aparece": "x"}}}}"#
+        )
+    };
+    let abrir =
+        r#"{"intencao": "abrir", "acao": {"abrir": "Site [oculto 1]"}, "efeito": {"janela": "x"}}"#;
+    let ler = || com("Conta 482913", &[("campo", "", "Busca")], "");
+    for passo in [escrever("o [OCULTO 1]"), abrir.to_string()] {
+        let (veio, motivo) = primeiro(&passo, None, ler()).await;
+        assert_eq!(veio, "parar", "{passo}");
+        assert!(motivo.starts_with("Parei porque este passo usa um dado que eu escondi"));
+    }
+    let (veio, _) = primeiro(&escrever("bolo"), None, ler()).await;
+    assert_ne!(veio, "parar");
+
+    // Depois de parar por causa de um segredo, nenhuma outra tela é lida.
+    let comum = || com("Início", &[("botão", "", "Abrir")], "");
+    let (parada, modelo) = tarefa("faz isso", vec![plano(&[ABRIR])]);
+    let carteira = com("Frase de recuperação", &[], "");
+    for tela in [carteira, comum()] {
+        assert_eq!(nome(&seguir(&parada, &tela, None).await.agora), "parar");
+    }
+    assert!(modelo.pedidos.lock().unwrap().is_empty());
+
+    let (tarefa, modelo) = tarefa("faz isso", vec![plano(&[abrir]), plano(&[ABRIR])]);
+    for _ in 0..2 {
+        assert_eq!(nome(&seguir(&tarefa, &ler(), None).await.agora), "parar");
+    }
+    assert_eq!(modelo.pedidos.lock().unwrap().len(), 1);
+    let depois = tarefa.previa(comum()).await.unwrap();
+    assert!(depois.elementos.is_empty() && depois.aviso.unwrap().starts_with("Parei"));
+}

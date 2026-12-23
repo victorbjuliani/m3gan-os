@@ -7,9 +7,8 @@ use std::time::Duration;
 
 use comum::Resposta::{Diz, Presa};
 use comum::*;
-use m3gan_ponte::{Agora, ErroCerebro, TarefaEmAndamento};
+use m3gan_ponte::{Agora, ErroCerebro, TarefaEmAndamento, Tela};
 use modelo::Falha;
-use plano::Tela;
 use tokio::time::{sleep, timeout};
 
 const ABRIR: &str = r#"{"intencao": "abrir a mensagem", "acao": {"clicar": "Abrir"}, "efeito": {"aparece": "Lida"}}"#;

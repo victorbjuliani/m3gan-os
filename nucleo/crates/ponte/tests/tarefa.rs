@@ -8,8 +8,9 @@ use std::time::Duration;
 use comum::*;
 use m3gan_ponte::{
     Agora, Andamento, ErroCerebro, Escolha, PassoLiberado, RespostaDaPessoa, TarefaEmAndamento,
+    Tela,
 };
-use plano::{Acao, Efeito, Tela};
+use plano::{Acao, Efeito};
 
 const PASSO: &str = r#"{"intencao": "abrir a mensagem", "acao": {"clicar": "Abrir"}, "efeito": {"aparece": "Lida"}}"#;
 const ROLAR: &str = r#"{"intencao": "descer", "acao": {"rolar": 3}, "efeito": {"aparece": "Fim"}}"#;
