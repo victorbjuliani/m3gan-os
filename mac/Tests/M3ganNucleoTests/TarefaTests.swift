@@ -162,6 +162,18 @@ struct TarefaTests {
         await #expect(throws: ErroCerebro.Cancelado) { try await espera.value }
         await #expect(throws: ErroCerebro.Cancelado) { try await tarefa.proximo(tela: lida) }
     }
+
+    @Test("O uso de cada chamada chega ao Swift")
+    func uso() async throws {
+        let tarefa = try tarefa(provedor(.responder, abrir))
+        #expect(try tarefa.usos().isEmpty)
+        _ = try await tarefa.proximo(tela: tela(["Abrir"]))
+        let usos = try tarefa.usos()
+        #expect(usos.map(\.papel) == [.plano])
+        #expect(usos.map(\.desfecho) == [.concluida])
+        #expect(usos[0].modelo == "claude-haiku-5-5")
+        #expect(usos[0].total > 0)
+    }
 }
 
 private struct Inesperado: Error {}

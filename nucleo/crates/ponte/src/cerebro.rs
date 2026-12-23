@@ -4,12 +4,14 @@ use std::collections::HashMap;
 use std::io;
 use std::sync::{Arc, LazyLock};
 
-use modelo::{Chave, Claude, Falha, ModeloEscolhido, Provedor};
+use modelo::{Chave, Claude, Falha, Medidor, ModeloEscolhido, Provedor};
 use plano::{Configuracao, Planejador, Prazos, Tetos};
 use risco::{Conferencia, Regras};
 use tokio::runtime::{Builder, Runtime};
 use tokio::sync::watch;
 use tokio::task::JoinSet;
+
+use crate::uso::Usos;
 
 /// Um só para o app inteiro. As threads dele esperam a rede no lugar da thread da tela.
 static RUNTIME: LazyLock<io::Result<Runtime>> = LazyLock::new(|| {
@@ -131,7 +133,7 @@ impl Cerebro {
     /// Abre a conexão e confere a chave, sem custo. Chame quando a pessoa começar a falar. No
     /// Swift, use `preparar()`, que cancela junto com a `Task`.
     pub async fn preparar_ate(&self, cancelamento: Arc<Cancelamento>) -> Result<(), ErroCerebro> {
-        let planejador = self.planejador()?;
+        let planejador = self.planejador(Usos::default().medidor(false))?;
         let preparar = async move { Ok(planejador.preparar().await?) };
         fora_da_tela(&cancelamento, preparar).await
     }
@@ -181,27 +183,21 @@ impl Cerebro {
             configuracao,
             conferencia,
         };
-        cerebro.planejador()?;
-        cerebro.conferencia()?;
+        cerebro.planejador(Usos::default().medidor(false))?;
+        cerebro.conferencia(Usos::default().medidor(true))?;
         Ok(Arc::new(cerebro))
     }
 
     /// Um novo a cada uso, porque o medidor do gasto será de cada passo. A conexão é a mesma.
-    pub(crate) fn planejador(&self) -> Result<Planejador, ErroCerebro> {
-        let sem_medidor = Arc::new(|_| {});
+    pub(crate) fn planejador(&self, medidor: Medidor) -> Result<Planejador, ErroCerebro> {
         let regras = Arc::new(Regras::default());
         let configuracao = self.configuracao.clone();
-        let planejador = Planejador::ligar(configuracao, &self.provedores, sem_medidor, regras)?;
+        let planejador = Planejador::ligar(configuracao, &self.provedores, medidor, regras)?;
         Ok(planejador)
     }
 
-    pub(crate) fn conferencia(&self) -> Result<Conferencia, ErroCerebro> {
-        let sem_medidor = Arc::new(|_| {});
+    pub(crate) fn conferencia(&self, medidor: Medidor) -> Result<Conferencia, ErroCerebro> {
         let configuracao = self.conferencia.clone();
-        Ok(Conferencia::ligar(
-            configuracao,
-            &self.provedores,
-            sem_medidor,
-        )?)
+        Ok(Conferencia::ligar(configuracao, &self.provedores, medidor)?)
     }
 }

@@ -54,6 +54,12 @@ pub struct Modelo {
     pub soltou: UnboundedReceiver<()>,
 }
 
+/// Cada chamada gasta mil tokens de entrada e dez de saída.
+fn medir(medicao: &mut Medicao) {
+    medicao.tokens.entrada = Some(1000);
+    medicao.tokens.saida = Some(10);
+}
+
 struct Solto(UnboundedSender<()>);
 
 impl Drop for Solto {
@@ -76,7 +82,8 @@ impl Drop for Linhas {
 }
 
 impl Fluxo for Linhas {
-    fn proximo<'a>(&'a mut self, _: &'a mut Medicao) -> Futuro<'a, Option<String>> {
+    fn proximo<'a>(&'a mut self, medicao: &'a mut Medicao) -> Futuro<'a, Option<String>> {
+        medir(medicao);
         Box::pin(async {
             let linha = self.linhas.pop_front();
             if linha.is_none() && self.preso {
@@ -95,10 +102,10 @@ impl Provedor for Falso {
 
     fn ficha(&self, _: &str) -> Option<Ficha> {
         let normal = Tarifa {
-            entrada: 0,
+            entrada: 2,
             cache_gravado: 0,
             cache_lido: 0,
-            saida: 0,
+            saida: 3,
         };
         let preco = Preco {
             normal,
@@ -132,8 +139,9 @@ impl Provedor for Falso {
         &'a self,
         modelo: &'a str,
         pergunta: &'a Pergunta,
-        _: &'a mut Medicao,
+        medicao: &'a mut Medicao,
     ) -> Futuro<'a, Escolha> {
+        medir(medicao);
         Box::pin(async move {
             if pergunta.opcoes[0].starts_with("Cada parte da tarefa") {
                 let conferencia = format!("{modelo} {}", pergunta.pedido.conteudo);
