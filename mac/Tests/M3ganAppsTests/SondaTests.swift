@@ -33,6 +33,9 @@
             }
             print("SONDA", idioma, "iguais", iguais, "traduzidos", traduzidos)
         }
+        for (d, p) in [(["en", "es", "es_419", "pt_BR", "pt_PT"], "pt-BR"), (["en", "es", "es_419", "pt_BR", "pt_PT"], "es-AR"), (["en", "pt_BR"], "pt-PT"), (["ar", "en"], "pt-BR"), (["zh_CN", "zh_TW"], "zh-Hans-BR")] {
+            print("SONDA idioma", d, p, Bundle.preferredLocalizations(from: d, forPreferences: [p]))
+        }
         let apps = AppsDoMac()
         for _ in 0..<3 {
             let antes = Date()

@@ -80,21 +80,33 @@ struct NomeTests {
 @Suite("Nome traduzido")
 struct TraducaoTests {
     let pasta: PastaDeTeste
-    let nomes = ["en": "Planner", "es": "Agendario", "pt": "Agenda Lusa", "pt_BR": "Agenda"]
+    private let nomes = ["en": "Planner", "es": "Agendario", "pt_PT": "Agenda Lusa", "pt_BR": "Agenda"]
 
     init() throws { pasta = try PastaDeTeste() }
 
-    @Test("Vale a tradução do idioma do Mac, nos dois formatos", arguments: [false, true])
-    func idioma(_ tabela: Bool) async throws {
-        try pasta.app("Planner", id: "teste.agenda", traduzido: nomes, tabela: tabela)
+    // No Linux, o Foundation não escolhe idioma: devolve o primeiro da lista.
+    #if canImport(Darwin)
+        @Test("Entre vários idiomas, vale o que o macOS escolheria", arguments: [false, true])
+        func idioma(_ tabela: Bool) async throws {
+            try pasta.app("Planner", id: "teste.agenda", traduzido: nomes, tabela: tabela)
+            for (idioma, mostrado) in [
+                ("pt-BR", "Agenda"), ("pt-PT", "Agenda Lusa"), ("es-AR", "Agendario"),
+            ] {
+                let busca = pasta.busca(idiomas: [idioma, "en-US"])
+                for nome in ["Planner", "Agenda", "Agenda Lusa", "Agendario"] {
+                    let achou = await busca.identidade(doApp: nome) == "teste.agenda"
+                    #expect(achou == (nome == "Planner" || nome == mostrado), "\(idioma): \(nome)")
+                }
+            }
+        }
+    #endif
+
+    @Test("Vale a tradução nos dois formatos, mas não o nome curto", arguments: [false, true])
+    func formatos(_ tabela: Bool) async throws {
+        try pasta.app("Planner", id: "teste.agenda", traduzido: ["pt_BR": "Agenda"], tabela: tabela)
         #expect(await pasta.busca().identidade(doApp: "Agenda") == "teste.agenda")
         #expect(await pasta.busca().identidade(doApp: "Planner") == "teste.agenda")
-        // O nome em outro idioma e o nome curto não aparecem no Finder.
-        for outro in ["Agendario", "Agenda Lusa", "Curto"] {
-            #expect(await pasta.busca().identidade(doApp: outro) == nil)
-        }
-        let espanhol = pasta.busca(idiomas: ["es-AR"])
-        #expect(await espanhol.identidade(doApp: "Agendario") == "teste.agenda")
+        #expect(await pasta.busca().identidade(doApp: "Curto") == nil)
     }
 
     @Test("Sem tradução para o idioma do Mac, vale só o nome do arquivo", arguments: [false, true])
@@ -106,7 +118,7 @@ struct TraducaoTests {
 
     @Test("App com o arquivo renomeado perde a tradução, como no Finder")
     func renomeado() async throws {
-        try pasta.app("Planner 2", id: "teste.agenda", declarado: "Planner", traduzido: nomes)
+        try pasta.app("Planner 2", id: "teste.agenda", declarado: "Planner", traduzido: ["pt-BR": "Agenda"])
         #expect(await pasta.busca().identidade(doApp: "Agenda") == nil)
         #expect(await pasta.busca().identidade(doApp: "Planner 2") == "teste.agenda")
     }

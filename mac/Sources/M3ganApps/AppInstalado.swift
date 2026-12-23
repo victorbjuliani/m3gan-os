@@ -28,16 +28,18 @@ struct AppInstalado {
     /// pergunta também existe. Os apps da Apple trazem todos os idiomas num arquivo só, e os
     /// outros, um arquivo por idioma.
     private static func traduzido(_ recursos: URL, idiomas: [String]) -> String? {
-        let tabela = lista(recursos.appendingPathComponent("InfoPlist.loctable"))
+        var textos = lista(recursos.appendingPathComponent("InfoPlist.loctable"))
+            .compactMapValues { $0 as? [String: Any] }
         let itens = (try? FileManager.default.contentsOfDirectory(atPath: recursos.path)) ?? []
-        let pastas = itens.filter { $0.hasSuffix(".lproj") }.map { String($0.dropLast(6)) }
+        for pasta in itens where pasta.hasSuffix(".lproj") {
+            let arquivo = recursos.appendingPathComponent(pasta + "/InfoPlist.strings")
+            textos[String(pasta.dropLast(6))] = lista(arquivo)
+        }
         // Sem idioma em comum, a escolha do sistema é um qualquer, que ninguém vê na tela.
-        let escolha = Bundle.preferredLocalizations(
-            from: tabela.keys.sorted() + pastas, forPreferences: idiomas
+        return Bundle.preferredLocalizations(
+            from: textos.keys.sorted(), forPreferences: idiomas
         ).first { achado in idiomas.contains { lingua($0) == lingua(achado) } }
-        guard let escolha else { return nil }
-        let textos = tabela[escolha] as? [String: Any]
-        return nome(textos ?? lista(recursos.appendingPathComponent("\(escolha).lproj/InfoPlist.strings")))
+        .flatMap { textos[$0] }.flatMap(nome)
     }
 
     private static func lingua(_ idioma: String) -> Substring {
