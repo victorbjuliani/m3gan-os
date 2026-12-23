@@ -291,6 +291,113 @@ async fn janela_de_outro_app_nao_estica_o_prazo() {
     }
 }
 
+const ABRIR: &str = r#"{"abrir": "Mail"}"#;
+
+#[tokio::test]
+async fn cada_janela_assenta_sozinha() {
+    let botoes = ["Abrir", "Seguir"];
+    // As duas janelas mostram o efeito, e a conta de leituras não passa de uma para a outra.
+    for acao in ACOES.into_iter().chain([ABRIR]) {
+        for efeito in [APARECE, JANELA] {
+            let quadro = |janela, n: usize| {
+                em(
+                    "Mail",
+                    janela,
+                    &["Abrir", "Seguir", &format!("Quadro {n}")],
+                    "Pronto",
+                )
+            };
+            let (antiga, nova) = ("Nova antiga", "Nova");
+            for leituras in [
+                // Duas na antiga, com a lista mudando, e a terceira na nova.
+                vec![
+                    quadro(antiga, 1),
+                    quadro(antiga, 2),
+                    quadro(nova, 3),
+                    quadro(nova, 4),
+                ],
+                // A mesma lista nas duas.
+                vec![
+                    em("Mail", antiga, &botoes, "Pronto"),
+                    em("Mail", nova, &botoes, "Pronto"),
+                ],
+            ] {
+                let mut cena = depois_de(acao, efeito).await;
+                for tela in &leituras {
+                    let volta = cena.ler(tela, 100, Nenhuma).await;
+                    assert_eq!(volta, "esperar", "{acao} {efeito}");
+                }
+                let ultima = leituras.last().unwrap();
+                assert_eq!(cena.ler(ultima, 100, Nenhuma).await, "agir Seguir em 2");
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn janela_nova_pela_metade_nao_esconde_o_nome_repetido() {
+    for acao in [ACOES[0], ABRIR] {
+        let passos = [passo("primeiro", acao, APARECE), clicar("Excluir", "Fim")];
+        let modelo = modelo(vec![plano(&passos)], |_| opcao(None, 0.1));
+        let mut cena = cena(modelo, regras(livre), true);
+        cena.seguir(&entrada()).await;
+        let antiga = |n: usize| {
+            em(
+                "Mail",
+                "Entrada",
+                &["Abrir", &format!("Quadro {n}")],
+                "Pronto",
+            )
+        };
+        let metade = em("Mail", "Nova", &["Excluir | Ana"], "Pronto");
+        let inteira = em(
+            "Mail",
+            "Nova",
+            &["Excluir | Ana", "Excluir | Bia"],
+            "Pronto",
+        );
+        for tela in [&antiga(1), &antiga(2), &metade, &inteira] {
+            assert_eq!(cena.ler(tela, 100, Nenhuma).await, "esperar", "{acao}");
+        }
+        assert_eq!(
+            cena.ler(&inteira, 100, Nenhuma).await,
+            "perguntar 1 2",
+            "{acao}"
+        );
+        assert_eq!(cena.planos(), 1);
+    }
+}
+
+#[tokio::test]
+async fn pagina_em_branco_e_aviso_do_proprio_app_dao_o_prazo_de_abrir() {
+    let botoes = ["Abrir", "Seguir"];
+    for acao in ACOES {
+        for efeito in [APARECE, SOME, JANELA] {
+            // A janela nova ainda sem elementos, ou um aviso rápido que já fechou.
+            let branca = em("Mail", "Carregando", &[], "");
+            let aviso = em("Mail", "Aviso", &["Ok"], "Rascunho");
+            for telas in [[&branca; 2], [&aviso, &entrada()]] {
+                let mut cena = depois_de(acao, efeito).await;
+                assert_eq!(cena.ler(telas[0], 100, Nenhuma).await, "esperar");
+                let volta = cena.ler(telas[1], 4899, Nenhuma).await;
+                assert_eq!(volta, "esperar", "{acao} {efeito}");
+            }
+        }
+        // A página mostra o efeito depois do prazo curto.
+        let mut cena = depois_de(acao, APARECE).await;
+        let branca = em("Mail", "Carregando", &[], "");
+        let pronta = em("Mail", "Nova", &botoes, "Pronto");
+        for (tela, volta) in [
+            (&branca, "esperar"),
+            (&branca, "esperar"),
+            (&pronta, "esperar"),
+            (&pronta, "agir Seguir em 2"),
+        ] {
+            assert_eq!(cena.ler(tela, 1600, Nenhuma).await, volta, "{acao}");
+        }
+    }
+}
+
 #[tokio::test]
 async fn o_prazo_de_abrir_nunca_encurta_a_espera() {
     let mut configuracao = configuracao(true, r#"{"m": 0.9}"#);

@@ -76,7 +76,9 @@ impl Leituras {
         let ultima = ultima.as_ref().map(|(ultima, _)| ultima);
         let mesma_lista = ultima.is_some_and(|ultima| ultima.elementos == tela.elementos);
         let mesma_janela = ultima.is_some_and(|ultima| ultima.lugar() == tela.lugar());
-        self.com_efeito = if efeito { self.com_efeito + 1 } else { 0 };
+        // Cada janela assenta sozinha: a nova ainda pode estar pela metade.
+        let anteriores = if mesma_janela { self.com_efeito } else { 0 };
+        self.com_efeito = if efeito { anteriores + 1 } else { 0 };
         if self.com_efeito == 3 || self.com_efeito == 2 && mesma_lista {
             return Reacao::Assentou;
         }
