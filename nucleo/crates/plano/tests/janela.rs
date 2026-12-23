@@ -296,27 +296,36 @@ const ABRIR: &str = r#"{"abrir": "Mail"}"#;
 /// O app e o título de uma janela.
 type Janela = (&'static str, &'static str);
 
-/// Toda ação, com um efeito e duas janelas que o provam.
+/// Toda ação, com um efeito e duas janelas que o provam. Cada troca vale nos dois sentidos.
 fn trocas() -> Vec<(&'static str, &'static str, [Janela; 2])> {
     let mut trocas = Vec::new();
     for acao in ACOES.into_iter().chain([ABRIR]) {
-        // Muda só o título, dentro do mesmo app.
-        trocas.push((acao, APARECE, [("Mail", "Uma"), ("Mail", "Outra")]));
-        trocas.push((acao, JANELA, [("Mail", "Nova 1"), ("Mail", "Nova 2")]));
-        // Muda só o app. Os dois têm o nome que o plano deu.
-        let apps = ["Nova Agenda", "Nova Loja"];
-        trocas.push((acao, JANELA, apps.map(|app| (app, "Hoje"))));
-        // Mudam os dois.
-        trocas.push((acao, JANELA, [("Mail", "Nova"), ("Nova Loja", "Hoje")]));
+        for (efeito, janelas) in [
+            // Muda só o título, dentro do mesmo app. Um pode conter o outro.
+            (APARECE, [("Mail", "Uma"), ("Mail", "Outra")]),
+            (APARECE, [("Mail", "Nova"), ("Mail", "Nova antiga")]),
+            (JANELA, [("Mail", "Nova 1"), ("Mail", "Nova 2")]),
+            (JANELA, [("Mail", "Nova"), ("Mail", "Nova antiga")]),
+            // Muda só o app. O plano deu um nome que serve aos dois.
+            (JANELA, [("Nova Agenda", "Hoje"), ("Nova Loja", "Hoje")]),
+            (JANELA, [("Nova", "Hoje"), ("Nova Loja", "Hoje")]),
+            // Mudam os dois.
+            (JANELA, [("Mail", "Nova"), ("Nova Loja", "Hoje")]),
+        ] {
+            trocas.push((acao, efeito, janelas));
+        }
     }
     // Abrir também troca de app com o efeito `aparece`.
     let abrir = r#"{"abrir": "zoom.us"}"#;
-    trocas.push((
-        abrir,
-        APARECE,
-        ["Safari", "zoom.us"].map(|app| (app, "Hoje")),
-    ));
-    trocas.push((abrir, APARECE, [("Safari", "Zoom"), ("zoom.us", "Hoje")]));
+    for janelas in [
+        [("Safari", "Hoje"), ("zoom.us", "Hoje")],
+        [("zoom.us", "Hoje"), ("zoom.us beta", "Hoje")],
+        [("Safari", "Zoom"), ("zoom.us", "Hoje")],
+    ] {
+        trocas.push((abrir, APARECE, janelas));
+    }
+    let voltas = trocas.clone().into_iter();
+    trocas.extend(voltas.map(|(acao, efeito, [uma, outra])| (acao, efeito, [outra, uma])));
     trocas
 }
 
