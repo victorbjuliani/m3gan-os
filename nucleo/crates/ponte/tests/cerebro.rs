@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::future::pending;
 use std::pin::pin;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::task::{Context, Poll, Waker};
 use std::thread;
@@ -37,7 +38,7 @@ enum Preparo {
     ResponderDepois,
     Falhar,
     Prender,
-    /// Ocupa a thread, como uma conta demorada.
+    /// Ocupa a thread até o teste liberar, como uma conta demorada.
     Ocupar,
     Panico,
 }
@@ -48,6 +49,7 @@ struct Falso {
     fichas: Arc<Mutex<Vec<String>>>,
     preparo: Preparo,
     aviso: Arc<Notify>,
+    livre: Arc<AtomicBool>,
     comecou: Mutex<mpsc::Sender<(Id, Option<String>)>>,
     soltou: Mutex<mpsc::Sender<()>>,
 }
@@ -63,6 +65,7 @@ impl Drop for Solto {
 struct Cena {
     cerebro: Arc<Cerebro>,
     aviso: Arc<Notify>,
+    livre: Arc<AtomicBool>,
     comecou: Comecos,
     soltou: mpsc::Receiver<()>,
 }
@@ -76,6 +79,7 @@ fn falso(preparo: Preparo) -> (Falso, Comecos, mpsc::Receiver<()>) {
         fichas: Arc::default(),
         preparo,
         aviso: Arc::default(),
+        livre: Arc::default(),
         comecou: comecou.into(),
         soltou: soltou.into(),
     };
@@ -86,6 +90,7 @@ fn cena(preparo: Preparo) -> Cena {
     let (falso, comecou, soltou) = falso(preparo);
     Cena {
         aviso: falso.aviso.clone(),
+        livre: falso.livre.clone(),
         cerebro: Cerebro::com(vec![Arc::new(falso)], configuracao(Some(0.9))).unwrap(),
         comecou,
         soltou,
@@ -130,7 +135,10 @@ impl Provedor for Falso {
                 Preparo::Falhar => Err(Falha::ChaveInvalida),
                 Preparo::Prender => pending().await,
                 Preparo::Ocupar => {
-                    thread::sleep(Duration::from_millis(500));
+                    let inicio = Instant::now();
+                    while !self.livre.load(Ordering::SeqCst) && inicio.elapsed() < PRAZO {
+                        thread::sleep(Duration::from_millis(1));
+                    }
                     Ok(())
                 }
                 Preparo::Panico => panic!("falha proposital"),
@@ -322,9 +330,9 @@ async fn quem_chama_nao_espera_e_tudo_roda_no_mesmo_runtime() {
         let nunca = Cancelamento::new().unwrap();
         let mut preparar = pin!(cena.cerebro.preparar_ate(nunca));
         let mut contexto = Context::from_waker(Waker::noop());
-        let antes = Instant::now();
         assert!(preparar.as_mut().poll(&mut contexto).is_pending());
-        assert!(antes.elapsed() < Duration::from_millis(250));
+        assert!(cena.soltou.try_recv().is_err(), "esperou o pedido acabar");
+        cena.livre.store(true, Ordering::SeqCst);
         let (runtime, thread) = cena.comecou.recv_timeout(PRAZO).unwrap();
         assert_eq!(thread.as_deref(), Some("m3gan-cerebro"));
         runtimes.push(runtime);
