@@ -68,6 +68,20 @@ copiar && mkdir "caso/$nome/Contents/vazia" && empacotar
 recusar "uma pasta a mais" "arquivos fora da lista"
 copiar && empacotar && touch .oculto && zip -q pacote.zip .oculto
 recusar "um arquivo fora do app" "arquivos fora da lista"
+# A conferência vem depois de abrir o zip. Por isso, abrir não pode escrever fora da pasta.
+copiar && mkdir fora && empacotar && python3 - "$PWD/fora" <<'FIM'
+import sys, zipfile
+fora = sys.argv[1]
+with zipfile.ZipFile("pacote.zip", "a") as pacote:
+    atalho = zipfile.ZipInfo("atalho")
+    atalho.create_system, atalho.external_attr = 3, 0o120777 << 16
+    pacote.writestr(atalho, fora)
+    for nome in ("atalho/escapou", "../../escapou", fora + "/escapou"):
+        pacote.writestr(nome, "escapou")
+FIM
+recusar "um zip que tenta escrever fora da pasta" "assinar: o pacote tem"
+[ -z "$(ls -A fora)" ] && [ ! -e "$(dirname "$pasta")/escapou" ] || { echo "FALHOU: o zip escreveu fora da pasta" && exit 1; }
+echo "ok: abrir o zip não escreve fora da pasta"
 # Uma entrada que o zip traz, mas não põe na lista dele, não pode chegar ao pacote assinado.
 copiar && empacotar && python3 - "$nome/Contents/escondido" <<'FIM'
 import struct, sys, zlib
