@@ -59,6 +59,18 @@ struct NomeTests {
         #expect(await pasta.busca().identidade(doApp: "Alfa") == nil)
     }
 
+    @Test("App quebrado, sem lista ou com lista ilegível, também conta")
+    func quebrado() async throws {
+        let app = try pasta.app("um/Alfa", id: "teste.alfa")
+        let info = app.appendingPathComponent("Contents/Info.plist")
+        try Data("nada".utf8).write(to: info)
+        #expect(await pasta.busca().identidade(doApp: "Alfa") == nil)
+        try FileManager.default.removeItem(at: info)
+        #expect(await pasta.busca().identidade(doApp: "Alfa") == nil)
+        try pasta.app("dois/Alfa", id: "teste.alfa")
+        #expect(await pasta.busca().identidade(doApp: "Alfa") == nil)
+    }
+
     @Test("Identidade declarada por dois apps não aponta nenhum")
     func identidadeRepetida() async throws {
         try pasta.app("Alfa", id: "teste.alfa")
