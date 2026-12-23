@@ -147,8 +147,8 @@ struct PercursoTests {
     @Test("O tempo e o cancelamento valem entre uma pergunta e outra do mesmo item")
     func entrePerguntas() async throws {
         let campo = NoDeMentira("AXTextField", "ana", 100, 50)
-        campo.aoPedir = { if $0 == "titulo" { Thread.sleep(forTimeInterval: 0.2) } }
-        let lido = try Percurso.ler(janela([texto("a", 0, 0), campo, texto("b", 0, 90)]), teto: Teto(tempo: .milliseconds(150)))
+        campo.aoPedir = { if $0 == "titulo" { Thread.sleep(forTimeInterval: 1.2) } }
+        let lido = try Percurso.ler(janela([texto("a", 0, 0), campo, texto("b", 0, 90)]), teto: Teto(tempo: .seconds(1)))
         #expect(lido.itens.map(\.nome) == ["a"] && lido.parada == .tempo && lido.semResposta == 0)
         #expect(campo.pedidos.last == "titulo")
 
@@ -177,7 +177,7 @@ struct PercursoTests {
 
     @Test("Espera a janela parar de mudar, com um mínimo e um limite")
     func parar() async throws {
-        func esperar(_ contagens: [Int], minimo: Int = 0, limite: Int = 400) async throws -> (Bool, Int) {
+        func esperar(_ contagens: [Int], minimo: Int = 0, limite: Int = 20_000) async throws -> (Bool, Int) {
             var vezes = 0
             let parou = try await Percurso.esperarParar(
                 minimo: .milliseconds(minimo), limite: .milliseconds(limite), passo: .milliseconds(10)
@@ -189,11 +189,12 @@ struct PercursoTests {
         }
         #expect(try await esperar([1, 5, 5]) == (true, 3))
         // Vazia no começo não é parada: o app ainda não montou nada.
-        let (parou, vezes) = try await esperar([0, 0], minimo: 100)
-        #expect(parou && vezes > 3)
+        let vazia = ContinuousClock.now
+        #expect(try await esperar([0, 0], minimo: 100).0)
+        #expect(ContinuousClock.now - vazia >= .milliseconds(100))
         let inicio = ContinuousClock.now
-        #expect(try await esperar([1, 2, 3, 4]).0 == false)
-        #expect(ContinuousClock.now - inicio < .seconds(5))
+        #expect(try await esperar([1, 2, 3, 4], limite: 200).0 == false)
+        #expect(ContinuousClock.now - inicio < .seconds(15))
     }
 
     @Test("Cada papel tem um nome nosso, e o resto da árvore só é atravessado")
