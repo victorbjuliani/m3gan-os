@@ -1016,15 +1016,37 @@ fn clicar_apertar_abrir_e_rolar_levam_menos_de_um_milissegundo() {
     debug_assertions,
     ignore = "só vale com otimização: cargo test --release"
 )]
-fn escrever_leva_menos_de_um_milissegundo_e_ate_cinco_num_texto_longo() {
-    for (letras, teto) in [(66, 1), (200, 1), (2000, 5)] {
-        let menor = cabe_em(
-            Duration::from_millis(teto),
-            escrever_tantas(COMUM, letras),
-            50,
-        );
+fn escrever_leva_menos_de_um_milissegundo() {
+    for letras in [66, 200] {
+        let texto = escrever_tantas(COMUM, letras);
+        let menor = cabe_em(Duration::from_millis(1), texto, 50);
         println!("{letras} caracteres: {menor:?}");
     }
+}
+
+/// A CI pula este teste, porque uma das máquinas do GitHub fica no limite. Lá vale a
+/// proporção do teste seguinte.
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "só vale com otimização: cargo test --release"
+)]
+fn um_texto_longo_leva_ate_cinco_milissegundos() {
+    let texto = escrever_tantas(COMUM, 2000);
+    let menor = cabe_em(Duration::from_millis(5), texto, 50);
+    println!("2000 caracteres: {menor:?}");
+}
+
+/// Hoje são 9 a 10 vezes, em qualquer máquina. O teto é de 15.
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "só vale com otimização: cargo test --release"
+)]
+fn um_texto_dez_vezes_maior_custa_ate_15_vezes_mais() {
+    let menor = escrever_tantas(COMUM, 200);
+    let vezes = proporcao_ate(15.0, escrever_tantas(COMUM, 2000), menor);
+    println!("texto comum dez vezes maior: {vezes:.1} vezes");
 }
 
 /// O texto que o Freefall documenta como o mais lento.

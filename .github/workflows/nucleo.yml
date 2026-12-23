@@ -31,12 +31,13 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets --all-features -- -D warnings
       - run: cargo test --locked
-      # Os tetos de tempo só valem com otimização. O teste pulado mede o pior texto em
-      # milissegundos, e a maioria destas máquinas é lenta demais para ele. Aqui vale a
-      # proporção entre o pior texto e um comum.
+      # Os tetos de tempo só valem com otimização. Os dois testes pulados medem os textos de
+      # 2.000 caracteres em milissegundos, e parte destas máquinas é lenta demais para eles.
+      # Aqui valem as proporções entre os textos.
       - name: Tempo da checagem de risco
         run: >-
           cargo test --release --locked -p risco -- --show-output --test-threads=1
+          --skip um_texto_longo_leva_ate_cinco_milissegundos
           --skip o_pior_texto_conhecido_tem_um_teto_de_tempo
       - name: Licenças
         env:
