@@ -83,13 +83,8 @@ impl Tela {
         tem(&self.texto) || elementos.any(|elemento| tem(&elemento.descricao()))
     }
 
-    /// Se o app da frente é o que tem este nome e esta identidade. O nome só conta quando falta
-    /// uma das identidades, e aí precisa ser igual por inteiro. Sem nada, não é nenhum.
     pub(crate) fn e_o_app(&self, nome: &str, identidade: Option<&str>) -> bool {
-        match (conhecida(self.identidade.as_deref()), conhecida(identidade)) {
-            (Some(uma), Some(outra)) => uma == outra,
-            _ => !sem_caixa(nome).is_empty() && sem_caixa(&self.app) == sem_caixa(nome),
-        }
+        mesmo_app((&self.app, self.identidade.as_deref()), (nome, identidade))
     }
 
     /// Esta leitura com a identidade da anterior, se ela veio sem nenhuma no mesmo app.
@@ -116,6 +111,15 @@ impl Tela {
 
     pub(crate) fn tem_titulo(&self, titulo: &str) -> bool {
         palavras(&self.janela).contains(&palavras(titulo))
+    }
+}
+
+/// Compara o nome e a identidade de dois apps. O nome só conta quando falta uma das identidades,
+/// e aí precisa ser igual por inteiro. Um app sem nada não é igual a nenhum.
+pub(crate) fn mesmo_app(um: (&str, Option<&str>), outro: (&str, Option<&str>)) -> bool {
+    match (conhecida(um.1), conhecida(outro.1)) {
+        (Some(um), Some(outro)) => um == outro,
+        _ => !sem_caixa(um.0).is_empty() && sem_caixa(um.0) == sem_caixa(outro.0),
     }
 }
 

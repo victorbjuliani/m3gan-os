@@ -32,7 +32,7 @@ const APARECE: &str = r#"{"aparece": "Pronto"}"#;
 const SOME: &str = r#"{"some": "Rascunho"}"#;
 
 /// O passo já foi entregue, a partir de uma janela "Entrada" do app `de`.
-async fn depois_de(de: App, acao: &str, efeito: &str, citados: &[App]) -> Cena {
+async fn depois_de(de: App, acao: &str, efeito: &str, citados: &[(&str, &str)]) -> Cena {
     let seguir = clicar("Seguir", "Fim");
     let outro = passo("outro", r#"{"rolar": 3}"#, r#"{"aparece": "Fim"}"#);
     let planos = vec![
@@ -303,6 +303,74 @@ async fn um_aviso_no_meio_da_espera_nao_apaga_a_identidade() {
 }
 
 #[tokio::test]
+async fn a_leitura_sem_identidade_herda_a_mais_recente() {
+    // Na espera, o "Mail" de outro fabricante passou para a frente, e o efeito aparece nele.
+    let outro: App = ("Mail", "com.exemplo.mail");
+    for acao in ACOES {
+        let mut cena = depois_de(MAIL, acao, APARECE, &[]).await;
+        let volta = cena.ler(&em(outro, "Entrada", ""), 100, Nenhuma).await;
+        assert_eq!(volta, "esperar", "{acao}");
+        let pronta = em(("Mail", ""), "Nova", "Pronto");
+        assert_eq!(cena.ler(&pronta, 100, Nenhuma).await, "esperar", "{acao}");
+        assert_eq!(cena.ler(&pronta, 100, Nenhuma).await, "olhar", "{acao}");
+    }
+}
+
+#[tokio::test]
+async fn o_que_ja_esta_em_outro_app_nao_impede_de_abrir_o_certo() {
+    // O passo que abre só está pronto antes da hora no app que ele abre.
+    let google: App = ("Safari", "com.apple.Safari");
+    let citados = [("Calendar", "com.apple.iCal")];
+    for (frente, titulo, ja_estava) in [
+        (FALSO, "Calendar", false),
+        (google, "Google Calendar", false),
+        (google, "Dezembro", false),
+        (CALENDARIO, "Calendar", true),
+        (CALENDARIO, "Dezembro", true),
+    ] {
+        for efeito in [r#"{"janela": "Calendar"}"#, r#"{"aparece": "Dezembro"}"#] {
+            let abrir = passo("abrir", r#"{"abrir": "Calendar"}"#, efeito);
+            let planos = vec![plano(std::slice::from_ref(&abrir)); 2];
+            let mut cena = cena(modelo(planos, sem_escolha), regras(livre), true);
+            let (citado, identidade) = citados[0];
+            cena.tarefa.identificar(citado, Some(identidade.into()));
+            let volta = cena.seguir(&em(frente, titulo, "Dezembro")).await;
+            let esperada = if ja_estava {
+                "parar"
+            } else {
+                "agir abrir em 0"
+            };
+            assert!(
+                volta.starts_with(esperada),
+                "{frente:?} {titulo} {efeito}: {volta}"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn numa_lista_vazia_o_texto_que_falta_nao_serve_de_efeito() {
+    let some = passo("teclar", r#"{"apertar": ["enter"]}"#, SOME);
+    let planos = vec![plano(std::slice::from_ref(&some)); 2];
+    let mut cena = cena(modelo(planos, sem_escolha), regras(livre), true);
+    let mut vazia = em(MAIL, "Entrada", "");
+    vazia.elementos.clear();
+    let volta = cena.seguir(&vazia).await;
+    assert!(volta.starts_with("parar"), "{volta}");
+}
+
+#[tokio::test]
+async fn o_citado_e_o_mesmo_em_qualquer_caixa() {
+    for (citado, no_passo) in [("Calendar", " calendar "), (" CALENDAR ", "Calendar")] {
+        let acao = format!(r#"{{"abrir": "{no_passo}"}}"#);
+        for (frente, fim) in [(CALENDARIO, Segue), (FALSO, Prazo)] {
+            let cena = depois_de(MAIL, &acao, APARECE, &[(citado, "com.apple.iCal")]).await;
+            conferir(cena, &em(frente, "Dezembro", "Pronto"), fim, no_passo).await;
+        }
+    }
+}
+
+#[tokio::test]
 async fn a_conta_de_leituras_nao_passa_de_um_app_a_outro_por_uma_sem_identidade() {
     // O passo sai de um app sem identidade, então os dois "Mail" servem pelo nome.
     let sem = ("Mail", "");
@@ -347,6 +415,7 @@ async fn o_sim_nao_passa_para_outro_app_de_mesmo_nome() {
         (MAIL, MAIL, outro, false),
         (MAIL, sem(MAIL), outro, false),
         (sem(MAIL), MAIL, outro, false),
+        (("Mail", " "), MAIL, outro, false),
         (sem(MAIL), sem(MAIL), sem(MAIL), true),
     ] {
         let planos = vec![plano(&[clicar("Seguir", "Fim")]); 2];

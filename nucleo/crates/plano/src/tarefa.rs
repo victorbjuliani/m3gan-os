@@ -9,7 +9,7 @@ use serde::Deserialize;
 use serde_json::json;
 
 use crate::espera::{Leituras, Prazos, Reacao};
-use crate::tela::{Achado, conhecida, uma_linha};
+use crate::tela::{Achado, sem_caixa, uma_linha};
 use crate::tetos::{Contas, Teto, Tetos};
 use crate::{Acao, Decisor, Efeito, Elemento, Passo, Proposta, Risco, SemAvaliacao, Tela};
 
@@ -233,8 +233,8 @@ impl Tarefa {
     /// janela que está num passo. Sem saber, vale só o nome igual por inteiro.
     pub fn identificar(&mut self, citado: &str, identidade: Option<String>) {
         match identidade {
-            Some(identidade) => self.citados.insert(citado.into(), identidade),
-            None => self.citados.remove(citado),
+            Some(identidade) => self.citados.insert(sem_caixa(citado), identidade),
+            None => self.citados.remove(&sem_caixa(citado)),
         };
     }
 
@@ -338,7 +338,7 @@ impl Tarefa {
                 return Ok(Volta::OlharDeNovo);
             };
             // Sem isto, o passo seria feito sem um jeito de saber se deu certo.
-            if self.vale(&passo.efeito, tela) {
+            if self.prova(tela) {
                 self.descartar("o efeito esperado já estava na tela antes do passo");
                 continue;
             }
@@ -367,7 +367,7 @@ impl Tarefa {
                             self.escolhido = Some((opcoes.clone(), None));
                             return Ok(Volta::Perguntar(opcoes));
                         }
-                        self.contas.falhas.push(passo.falha(&self.app(), None));
+                        self.contas.falhas.push(passo.falha(&self.lugar, None));
                         self.descartar("o alvo não foi achado na tela");
                         continue;
                     }
@@ -470,35 +470,30 @@ impl Tarefa {
     }
 
     fn identidade(&self, citado: &str) -> Option<&str> {
-        self.citados.get(citado).map(String::as_str)
-    }
-
-    /// O que separa o app do passo atual dos outros.
-    fn app(&self) -> String {
-        let identidade = conhecida(self.lugar.identidade.as_deref());
-        identidade.unwrap_or_else(|| self.lugar.app.clone())
-    }
-
-    fn vale(&self, efeito: &Efeito, tela: &Tela) -> bool {
-        let (Efeito::Janela(citado) | Efeito::Aparece(citado) | Efeito::Some(citado)) = efeito;
-        efeito.vale(tela, self.identidade(citado))
+        self.citados.get(&sem_caixa(citado)).map(String::as_str)
     }
 
     /// O efeito do passo atual está na tela, numa janela que pode provar que ele deu certo.
-    fn apareceu(&self, tela: &Tela) -> bool {
+    fn prova(&self, tela: &Tela) -> bool {
         let Passo { acao, efeito, .. } = &self.passos[0];
         let no_app = match acao {
             Acao::Abrir(pedido) => tela.e_o_app(pedido, self.identidade(pedido)),
             _ => tela.mesmo_app(&self.lugar),
         };
-        let prova = match efeito {
+        match efeito {
             // Numa janela nova o texto falta porque ela é outra.
-            Efeito::Some(_) => tela.mesma_janela(&self.lugar),
-            Efeito::Aparece(_) => no_app,
-            // Outro app só se o plano o citou. O título não basta.
-            Efeito::Janela(nome) => no_app || tela.e_o_app(nome, self.identidade(nome)),
-        };
-        !tela.elementos.is_empty() && prova && self.vale(efeito, tela)
+            Efeito::Some(texto) => tela.mesma_janela(&self.lugar) && !tela.mostra(texto),
+            Efeito::Aparece(texto) => no_app && tela.mostra(texto),
+            // Em outro app só se o plano o citou. O título não basta.
+            Efeito::Janela(nome) => {
+                tela.e_o_app(nome, self.identidade(nome)) || no_app && tela.tem_titulo(nome)
+            }
+        }
+    }
+
+    /// Uma lista vazia pode ser uma janela que ainda carrega, e não prova nada.
+    fn apareceu(&self, tela: &Tela) -> bool {
+        !tela.elementos.is_empty() && self.prova(tela)
     }
 
     /// Com o efeito na tela, passa para o passo seguinte e diz se não há mais nenhum. Sem ele,
@@ -508,7 +503,7 @@ impl Tarefa {
         if !self.apareceu(tela) {
             let feito = format!("{}{SEM_PROVA}", passo.intencao);
             self.feitos.push(feito);
-            let falha = passo.falha(&self.app(), self.alvo.as_ref());
+            let falha = passo.falha(&self.lugar, self.alvo.as_ref());
             self.contas.falhas.push(falha);
             self.descartar(porque);
             return false;

@@ -2,6 +2,8 @@
 
 use serde::Deserialize;
 
+use crate::tela::{conhecida, mesmo_app};
+
 /// Contados desde o pedido da pessoa ou do último sim dela para continuar. Um passo que dá
 /// certo não zera a conta.
 #[derive(Clone, Copy, Debug, Deserialize)]
@@ -31,8 +33,9 @@ pub enum Teto {
 const FALHAS: usize = 3;
 
 /// Um passo que falhou.
-#[derive(PartialEq)]
 pub(crate) struct Falha {
+    /// O nome e a identidade do app. Vazio para abrir, que é o mesmo passo em qualquer um.
+    pub app: Option<(String, Option<String>)>,
     /// O passo com o alvo que o modelo escreveu.
     pub escrito: String,
     /// O passo com o nome do elemento achado, e a descrição dele. Vazio se o alvo faltou.
@@ -66,6 +69,15 @@ impl Contas {
     /// Quantas vezes o mesmo passo falhou: no mesmo elemento ou, se o alvo faltou, com o nome
     /// que levou a ele ou que é o dele.
     fn vezes(&self, falha: &Falha) -> usize {
+        let no_app = |outra: &&Falha| match (&outra.app, &falha.app) {
+            (Some((nome, dela)), Some((outro, dele))) => {
+                // Uma falha sem identidade não junta dois apps que a têm.
+                let junta =
+                    conhecida(dele.as_deref()).is_some() || conhecida(dela.as_deref()).is_none();
+                junta && mesmo_app((nome, dela.as_deref()), (outro, dele.as_deref()))
+            }
+            _ => true,
+        };
         let mesmo = |outra: &&Falha| match &outra.achado {
             Some(_) => outra.achado == falha.achado,
             None => {
@@ -73,7 +85,7 @@ impl Contas {
                 outra.escrito == falha.escrito || Some(&outra.escrito) == dele
             }
         };
-        self.falhas.iter().filter(mesmo).count()
+        self.falhas.iter().filter(no_app).filter(mesmo).count()
     }
 }
 

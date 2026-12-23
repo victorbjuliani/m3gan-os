@@ -210,6 +210,11 @@ fn iguais() -> Vec<[Tentativa; 3]> {
             [no("Excluir").escolhe(BIA), sozinha(), sozinha()],
             // O mesmo app com dois nomes.
             ["Mail", "Correio", "Mail"].map(|app| no("Enviar").em(app).de("com.apple.mail")),
+            // A identidade só chega depois da primeira ou da segunda falha, ou some no meio.
+            [no("Enviar"), no("Enviar").de("um"), no("Enviar").de("um")],
+            [no("Enviar"), no("Enviar"), no("Enviar").de("um")],
+            [no("Enviar").de("um"), no("Enviar"), no("Enviar").de("um")],
+            [no("Falta"), no("Falta").de("um"), no("Falta").de("um")],
             // O alvo que nunca aparece, e o que falta só em algumas.
             [no("Falta"), no("falta"), no("Falta")],
             [sem("Salvar"), no("Salvar"), no("Salvar")],
@@ -229,6 +234,10 @@ fn iguais() -> Vec<[Tentativa; 3]> {
         [r#"["cmd", "s"]"#, r#"["S", "cmd"]"#, r#"["Cmd", "s"]"#]
             .map(|teclas| tentativa(&format!(r#"{{"apertar": {teclas}}}"#))),
         ["3", "10", "1"].map(|linhas| tentativa(&format!(r#"{{"rolar": {linhas}}}"#))),
+        ["", "um", "um"].map(|de| {
+            let tecla = tentativa(r#"{"apertar": ["enter"]}"#);
+            if de.is_empty() { tecla } else { tecla.de("um") }
+        }),
         ["-3", "-10", "-1"].map(|linhas| tentativa(&format!(r#"{{"rolar": {linhas}}}"#))),
         ["Agenda", "agenda", " AGENDA "].map(|app| tentativa(&format!(r#"{{"abrir": "{app}"}}"#))),
         // Abrir é o mesmo passo, venha de onde vier.
@@ -296,7 +305,7 @@ async fn passos_diferentes_nao_se_somam() {
             .enumerate()
             .filter(|(outro, _)| *outro != n)
         {
-            // Sem uma das identidades, o mesmo nome é o mesmo app, e os passos são iguais.
+            // Sem uma das identidades, o mesmo nome é o mesmo app: estão em `iguais`.
             let falta = um.identidade.is_none() != outro.identidade.is_none();
             if falta
                 && (&um.acao, um.app) == (&outro.acao, outro.app)
@@ -307,6 +316,23 @@ async fn passos_diferentes_nao_se_somam() {
             let tentativas = [um.clone(), outro.clone(), um.clone()];
             assert_eq!(parou_na(&tentativas).await, None, "{tentativas:#?}");
         }
+    }
+}
+
+#[tokio::test]
+async fn uma_falha_sem_identidade_nao_junta_dois_apps_de_mesmo_nome() {
+    for acao in [
+        r#"{"clicar": "Enviar"}"#,
+        r#"{"clicar": "Falta"}"#,
+        r#"{"apertar": ["enter"]}"#,
+        r#"{"rolar": 3}"#,
+    ] {
+        let [sem, um, outro] = [0; 3].map(|_| tentativa(acao));
+        let (um, outro) = (um.de("um"), outro.de("outro"));
+        let tentativas = [sem.clone(), um.clone(), outro.clone()];
+        assert_eq!(parou_na(&tentativas).await, None, "{acao}");
+        let tentativas = [sem, um, outro.clone(), outro];
+        assert_eq!(parou_na(&tentativas).await, Some(4), "{acao}");
     }
 }
 
