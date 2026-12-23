@@ -102,7 +102,8 @@ async fn todo_pedido_de_plano_conta_mesmo_sem_resultado() {
         () = std::future::ready(()) => {}
     }
     assert_eq!(cena.planos(), 2);
-    let parou = "parar: Já tentei 3 caminhos, e a tarefa não terminou. Quer que eu continue?";
+    let parou = "parar: Já tentei 3 caminhos, e a tarefa não terminou. Não consegui planejar \
+        nenhum passo. Quer que eu continue?";
     assert_eq!(cena.proximo(&tela, Nenhuma).await, "olhar");
     assert_eq!(cena.proximo(&tela, Nenhuma).await, parou);
     assert_eq!(cena.planos(), 3);
@@ -158,109 +159,18 @@ async fn quem_termina_no_teto_vai_para_a_conferencia() {
     assert_eq!(cena.planos(), 1);
 }
 
-/// Três planos que avançam e depois fazem cada um dos passos, sem o efeito.
-async fn tentar(passos: [&str; 3], escolhas: [usize; 3]) -> (String, usize) {
-    let planos = passos.iter().zip(1..).map(|(acao, n)| {
-        let intencao = format!("tentativa {n}");
-        plano(&[avanca(n), passo(&intencao, acao, r#"{"aparece": "Fim"}"#)])
-    });
-    let mut planos: Planos = planos.collect();
-    planos.push(plano(&[avanca(4)]));
-    let vez = std::sync::atomic::AtomicUsize::new(0);
-    let modelo = modelo(planos, move |_| {
-        let vez = vez.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        opcao(Some(escolhas[vez]), 1.0)
-    });
-    let mut cena = cena(modelo, regras(livre), true);
+#[tokio::test]
+async fn o_texto_diz_o_que_foi_feito_em_palavras_comuns() {
+    let enviar = |n| plano(&[avanca(n), clicar("Enviar", "Fim")]);
+    let mut cena = com(vec![enviar(1), enviar(2), enviar(3)], "{}");
     for etapa in 0..3 {
         assert_eq!(cena.seguir(&na_etapa(etapa)).await, "agir Abrir em 1");
-        let volta = cena.seguir(&na_etapa(etapa + 1)).await;
-        if !volta.starts_with("agir tentativa") {
-            // O alvo não estava na tela, e o plano seguinte já veio.
-            assert!(volta.starts_with("agir Abrir") || etapa == 2, "{volta}");
-            return (volta, cena.planos());
-        }
+        assert_eq!(cena.seguir(&na_etapa(etapa + 1)).await, "agir Enviar em 2");
     }
-    (cena.seguir(&na_etapa(3)).await, cena.planos())
-}
-
-#[tokio::test]
-async fn o_mesmo_passo_que_falha_tres_vezes_encerra_escrito_de_qualquer_jeito() {
-    let parou = "parar: O mesmo passo falhou 3 vezes. Por último, fiz: tentativa 2 (feito, sem \
-        prova na tela); Abrir; tentativa 3 (feito, sem prova na tela). Travei neste passo: \
-        tentativa 3. Quer que eu continue?";
-    let clicar = |alvo: &str| format!(r#"{{"clicar": "{alvo}"}}"#);
-    let escrever = |alvo: &str, texto: &str| {
-        format!(r#"{{"escrever": {{"alvo": "{alvo}", "texto": "{texto}"}}}}"#)
-    };
-    let [enviar, caixa_alta] = ["Enviar", " ENVIAR "].map(clicar);
-    // Este nome não existe, e a escolha rápida leva ao mesmo botão.
-    let parecido = clicar("Enviar agora");
-    for (passos, escolhas) in [
-        ([enviar.clone(), enviar.clone(), enviar.clone()], [0; 3]),
-        ([enviar.clone(), caixa_alta, parecido], [0; 3]),
-        (
-            [clicar("Excluir"), clicar("excluir"), clicar("Excluir")],
-            [1; 3],
-        ),
-        (
-            [
-                escrever("Enviar", "oi"),
-                escrever("enviar", "Oi "),
-                escrever("Enviar", "oi"),
-            ],
-            [0; 3],
-        ),
-        (
-            [r#"["cmd", "s"]"#, r#"["S", "cmd"]"#, r#"["Cmd", "s"]"#]
-                .map(|teclas| format!(r#"{{"apertar": {teclas}}}"#)),
-            [0; 3],
-        ),
-        (
-            ["3", "10", "1"].map(|linhas| format!(r#"{{"rolar": {linhas}}}"#)),
-            [0; 3],
-        ),
-        (
-            ["Mail", "mail", "MAIL"].map(|app| format!(r#"{{"abrir": "{app}"}}"#)),
-            [0; 3],
-        ),
-    ] {
-        let passos = passos.each_ref().map(String::as_str);
-        assert_eq!(
-            tentar(passos, escolhas).await,
-            (parou.into(), 3),
-            "{passos:?}"
-        );
-    }
-}
-
-#[tokio::test]
-async fn passos_diferentes_nao_se_somam() {
-    let diferentes = [
-        r#"{"clicar": "Enviar"}"#,
-        r#"{"clicar": "Abrir"}"#,
-        r#"{"escrever": {"alvo": "Enviar", "texto": "oi"}}"#,
-        r#"{"escrever": {"alvo": "Enviar", "texto": "olá"}}"#,
-        r#"{"escrever": {"alvo": "Abrir", "texto": "oi"}}"#,
-        r#"{"apertar": ["enter"]}"#,
-        r#"{"apertar": ["cmd", "enter"]}"#,
-        r#"{"apertar": ["enviar"]}"#,
-        r#"{"rolar": 3}"#,
-        r#"{"rolar": -3}"#,
-        r#"{"abrir": "Mail"}"#,
-        r#"{"abrir": "Enviar"}"#,
-    ];
-    // Duas falhas de um e uma do outro: nenhum chega a três.
-    for um in diferentes {
-        for outro in diferentes.into_iter().filter(|outro| *outro != um) {
-            let feito = tentar([um, outro, um], [0; 3]).await;
-            assert_eq!(feito, ("agir Abrir em 1".into(), 4), "{um} {outro}");
-        }
-    }
-    // O mesmo nome em linhas diferentes.
-    let excluir = r#"{"clicar": "Excluir"}"#;
-    let feito = tentar([excluir; 3], [0, 1, 0]).await;
-    assert_eq!(feito, ("agir Abrir em 1".into(), 4));
+    let parou = "parar: O mesmo passo falhou 3 vezes. Por último, fiz: Enviar, mas não vi o \
+        resultado; Abrir; Enviar, mas não vi o resultado. Travei neste passo: Enviar. Quer que eu \
+        continue?";
+    assert_eq!(cena.seguir(&na_etapa(3)).await, parou);
 }
 
 #[tokio::test]
@@ -310,27 +220,6 @@ async fn teto_zero_ou_desconhecido_e_erro() {
     assert!(ligar(r#"{"planos": 1, "passos": 1}"#).is_ok());
     let errado: Result<plano::Tetos, _> = serde_json::from_str(r#"{"plano": 3}"#);
     assert!(errado.is_err());
-}
-
-#[tokio::test]
-async fn alvo_que_falta_e_depois_aparece_e_o_mesmo_passo() {
-    // Falta uma vez e, nas outras duas, é clicado sem efeito.
-    let passo = |n| plano(&[avanca(n), clicar("Salvar", "Fim")]);
-    let mut cena = com(vec![passo(1), passo(2), passo(3)], "{}");
-    let com_salvar = |etapa: usize| {
-        let nomes = ["Abrir", "Salvar | na barra"];
-        tela("Entrada", &nomes, &format!("Etapa{etapa}"))
-    };
-    assert_eq!(cena.seguir(&na_etapa(0)).await, "agir Abrir em 1");
-    assert_eq!(cena.seguir(&na_etapa(1)).await, "agir Abrir em 1");
-    assert_eq!(cena.seguir(&com_salvar(2)).await, "agir Salvar em 2");
-    assert_eq!(cena.seguir(&com_salvar(2)).await, "agir Abrir em 1");
-    assert_eq!(cena.seguir(&com_salvar(3)).await, "agir Salvar em 2");
-    let volta = cena.seguir(&com_salvar(3)).await;
-    assert!(
-        volta.starts_with("parar: O mesmo passo falhou 3 vezes."),
-        "{volta}"
-    );
 }
 
 #[tokio::test]

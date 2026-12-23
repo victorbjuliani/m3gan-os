@@ -32,25 +32,36 @@ pub enum Teto {
 
 const FALHAS: u32 = 3;
 
+/// O passo e, se o alvo foi achado, a descrição do elemento.
+pub(crate) type Chave = (String, Option<String>);
+
 /// O que a tarefa já gastou.
 #[derive(Default)]
 pub(crate) struct Contas {
     pub planos: u32,
     pub passos: u32,
-    /// Quantas vezes cada passo falhou, pela [`crate::Passo::chave`].
-    pub falhas: BTreeMap<String, u32>,
+    /// Quantas vezes cada passo falhou.
+    falhas: BTreeMap<Chave, u32>,
 }
 
 impl Contas {
     /// Só para o passo feito sem o efeito ou sem o alvo na tela. Os que nem foram tentados,
     /// porque a tela mudou antes, não entram.
-    pub fn falhou(&mut self, chave: String) {
+    pub fn falhou(&mut self, chave: Chave) {
         *self.falhas.entry(chave).or_default() += 1;
     }
 
     /// `sem_plano` diz se o próximo passo depende de um plano novo.
     pub fn teto(&self, tetos: Tetos, sem_plano: bool) -> Option<Teto> {
-        if self.falhas.values().any(|falhas| *falhas >= FALHAS) {
+        // Quando o alvo faltou, ele pode ser qualquer elemento achado depois com aquele nome.
+        let faltou = |(passo, elemento): &Chave| {
+            let faltou = elemento
+                .as_ref()
+                .and_then(|_| self.falhas.get(&(passo.clone(), None)));
+            faltou.copied().unwrap_or(0)
+        };
+        let mut falhas = self.falhas.iter();
+        if falhas.any(|(chave, falhas)| falhas + faltou(chave) >= FALHAS) {
             Some(Teto::MesmoPasso)
         } else if self.passos >= tetos.passos {
             Some(Teto::Passos(tetos.passos))
@@ -76,8 +87,10 @@ impl Teto {
         if !ultimos.is_empty() {
             texto += &format!(" Por último, fiz: {}.", ultimos.join("; "));
         }
-        if let Some(passo) = travou {
-            texto += &format!(" Travei neste passo: {passo}.");
+        match travou {
+            Some(passo) => texto += &format!(" Travei neste passo: {passo}."),
+            None if feitos.is_empty() => texto += " Não consegui planejar nenhum passo.",
+            None => {}
         }
         texto + " Quer que eu continue?"
     }

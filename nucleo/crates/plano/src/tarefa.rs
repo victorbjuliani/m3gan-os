@@ -15,6 +15,8 @@ use crate::{Acao, Decisor, Efeito, Elemento, Passo, Proposta, Risco, SemAvaliaca
 
 const PLANOS_SEM_AVANCO: u8 = 2;
 const SINS_PERDIDOS: u8 = 2;
+/// O que o modelo lê sobre um passo sem o efeito esperado.
+const SEM_PROVA: &str = " (feito, sem prova na tela)";
 
 const COMO_PLANEJAR: &str = r#"Você planeja como atender ao pedido de uma pessoa num computador.
 Escreva o plano inteiro, um passo por linha. Cada linha é um objeto JSON, sem nada antes nem depois:
@@ -36,7 +38,8 @@ const OPCOES_MAXIMAS: usize = 50;
 #[serde(deny_unknown_fields)]
 pub struct Configuracao {
     pub modelos: modelo::Configuracao,
-    /// Desligado, pede um plano a cada passo e não usa a escolha rápida. Serve para comparar.
+    /// Desligado, pede um plano a cada passo e não usa a escolha rápida. Serve para comparar, e
+    /// precisa de um teto de planos do tamanho do de passos.
     pub caminho_rapido: bool,
     /// A menor confiança aceita na escolha rápida, pelo nome do modelo. A confiança de um
     /// não equivale à do outro, então cada um precisa do seu limite medido.
@@ -152,8 +155,8 @@ pub struct Tarefa {
     escolhido: Option<(Vec<Elemento>, Option<Elemento>)>,
     planos_sem_avanco: u8,
     contas: Contas,
-    /// O nome do elemento em que o passo atual foi feito, com o detalhe se havia outros.
-    alvo: Option<String>,
+    /// O elemento em que o passo atual foi feito.
+    alvo: Option<Elemento>,
     /// Quantas vezes a tela mudou entre a pergunta e o sim, desde o último passo que deu certo.
     sins_perdidos: u8,
     tempo_de_espera: Duration,
@@ -292,9 +295,12 @@ impl Tarefa {
             let tetos = self.planejador.tetos;
             if let Some(teto) = self.contas.teto(tetos, self.passos.is_empty()) {
                 self.espera = Espera::Continuar;
+                let feitos = self.feitos.iter();
+                let feitos =
+                    feitos.map(|feito| feito.replace(SEM_PROVA, ", mas não vi o resultado"));
                 return Ok(Volta::Parar(Motivo::Teto {
                     teto,
-                    feitos: self.feitos.clone(),
+                    feitos: feitos.collect(),
                     travou: self.travou.as_ref().map(|(passo, _)| passo.clone()),
                 }));
             }
@@ -340,7 +346,7 @@ impl Tarefa {
                             self.escolhido = Some((opcoes.clone(), None));
                             return Ok(Volta::Perguntar(opcoes));
                         }
-                        let chave = passo.chave(None);
+                        let chave = passo.chave(&self.lugar.0, None);
                         self.contas.falhou(chave);
                         self.descartar("o alvo não foi achado na tela");
                         continue;
@@ -432,12 +438,7 @@ impl Tarefa {
             }
             Ok(Risco::Livre | Risco::Confirmar(_)) => {
                 self.contas.passos += 1;
-                self.alvo = alvo
-                    .as_ref()
-                    .map(|alvo| match (&self.escolhido, &alvo.detalhe) {
-                        (Some(_), Some(detalhe)) => format!("{} ({detalhe})", alvo.nome),
-                        _ => alvo.nome.clone(),
-                    });
+                self.alvo = alvo.clone();
                 let prazos = self.planejador.prazos;
                 self.espera = Espera::Efeito(Leituras::nova(match passo.acao {
                     Acao::Abrir(_) => prazos.abrir,
@@ -469,9 +470,9 @@ impl Tarefa {
     fn passar_adiante(&mut self, tela: &Tela, porque: &'static str) -> bool {
         let passo = &self.passos[0];
         if !self.apareceu(tela) {
-            let feito = format!("{} (feito, sem prova na tela)", passo.intencao);
+            let feito = format!("{}{SEM_PROVA}", passo.intencao);
             self.feitos.push(feito);
-            let chave = self.passos[0].chave(self.alvo.as_deref());
+            let chave = passo.chave(&self.lugar.0, self.alvo.as_ref());
             self.contas.falhou(chave);
             self.descartar(porque);
             return false;

@@ -2,8 +2,9 @@
 
 use serde::Deserialize;
 
-use crate::Tela;
 use crate::tela::{palavras, sem_caixa};
+use crate::tetos::Chave;
+use crate::{Elemento, Tela};
 
 /// Não guarda o número do elemento, que muda a cada tela.
 #[derive(Clone, PartialEq, Eq, Deserialize)]
@@ -70,19 +71,22 @@ impl Passo {
 
     /// A mesma para o mesmo passo, seja qual for a intenção, a caixa, a ordem das teclas ou o
     /// nome que levou ao `achado`, o elemento em que ele foi feito.
-    pub(crate) fn chave(&self, achado: Option<&str>) -> String {
-        let alvo = |nome| achado.unwrap_or(nome);
-        sem_caixa(&match &self.acao {
-            Acao::Abrir(nome) => format!("abrir {nome}"),
-            Acao::Clicar(nome) => format!("clicar {}", alvo(nome)),
-            Acao::Escrever { alvo: nome, texto } => format!("escrever {}: {texto}", alvo(nome)),
+    pub(crate) fn chave(&self, app: &str, achado: Option<&Elemento>) -> Chave {
+        let alvo = |nome| sem_caixa(achado.map_or(nome, |achado| &achado.nome));
+        let passo = match &self.acao {
+            Acao::Abrir(nome) => format!("abrir {}", sem_caixa(nome)),
+            Acao::Clicar(nome) => format!("{app}: clicar {}", alvo(nome)),
+            Acao::Escrever { alvo: nome, texto } => {
+                format!("{app}: escrever {}: {texto}", alvo(nome))
+            }
             Acao::Apertar(teclas) => {
                 let mut teclas: Vec<_> = teclas.iter().map(|tecla| sem_caixa(tecla)).collect();
                 teclas.sort();
-                format!("apertar {}", teclas.join(" "))
+                format!("{app}: apertar {}", teclas.join(" "))
             }
-            Acao::Rolar(linhas) => format!("rolar {}", linhas.signum()),
-        })
+            Acao::Rolar(linhas) => format!("{app}: rolar {}", linhas.signum()),
+        };
+        (passo, achado.map(Elemento::descricao))
     }
 }
 
