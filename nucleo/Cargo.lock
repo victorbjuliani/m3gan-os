@@ -1045,8 +1045,13 @@ dependencies = [
 name = "ponte"
 version = "0.0.0"
 dependencies = [
+ "comandos",
  "estados",
+ "modelo",
+ "plano",
+ "risco",
  "thiserror",
+ "tokio",
  "uniffi",
 ]
 

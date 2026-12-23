@@ -3,19 +3,24 @@
 #
 #   mac/ponte.sh                       para testar nesta máquina
 #   mac/ponte.sh aarch64-apple-darwin  a biblioteca final, sem a falha de teste
+#
+# O que vem depois da máquina vai para o `cargo`. Com `--features prova`, os testes rodam na
+# biblioteca compilada como a final.
 set -eu
 mac=$(cd "$(dirname "$0")" && pwd)
 cd "$mac/../nucleo"
 
+# Só a biblioteca estática: junto da `lib`, que os testes em Rust usam, o LTO não vale. A de
+# teste fica sem otimização, para aproveitar o que o `cargo test` já compilou.
 if [ $# -gt 0 ]; then
-    alvo=$1
-    set --
+    pasta=target/$1/release
+    set -- --release --target "$@"
 else
-    alvo=$(rustc --print host-tuple)
+    pasta=target/debug
     set -- --features prova
 fi
-cargo build --locked --release -p ponte --target "$alvo" "$@"
-biblioteca=target/$alvo/release/libm3gan_ponte.a
+cargo rustc --locked -p ponte --lib --crate-type staticlib "$@"
+biblioteca=$pasta/libm3gan_ponte.a
 
 rm -rf "$mac/Gerado"
 mkdir -p "$mac/Gerado/biblioteca" "$mac/Gerado/cabecalho" "$mac/Gerado/swift"

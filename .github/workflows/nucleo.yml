@@ -40,7 +40,8 @@ jobs:
           echo "$SHA256  $RUNNER_TEMP/deny.tar.gz" | sha256sum -c
           tar xzf "$RUNNER_TEMP/deny.tar.gz" -C "$RUNNER_TEMP"
           "$RUNNER_TEMP/$PACOTE/cargo-deny" --locked check licenses sources
-      - run: ../mac/ponte.sh
+      # Compilada como a final, porque um pânico que derruba o app só aparece nela.
+      - run: ../mac/ponte.sh "$(rustc --print host-tuple)" --features prova
       # swift:6.1-noble, a mesma imagem do comando local do AGENTS.md
       - run: >-
           docker run --rm -v "$PWD/../mac":/w -w /w
@@ -70,27 +71,46 @@ jobs:
           persist-credentials: false
       - run: rustup toolchain install
         working-directory: nucleo
-      - run: cargo test --locked -p estados -p ponte
+      - run: cargo test --locked -p estados -p comandos -p modelo -p plano -p risco -p ponte
         working-directory: nucleo
       - run: ./ponte.sh
       - run: swift test 2>&1 | tee "$RUNNER_TEMP/testes.log"
         shell: bash
       - *fim
-      - name: Biblioteca final para chip Apple
+
+  # Num job separado porque, junto dos testes, passava do limite numa máquina lenta.
+  final:
+    name: Biblioteca final para chip Apple
+    runs-on: ${{ inputs.mac || 'macos-26-intel' }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: mac
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+        working-directory: nucleo
+      - name: Biblioteca
         run: |
           ./ponte.sh aarch64-apple-darwin
           tamanho=$(stat -f %z Gerado/biblioteca/libm3gan_ponte.a)
-          echo "Biblioteca para arm64: $tamanho bytes, com teto de 12000000." | tee -a "$GITHUB_STEP_SUMMARY"
-          test "$tamanho" -le 12000000
-          if grep -q falhar_de_proposito Gerado/biblioteca/libm3gan_ponte.a; then
-            echo "A falha de teste foi parar na biblioteca final."
+          echo "Biblioteca para arm64: $tamanho bytes, com teto de 11200000." | tee -a "$GITHUB_STEP_SUMMARY"
+          test "$tamanho" -le 11200000
+          if grep -qiE 'falhar_de_proposito|provedordeprova' Gerado/biblioteca/libm3gan_ponte.a; then
+            echo "A falha ou o provedor de teste foi parar na biblioteca final."
             exit 1
           fi
-      - name: Executável para chip Apple
+      - name: Executável
         run: |
           swift build -c release --arch arm64 --product ProvaDaPonte
           executavel=$(swift build -c release --arch arm64 --show-bin-path)/ProvaDaPonte
           test "$(lipo -archs "$executavel")" = arm64
+          strip "$executavel"
+          tamanho=$(stat -f %z "$executavel")
+          echo "Executável para arm64: $tamanho bytes, com teto de 4900000." | tee -a "$GITHUB_STEP_SUMMARY"
+          test "$tamanho" -le 4900000
 
   windows:
     name: Compila no Windows

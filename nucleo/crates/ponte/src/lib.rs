@@ -1,5 +1,5 @@
-//! O que o Swift enxerga da parte comum: o estado atual, o envio de um evento e a escuta
-//! das mudanças.
+//! O que o Swift enxerga da parte comum: o estado atual, o envio de um evento e a escuta das
+//! mudanças, o comando simples e a ligação com os modelos.
 //!
 //! Toda função daqui devolve `Result`. Se o Rust entrar em pânico, o Swift só recebe um
 //! erro quando a função pode falhar. Nas outras, o app cairia.
@@ -10,6 +10,16 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::SystemTime;
 
 use estados::{Cor, Estado, Evento, Passo, TransicaoInvalida, merece_aviso_falado};
+
+mod cerebro;
+mod comando;
+#[cfg(feature = "prova")]
+mod prova;
+
+pub use cerebro::{Cancelamento, Cerebro, ConfiguracaoDoCerebro, ErroCerebro};
+pub use comando::{ComandoSimples, FalaReconhecida, reconhecer_fala_a_assistente};
+#[cfg(feature = "prova")]
+pub use prova::{Preparo, ProvedorDeProva};
 
 uniffi::setup_scaffolding!();
 

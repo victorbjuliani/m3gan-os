@@ -20,6 +20,8 @@ let package = Package(
             linkerSettings: [
                 .unsafeFlags(["-L\(Context.packageDirectory)/Gerado/biblioteca"]),
                 .linkedLibrary("m3gan_ponte"),
+                // A conexão segura confere os certificados com o macOS.
+                .linkedFramework("Security", .when(platforms: [.macOS])),
             ]
         ),
         .target(name: "M3ganNucleo", dependencies: ["Ponte"]),
