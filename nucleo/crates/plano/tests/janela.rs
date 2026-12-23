@@ -293,43 +293,64 @@ async fn janela_de_outro_app_nao_estica_o_prazo() {
 
 const ABRIR: &str = r#"{"abrir": "Mail"}"#;
 
+/// O app e o título de uma janela.
+type Janela = (&'static str, &'static str);
+
+/// Toda ação, com um efeito e duas janelas que o provam.
+fn trocas() -> Vec<(&'static str, &'static str, [Janela; 2])> {
+    let mut trocas = Vec::new();
+    for acao in ACOES.into_iter().chain([ABRIR]) {
+        // Muda só o título, dentro do mesmo app.
+        trocas.push((acao, APARECE, [("Mail", "Uma"), ("Mail", "Outra")]));
+        trocas.push((acao, JANELA, [("Mail", "Nova 1"), ("Mail", "Nova 2")]));
+        // Muda só o app. Os dois têm o nome que o plano deu.
+        let apps = ["Nova Agenda", "Nova Loja"];
+        trocas.push((acao, JANELA, apps.map(|app| (app, "Hoje"))));
+        // Mudam os dois.
+        trocas.push((acao, JANELA, [("Mail", "Nova"), ("Nova Loja", "Hoje")]));
+    }
+    // Abrir também troca de app com o efeito `aparece`.
+    let abrir = r#"{"abrir": "zoom.us"}"#;
+    trocas.push((
+        abrir,
+        APARECE,
+        ["Safari", "zoom.us"].map(|app| (app, "Hoje")),
+    ));
+    trocas.push((abrir, APARECE, [("Safari", "Zoom"), ("zoom.us", "Hoje")]));
+    trocas
+}
+
 #[tokio::test]
 async fn cada_janela_assenta_sozinha() {
-    let botoes = ["Abrir", "Seguir"];
     // As duas janelas mostram o efeito, e a conta de leituras não passa de uma para a outra.
-    for acao in ACOES.into_iter().chain([ABRIR]) {
-        for efeito in [APARECE, JANELA] {
-            let quadro = |janela, n: usize| {
-                em(
-                    "Mail",
-                    janela,
-                    &["Abrir", "Seguir", &format!("Quadro {n}")],
-                    "Pronto",
-                )
-            };
-            let (antiga, nova) = ("Nova antiga", "Nova");
-            for leituras in [
-                // Duas na antiga, com a lista mudando, e a terceira na nova.
-                vec![
-                    quadro(antiga, 1),
-                    quadro(antiga, 2),
-                    quadro(nova, 3),
-                    quadro(nova, 4),
-                ],
-                // A mesma lista nas duas.
-                vec![
-                    em("Mail", antiga, &botoes, "Pronto"),
-                    em("Mail", nova, &botoes, "Pronto"),
-                ],
-            ] {
-                let mut cena = depois_de(acao, efeito).await;
-                for tela in &leituras {
-                    let volta = cena.ler(tela, 100, Nenhuma).await;
-                    assert_eq!(volta, "esperar", "{acao} {efeito}");
-                }
-                let ultima = leituras.last().unwrap();
-                assert_eq!(cena.ler(ultima, 100, Nenhuma).await, "agir Seguir em 2");
+    for (acao, efeito, [antiga, nova]) in trocas() {
+        let quadro = |(app, janela), n: usize| {
+            em(
+                app,
+                janela,
+                &["Abrir", "Seguir", &format!("Quadro {n}")],
+                "Pronto",
+            )
+        };
+        for leituras in [
+            // Duas na antiga, com a lista mudando, e a terceira na nova.
+            vec![
+                quadro(antiga, 1),
+                quadro(antiga, 2),
+                quadro(nova, 3),
+                quadro(nova, 4),
+            ],
+            // A mesma lista nas duas.
+            vec![quadro(antiga, 1), quadro(nova, 1)],
+        ] {
+            let mut cena = depois_de(acao, efeito).await;
+            let caso = format!("{acao} {efeito} {antiga:?} {nova:?}");
+            for tela in &leituras {
+                assert_eq!(cena.ler(tela, 100, Nenhuma).await, "esperar", "{caso}");
             }
+            let ultima = leituras.last().unwrap();
+            let volta = cena.ler(ultima, 100, Nenhuma).await;
+            assert_eq!(volta, "agir Seguir em 2", "{caso}");
         }
     }
 }
