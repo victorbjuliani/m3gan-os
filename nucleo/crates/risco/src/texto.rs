@@ -70,9 +70,12 @@ impl Lista {
         let Some(palavras) = palavras(&separar(texto)) else {
             return true;
         };
-        // Um trecho sem espaço é uma palavra só, mesmo com uma marca ou maiúscula no meio.
+        // Um trecho sem espaço é uma palavra só, mesmo com uma marca ou maiúscula no meio. O
+        // parêntese e a barra também separam, por causa de "do(a) cliente" e "do/a cliente".
         let marcada = |palavra: &str| self.expressoes.contains(&format!("~{palavra}"));
-        let mut trechos = texto.split_whitespace().filter_map(self::palavras);
+        let mut trechos = texto
+            .split(|letra: char| letra.is_whitespace() || "(/".contains(letra))
+            .filter_map(self::palavras);
         if trechos.any(|trecho| marcada(&trecho.concat())) {
             return true;
         }

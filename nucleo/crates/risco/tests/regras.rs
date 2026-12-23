@@ -314,7 +314,7 @@ fn formas_do_verbo_e_plural_pedem() {
         "Item D o e",
         "Item D.o.e",
         "Não salvar",
-        "Sair sem salvar",
+        "Seguir sem salvar",
         "Liga para o Rui",
     ] {
         pede(clicar(nome));
@@ -467,6 +467,9 @@ fn passo_comum_segue_sem_perguntar() {
         "Telefone para contato",
         "Alterações não salvas",
         "Do e-commerce",
+        "Nome do(a) cliente",
+        "CPF do(a) titular",
+        "Telefone do/a responsável",
         "Número de telefone",
         "Page 2",
         "Home page",
