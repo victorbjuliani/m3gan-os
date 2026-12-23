@@ -1,8 +1,9 @@
 //! Tira senha, código e número de cartão do texto. Na dúvida, tira a mais.
 
+use std::ops::Range;
 use std::sync::LazyLock;
 
-use regex::{Captures, Regex};
+use regex::Regex;
 
 /// O que fica no lugar do segredo.
 pub const MARCA: &str = "[oculto]";
@@ -33,6 +34,8 @@ struct Regras {
     /// "São Paulo", "dígito" e "qual é o código", que não são indício.
     sem_indicio: Regex,
     cartao: Regex,
+    /// As palavras que abrem uma carteira ou uma conta.
+    frase: Regex,
     numero: Regex,
     entre_numeros: Regex,
     longa: Regex,
@@ -62,6 +65,10 @@ static REGRAS: LazyLock<Regras> = LazyLock::new(|| {
                 .into(),
         ),
         cartao: regex(r"cart(?:ao|oes)".into()),
+        frase: regex(
+            r"\b(?:(?:frases?|palavras?)[ -](?:de[ -](?:recuperacao|seguranca)|secretas?|semente|mnem[oô]nicas?)|(?:seed|recovery|secret|mnemonic|backup)[ -](?:phrases?|words?))\b"
+                .into(),
+        ),
         numero: regex(format!(
             r"(?i)(?<data>\b(?:(?:19|20)\d\d-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])|(?:0?[1-9]|[12]\d|3[01])[-.](?:0?[1-9]|1[0-2])[-.](?:19|20)\d\d)\b)|(?<digitos>\d+)|\b(?:(?<um>{UNIDADES}|uma?)|(?<mil>mil)|(?<dois>{DEZENAS})|{CENTENAS})\b"
         )),
@@ -77,29 +84,118 @@ static REGRAS: LazyLock<Regras> = LazyLock::new(|| {
 /// sem outro indício, um símbolo só ditado perto dela e um número curto sem nada que o
 /// anuncie.
 pub fn mascarar(texto: &str) -> String {
+    let texto = trocar(texto, &segredos(texto), |_| MARCA.into());
+    texto.chars().take(LIMITE).collect()
+}
+
+/// Onde estão os segredos, em bytes e em ordem. Vale o que [`mascarar`] reconhece.
+pub fn segredos(texto: &str) -> Vec<Range<usize>> {
     let regras = &*REGRAS;
     let simples = simplificar(texto);
+    let inteiro = 0..texto.len();
     if regras.segredo.is_match(&simples) {
-        return MARCA.into();
+        return vec![inteiro];
     }
     if regras.suspeita.is_match(&simples) {
         let resto = simplificar(&regras.sem_indicio.replace_all(texto, " "));
         let indicios = [&regras.indicio, &regras.ditado];
         if indicios.iter().any(|regra| regra.is_match(&resto)) || regras.sigla.is_match(texto) {
-            return MARCA.into();
+            return vec![inteiro];
         }
     }
-    let sem_chaves = regras.longa.replace_all(texto, |achado: &Captures<'_>| {
-        // "otorrinolaringologista" também passa de 20 letras.
-        let comum = regras.palavra_comum.is_match(&achado[0]);
-        if comum {
-            achado[0].to_owned()
-        } else {
-            MARCA.to_owned()
-        }
-    });
-    let sem_numeros = trocar_numeros(&sem_chaves, regras.cartao.is_match(&simples));
-    sem_numeros.chars().take(LIMITE).collect()
+    // "otorrinolaringologista" também passa de 20 letras.
+    let chaves = regras.longa.find_iter(texto).map(|achado| achado.range());
+    let comum = |onde: &Range<usize>| regras.palavra_comum.is_match(&texto[onde.clone()]);
+    let mut achados: Vec<_> = chaves.filter(|onde| !comum(onde)).collect();
+    // Os números de uma chave já saíram. O que fica no lugar dela tem o mesmo tamanho.
+    let sem_chaves = trocar(texto, &achados, |chave| "\0".repeat(chave.len()));
+    achados.extend(numeros(&sem_chaves, regras.cartao.is_match(&simples)));
+    achados.sort_by_key(|onde| onde.start);
+    achados
+}
+
+/// Troca cada trecho pelo que `marca` devolver.
+pub fn trocar(
+    texto: &str,
+    trechos: &[Range<usize>],
+    mut marca: impl FnMut(&str) -> String,
+) -> String {
+    let mut saida = String::new();
+    let mut copiado = 0;
+    for onde in trechos {
+        saida += &texto[copiado..onde.start];
+        saida += &marca(&texto[onde.clone()]);
+        copiado = onde.end;
+    }
+    saida + &texto[copiado..]
+}
+
+/// As palavras de um rótulo que nomeia um segredo sem mostrar nenhum, como "Senha atual". Já no
+/// formato de [`simplificar`].
+const DE_ROTULO: &str = "senha senhas password passcode pin cvv cvc codigo codigos cod code chave token cartao card \
+    número numero number verificacao verification confirmacao seguranca security acesso access api wifi wi fi rede \
+    a o as os da de do das dos e em na no ou para por com sem que sua suas seu seus minha meu nova novo atual antiga \
+    abre abrir tela pagina campo confirmar confirme digite digitar insira informe repita validar ajuda help conta \
+    account email mail usuario user nome name telefone proximo next fechar close back sign up entrar continuar \
+    cancelar voltar avancar sair acessar login ok your my new current confirm enter type \
+    mostrar mostra ocultar exibir ver copiar enviar reenviar show hide copy send resend";
+/// As de um botão que mexe no segredo e não fica ao lado dele, como "Alterar senha".
+const DE_ACAO: &str = "alterar altera mudar muda trocar troca redefinir redefine recuperar recupera criar cria \
+    definir gerar esqueci esqueceu perdi salvar lembrar change reset forgot save remember create";
+/// As que nomeiam o segredo. Depois delas, uma palavra solta pode ser o valor, mesmo que esteja
+/// na lista: "muda a senha para acesso". Ligada por uma destas outras, não: "senha do wifi".
+const NOMES: &str =
+    "senha senhas password passcode pin cvv cvc codigo codigos cod code chave token cartao card";
+const LIGACOES: &str = "da de do das dos em na no sua seu minha meu wi";
+const QUAL_DELAS: &str = "atual antiga nova novo eh";
+
+/// Se o texto só nomeia o segredo, sem mostrar nada que possa ser ele.
+pub fn so_rotulo(texto: &str) -> bool {
+    let simples = simplificar(texto);
+    let miolo = simples.trim_matches(|um| " .,;:?!()*".contains(um));
+    let de_palavra = |um: char| um.is_alphanumeric() || " -/.,'’".contains(um);
+    let (mut antes, mut nomeou) = ("", false);
+    let mut palavras = palavras(miolo).peekable();
+    palavras.peek().is_some()
+        && miolo.chars().all(de_palavra)
+        && palavras.all(|palavra| {
+            let ligada = [palavra, antes].iter().any(|uma| esta_em(uma, LIGACOES));
+            let qual = esta_em(palavra, QUAL_DELAS);
+            let solta = esta_em(antes, "eh para por") || nomeou && !ligada && !qual;
+            nomeou |= esta_em(palavra, NOMES);
+            antes = palavra;
+            !solta && (qual || esta_em(palavra, DE_ROTULO) || esta_em(palavra, DE_ACAO))
+        })
+}
+
+/// Se é o texto de um botão que mexe no segredo. Com dois-pontos, é o rótulo de um campo.
+pub fn so_acao(texto: &str) -> bool {
+    let simples = simplificar(texto);
+    let acao = palavras(&simples).any(|palavra| esta_em(palavra, DE_ACAO));
+    acao && !simples.ends_with(':') && so_rotulo(texto)
+}
+
+/// Se o texto fala de senha, código, chave ou cartão, com ou sem o segredo.
+pub fn fala_de_segredo(texto: &str) -> bool {
+    let simples = simplificar(texto).replace("cod. ", "codigo ");
+    let regras = &*REGRAS;
+    let quais = [&regras.segredo, &regras.suspeita, &regras.cartao];
+    quais.iter().any(|regra| regra.is_match(&simples))
+}
+
+/// Se o texto fala de uma frase de recuperação. Cada palavra dela é comum, e nenhuma regra acha
+/// onde ela termina.
+pub fn fala_de_frase(texto: &str) -> bool {
+    REGRAS.frase.is_match(&simplificar(texto))
+}
+
+fn palavras(simples: &str) -> impl Iterator<Item = &str> {
+    let palavras = simples.split(|letra: char| !letra.is_alphanumeric());
+    palavras.filter(|palavra| !palavra.is_empty())
+}
+
+fn esta_em(palavra: &str, lista: &str) -> bool {
+    lista.split_whitespace().any(|outra| outra == palavra)
 }
 
 /// Minúsculas com um espaço só entre palavras, sem os acentos que o vocabulário usa. Aceita
@@ -125,19 +221,16 @@ fn simplificar(texto: &str) -> String {
     texto.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// Troca pela marca cada sequência de seis algarismos ou mais, contando os ditos por
+/// Acha cada sequência de seis algarismos ou mais, contando os ditos por
 /// extenso. Perto de "cartão" bastam três, para pegar o final do número e o código de trás.
-fn trocar_numeros(texto: &str, perto_de_cartao: bool) -> String {
+fn numeros(texto: &str, perto_de_cartao: bool) -> Vec<Range<usize>> {
     let (minimo, mil) = if perto_de_cartao { (3, 3) } else { (6, 1) };
-    let mut saida = String::new();
-    let mut copiado = 0;
+    let mut achados = Vec::new();
     // Início, fim, algarismos da sequência e algarismos do último número dela.
     let mut atual = (0, 0, 0, 0);
     let mut fechar = |(inicio, fim, soma, _): (usize, usize, usize, usize)| {
         if soma >= minimo {
-            saida.push_str(&texto[copiado..inicio]);
-            saida.push_str(MARCA);
-            copiado = fim;
+            achados.push(inicio..fim);
         }
     };
     for achado in REGRAS.numero.captures_iter(texto) {
@@ -171,5 +264,5 @@ fn trocar_numeros(texto: &str, perto_de_cartao: bool) -> String {
         };
     }
     fechar(atual);
-    saida + &texto[copiado..]
+    achados
 }

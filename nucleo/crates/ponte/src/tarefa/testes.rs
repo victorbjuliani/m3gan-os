@@ -29,6 +29,9 @@ fn dentro(pergunta: Option<(u64, Pergunta)>) -> Dentro {
         limite: 0.9,
     };
     Dentro {
+        nova: None,
+        mascara: Mascara::default(),
+        parou: None,
         pedido: String::new(),
         tarefa: Tarefa::nova(Arc::new(planejador), String::new()),
         conferencia: Conferencia::ligar(conferencia, &provedores, Arc::new(|_| {})).unwrap(),

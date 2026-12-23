@@ -7,10 +7,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
-use plano::{Acao, Efeito, Elemento, Motivo, Passo, Resposta, Tarefa, Tela, Volta};
+use plano::{Acao, Efeito, Elemento, Motivo, Passo, Planejador, Resposta, Tarefa, Tela, Volta};
 use risco::{Conferencia, Fim};
 
 use crate::cerebro::{Cancelamento, Cerebro, ErroCerebro, fora_da_tela};
+use crate::mascara::{Mascara, tem_marca};
 use crate::uso::{UsoDaChamada, Usos};
 
 #[cfg(test)]
@@ -204,7 +205,17 @@ pub struct TarefaEmAndamento {
     inicio: Instant,
 }
 
+const PEDIDO_COM_SEGREDO: &str = "Parei porque o seu pedido parece ter uma senha ou um código, e \
+    isso não vai para o modelo de IA. Peça de novo sem ele.";
+const PASSO_COM_SEGREDO: &str = "Parei porque este passo usa um dado que eu escondi do modelo de \
+    IA. Faça esta parte você.";
+
 struct Dentro {
+    /// Até a primeira chamada, o pedido ainda não passou pela máscara, e a tarefa não o tem.
+    nova: Option<Arc<Planejador>>,
+    mascara: Mascara,
+    /// O motivo, se a tarefa parou por causa de um segredo.
+    parou: Option<&'static str>,
     pedido: String,
     tarefa: Tarefa,
     conferencia: Conferencia,
@@ -225,13 +236,19 @@ enum Pergunta {
 
 #[uniffi::export]
 impl Cerebro {
-    /// `pedido` é a fala da pessoa, e nunca um texto lido na tela.
+    /// `pedido` é a fala da pessoa, e nunca um texto lido na tela. Senha, código e cartão no
+    /// pedido e na tela são escondidos antes de ir ao modelo, e o nome de um elemento pode voltar
+    /// como "[oculto 1]". Quem mostra ou executa acha o elemento pelo número dele, para a pessoa
+    /// ver o nome de verdade antes de dizer sim.
     pub fn nova_tarefa(&self, pedido: String) -> Result<Arc<TarefaEmAndamento>, ErroCerebro> {
         let usos = Usos::default();
         let planejador = Arc::new(self.planejador(usos.medidor(false))?);
         Ok(Arc::new(TarefaEmAndamento {
             dentro: tokio::sync::Mutex::new(Dentro {
-                tarefa: Tarefa::nova(planejador, pedido.clone()),
+                mascara: Mascara::default(),
+                parou: None,
+                tarefa: Tarefa::nova(planejador.clone(), String::new()),
+                nova: Some(planejador),
                 pedido,
                 conferencia: self.conferencia(usos.medidor(true))?,
                 pergunta: None,
@@ -296,17 +313,28 @@ impl TarefaEmAndamento {
             if std::mem::replace(&mut dentro.no_meio, true) {
                 return Err(ErroCerebro::Interno);
             }
+            if let Some(planejador) = dentro.nova.take() {
+                dentro.mascarar_pedido(planejador);
+            }
             for (citado, identidade) in std::mem::take(&mut *self.citados()) {
                 dentro.tarefa.identificar(&citado, identidade);
             }
             let resposta = dentro.traduzir(resposta);
-            let agora = if let Some(fim) = dentro.fim {
-                Ok(acabar(fim))
-            } else {
-                match dentro.tarefa.proximo(&tela, agora, resposta).await {
+            let tela = match dentro.parou {
+                Some(texto) => Err(texto),
+                None => dentro.mascara.tela(tela),
+            };
+            let agora = match (dentro.fim, tela) {
+                (Some(fim), _) => Ok(acabar(fim)),
+                (None, Err(texto)) => {
+                    dentro.parou = Some(texto);
+                    let texto = texto.into();
+                    Ok(Agora::Parar { texto })
+                }
+                (None, Ok(tela)) => match dentro.tarefa.proximo(&tela, agora, resposta).await {
                     Ok(volta) => Ok(dentro.mostrar(volta, &tela, &self.controle).await),
                     Err(falha) => Err(falha),
-                }
+                },
             };
             dentro.no_meio = false;
             let agora = agora?;
@@ -324,6 +352,13 @@ impl TarefaEmAndamento {
 }
 
 impl Dentro {
+    fn mascarar_pedido(&mut self, planejador: Arc<Planejador>) {
+        let escondido = self.mascara.pedido(&self.pedido);
+        self.parou = escondido.is_none().then_some(PEDIDO_COM_SEGREDO);
+        self.pedido = escondido.unwrap_or_default();
+        self.tarefa = Tarefa::nova(planejador, self.pedido.clone());
+    }
+
     /// Cada pergunta vale até a próxima leitura da tela.
     fn traduzir(&mut self, resposta: Option<RespostaDaPessoa>) -> Resposta {
         let pergunta = self.pergunta.take();
@@ -348,6 +383,12 @@ impl Dentro {
 
     async fn mostrar(&mut self, volta: Volta, tela: &Tela, controle: &Arc<Controle>) -> Agora {
         match volta {
+            Volta::Agir(passo, _) | Volta::Confirmar(passo, ..) if usa_escondido(&passo) => {
+                self.parou = Some(PASSO_COM_SEGREDO);
+                Agora::Parar {
+                    texto: PASSO_COM_SEGREDO.into(),
+                }
+            }
             Volta::OlharDeNovo => Agora::OlharDeNovo,
             Volta::Esperar => Agora::Esperar,
             Volta::Agir(passo, alvo) => {
@@ -406,5 +447,14 @@ fn acabar(fim: Fim) -> Agora {
         Fim::SemConfirmacao(falha) => Agora::SemConfirmacao {
             motivo: falha.map(|falha| falha.to_string()),
         },
+    }
+}
+
+/// Se o passo escreveria ou abriria um texto que foi escondido. O original não volta: as regras
+/// de risco não o viram.
+fn usa_escondido(passo: &Passo) -> bool {
+    match &passo.acao {
+        Acao::Abrir(texto) | Acao::Escrever { texto, .. } => tem_marca(texto),
+        Acao::Clicar(_) | Acao::Apertar(_) | Acao::Rolar(_) => false,
     }
 }

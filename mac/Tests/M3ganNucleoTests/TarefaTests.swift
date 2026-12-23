@@ -174,6 +174,23 @@ struct TarefaTests {
         #expect(usos[0].modelo == "claude-haiku-5-5")
         #expect(usos[0].total > 0)
     }
+
+    @Test("O nome com segredo volta escondido, e mexer nele pede o sim")
+    func mascara() async throws {
+        let plano = #"{"intencao": "abrir a conta", "acao": {"clicar": "Conta [oculto 1]"}, "efeito": {"aparece": "Lida"}}"#
+        let tarefa = try tarefa(provedor(.responder, plano))
+        let contas = tela(["Conta 48291377", "Sair"])
+        let andamento = try await tarefa.proximo(tela: contas)
+        #expect(andamento.faltam.map(\.acao) == [.clicar("Conta [oculto 1]")])
+        // Mexer no que foi escondido pede o sim da pessoa.
+        guard case .confirmar(let pergunta, _, let alvo, _) = try await tarefa.proximo(tela: contas).agora
+        else { throw Inesperado() }
+        #expect(alvo?.numero == 1)
+        let sim = RespostaDaPessoa(pergunta: pergunta, escolha: .sim)
+        guard case .agir(let liberado, _) = try await tarefa.proximo(tela: contas, resposta: sim).agora
+        else { throw Inesperado() }
+        #expect(try liberado.tirar().alvo?.numero == 1)
+    }
 }
 
 private struct Inesperado: Error {}

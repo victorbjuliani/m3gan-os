@@ -13,6 +13,7 @@ use estados::{Cor, Estado, Evento, Passo, TransicaoInvalida, merece_aviso_falado
 
 mod cerebro;
 mod comando;
+mod mascara;
 #[cfg(feature = "prova")]
 mod prova;
 mod tarefa;

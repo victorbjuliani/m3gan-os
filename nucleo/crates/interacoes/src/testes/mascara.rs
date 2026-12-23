@@ -315,6 +315,14 @@ fn numero_comprido_sai_sem_palavra_nenhuma() {
         ("usa 22-12-4826", "usa [oculto]"),
         ("usa A2026-12-22", "usa A[oculto]"),
         ("usa ABCDEFGHIJKLMNOPQRST", "usa [oculto]"),
+        (
+            "usa sk-inventada-1234567890 e 482913",
+            "usa [oculto] e [oculto]",
+        ),
+        (
+            "usa 482913 e sk-inventada-1234567890",
+            "usa [oculto] e [oculto]",
+        ),
     ] {
         assert_eq!(mascarar(pedido), esperado, "{pedido}");
     }
