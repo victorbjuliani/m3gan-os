@@ -3,7 +3,7 @@
 use serde::Deserialize;
 
 use crate::Tela;
-use crate::tela::palavras;
+use crate::tela::{palavras, sem_caixa};
 
 /// Não guarda o número do elemento, que muda a cada tela.
 #[derive(Clone, PartialEq, Eq, Deserialize)]
@@ -66,6 +66,23 @@ impl Passo {
         // Um efeito sem palavra estaria em qualquer tela.
         let efeito = !palavras(efeito).trim().is_empty();
         (cheio(&passo.intencao) && acao && efeito).then_some(passo)
+    }
+
+    /// A mesma para o mesmo passo, seja qual for a intenção, a caixa, a ordem das teclas ou o
+    /// nome que levou ao `achado`, o elemento em que ele foi feito.
+    pub(crate) fn chave(&self, achado: Option<&str>) -> String {
+        let alvo = |nome| achado.unwrap_or(nome);
+        sem_caixa(&match &self.acao {
+            Acao::Abrir(nome) => format!("abrir {nome}"),
+            Acao::Clicar(nome) => format!("clicar {}", alvo(nome)),
+            Acao::Escrever { alvo: nome, texto } => format!("escrever {}: {texto}", alvo(nome)),
+            Acao::Apertar(teclas) => {
+                let mut teclas: Vec<_> = teclas.iter().map(|tecla| sem_caixa(tecla)).collect();
+                teclas.sort();
+                format!("apertar {}", teclas.join(" "))
+            }
+            Acao::Rolar(linhas) => format!("rolar {}", linhas.signum()),
+        })
     }
 }
 

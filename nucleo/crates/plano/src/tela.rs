@@ -120,7 +120,7 @@ impl Tela {
 }
 
 /// Só a caixa e os espaços não contam. O acento conta: "avó" e "avô" são pessoas diferentes.
-fn sem_caixa(texto: &str) -> String {
+pub(crate) fn sem_caixa(texto: &str) -> String {
     uma_linha(texto).to_lowercase()
 }
 

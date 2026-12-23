@@ -68,6 +68,8 @@ impl Provedor for Modelo {
                 pedido.raciocinio,
             );
             self.pedidos.lock().unwrap().push(recebido);
+            // Dá a vez, como uma chamada de rede daria.
+            tokio::task::yield_now().await;
             let plano = self.planos.lock().unwrap().pop_front();
             let linhas = plano.expect("pediu um plano a mais")?;
             Ok(Box::new(Pedacos(linhas.into_iter())) as Box<dyn Fluxo>)
@@ -130,10 +132,14 @@ pub fn modelo(
 }
 
 pub fn configuracao(rapido: bool, limites: &str) -> Configuracao {
+    com_tetos(rapido, limites, "{}")
+}
+
+pub fn com_tetos(rapido: bool, limites: &str, tetos: &str) -> Configuracao {
     let papel = r#"{"provedor": "teste", "modelo": "m"}"#;
     serde_json::from_str(&format!(
         r#"{{"modelos": {{"plano": {papel}, "escolha": {papel}}},
-            "caminho_rapido": {rapido}, "limites": {limites}}}"#
+            "caminho_rapido": {rapido}, "limites": {limites}, "tetos": {tetos}}}"#
     ))
     .unwrap()
 }
