@@ -61,7 +61,8 @@ jobs:
     # Runner padrão e gratuito. A fila do `macos-26` (arm64) está sem capacidade
     # e cancela jobs: https://github.com/orgs/community/discussions/211885
     runs-on: ${{ inputs.mac || 'macos-26-intel' }}
-    timeout-minutes: 20
+    # Numa máquina lenta, só o `cargo test` já passou de 12 minutos.
+    timeout-minutes: 30
     defaults:
       run:
         working-directory: mac
@@ -71,12 +72,27 @@ jobs:
           persist-credentials: false
       - run: rustup toolchain install
         working-directory: nucleo
-      - run: cargo test --locked -p estados -p comandos -p modelo -p plano -p risco -p interacoes -p gasto -p ponte
+      # Cada passo tem o próprio limite, bem acima do maior tempo medido, porque a máquina
+      # varia muito. Se um teste travar, o log diz qual. Se a máquina inteira parar, este limite
+      # também não funciona: o job só acaba uns 5 minutos depois do limite dele, sem log.
+      - timeout-minutes: 20
+        run: cargo test --locked -p estados -p comandos -p modelo -p plano -p risco -p interacoes -p gasto -p ponte
         working-directory: nucleo
-      - run: ./ponte.sh
-      - run: swift test 2>&1 | tee "$RUNNER_TEMP/testes.log"
+      - timeout-minutes: 10
+        run: ./ponte.sh
+      - timeout-minutes: 7
+        run: swift test 2>&1 | tee "$RUNNER_TEMP/testes.log"
         shell: bash
       - *fim
+      - &estado
+        name: Mostrar o estado da máquina
+        # `cancelled` cobre o limite do job, que chega antes se os passos somarem demais.
+        if: failure() || cancelled()
+        run: |
+          uptime
+          df -h /
+          # Todos, porque o que travou quase não usa o processador e fica no fim da lista.
+          ps -Aro pid,ppid,etime,pcpu,rss,command
 
   # Num job separado porque, junto dos testes, passava do limite numa máquina lenta.
   final:
@@ -93,6 +109,7 @@ jobs:
       - run: rustup toolchain install
         working-directory: nucleo
       - name: Biblioteca
+        timeout-minutes: 18
         run: |
           ./ponte.sh aarch64-apple-darwin
           tamanho=$(stat -f %z Gerado/biblioteca/libm3gan_ponte.a)
@@ -103,6 +120,7 @@ jobs:
             exit 1
           fi
       - name: Executável
+        timeout-minutes: 4
         run: |
           swift build -c release --arch arm64 --product ProvaDaPonte
           executavel=$(swift build -c release --arch arm64 --show-bin-path)/ProvaDaPonte
@@ -111,6 +129,7 @@ jobs:
           tamanho=$(stat -f %z "$executavel")
           echo "Executável para arm64: $tamanho bytes, com teto de 4900000." | tee -a "$GITHUB_STEP_SUMMARY"
           test "$tamanho" -le 4900000
+      - *estado
 
   windows:
     name: Compila no Windows
