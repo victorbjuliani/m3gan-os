@@ -270,19 +270,22 @@ async fn o_que_ja_foi_cancelado_nao_responde() {
     }
 }
 
-#[tokio::test]
-async fn o_cancelamento_ganha_da_resposta_que_chegou_junto() {
-    let cena = cena(Preparo::Responder);
-    let cancelamento = Cancelamento::new().unwrap();
-    let mut preparar = pin!(cena.cerebro.preparar_ate(cancelamento.clone()));
-    let mut contexto = Context::from_waker(Waker::noop());
-    assert!(preparar.as_mut().poll(&mut contexto).is_pending());
-    cena.soltou.recv_timeout(PRAZO).unwrap();
-    // Dá tempo de o runtime guardar a resposta, que ninguém leu ainda.
-    thread::sleep(Duration::from_millis(100));
-    cancelamento.cancelar().unwrap();
-    let fim = preparar.as_mut().poll(&mut contexto);
-    assert_eq!(fim, Poll::Ready(Err(ErroCerebro::Cancelado)));
+#[test]
+fn o_cancelamento_ganha_da_resposta_que_chegou_junto() {
+    // Sem a ordem certa, a resposta ganharia em metade das vezes.
+    for _ in 0..20 {
+        let cena = cena(Preparo::Responder);
+        let cancelamento = Cancelamento::new().unwrap();
+        let mut preparar = pin!(cena.cerebro.preparar_ate(cancelamento.clone()));
+        let mut contexto = Context::from_waker(Waker::noop());
+        assert!(preparar.as_mut().poll(&mut contexto).is_pending());
+        cena.soltou.recv_timeout(PRAZO).unwrap();
+        // Dá tempo de o runtime guardar a resposta, que ninguém leu ainda.
+        thread::sleep(Duration::from_millis(20));
+        cancelamento.cancelar().unwrap();
+        let fim = preparar.as_mut().poll(&mut contexto);
+        assert_eq!(fim, Poll::Ready(Err(ErroCerebro::Cancelado)));
+    }
 }
 
 #[test]
