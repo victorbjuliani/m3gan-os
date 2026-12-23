@@ -46,7 +46,7 @@ struct NoDoMac: No {
 
     /// O macOS espera alguns segundos por resposta, se ninguém disser outra coisa. No elemento do
     /// sistema, o prazo vale para todos os deste programa.
-    static func prazoCurto() { AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 0.25) }
+    static func prazoCurto() { AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 1) }
 
     private func texto(_ nome: String) throws -> String { try valor(nome) as? String ?? "" }
 

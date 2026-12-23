@@ -36,6 +36,11 @@ final class AppDeTeste {
         processo.standardOutput = saida
         try processo.run()
         try esperar("pronta")
+        // O macOS põe o app na lista de abertos um pouco depois. Parado antes disso, ele não entra.
+        let pid = processo.processIdentifier
+        for _ in 0..<200 where !NSWorkspace.shared.runningApplications.contains(where: { $0.processIdentifier == pid }) {
+            usleep(50_000)
+        }
     }
 
     /// Lê o que o app diz, uma linha por vez.
@@ -43,17 +48,7 @@ final class AppDeTeste {
         #expect(proximaLinha() == linha)
     }
 
-    /// Sem nada por 20 segundos, desiste: a leitura de um pipe não para com o prazo do teste.
-    func proximaLinha() -> String {
-        var linha = Data()
-        var espera = pollfd(fd: saida.fileHandleForReading.fileDescriptor, events: Int16(POLLIN), revents: 0)
-        while true {
-            guard poll(&espera, 1, 20_000) > 0 else { return "nada em 20 segundos" }
-            let letra = saida.fileHandleForReading.readData(ofLength: 1)
-            if letra.isEmpty || letra == Data("\n".utf8) { return String(decoding: linha, as: UTF8.self) }
-            linha += letra
-        }
-    }
+    func proximaLinha() -> String { ler(saida, ate: "\n") }
 
     /// Como um app travado: existe, e não responde a nada.
     func travar(_ sim: Bool) { kill(processo.processIdentifier, sim ? SIGSTOP : SIGCONT) }
@@ -61,8 +56,40 @@ final class AppDeTeste {
     func fechar() {
         travar(false)
         processo.terminate()
-        processo.waitUntilExit()
+        for _ in 0..<100 where processo.isRunning { usleep(50_000) }
+        if processo.isRunning { kill(processo.processIdentifier, SIGKILL) }
         try? FileManager.default.removeItem(at: pasta)
+    }
+}
+
+/// O que veio no pipe até o fim ou até `parar`. Sem nada por 20 segundos, desiste: uma leitura presa
+/// não para com o prazo do teste, e travaria a suíte.
+func ler(_ pipe: Pipe, ate parar: String? = nil) -> String {
+    var lido = Data()
+    var espera = pollfd(fd: pipe.fileHandleForReading.fileDescriptor, events: Int16(POLLIN), revents: 0)
+    while true {
+        guard poll(&espera, 1, 20_000) > 0 else { return "nada em 20 segundos" }
+        let letra = pipe.fileHandleForReading.readData(ofLength: 1)
+        if letra.isEmpty || letra == parar.map({ Data($0.utf8) }) { return String(decoding: lido, as: UTF8.self) }
+        lido += letra
+    }
+}
+
+/// Logo depois de abrir, num runner ocupado, o app de teste pode demorar a responder.
+func comPaciencia<T>(_ ler: () async throws -> T) async throws -> T {
+    for _ in 0..<10 {
+        do { return try await ler() } catch FaltaParaLer.semResposta { try await Task.sleep(for: .milliseconds(500)) }
+    }
+    return try await ler()
+}
+
+/// Espera sem prender a thread, e no máximo 60 segundos. O `waitUntilExit` do macOS perdeu o aviso de
+/// que o programa tinha acabado e travou a suíte: ele depende da thread, que um `await` pode trocar.
+func esperarFim(_ processo: Process) async throws {
+    for _ in 0..<1200 where processo.isRunning { try await Task.sleep(for: .milliseconds(50)) }
+    if processo.isRunning {
+        Issue.record("O programa não acabou em 60 segundos")
+        kill(processo.processIdentifier, SIGKILL)
     }
 }
 
@@ -78,7 +105,9 @@ struct LeituraNoMacTests {
     func janela() async throws {
         let app = try AppDeTeste()
         defer { app.fechar() }
-        let lida = try await LeitorPorAcessibilidade().janela(de: AppDoMac(nome: "x", identidade: app.identidade))
+        let lida = try await comPaciencia {
+            try await LeitorPorAcessibilidade().janela(de: AppDoMac(nome: "x", identidade: app.identidade))
+        }
         #expect(lida.app.identidade == app.identidade && lida.titulo == "Entrar na conta")
         #expect(!lida.monitores.isEmpty)
         let nomes = lida.itens.filter { !$0.nome.isEmpty }.map(\.nome)
@@ -107,7 +136,9 @@ struct LeituraNoMacTests {
         let app = try AppDeTeste()
         defer { app.fechar() }
         let leitor = LeitorPorAcessibilidade(teto: Teto(itens: 2))
-        let lido = try await leitor.percorrer(AppDoMac(nome: "x", identidade: app.identidade)).lido
+        let lido = try await comPaciencia {
+            try await leitor.percorrer(AppDoMac(nome: "x", identidade: app.identidade)).lido
+        }
         #expect(lido.itens.count == 2 && lido.parada == .itens)
     }
 
@@ -120,7 +151,7 @@ struct LeituraNoMacTests {
         await #expect(throws: FaltaParaLer.semResposta) {
             try await LeitorPorAcessibilidade().janela(de: AppDoMac(nome: "x", identidade: app.identidade))
         }
-        #expect(ContinuousClock.now - inicio < .seconds(10))
+        #expect(ContinuousClock.now - inicio < .seconds(5))
     }
 
     @Test("Com dois apps iguais abertos, não escolhe um")
@@ -166,8 +197,7 @@ struct ContarJanelaTests {
 
     /// O que o programa disse à pessoa, depois de acabar.
     private func avisos(_ processo: Process) -> String {
-        let saida = (processo.standardError as? Pipe)?.fileHandleForReading.readDataToEndOfFile()
-        return String(decoding: saida ?? Data(), as: UTF8.self)
+        (processo.standardError as? Pipe).map { ler($0) } ?? ""
     }
 
     @Test("Grava só números, e desfaz o ajuste ao sair")
@@ -177,7 +207,7 @@ struct ContarJanelaTests {
         let contagem = try contar(app.identidade)
         try app.esperar("ligado")
         try app.esperar("desligado")
-        contagem.waitUntilExit()
+        try await esperarFim(contagem)
         #expect(contagem.terminationStatus == 0 && gravados() == ["contagem-1.json"])
         let dito = avisos(contagem)
         #expect(dito.contains("contagem-1.json. Anote de qual app é") && !dito.contains("incompleta"), "\(dito)")
@@ -204,7 +234,7 @@ struct ContarJanelaTests {
         try app.esperar("ligado")
         kill(contagem.processIdentifier, sinal)
         try app.esperar("desligado")
-        contagem.waitUntilExit()
+        try await esperarFim(contagem)
         #expect(contagem.terminationStatus == 1 && gravados().isEmpty, "\(gravados())")
     }
 
@@ -214,9 +244,10 @@ struct ContarJanelaTests {
         defer { app.fechar() }
         app.travar(true)
         let contagem = try contar(app.identidade)
-        try await Task.sleep(for: .seconds(3))
+        // Passa do mínimo de 3 segundos da espera: um app mudo não conta como janela parada.
+        try await Task.sleep(for: .seconds(6))
         app.travar(false)
-        contagem.waitUntilExit()
+        try await esperarFim(contagem)
         let dito = avisos(contagem)
         #expect(contagem.terminationStatus == 0 && dito.contains("incompleta"), "\(dito)")
         let gravado = try Data(contentsOf: pasta.appendingPathComponent("contagem-1.json"))
@@ -232,7 +263,7 @@ struct ContarJanelaTests {
         let outro = try AppDeTeste(electron: true, identidade: app.identidade)
         defer { outro.fechar() }
         let contagem = try contar(app.identidade)
-        contagem.waitUntilExit()
+        try await esperarFim(contagem)
         #expect(contagem.terminationStatus == 1 && avisos(contagem).contains("mais de um app aberto"))
         app.fechar()
         outro.fechar()
@@ -249,14 +280,14 @@ struct ContarJanelaTests {
         try await Task.sleep(for: .milliseconds(300))
         let inicio = ContinuousClock.now
         contagem.interrupt()
-        contagem.waitUntilExit()
+        try await esperarFim(contagem)
         #expect(ContinuousClock.now - inicio < .seconds(8))
         #expect(avisos(contagem).contains("pode ter ficado ligado"))
         #expect(gravados() == ["ajustes.json"])
         app.travar(false)
         let proxima = try contar("com.exemplo.nenhum")
         try app.esperar("desligado")
-        proxima.waitUntilExit()
+        try await esperarFim(proxima)
         #expect(gravados().isEmpty, "\(gravados())")
     }
 
@@ -267,12 +298,12 @@ struct ContarJanelaTests {
         let caiu = try contar(app.identidade)
         try app.esperar("ligado")
         kill(caiu.processIdentifier, SIGKILL)
-        caiu.waitUntilExit()
+        try await esperarFim(caiu)
         #expect(gravados() == ["ajustes.json"])
         // Mesmo que o app pedido agora seja outro.
         let proxima = try contar("com.exemplo.nenhum")
         try app.esperar("desligado")
-        proxima.waitUntilExit()
+        try await esperarFim(proxima)
         #expect(gravados().isEmpty, "\(gravados())")
     }
 }
