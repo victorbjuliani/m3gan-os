@@ -217,6 +217,9 @@ fn iguais() -> Vec<[Tentativa; 3]> {
             [no("Enviar"), no("Enviar"), no("Enviar").de("um")],
             [no("Enviar").de("um"), no("Enviar"), no("Enviar").de("um")],
             [no("Falta"), no("Falta").de("um"), no("Falta").de("um")],
+            // Uma identidade em branco é como nenhuma.
+            [" ", " ", " "].map(|de| no("Enviar").de(de)),
+            [no("Enviar"), no("Enviar").de(" "), no("Enviar")],
             // O alvo que nunca aparece, e o que falta só em algumas.
             [no("Falta"), no("falta"), no("Falta")],
             [sem("Salvar"), no("Salvar"), no("Salvar")],
@@ -379,5 +382,31 @@ async fn alvo_que_faltou_nao_junta_dois_elementos_de_mesmo_nome() {
         let sem = |alvo: &str| no_alvo(alvo)[verbo].clone().sem("botão: Salvar | na barra");
         let faltas = ["Salvar", "Salvar agora", "Salvar"].map(sem);
         assert_eq!(parou_na(&faltas).await, None);
+        // E o elemento de outro app não os junta.
+        let [um, outro, mais_um] = faltas;
+        let fora = no_alvo("Salvar agora")[verbo]
+            .clone()
+            .escolhe(SALVAR)
+            .em("Notas");
+        assert_eq!(parou_na(&[fora, um, outro, mais_um]).await, None);
+    }
+}
+
+#[tokio::test]
+async fn a_identidade_conhecida_antes_de_outro_app_ainda_junta_as_falhas() {
+    for acao in [
+        r#"{"clicar": "Enviar"}"#,
+        r#"{"clicar": "Falta"}"#,
+        r#"{"rolar": 3}"#,
+    ] {
+        let sem = tentativa(acao);
+        // Depois de passar por outro app, a leitura já não herda a identidade.
+        let tentativas = [
+            sem.clone().de("um"),
+            sem.clone().em("Notas"),
+            sem.clone(),
+            sem,
+        ];
+        assert_eq!(parou_na(&tentativas).await, Some(4), "{acao}");
     }
 }
