@@ -11,6 +11,7 @@ use modelo::{
     Escolha, Falha, Ficha, Fluxo, Futuro, Medicao, Pedido, Pergunta, Preco, Provedor, Tarifa,
 };
 use tokio::runtime::{Handle, Id};
+use tokio::sync::Notify;
 use tokio::time::timeout;
 
 const HAIKU: &str = "claude-haiku-5-5";
@@ -32,6 +33,8 @@ fn configuracao(limite: Option<f64>) -> ConfiguracaoDoCerebro {
 #[derive(Clone, Copy)]
 enum Preparo {
     Responder,
+    /// Só responde depois do aviso do teste.
+    ResponderDepois,
     Falhar,
     Prender,
     /// Ocupa a thread, como uma conta demorada.
@@ -44,6 +47,7 @@ struct Falso {
     /// Os modelos perguntados, na ordem.
     fichas: Arc<Mutex<Vec<String>>>,
     preparo: Preparo,
+    aviso: Arc<Notify>,
     comecou: Mutex<mpsc::Sender<(Id, Option<String>)>>,
     soltou: Mutex<mpsc::Sender<()>>,
 }
@@ -58,6 +62,7 @@ impl Drop for Solto {
 
 struct Cena {
     cerebro: Arc<Cerebro>,
+    aviso: Arc<Notify>,
     comecou: Comecos,
     soltou: mpsc::Receiver<()>,
 }
@@ -70,6 +75,7 @@ fn falso(preparo: Preparo) -> (Falso, Comecos, mpsc::Receiver<()>) {
     let falso = Falso {
         fichas: Arc::default(),
         preparo,
+        aviso: Arc::default(),
         comecou: comecou.into(),
         soltou: soltou.into(),
     };
@@ -79,6 +85,7 @@ fn falso(preparo: Preparo) -> (Falso, Comecos, mpsc::Receiver<()>) {
 fn cena(preparo: Preparo) -> Cena {
     let (falso, comecou, soltou) = falso(preparo);
     Cena {
+        aviso: falso.aviso.clone(),
         cerebro: Cerebro::com(vec![Arc::new(falso)], configuracao(Some(0.9))).unwrap(),
         comecou,
         soltou,
@@ -116,6 +123,10 @@ impl Provedor for Falso {
             comecou.send((Handle::current().id(), thread)).unwrap();
             match self.preparo {
                 Preparo::Responder => Ok(()),
+                Preparo::ResponderDepois => {
+                    self.aviso.notified().await;
+                    Ok(())
+                }
                 Preparo::Falhar => Err(Falha::ChaveInvalida),
                 Preparo::Prender => pending().await,
                 Preparo::Ocupar => {
@@ -274,11 +285,12 @@ async fn o_que_ja_foi_cancelado_nao_responde() {
 fn o_cancelamento_ganha_da_resposta_que_chegou_junto() {
     // Sem a ordem certa, a resposta ganharia em metade das vezes.
     for _ in 0..20 {
-        let cena = cena(Preparo::Responder);
+        let cena = cena(Preparo::ResponderDepois);
         let cancelamento = Cancelamento::new().unwrap();
         let mut preparar = pin!(cena.cerebro.preparar_ate(cancelamento.clone()));
         let mut contexto = Context::from_waker(Waker::noop());
         assert!(preparar.as_mut().poll(&mut contexto).is_pending());
+        cena.aviso.notify_one();
         cena.soltou.recv_timeout(PRAZO).unwrap();
         // Dá tempo de o runtime guardar a resposta, que ninguém leu ainda.
         thread::sleep(Duration::from_millis(20));
