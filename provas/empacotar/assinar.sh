@@ -6,7 +6,6 @@ set -euo pipefail
 pacote=$1 sha256=$2 app=$3.app identificador=$4 saida=$6
 certificado=$(cd "$(dirname "$5")" && pwd)/$(basename "$5")
 programa=$app/Contents/MacOS/$3
-raiz=$PWD
 
 falhar() {
   echo "assinar: $1" >&2
@@ -17,17 +16,15 @@ falhar() {
   falhar "o pacote não é o que a compilação entregou"
 [ "$(stat -f %z "$pacote")" -le 41943040 ] || falhar "o pacote passa de 40 MB"
 
-# Os nomes são conferidos antes de abrir o zip. Um arquivo a mais ou repetido derruba a assinatura.
-# O mesmo programa lista e extrai, para os dois verem sempre as mesmas entradas.
-lista=$(printf '%s\n' "$app/" "$app/Contents/"{,Info.plist,MacOS/,_CodeSignature/,_CodeSignature/CodeResources} "$programa")
-[ "$(unzip -Z1 "$pacote" | sort)" = "$(sort <<<"$lista")" ] || falhar "o pacote tem arquivos fora da lista"
-[ -z "$(unzip -Z "$pacote" | grep '^l')" ] || falhar "o pacote tem um link"
-
 pasta=$(mktemp -d)
 chaveiro=$pasta/assinatura.keychain-db
 trap 'security delete-keychain "$chaveiro" 2>/dev/null || true; rm -rf "$pasta"' EXIT
-unzip -q "$pacote" -d "$pasta/pacote"
-cd "$pasta/pacote"
+raiz=$PWD
+unzip -q "$pacote" -d "$pasta/pacote" && cd "$pasta/pacote" && [ -z "$(find . -type l)" ] ||
+  falhar "o pacote tem um link ou não abre"
+# A conferência olha o que foi extraído, sem confiar no que o zip diz de si. Nada pode sobrar nem faltar.
+lista=$(printf '%s\n' . "./$app" "./$app/Contents"{,/Info.plist,/MacOS,/_CodeSignature,/_CodeSignature/CodeResources} "./$programa")
+[ "$(find . | sort)" = "$(sort <<<"$lista")" ] || falhar "o pacote tem arquivos fora da lista"
 [ "$(plutil -extract CFBundleIdentifier raw "$app/Contents/Info.plist")" = "$identificador" ] ||
   falhar "o identificador do app não é $identificador"
 [ "$(lipo -archs "$programa")" = arm64 ] || falhar "o programa não é só para chip Apple"

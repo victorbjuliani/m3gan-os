@@ -60,10 +60,10 @@ sha256=$(printf '0%.0s' {1..64}) recusar "outro SHA-256" "não é o que a compil
 chave=outro recusar "a chave de outro certificado" "a chave não é a do certificado"
 copiar && touch "caso/$nome/Contents/MacOS/extra" && empacotar
 recusar "um arquivo a mais" "arquivos fora da lista"
-copiar && ln -s /etc/hosts "caso/$nome/Contents/atalho" && empacotar
-recusar "um link a mais" "arquivos fora da lista"
 copiar && rm "caso/$nome/Contents/Info.plist" && ln -s "$original/Contents/Info.plist" "caso/$nome/Contents/" && empacotar
-recusar "um link com nome da lista" "o pacote tem um link"
+recusar "um link para fora" "tem um link ou não abre"
+copiar && rm "caso/$nome/Contents/Info.plist" && ln -s "MacOS/$programa" "caso/$nome/Contents/Info.plist" && empacotar
+recusar "um link para dentro" "tem um link ou não abre"
 copiar && mkdir "caso/$nome/Contents/vazia" && empacotar
 recusar "uma pasta a mais" "arquivos fora da lista"
 copiar && empacotar && touch .oculto && zip -q pacote.zip .oculto
@@ -80,7 +80,8 @@ entrada += nome + dado
 final = zip_[lista:fim] + zip_[fim : fim + 16] + struct.pack("<I", lista + len(entrada)) + zip_[fim + 20 :]
 open("pacote.zip", "wb").write(zip_[:lista] + entrada + final)
 FIM
-assinar && rm -rf aberto && ditto -x -k saida.zip aberto
+assinar
+ditto -x -k saida.zip aberto
 [ -z "$(find aberto -name escondido)" ] || { echo "FALHOU: a entrada escondida foi assinada" && exit 1; }
 echo "ok: uma entrada fora da lista do zip não chega ao pacote"
 copiar && plutil -replace CFBundleIdentifier -string outro.app "caso/$nome/Contents/Info.plist" && empacotar
