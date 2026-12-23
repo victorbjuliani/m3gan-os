@@ -34,7 +34,7 @@ A parte comum fica em `nucleo/`, um workspace Rust com uma caixa por assunto em 
 - Swift no Linux, na raiz do repositório: `mac/ponte.sh && docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD/mac":/w -w /w swift:6.1-noble swift test`.
 - Licenças das dependências, dentro de `nucleo/`: `cargo deny check licenses sources`, com a lista aceita em `nucleo/deny.toml`.
 - Dependência nova entra em `nucleo/Cargo.toml` com versão exata, e a caixa a pede com `workspace = true`.
-- A CI (`.github/workflows/nucleo.yml`) roda em toda PR e na `main`. No Linux, roda tudo isso. No Mac, os testes das caixas `estados`, `comandos`, `modelo`, `plano`, `risco` e `ponte` e os do Swift, e confere a biblioteca e o executável para chip Apple. No Windows, só compila a parte comum.
+- A CI (`.github/workflows/nucleo.yml`) roda em toda PR e na `main`. No Linux, roda tudo isso. No Mac, os testes das caixas `estados`, `comandos`, `modelo`, `plano`, `risco` e `ponte` e os do Swift e, em outro job, confere a biblioteca e o executável para chip Apple. No Windows, só compila a parte comum.
 
 ## App de Mac
 
