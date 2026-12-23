@@ -45,7 +45,9 @@ pub struct Pergunta {
 pub struct Escolha {
     /// Posição em [`Pergunta::opcoes`]. Vazio quer dizer que nenhuma serve.
     pub opcao: Option<usize>,
-    /// De 0 a 1.
+    /// De 0 a 1, dada pelo próprio modelo. Um limite só vale para resposta que aponta uma opção.
+    /// Quando nenhuma serve, o Haiku quase sempre dá confiança baixa, mesmo acertando, e três
+    /// redações do pedido não resolveram isso (issues 54 e 73).
     pub confianca: f64,
 }
 
