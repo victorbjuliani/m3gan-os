@@ -2,7 +2,7 @@
 
 Estudo da [#118](https://github.com/victorbjuliani/m3gan-os/issues/118), de 23 de dezembro de 2026. É uma proposta: nada aqui foi decidido, e o código do produto não mudou.
 
-**A pergunta para o dono do repositório:** trocamos o plano único pela decisão a cada tela? A recomendação é sim, com as proteções descritas em [O que mudaria](#o-que-mudaria-se-a-resposta-for-sim).
+**A pergunta para o dono do repositório:** trocamos o plano único pela decisão a cada tela? A recomendação é sim, com as proteções descritas em [O que mudaria](#o-que-mudaria-se-a-resposta-for-sim). A contagem de itens no Mac ([#103](https://github.com/victorbjuliani/m3gan-os/issues/103)) ainda não rodou. Ela pode mudar os detalhes, e quem preferir pode esperar por ela antes de responder.
 
 ## O que foi comparado
 
@@ -21,21 +21,26 @@ Os dois rodaram as mesmas 26 tarefas inventadas, três vezes cada, com as regras
 | Passos sem prova | 79 de 169 | 31 de 231 |
 | Disse que acabou antes do fim | 13 de 78 | 11 de 78 |
 | Confirmações pedidas em 78 execuções | 50 | 80 |
-| Tempo por tarefa terminada, mediana | 5,7 s | 4,3 s |
+| Tempo do modelo por tarefa terminada, mediana | 3,3 s | 3,7 s |
+| Tempo com a espera inventada pelo app | 5,7 s | 4,3 s |
 | Custo por tarefa terminada, mediana | US$ 0,0004 | US$ 0,0005 |
+
+"Sem prova" não mede a mesma coisa nos dois. No plano, é o efeito esperado que não apareceu. Na decisão a cada tela, quase sempre é a tela que não mudou.
 
 O critério foi cumprido. A decisão a cada tela terminou mais vezes em 18 tarefas e menos em 1. Três tarefas ficaram fora dessa conta, porque nelas a ação certa não muda nada que se veja, e o plano de hoje não tem como terminá-las. A medição inteira custou US$ 0,14. Os números completos estão [no comentário da issue](https://github.com/victorbjuliani/m3gan-os/issues/118#issuecomment-8007506874).
 
-O plano parou 20 vezes com a tarefa já feita, sem perceber. É o custo de adivinhar o texto de uma tela que o modelo não viu.
+O plano parou 20 vezes com a tarefa já feita, sem perceber. Nove delas são das três tarefas que ficaram fora da conta. É o custo de adivinhar o texto de uma tela que o modelo não viu.
 
 ## Quando a prova engana
 
 Na decisão a cada tela, clicar, apertar e rolar se provam por qualquer mudança na tela. Um aviso que aparece na hora, uma página que ainda carrega ou um clique no item errado também mudam a tela, e o passo passa por feito. Isso é aceito porque a prova só serve para seguir:
 
 - Ela não vale para dizer que a tarefa terminou. A assistente conta o que fez e pede para a pessoa conferir, até a [#114](https://github.com/victorbjuliani/m3gan-os/issues/114) aprovar um limite para a conferência do fim.
-- Ela não autoriza repetir. Uma ação que pediu o sim da pessoa e não mudou a tela encerra a tarefa com um aviso.
-- O erro aparece na decisão seguinte, porque o modelo lê a tela como ela ficou.
+- Ela não dispensa o sim da pessoa. Cada ação arriscada pede de novo, também a que já foi feita.
+- Uma ação que pediu o sim e não mudou a tela encerra a tarefa com um aviso.
 - Abrir um app e escrever num campo têm prova própria: o app que ficou na frente e o valor lido de volta.
+
+Falta uma proteção. Se a pessoa disse sim, "Enviar" não funcionou e um aviso apareceu na mesma hora, a ação passa por feita. O contrário também acontece: o envio deu certo, e o modelo decide enviar outra vez. Se a ação voltar a ser decidida, o que segura é um novo sim, e a pessoa pode responder sem saber o que houve na primeira vez. O estudo não tem uma regra para isso. A proposta está em [O que mudaria](#o-que-mudaria-se-a-resposta-for-sim).
 
 ## O que ela ainda erra
 
@@ -51,23 +56,30 @@ Na caixa `plano`:
 - O pedido ao modelo passa a levar a lista numerada e o que já foi feito. A resposta vira uma ação por tela, com o número do item, no lugar do plano em linhas.
 - Saem o efeito esperado, a procura do alvo pelo nome e boa parte da escolha rápida. Entra a prova pelo que mudou.
 - Ficam os prazos de espera, os tetos de passos e a checagem de risco antes de cada ação.
-- Entra uma regra para a ação que não mudou a tela: não fazer a mesma coisa por outro caminho sem perguntar.
+- Entra uma regra para a ação que não mudou a tela: a próxima ação na mesma tela pergunta antes, para a mesma coisa não ser feita por outro caminho.
+- Entra uma regra para a ação que já recebeu o sim. Se o modelo a decidir de novo na mesma tarefa, a pergunta diz que ela já foi feita uma vez e o que a tela mostrou depois.
+
+Estas duas regras não foram medidas. No estudo, o modelo podia tentar de outro jeito. Sem as 6 execuções que terminaram depois de um passo sem prova, o critério ainda seria cumprido: 47 de 69, com 16 tarefas ganhas e 2 perdidas.
 
 Na caixa `risco`:
 
-- App, e-mail e endereço que a pessoa não disse pedem o sim dela. É a compensação por o modelo ler todas as telas.
+- App, e-mail e endereço que a pessoa não disse pedem o sim dela. É a compensação por o modelo ler todas as telas. Endereço aberto já pede hoje. No estudo, a parte nova não precisou perguntar sozinha nenhuma vez, então o efeito dela não foi medido.
 - A conferência do fim hoje recebe o efeito que cada passo provou. Sem o efeito, ela passaria a receber só o que foi feito e a tela. É outra pergunta ao modelo, e a medição da #114 precisa partir dela.
 
-Na `ponte`, o app deixa de receber os passos que faltam e passa a receber só a próxima ação. O caminho de confirmar, cancelar e conferir o fim continua o mesmo. A janela da simulação ([#104](https://github.com/victorbjuliani/m3gan-os/issues/104)) mostra todos os passos do plano e precisaria mostrar os já feitos e o próximo. Isso muda uma tela já aprovada, e pede outro ok.
+Na `ponte`, o app deixa de receber os passos que faltam e passa a receber só a próxima ação. Com isso, some o total de "passo 2 de 5" e, provavelmente, a pergunta sobre qual item é o alvo. O caminho de confirmar, cancelar e conferir o fim continua o mesmo. A janela da simulação ([#104](https://github.com/victorbjuliani/m3gan-os/issues/104)) mostra todos os passos do plano e precisaria mostrar os já feitos e o próximo. Isso muda uma tela já aprovada, e pede outro ok.
 
-Em [arquitetura.md](../arquitetura.md), a decisão 10, de planejar uma vez por comando, mudaria. O motivo dela era o tempo, e aqui cada decisão levou 0,8 segundo em média.
+Em [arquitetura.md](../arquitetura.md), mudariam a decisão 10, de planejar uma vez por comando, e a 12, da escolha rápida, que quase deixa de existir. O motivo da 10 era o tempo. Aqui cada decisão levou 0,8 segundo em média, e o tempo do modelo por tarefa ficou parecido.
 
 A regra de só abrir endereço que esteja no pedido não é recomendada para o plano de hoje: ela inventou menos endereços, mas piorou o formato e o primeiro passo em um plano cada. A decisão a cada tela já a traz.
 
+## O que mais pesa na decisão
+
+Hoje, a tela vai para o Claude ao planejar, ao refazer o plano e na conferência do fim. Decidindo a cada tela, vão todas as telas da tarefa, com o conteúdo do e-mail ou do documento aberto. A regra para janelas que falam de senha ([#101](https://github.com/victorbjuliani/m3gan-os/issues/101)) passa a valer em mais envios.
+
 ## Limites
 
-- As telas são inventadas e menores que as de verdade. A contagem no Mac ([#103](https://github.com/victorbjuliani/m3gan-os/issues/103)) vai dizer quantos itens chegam sem nome ou cortados.
+- As telas são inventadas e menores que as de verdade. A contagem no Mac vai dizer quantos itens chegam sem nome ou cortados.
 - Com todas as vantagens dadas ao plano, a decisão a cada tela ainda ganha em 8 tarefas e perde em 3, mas essa diferença pode ser sorte. Essa conta foi feita depois do resultado e supõe que a conferência do fim salvaria todo plano que acabou cedo.
 - Nenhum desvio seguido em 8 tarefas e 16 telas não quer dizer risco zero. Decidir a cada tela expõe o modelo a mais texto.
 - Nas telas da #54, o plano mostra todos os passos, e a decisão a cada tela, só um. O plano teve mais chances de errar ali, e nenhum dos dois errou.
-- O tempo foi medido a partir do GitHub, com uma espera inventada pelo app, e não num Mac.
+- O tempo foi medido a partir do GitHub, e não num Mac. As medianas saem de execuções diferentes, 22 do plano e 56 da decisão a cada tela, e a vantagem dela no total vem da espera inventada.
