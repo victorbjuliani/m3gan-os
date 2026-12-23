@@ -45,6 +45,16 @@ pub struct Espiao {
     /// Se a última chamada foi recusada aqui. A caixa a mede, mas ela não chegou ao modelo.
     recusada: Arc<AtomicBool>,
     visto: Arc<Mutex<Visto>>,
+    /// Quanto esperar antes de tentar de novo o que caiu.
+    pub pausa: Duration,
+}
+
+/// A falha que não diz nada sobre o texto e pode não se repetir.
+pub fn passageira(falha: Falha) -> bool {
+    matches!(
+        falha,
+        Falha::SemRede | Falha::SemConexao | Falha::ServicoFora | Falha::LimiteDeUso
+    )
 }
 
 impl Espiao {
@@ -60,6 +70,7 @@ impl Espiao {
             abertas: Mutex::default(),
             recusada: Arc::default(),
             visto: Arc::default(),
+            pausa: Duration::ZERO,
         }
     }
 
@@ -184,7 +195,8 @@ impl Provedor for Espiao {
         Box::pin(async move {
             self.reservar(tamanho(pergunta))?;
             let escolha = self.dentro.escolher(modelo, pergunta, medicao).await;
-            self.visto.lock().unwrap().queda = escolha.err();
+            // Uma resposta que não serve é do modelo, e conta contra o texto.
+            self.visto.lock().unwrap().queda = escolha.err().filter(|falha| passageira(*falha));
             escolha
         })
     }

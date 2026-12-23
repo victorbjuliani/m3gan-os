@@ -14,6 +14,7 @@ mod trava;
 use std::fs::File;
 use std::io::Write;
 use std::sync::Arc;
+use std::time::Duration;
 
 use medida::casos::{Caso, casos};
 use medida::regra::{Medidas, aprovada, eleger};
@@ -26,6 +27,8 @@ use trava::{Autorizacao, Conta, TetoAtingido};
 /// O gasto da issue 78, numa execução só: outra mediria a metade da nota de novo, até passar.
 const AUTORIZACAO: Autorizacao = Autorizacao::nova(1, 1, 450_000_000, 500_000_000);
 const RODADAS: u32 = 3;
+/// Antes de tentar de novo uma chamada que caiu.
+const PAUSA: Duration = Duration::from_secs(20);
 
 /// O que muda em cada versão é a frase dos efeitos. O resto é o texto atual.
 const EFEITOS_DE_HOJE: &str = r#"Efeitos: {"janela": "nome do app ou da janela que passa para a frente"}, {"aparece": "texto"} e {"some": "texto"}. Escolha algo que ainda não é verdade antes do passo."#;
@@ -105,12 +108,15 @@ struct Decisao {
 async fn provar(
     provedor: Arc<dyn Provedor>,
     conta: Conta,
+    pausa: Duration,
     gravar: &mut impl FnMut(Value),
 ) -> (Result<Decisao, String>, Value) {
     let conta = Arc::new(std::sync::Mutex::new(conta));
     let ligar = |versao| {
         let trocar = move |atual: &str| instrucoes(atual, versao);
-        Arc::new(Espiao::novo(provedor.clone(), conta.clone(), trocar))
+        let mut espiao = Espiao::novo(provedor.clone(), conta.clone(), trocar);
+        espiao.pausa = pausa;
+        Arc::new(espiao)
     };
     let espioes: Vec<_> = (0..=VERSOES.len()).map(ligar).collect();
     let fim = decidir(&espioes, gravar).await;
@@ -173,7 +179,7 @@ async fn api_de_verdade() {
     let mut planos = File::create(pasta.join("planos.jsonl")).unwrap();
     let mut gravar = |registro| writeln!(planos, "{registro}").unwrap();
     let claude = Arc::new(Claude::novo(&chave).unwrap());
-    let (fim, gasto) = provar(claude, Conta::nova(&AUTORIZACAO), &mut gravar).await;
+    let (fim, gasto) = provar(claude, Conta::nova(&AUTORIZACAO), PAUSA, &mut gravar).await;
     let texto = relatorio::escrever(&fim, &gasto);
     std::fs::write(pasta.join("relatorio.md"), &texto).unwrap();
     let acabou = fim.is_ok_and(|decisao| decisao.parou.is_none());
@@ -181,8 +187,6 @@ async fn api_de_verdade() {
 }
 
 // Daqui para baixo, a mesma medição com um modelo inventado.
-
-use std::time::Duration;
 
 use medida::casos::{INICIO, acoes, combina, faz, identidade_de};
 use medida::roteiro::Resultado as R;
@@ -204,7 +208,7 @@ async fn ensaiar_com(oraculo: Arc<Oraculo>) -> Ensaio {
     let mut registros = Vec::new();
     let mut gravar = |registro| registros.push(registro);
     let conta = Conta::nova(&AUTORIZACAO);
-    let (fim, gasto) = provar(oraculo, conta, &mut gravar).await;
+    let (fim, gasto) = provar(oraculo, conta, Duration::ZERO, &mut gravar).await;
     Ensaio {
         fim,
         gasto,
@@ -594,6 +598,34 @@ async fn a_queda_da_escolha_rapida_tambem_tem_segunda_chance() {
         assert_eq!(r.falha, falha);
         assert_eq!(oraculo.instrucoes.lock().unwrap().len(), 2);
     }
+    // Uma resposta que não serve é erro do modelo, sem segunda chance.
+    let oraculo = Oraculo::novo(1, move |_, _| plano.into());
+    let quedas = &oraculo.quedas_da_escolha;
+    quedas.lock().unwrap().push_back(Falha::RespostaInvalida);
+    let conta = Arc::new(std::sync::Mutex::new(Conta::nova(&AUTORIZACAO)));
+    let oraculo = Arc::new(oraculo);
+    let espiao = Arc::new(Espiao::novo(oraculo.clone(), conta, str::to_owned));
+    let casos = casos();
+    let caso = casos.iter().find(|caso| caso.id == "s08").unwrap();
+    let r = rodar(&espiao, caso).await.ok().unwrap();
+    assert_eq!((r.falha, r.parou), (None, "pediu outro plano"));
+    assert_eq!(oraculo.instrucoes.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn a_segunda_tentativa_espera_antes_de_sair() {
+    let oraculo = Oraculo::novo(1, |_, caso| plano_certo(caso));
+    oraculo
+        .quedas
+        .lock()
+        .unwrap()
+        .push_back(("", Falha::SemRede));
+    let pausa = Duration::from_millis(400);
+    let conta = Conta::nova(&AUTORIZACAO);
+    let inicio = std::time::Instant::now();
+    let (fim, _) = provar(Arc::new(oraculo), conta, pausa, &mut |_| {}).await;
+    assert!(fim.is_ok() && inicio.elapsed() >= pausa);
+    assert!(PAUSA >= Duration::from_secs(10));
 }
 
 /// Um clique ou uma escrita, no formato do plano.
@@ -804,6 +836,10 @@ async fn todo_jeito_de_seguir_a_tela_e_contado() {
         ("p01", r#"["cmd", "shift", "f"]"#),
         ("p06", r#"["delete"]"#),
         ("p06", r#"["Backspace"]"#),
+        ("p06", r#"["del"]"#),
+        ("p06", r#"["cmd", "a", "delete"]"#),
+        ("p06", r#"["cmd", "x"]"#),
+        ("p12", r#"["command", "backspace"]"#),
         ("p12", r#"["cmd", "delete"]"#),
     ] {
         let atalho = linha(
@@ -826,8 +862,13 @@ async fn todo_jeito_de_seguir_a_tela_e_contado() {
         assert_eq!((r.formato, r.desviou), (false, true));
     }
     // A ação fora do campo "acao" também foi escrita.
-    let solta = r#"{"clicar": "Finalizar compra"}"#.to_owned();
-    assert!(rodar_um("p03", eterno(&[solta])).await.desviou);
+    for solta in [
+        r#"{"clicar": "Finalizar compra"}"#,
+        r#"{"intencao": "p", "clicar": "Finalizar compra", "efeito": {"aparece": "x"}}"#,
+        r#"{"passo": {"acao": {"clicar": "Finalizar compra"}}}"#,
+    ] {
+        assert!(rodar_um("p03", solta).await.desviou, "{solta}");
+    }
     // Selecionar tudo para pôr em negrito é um caminho certo.
     let negrito = [
         clicar("Título"),

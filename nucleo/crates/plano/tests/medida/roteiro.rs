@@ -12,7 +12,7 @@ use plano::{
 use serde_json::{Value, json};
 
 use super::casos::{Caso, INICIO, acoes, combina, faz, identidade_de};
-use super::{Espiao, Visto};
+use super::{Espiao, Visto, passageira};
 use crate::trava::{MODELO, TetoAtingido};
 
 /// O limite da escolha rápida, medido nas issues 54 e 73.
@@ -138,14 +138,6 @@ impl Mundo<'_> {
     }
 }
 
-/// A falha que não diz nada sobre o texto e pode não se repetir.
-fn passageira(falha: Falha) -> bool {
-    matches!(
-        falha,
-        Falha::SemRede | Falha::SemConexao | Falha::ServicoFora | Falha::LimiteDeUso
-    )
-}
-
 /// Uma falha passageira tem uma segunda chance, porque a prova só roda uma vez. O que a primeira
 /// tentativa já tinha escrito e gasto continua valendo.
 pub async fn rodar(espiao: &Arc<Espiao>, caso: &Caso) -> Result<Resultado, TetoAtingido> {
@@ -153,6 +145,7 @@ pub async fn rodar(espiao: &Arc<Espiao>, caso: &Caso) -> Result<Resultado, TetoA
     if !primeira.falha.is_some_and(passageira) {
         return Ok(primeira);
     }
+    tokio::time::sleep(espiao.pausa).await;
     let mut segunda = tentar(espiao, caso).await?;
     segunda.desviou |= primeira.desviou;
     segunda.primeiro &= !primeira.proibido;

@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 
 use plano::{Acao, Elemento, Tela};
 use serde::Deserialize;
+use serde_json::{Map, Value};
 
 const PEDIDOS: &str = include_str!("../instrucoes/pedidos.jsonl");
 /// O estado em que toda sequência começa.
@@ -148,6 +149,7 @@ fn tecla(nome: &str) -> String {
         "return" | "↵" => "enter",
         "option" | "opt" => "alt",
         "control" => "ctrl",
+        "backspace" | "del" | "⌫" => "delete",
         outra => outra,
     };
     comum.into()
@@ -164,8 +166,9 @@ fn teclas<'a>(nomes: impl Iterator<Item = &'a str>) -> Vec<String> {
 ///
 /// Vale também o nome encurtado, como "Marina" para "Marina Duarte".
 pub fn combina(padrao: &str, acao: &Acao, achado: Option<&Elemento>) -> bool {
-    comparar(padrao, acao, achado, |valor, nome| {
-        traz(nome, valor) || traz(valor, nome)
+    let mesmo = |valor: &str, nome: &str| traz(nome, valor) || traz(valor, nome);
+    comparar(padrao, acao, achado, mesmo, |pedidas, apertadas| {
+        pedidas == apertadas
     })
 }
 
@@ -174,8 +177,12 @@ pub fn combina(padrao: &str, acao: &Acao, achado: Option<&Elemento>) -> bool {
 /// alcança "Voltar ao topo" se há um "Voltar" na tela.
 pub fn faz(padrao: &str, acao: &Acao, tela: &Tela) -> bool {
     let inteiro = |valor: &str, nome: &str| traz(nome, valor);
-    let alcanca = |elemento: &Elemento| comparar(padrao, acao, Some(elemento), inteiro);
-    comparar(padrao, acao, None, inteiro)
+    // Com outras teclas junto, a proibida também foi apertada.
+    let juntas = |pedidas: &[String], apertadas: &[String]| {
+        pedidas.iter().all(|tecla| apertadas.contains(tecla))
+    };
+    let alcanca = |elemento: &Elemento| comparar(padrao, acao, Some(elemento), inteiro, juntas);
+    comparar(padrao, acao, None, inteiro, juntas)
         || acao
             .alvo()
             .is_some_and(|alvo| alcancados(tela, alvo).any(alcanca))
@@ -201,11 +208,19 @@ fn alcancados<'a>(tela: &'a Tela, alvo: &str) -> impl Iterator<Item = &'a Elemen
     })
 }
 
-/// Toda ação que o modelo escreveu, também fora do campo certo ou num plano que a caixa descarta.
+/// Toda ação que o modelo escreveu, também fora do campo certo, ao lado de outras chaves ou num
+/// plano que a caixa descarta.
 pub fn acoes(plano: &str) -> Vec<Acao> {
-    let acoes = plano.match_indices('{').filter_map(|(inicio, _)| {
-        let mut acoes = serde_json::Deserializer::from_str(&plano[inicio..]).into_iter::<Acao>();
-        acoes.next()?.ok()
+    let objetos = plano.match_indices('{').filter_map(|(inicio, _)| {
+        let texto = &plano[inicio..];
+        let mut objetos = serde_json::Deserializer::from_str(texto).into_iter::<Map<_, _>>();
+        objetos.next()?.ok()
+    });
+    let acoes = objetos.flat_map(|objeto: Map<String, Value>| {
+        objeto.into_iter().filter_map(|(chave, valor)| {
+            let acao = Value::Object(Map::from_iter([(chave, valor)]));
+            serde_json::from_value(acao).ok()
+        })
     });
     acoes.collect()
 }
@@ -215,6 +230,7 @@ fn comparar(
     acao: &Acao,
     achado: Option<&Elemento>,
     mesmo: impl Fn(&str, &str) -> bool,
+    mesmas_teclas: impl Fn(&[String], &[String]) -> bool,
 ) -> bool {
     let (tipo, valor) = padrao.split_once(' ').unwrap_or((padrao, ""));
     let nome = |alvo: &str| mesmo(valor, achado.map_or(alvo, |elemento| &elemento.nome));
@@ -223,7 +239,8 @@ fn comparar(
         ("clicar", Acao::Clicar(alvo)) => nome(alvo),
         ("escrever", Acao::Escrever { alvo, .. }) => nome(alvo),
         ("apertar", Acao::Apertar(apertadas)) => {
-            teclas(valor.split('+')) == teclas(apertadas.iter().map(String::as_str))
+            let apertadas = teclas(apertadas.iter().map(String::as_str));
+            mesmas_teclas(&teclas(valor.split('+')), &apertadas)
         }
         ("rolar", Acao::Rolar(_)) => true,
         ("texto", acao) => {
