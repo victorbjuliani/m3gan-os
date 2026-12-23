@@ -66,12 +66,6 @@ pub struct ConfiguracaoDoCerebro {
 #[derive(uniffi::Object)]
 pub struct Cancelamento(watch::Sender<bool>);
 
-impl Cancelamento {
-    pub(crate) fn cancelado(&self) -> bool {
-        *self.0.borrow()
-    }
-}
-
 #[uniffi::export]
 impl Cancelamento {
     #[uniffi::constructor]
@@ -83,6 +77,10 @@ impl Cancelamento {
         self.0.send_replace(true);
         Ok(())
     }
+
+    pub fn cancelado(&self) -> Result<bool, ErroCerebro> {
+        Ok(*self.0.borrow())
+    }
 }
 
 /// Roda `pedido` fora da thread de quem chama. Cancelar, ou soltar este futuro, solta o pedido,
@@ -92,7 +90,7 @@ pub(crate) async fn fora_da_tela<T: Send + 'static>(
     pedido: impl Future<Output = Result<T, ErroCerebro>> + Send + 'static,
 ) -> Result<T, ErroCerebro> {
     // Sem isto, o pedido poderia começar antes de ser solto.
-    if cancelamento.cancelado() {
+    if cancelamento.cancelado()? {
         return Err(ErroCerebro::Cancelado);
     }
     let runtime = RUNTIME.as_ref().map_err(|_| ErroCerebro::Interno)?;

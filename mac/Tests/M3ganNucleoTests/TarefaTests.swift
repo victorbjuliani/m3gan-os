@@ -141,6 +141,28 @@ struct TarefaTests {
             try await tarefa.proximo(tela: tela(["Abrir"]))
         }
     }
+
+    @Test("Cancelar com a resposta pronta e a thread da tela ocupada não entrega concluído", arguments: [true, false])
+    @MainActor
+    func respostaPronta(pelaTask: Bool) async throws {
+        let tarefa = try tarefa(provedor(.responder, abrir))
+        _ = try await tarefa.proximo(tela: tela(["Abrir"]))
+        guard case .agir(let liberado, _) = try await tarefa.proximo(tela: tela(["Abrir"])).agora
+        else { throw Inesperado() }
+        _ = try liberado.tirar()
+        let lida = tela(["Abrir"], texto: "Lida")
+        guard case .esperar = try await tarefa.proximo(tela: lida).agora else { throw Inesperado() }
+
+        let espera = Task { @MainActor in try await tarefa.proximo(tela: lida) }
+        await Task.yield()
+        // A conferência diz que terminou enquanto a thread da tela está ocupada.
+        ocuparATela()
+        if pelaTask { espera.cancel() } else { try tarefa.cancelar() }
+        await #expect(throws: ErroCerebro.Cancelado) { try await espera.value }
+        await #expect(throws: ErroCerebro.Cancelado) { try await tarefa.proximo(tela: lida) }
+    }
 }
+
+@MainActor private func ocuparATela() { usleep(300_000) }
 
 private struct Inesperado: Error {}

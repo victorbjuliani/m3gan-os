@@ -112,7 +112,13 @@ async fn a_tela_que_nao_assenta_nunca_vira_concluido() {
         sleep(Duration::from_millis(1600)).await;
     }
     assert_eq!(nome(&agora), "sem confirmação");
+    // E a tarefa acabou: a tela parada não traz outra conferência nem outro plano.
+    for _ in 0..3 {
+        let agora = seguir(&tarefa, &com("Lida")).await;
+        assert_eq!(nome(&agora), "sem confirmação");
+    }
     assert!(modelo.conferencias.lock().unwrap().is_empty());
+    assert_eq!(modelo.pedidos.lock().unwrap().len(), 1);
 }
 
 #[tokio::test]
@@ -160,4 +166,5 @@ async fn panico_na_conferencia_chega_como_erro() {
     let erro = tarefa.clone().proximo_ate(com("Lida"), None).await.err();
     assert_eq!(erro, Some(ErroCerebro::Interno));
     assert_eq!(modelo.conferencias.lock().unwrap().len(), 1);
+    assert_eq!(modelo.pedidos.lock().unwrap().len(), 1);
 }

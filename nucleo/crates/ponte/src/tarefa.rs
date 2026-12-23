@@ -113,10 +113,10 @@ pub enum Agora {
     },
     /// A tarefa chegou a um teto. O texto pergunta à pessoa se ela continua.
     Continuar { pergunta: u64, texto: String },
-    /// A conferência achou prova de cada parte da tarefa, que acabou.
+    /// A conferência achou prova de cada parte da tarefa. É o fim dela.
     Concluido,
-    /// O plano acabou, e não dá para saber se a tarefa terminou. O motivo só vem se foi uma
-    /// falha que impediu a conferência.
+    /// O plano acabou, e não dá para saber se a tarefa terminou. Também é o fim dela. O motivo
+    /// só vem se foi uma falha que impediu a conferência.
     SemConfirmacao { motivo: Option<String> },
     /// A tarefa parou. O texto diz à pessoa por quê.
     Parar { texto: String },
@@ -167,7 +167,7 @@ impl PassoLiberado {
         }
         let liberado = &self.controle.liberado;
         let vale = liberado.compare_exchange(self.numero, 0, Ordering::SeqCst, Ordering::SeqCst);
-        if self.controle.cancelamento.cancelado() {
+        if self.controle.cancelamento.cancelado()? {
             return Err(ErroCerebro::Cancelado);
         }
         vale.map_err(|_| ErroCerebro::PassoVencido)?;
@@ -258,15 +258,21 @@ impl TarefaEmAndamento {
         Ok(())
     }
 
-    /// Para a tarefa e não tem volta: fecha o pedido ao modelo, nada mais é entregue, e o passo
-    /// que ainda não foi tirado deixa de valer.
+    /// Para a tarefa e não tem volta: fecha o pedido ao modelo, e o passo que ainda não foi
+    /// tirado deixa de valer. No ator que chamou `proximo`, nada mais é entregue. Cancelando de
+    /// outra thread, uma resposta que já estava saindo ainda pode chegar.
     pub fn cancelar(&self) -> Result<(), ErroCerebro> {
         self.controle.cancelamento.cancelar()
     }
 
+    pub fn cancelamento(&self) -> Result<Arc<Cancelamento>, ErroCerebro> {
+        Ok(self.controle.cancelamento.clone())
+    }
+
     /// No Swift, use `proximo(tela:resposta:)`, que cancela a tarefa se a `Task` for cancelada
-    /// durante a chamada. Uma falha do modelo não acaba com a tarefa, e chamar de novo tenta
-    /// outra vez. Depois de `Interno`, a tarefa não segue mais.
+    /// durante a chamada. Uma falha do modelo ao planejar não acaba com a tarefa, e chamar de
+    /// novo tenta outra vez. Na conferência do fim, ela vira `SemConfirmacao`. Depois de
+    /// `Interno`, a tarefa não segue mais.
     pub async fn proximo_ate(
         self: Arc<Self>,
         tela: Tela,
