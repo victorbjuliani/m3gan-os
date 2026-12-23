@@ -14,6 +14,7 @@ use tokio::runtime::{Handle, Id};
 use tokio::time::timeout;
 
 const HAIKU: &str = "claude-haiku-5-5";
+const SONNET: &str = "claude-sonnet-5-6";
 const CHAVE: &str = "sk-inventada-1234567890";
 const PRAZO: Duration = Duration::from_secs(5);
 
@@ -40,6 +41,8 @@ enum Preparo {
 
 /// Avisa quando um pedido começa, com o runtime em que ele roda, e quando é solto.
 struct Falso {
+    /// Os modelos perguntados, na ordem.
+    fichas: Arc<Mutex<Vec<String>>>,
     preparo: Preparo,
     comecou: Mutex<mpsc::Sender<(Id, Option<String>)>>,
     soltou: Mutex<mpsc::Sender<()>>,
@@ -55,22 +58,30 @@ impl Drop for Solto {
 
 struct Cena {
     cerebro: Arc<Cerebro>,
-    comecou: mpsc::Receiver<(Id, Option<String>)>,
+    comecou: Comecos,
     soltou: mpsc::Receiver<()>,
 }
 
-fn cena(preparo: Preparo) -> Cena {
+type Comecos = mpsc::Receiver<(Id, Option<String>)>;
+
+fn falso(preparo: Preparo) -> (Falso, Comecos, mpsc::Receiver<()>) {
     let (comecou, comecos) = mpsc::channel();
     let (soltou, soltos) = mpsc::channel();
     let falso = Falso {
+        fichas: Arc::default(),
         preparo,
         comecou: comecou.into(),
         soltou: soltou.into(),
     };
+    (falso, comecos, soltos)
+}
+
+fn cena(preparo: Preparo) -> Cena {
+    let (falso, comecou, soltou) = falso(preparo);
     Cena {
         cerebro: Cerebro::com(vec![Arc::new(falso)], configuracao(Some(0.9))).unwrap(),
-        comecou: comecos,
-        soltou: soltos,
+        comecou,
+        soltou,
     }
 }
 
@@ -79,7 +90,8 @@ impl Provedor for Falso {
         "claude"
     }
 
-    fn ficha(&self, _: &str) -> Option<Ficha> {
+    fn ficha(&self, modelo: &str) -> Option<Ficha> {
+        self.fichas.lock().unwrap().push(modelo.into());
         let normal = Tarifa {
             entrada: 0,
             cache_gravado: 0,
@@ -138,7 +150,7 @@ async fn liga_com_o_claude_sem_usar_a_rede() {
 
 #[tokio::test]
 async fn limite_que_falta_ou_nao_serve_e_recusado_ao_ligar() {
-    let outro = HashMap::from([("claude-sonnet-5-6".to_string(), 0.9)]);
+    let outro = HashMap::from([(SONNET.to_string(), 0.9)]);
     let mut casos: Vec<_> = [None, Some(0.0), Some(-0.1), Some(1.01), Some(f64::NAN)]
         .map(configuracao)
         .into();
@@ -164,24 +176,34 @@ async fn limite_que_falta_ou_nao_serve_e_recusado_ao_ligar() {
 #[tokio::test]
 async fn cada_papel_usa_o_modelo_da_configuracao() {
     // O Sonnet sempre raciocina: serve para o plano e não para a escolha.
-    let sonnet = "claude-sonnet-5-6".to_string();
-    let limites = HashMap::from([(sonnet.clone(), 0.9), (HAIKU.into(), 0.9)]);
-    let no_plano = ConfiguracaoDoCerebro {
-        modelo_do_plano: sonnet.clone(),
-        limites: limites.clone(),
-        ..configuracao(None)
+    let no_plano = |limites: &[&str]| ConfiguracaoDoCerebro {
+        modelo_do_plano: SONNET.into(),
+        modelo_da_escolha: HAIKU.into(),
+        limites: limites
+            .iter()
+            .map(|modelo| (modelo.to_string(), 0.9))
+            .collect(),
     };
-    Cerebro::ligar(CHAVE.into(), no_plano).await.unwrap();
-    let na_escolha = ConfiguracaoDoCerebro {
-        modelo_da_escolha: sonnet,
-        limites,
-        ..configuracao(None)
-    };
-    let erro = Cerebro::ligar(CHAVE.into(), na_escolha)
+    let (falso, _comecos, _soltos) = falso(Preparo::Responder);
+    let pedidos = falso.fichas.clone();
+    Cerebro::com(vec![Arc::new(falso)], no_plano(&[HAIKU])).unwrap();
+    assert_eq!(*pedidos.lock().unwrap(), [SONNET, HAIKU]);
+
+    // Só o de quem escolhe precisa de limite.
+    Cerebro::ligar(CHAVE.into(), no_plano(&[HAIKU]))
         .await
-        .err()
         .unwrap();
-    assert_eq!(erro, ErroCerebro::from(Falha::Configuracao));
+    let erro = Cerebro::ligar(CHAVE.into(), no_plano(&[SONNET])).await;
+    let modelo = HAIKU.into();
+    assert_eq!(erro.err(), Some(ErroCerebro::SemLimite { modelo }));
+
+    let na_escolha = ConfiguracaoDoCerebro {
+        modelo_do_plano: HAIKU.into(),
+        modelo_da_escolha: SONNET.into(),
+        ..no_plano(&[SONNET, HAIKU])
+    };
+    let erro = Cerebro::ligar(CHAVE.into(), na_escolha).await;
+    assert_eq!(erro.err(), Some(Falha::Configuracao.into()));
 }
 
 #[tokio::test]

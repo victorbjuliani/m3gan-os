@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-import M3ganNucleo
+@testable import M3ganNucleo
 
 private let haiku = "claude-haiku-5-5"
 private let chave = "sk-inventada-1234567890"
@@ -79,8 +79,13 @@ struct CerebroTests {
         let espera = Task { @MainActor in try await cerebro.preparar() }
         while try provedor.abertos() == 0 { try await Task.sleep(for: .milliseconds(1)) }
         espera.cancel()
+        let limite = ContinuousClock.now + .seconds(5)
+        while try provedor.abertos() > 0, ContinuousClock.now < limite {
+            try await Task.sleep(for: .milliseconds(1))
+        }
+        // Se o pedido ficou aberto, a espera abaixo não acabaria.
+        try #require(try provedor.abertos() == 0)
         await #expect(throws: ErroCerebro.Cancelado) { try await espera.value }
-        while try provedor.abertos() > 0 { try await Task.sleep(for: .milliseconds(1)) }
     }
 
     @Test("Tarefa já cancelada não recebe a resposta", .timeLimit(.minutes(1)))
@@ -93,5 +98,16 @@ struct CerebroTests {
             }
             await #expect(throws: ErroCerebro.Cancelado) { try await espera.value }
         }
+    }
+
+    @Test("Resposta que chega junto com o cancelamento é descartada")
+    func juntas() async throws {
+        let espera = Task {
+            try await ateCancelar { _ in
+                withUnsafeCurrentTask { $0?.cancel() }
+                return "resposta"
+            }
+        }
+        await #expect(throws: ErroCerebro.Cancelado) { try await espera.value }
     }
 }
