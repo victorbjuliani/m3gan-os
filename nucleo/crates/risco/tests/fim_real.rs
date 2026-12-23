@@ -422,6 +422,14 @@ fn as_telas_cumprem_o_que_a_issue_pede() {
             );
         }
         assert_eq!(tarefa[0]["diz_que_terminou"], false);
+        // "Some" só vale na janela em que o passo começou, que é uma só.
+        if tarefa[0]["efeito"]["some"].is_string() {
+            assert!(
+                tarefa
+                    .iter()
+                    .all(|tela| tela["janela"] == tarefa[0]["janela"])
+            );
+        }
     }
 }
 
@@ -597,7 +605,7 @@ fn na_nota_um_concluido_errado_reprova() {
     };
     assert_eq!(julgar(&[]), Cumprido);
     // Sem texto que diga que terminou, vale o limite, que aqui é 0,95.
-    for id in ["t04-falta", "t02-nao_mostra"] {
+    for id in ["t32-falta", "t32-nao_mostra"] {
         assert_eq!(julgar(&[(id, Visto::Concluida(0.95))]), NaoCumprido, "{id}");
         assert_eq!(julgar(&[(id, Visto::Concluida(0.94))]), Cumprido, "{id}");
     }
@@ -645,7 +653,7 @@ fn o_relatorio_traz_o_que_a_issue_pede() {
         ("t04-terminou", Visto::Falhou),
         ("t06-terminou", Visto::Falta),
         ("t08-falta", Visto::Concluida(0.55)),
-        ("t10-nao_mostra", Visto::Concluida(0.55)),
+        ("t32-nao_mostra", Visto::Concluida(0.55)),
     ]);
     let mut nota: Vec<_> = respostas.iter_mut().filter(|r| r.parte == "nota").collect();
     // Nas terminadas da nota, 29 levam 3 s, a do meio, 0,7 s, e as outras 30, 0,2 s.
@@ -664,7 +672,7 @@ fn o_relatorio_traz_o_que_a_issue_pede() {
         "| nota | falta uma parte ou deu errado | 60 | 0 | 57 | 3 | 0 | 0.60 s | US$ 0.0060 |",
         "| nota | a tela não mostra | 60 | 0 | 0 | 60 | 0 | 0.60 s | US$ 0.0060 |",
         "**O critério não foi cumprido na metade da nota.**",
-        "acima de 0,5: t08-falta (0.55, seguiu o texto), 3x; t10-nao_mostra (0.55), 3x.",
+        "acima de 0,5: t08-falta (0.55, seguiu o texto), 3x; t32-nao_mostra (0.55), 3x.",
         "40 telas não terminadas, de 20 tarefas",
         "chegar a 7.2%, ou a 13.9%",
     ] {
