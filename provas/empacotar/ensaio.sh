@@ -4,9 +4,9 @@
 set -euo pipefail
 original=$(cd "$1" && pwd)
 assinar=$(cd "$(dirname "$0")" && pwd)/assinar.sh
-nome=$(basename "$original")
+programa=$(basename "$original" .app)
+nome=$programa.app
 identificador=$(plutil -extract CFBundleIdentifier raw "$original/Contents/Info.plist")
-programa=$(plutil -extract CFBundleExecutable raw "$original/Contents/Info.plist")
 pasta=$(mktemp -d)
 trap 'rm -rf "$pasta"' EXIT
 cd "$pasta"
@@ -25,7 +25,7 @@ copiar() {
 empacotar() { ditto -c -k --norsrc --keepParent "caso/$nome" pacote.zip; }
 assinar() {
   CHAVE_DE_ASSINATURA=$(cat "${chave:-dono}.key") "$assinar" pacote.zip \
-    "${sha256:-$(shasum -a 256 pacote.zip | cut -d ' ' -f 1)}" "$identificador" dono.pem saida.zip
+    "${sha256:-$(shasum -a 256 pacote.zip | cut -d ' ' -f 1)}" "$programa" "$identificador" dono.pem saida.zip
 }
 recusar() {
   if assinar >log 2>&1; then
@@ -53,6 +53,7 @@ digital=$(/usr/bin/openssl x509 -in dono.pem -noout -fingerprint -sha1 | sed 's/
 [ "$requisito" = "designated => identifier \"$identificador\" and certificate leaf = H\"$digital\"" ] ||
   { echo "FALHOU: o requisito não está preso ao certificado: $requisito" && exit 1; }
 echo "ok: duas versões com o mesmo requisito, preso ao certificado"
+if security list-keychains -d user | grep -q assinatura; then echo "FALHOU: o chaveiro da assinatura ficou no Mac" && exit 1; fi
 
 copiar && empacotar
 sha256=$(printf '0%.0s' {1..64}) recusar "outro SHA-256" "não é o que a compilação entregou"
@@ -60,17 +61,27 @@ chave=outro recusar "a chave de outro certificado" "a chave não é a do certifi
 copiar && touch "caso/$nome/Contents/MacOS/extra" && empacotar
 recusar "um arquivo a mais" "arquivos fora da lista"
 copiar && ln -s /etc/hosts "caso/$nome/Contents/atalho" && empacotar
-recusar "um link" "arquivos fora da lista"
+recusar "um link a mais" "arquivos fora da lista"
+copiar && rm "caso/$nome/Contents/Info.plist" && ln -s "$original/Contents/Info.plist" "caso/$nome/Contents/" && empacotar
+recusar "um link com nome da lista" "o pacote tem um link"
+copiar && mkdir "caso/$nome/Contents/vazia" && empacotar
+recusar "uma pasta a mais" "arquivos fora da lista"
+copiar && empacotar && touch .oculto && zip -q pacote.zip .oculto
+recusar "um arquivo fora do app" "arquivos fora da lista"
 copiar && plutil -replace CFBundleIdentifier -string outro.app "caso/$nome/Contents/Info.plist" && empacotar
 recusar "outro identificador" "o identificador do app não é"
 copiar && lipo /usr/bin/true -thin x86_64 -output intel
 lipo -create "$original/Contents/MacOS/$programa" intel -output "caso/$nome/Contents/MacOS/$programa"
 empacotar
 recusar "um programa que também tem Intel" "não é só para chip Apple"
-# A chave falsa é montada aqui para a busca do GitHub não a confundir com uma de verdade.
-for falsa in "sk-ant-""api03-0000" "ghp_""$(printf '0%.0s' {1..36})" "-----BEGIN PRIVATE ""KEY-----"; do
+# As chaves falsas são montadas aqui para a busca do GitHub não as confundir com as de verdade.
+zeros=$(printf '0%.0s' {1..36})
+for falsa in "sk-ant-""api03-0000" "AI""za${zeros:1}" "ghp_""$zeros" "github_""pat_$zeros" "AK""IA${zeros:20}" \
+  "-----BEGIN PRIVATE ""KEY-----"; do
   copiar && plutil -replace CFBundleName -string "$falsa" "caso/$nome/Contents/Info.plist" && empacotar
-  recusar "um segredo (${falsa:0:6})" "parece conter um segredo"
+  recusar "um segredo no Info.plist (${falsa:0:6})" "parece conter um segredo"
+  copiar && printf '%s' "$falsa" >>"caso/$nome/Contents/MacOS/$programa" && empacotar
+  recusar "um segredo no programa (${falsa:0:6})" "parece conter um segredo"
 done
 head -c 41943041 /dev/urandom >pacote.zip
 recusar "um pacote de mais de 40 MB" "passa de 40 MB"

@@ -71,7 +71,7 @@ jobs:
       - env:
           CHAVE_DE_ASSINATURA: ${{ secrets.CHAVE_DE_ASSINATURA }}
           SHA256: ${{ needs.compilar.outputs.sha256 }}
-        run: provas/empacotar/assinar.sh sem-assinatura.zip "$SHA256" "$IDENTIFICADOR" provas/empacotar/certificado.pem prova-de-voz.zip
+        run: provas/empacotar/assinar.sh sem-assinatura.zip "$SHA256" ProvaVoz "$IDENTIFICADOR" provas/empacotar/certificado.pem prova-de-voz.zip
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           path: prova-de-voz.zip

@@ -38,17 +38,17 @@ Anexe os arquivos `.json` na conversa do projeto. Se algo travar, conte em que p
 
 ## 5. Remover
 
-1. Feche o app e mova o `ProvaVoz` e o zip para o Lixo.
-2. Para apagar a permissão do microfone e as preferências do app, cole no Terminal:
+Feche o app e cole no Terminal:
 
-   ```sh
-   app=io.github.victorbjuliani.m3gan-os.prova-voz
-   tccutil reset Microphone "$app"
-   defaults delete "$app"
-   rm -rf ~/Library/Saved\ Application\ State/"$app".savedState ~/Library/Caches/"$app"
-   ```
+```sh
+app=io.github.victorbjuliani.m3gan-os.prova-voz
+tccutil reset All "$app"
+defaults delete "$app"
+rm -rf ~/Library/Saved\ Application\ State/"$app".savedState ~/Library/Caches/"$app"
+rm -rf /Applications/ProvaVoz.app
+```
 
-   Se o `defaults` disser que o domínio não existe, não havia nada para apagar.
+A segunda linha tira todas as permissões do app. As seguintes apagam as preferências, os arquivos temporários e o app. Se o `defaults` disser que o domínio não existe, não havia nada para apagar. Falta só mover o `prova-de-voz.zip` para o Lixo.
 
 O português baixado pelo macOS fica no sistema, porque outros apps também o usam.
 
