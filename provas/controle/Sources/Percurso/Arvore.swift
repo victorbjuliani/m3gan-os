@@ -112,7 +112,7 @@ extension Percurso {
     /// Devolve se ela parou antes do `limite`.
     public static func esperarParar(
         minimo: Duration = .seconds(3), limite: Duration = .seconds(15), passo: Duration = .milliseconds(500),
-        contar: () async throws -> Int
+        isolation: isolated (any Actor)? = #isolation, contar: () async throws -> Int
     ) async throws -> Bool {
         let inicio = ContinuousClock.now
         var anterior: Int?

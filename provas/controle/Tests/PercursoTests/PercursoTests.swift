@@ -191,7 +191,9 @@ struct PercursoTests {
         // Vazia no começo não é parada: o app ainda não montou nada.
         let (parou, vezes) = try await esperar([0, 0], minimo: 100)
         #expect(parou && vezes > 3)
+        let inicio = ContinuousClock.now
         #expect(try await esperar([1, 2, 3, 4]).0 == false)
+        #expect(ContinuousClock.now - inicio < .seconds(5))
     }
 
     @Test("Cada papel tem um nome nosso, e o resto da árvore só é atravessado")
@@ -199,7 +201,7 @@ struct PercursoTests {
         let itens = try lidos([
             NoDeMentira("AXLink", titulo: "Ajuda", 0, 0, filhos: [texto("Ajuda", 0, 0)]),
             NoDeMentira("AXCheckBox", descricao: "Lembrar", 0, 40),
-            NoDeMentira("AXHeading", titulo: "Título", 0, 80),
+            NoDeMentira("AXHeading", "Título", titulo: "Outro nome", 0, 80),
             NoDeMentira("AXPapelDoApp", titulo: "Estranho", 0, 120, filhos: [NoDeMentira("AXTab", titulo: "Aba", 0, 160)]),
             texto("", 0, 200), NoDeMentira("AXButton", titulo: "Sem tamanho", 0, 240, 1, 20),
             NoDeMentira("AXButton", titulo: "Sem lugar", lugar: false), NoDeMentira("AXButton", titulo: "Fino", 0, 240, 20, 1),
@@ -235,8 +237,10 @@ struct PercursoTests {
 
     @Test("A contagem tem os números e nenhum texto da janela")
     func contagem() throws {
+        let mudo = NoDeMentira("AXButton", titulo: "Mudo")
+        mudo.mudo = ["papel"]
         let filhos = [
-            texto("Usuário", 10, 50), NoDeMentira("AXTextField", "ana", 100, 50), NoDeMentira("AXTextField", "solto", 600, 300),
+            mudo, texto("Usuário", 10, 50), NoDeMentira("AXTextField", "ana", 100, 50), NoDeMentira("AXTextField", "solto", 600, 300),
             NoDeMentira("AXTextField", "margarida", subpapel: protegido, 100, 90),
             NoDeMentira("AXButton", titulo: "Entrar", 5000, 200),
         ]
@@ -245,7 +249,7 @@ struct PercursoTests {
         let contagem = Contagem(lido, monitores: [monitor], segundos: [0.5, 0.4], picoDeMemoriaMB: 42, parouDeMudar: false, ajuste: .ligado)
         #expect(contagem.itensPorPapel == ["texto": 1, "campo": 2, "senha": 1, "botão": 1])
         #expect(contagem.camposSemRotulo == 1 && contagem.itensForaDosMonitores == 1 && contagem.monitores == 1)
-        #expect(contagem.semResposta == 0 && !contagem.parouDeMudar && contagem.ajuste == .ligado)
+        #expect(contagem.semResposta == 1 && !contagem.parouDeMudar && contagem.ajuste == .ligado)
         #expect(contagem.segundos == [0.5, 0.4] && contagem.picoDeMemoriaMB == 42)
         let gravado = String(decoding: try JSONEncoder().encode(contagem), as: UTF8.self)
         for segredo in ["Usuário", "ana", "solto", "margarida", "Entrar", "Tela da Ana"] {
