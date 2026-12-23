@@ -9,7 +9,8 @@ use modelo::{
 
 use crate::cerebro::{Cerebro, ConfiguracaoDoCerebro, ErroCerebro};
 
-/// O que o provedor faz quando o cérebro prepara a conexão.
+/// O que o provedor faz quando o cérebro prepara a conexão. `Prender` vale também para o plano,
+/// que para depois das linhas dadas.
 #[derive(Clone, Copy, uniffi::Enum)]
 pub enum Preparo {
     Responder,
@@ -22,15 +23,21 @@ pub enum Preparo {
 #[derive(uniffi::Object)]
 pub struct ProvedorDeProva {
     preparo: Preparo,
+    /// As linhas de todo plano.
+    plano: Vec<String>,
     abertos: Arc<AtomicU32>,
 }
 
 #[uniffi::export]
 impl ProvedorDeProva {
-    #[uniffi::constructor]
-    pub fn new(preparo: Preparo) -> Result<Arc<Self>, ErroCerebro> {
+    #[uniffi::constructor(default(plano = []))]
+    pub fn new(preparo: Preparo, plano: Vec<String>) -> Result<Arc<Self>, ErroCerebro> {
         let abertos = Arc::default();
-        Ok(Arc::new(Self { preparo, abertos }))
+        Ok(Arc::new(Self {
+            preparo,
+            plano,
+            abertos,
+        }))
     }
 
     pub fn cerebro(
@@ -51,6 +58,31 @@ struct Aberto(Arc<AtomicU32>);
 impl Drop for Aberto {
     fn drop(&mut self) {
         self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+impl ProvedorDeProva {
+    fn abrir(&self) -> Aberto {
+        self.abertos.fetch_add(1, Ordering::SeqCst);
+        Aberto(self.abertos.clone())
+    }
+}
+
+struct Linhas {
+    linhas: std::vec::IntoIter<String>,
+    preso: bool,
+    _aberto: Aberto,
+}
+
+impl Fluxo for Linhas {
+    fn proximo<'a>(&'a mut self, _: &'a mut Medicao) -> Futuro<'a, Option<String>> {
+        Box::pin(async {
+            let linha = self.linhas.next();
+            if linha.is_none() && self.preso {
+                std::future::pending::<()>().await;
+            }
+            Ok(linha.map(|linha| linha + "\n"))
+        })
     }
 }
 
@@ -76,8 +108,7 @@ impl Provedor for ProvedorDeProva {
     }
 
     fn preparar(&self) -> Futuro<'_, ()> {
-        self.abertos.fetch_add(1, Ordering::SeqCst);
-        let aberto = Aberto(self.abertos.clone());
+        let aberto = self.abrir();
         Box::pin(async move {
             let _aberto = aberto;
             match self.preparo {
@@ -90,7 +121,13 @@ impl Provedor for ProvedorDeProva {
     }
 
     fn planejar<'a>(&'a self, _: &'a str, _: &'a Pedido) -> Futuro<'a, Box<dyn Fluxo>> {
-        Box::pin(async { Err(Falha::SemRede) })
+        Box::pin(async {
+            Ok(Box::new(Linhas {
+                linhas: self.plano.clone().into_iter(),
+                preso: matches!(self.preparo, Preparo::Prender),
+                _aberto: self.abrir(),
+            }) as Box<dyn Fluxo>)
+        })
     }
 
     fn escolher<'a>(
