@@ -1,7 +1,5 @@
 //! Quanto uma tarefa pode gastar antes de perguntar à pessoa se continua.
 
-use std::collections::BTreeMap;
-
 use serde::Deserialize;
 
 /// Contados desde o pedido da pessoa ou do último sim dela para continuar. Um passo que dá
@@ -30,38 +28,31 @@ pub enum Teto {
     MesmoPasso,
 }
 
-const FALHAS: u32 = 3;
+const FALHAS: usize = 3;
 
-/// O passo e, se o alvo foi achado, a descrição do elemento.
-pub(crate) type Chave = (String, Option<String>);
+/// Um passo que falhou.
+#[derive(PartialEq)]
+pub(crate) struct Falha {
+    /// O passo com o alvo que o modelo escreveu.
+    pub escrito: String,
+    /// O passo com o nome do elemento achado, e a descrição dele. Vazio se o alvo faltou.
+    pub achado: Option<(String, String)>,
+}
 
 /// O que a tarefa já gastou.
 #[derive(Default)]
 pub(crate) struct Contas {
     pub planos: u32,
     pub passos: u32,
-    /// Quantas vezes cada passo falhou.
-    falhas: BTreeMap<Chave, u32>,
+    /// Só os passos feitos sem o efeito ou sem o alvo na tela. Os que nem foram tentados, porque
+    /// a tela mudou antes, não entram.
+    pub falhas: Vec<Falha>,
 }
 
 impl Contas {
-    /// Só para o passo feito sem o efeito ou sem o alvo na tela. Os que nem foram tentados,
-    /// porque a tela mudou antes, não entram.
-    pub fn falhou(&mut self, chave: Chave) {
-        *self.falhas.entry(chave).or_default() += 1;
-    }
-
     /// `sem_plano` diz se o próximo passo depende de um plano novo.
     pub fn teto(&self, tetos: Tetos, sem_plano: bool) -> Option<Teto> {
-        // Quando o alvo faltou, ele pode ser qualquer elemento achado depois com aquele nome.
-        let faltou = |(passo, elemento): &Chave| {
-            let faltou = elemento
-                .as_ref()
-                .and_then(|_| self.falhas.get(&(passo.clone(), None)));
-            faltou.copied().unwrap_or(0)
-        };
-        let mut falhas = self.falhas.iter();
-        if falhas.any(|(chave, falhas)| falhas + faltou(chave) >= FALHAS) {
+        if self.falhas.iter().any(|falha| self.vezes(falha) >= FALHAS) {
             Some(Teto::MesmoPasso)
         } else if self.passos >= tetos.passos {
             Some(Teto::Passos(tetos.passos))
@@ -70,6 +61,19 @@ impl Contas {
         } else {
             None
         }
+    }
+
+    /// Quantas vezes o mesmo passo falhou: no mesmo elemento ou, se o alvo faltou, com o nome
+    /// que levou a ele ou que é o dele.
+    fn vezes(&self, falha: &Falha) -> usize {
+        let mesmo = |outra: &&Falha| match &outra.achado {
+            Some(_) => outra.achado == falha.achado,
+            None => {
+                let dele = falha.achado.as_ref().map(|(dele, _)| dele);
+                outra.escrito == falha.escrito || Some(&outra.escrito) == dele
+            }
+        };
+        self.falhas.iter().filter(mesmo).count()
     }
 }
 
@@ -89,7 +93,9 @@ impl Teto {
         }
         match travou {
             Some(passo) => texto += &format!(" Travei neste passo: {passo}."),
-            None if feitos.is_empty() => texto += " Não consegui planejar nenhum passo.",
+            None if matches!(self, Self::Planos(_)) => {
+                texto += " Travei na hora de planejar o próximo passo.";
+            }
             None => {}
         }
         texto + " Quer que eu continue?"

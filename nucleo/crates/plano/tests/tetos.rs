@@ -102,8 +102,8 @@ async fn todo_pedido_de_plano_conta_mesmo_sem_resultado() {
         () = std::future::ready(()) => {}
     }
     assert_eq!(cena.planos(), 2);
-    let parou = "parar: Já tentei 3 caminhos, e a tarefa não terminou. Não consegui planejar \
-        nenhum passo. Quer que eu continue?";
+    let parou = "parar: Já tentei 3 caminhos, e a tarefa não terminou. Travei na hora de \
+        planejar o próximo passo. Quer que eu continue?";
     assert_eq!(cena.proximo(&tela, Nenhuma).await, "olhar");
     assert_eq!(cena.proximo(&tela, Nenhuma).await, parou);
     assert_eq!(cena.planos(), 3);
@@ -341,4 +341,20 @@ async fn continuar_nao_vale_para_outras_paradas() {
     );
     let volta = cena.proximo(&na_etapa(2), Continuar).await;
     assert_eq!(volta, "confirmar Abrir em 1: vai abrir");
+}
+
+#[tokio::test]
+async fn se_a_rede_cai_depois_de_um_passo_o_texto_diz_onde_travou() {
+    let sem_rede = || Err(Falha::SemRede);
+    let mut cena = com(
+        vec![plano(&[avanca(1), avanca(2)]), sem_rede()],
+        r#"{"planos": 2}"#,
+    );
+    assert_eq!(cena.seguir(&na_etapa(0)).await, "agir Abrir em 1");
+    assert_eq!(cena.seguir(&na_etapa(1)).await, "agir Abrir em 1");
+    assert_eq!(cena.seguir(&na_etapa(2)).await, "conferir");
+    assert_eq!(cena.seguir(&na_etapa(2)).await, "falha SemRede");
+    let parou = "parar: Já tentei 2 caminhos, e a tarefa não terminou. Por último, fiz: Abrir; \
+        Abrir. Travei na hora de planejar o próximo passo. Quer que eu continue?";
+    assert_eq!(cena.seguir(&na_etapa(2)).await, parou);
 }

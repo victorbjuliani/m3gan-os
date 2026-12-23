@@ -346,8 +346,7 @@ impl Tarefa {
                             self.escolhido = Some((opcoes.clone(), None));
                             return Ok(Volta::Perguntar(opcoes));
                         }
-                        let chave = passo.chave(&self.lugar.0, None);
-                        self.contas.falhou(chave);
+                        self.contas.falhas.push(passo.falha(&self.lugar.0, None));
                         self.descartar("o alvo não foi achado na tela");
                         continue;
                     }
@@ -472,8 +471,8 @@ impl Tarefa {
         if !self.apareceu(tela) {
             let feito = format!("{}{SEM_PROVA}", passo.intencao);
             self.feitos.push(feito);
-            let chave = passo.chave(&self.lugar.0, self.alvo.as_ref());
-            self.contas.falhou(chave);
+            let falha = passo.falha(&self.lugar.0, self.alvo.as_ref());
+            self.contas.falhas.push(falha);
             self.descartar(porque);
             return false;
         }

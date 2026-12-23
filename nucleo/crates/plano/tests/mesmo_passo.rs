@@ -164,7 +164,8 @@ fn iguais() -> Vec<[Tentativa; 3]> {
         let no = |alvo: &str| no_alvo(alvo)[verbo].clone();
         // Sem a Ana antes dele, o botão também muda de número.
         let sozinha = || no("Excluir").sem("botão: Excluir | Ana");
-        let sem_salvar = || no("Salvar").sem("botão: Salvar | na barra");
+        let sem = |alvo: &str| no(alvo).sem("botão: Salvar | na barra");
+        let agora = || no("Salvar agora").escolhe(SALVAR);
         iguais.extend([
             [no("Enviar"), no("Enviar"), no("Enviar")],
             // Outra caixa, e um nome que não existe e a escolha leva ao mesmo botão.
@@ -192,9 +193,17 @@ fn iguais() -> Vec<[Tentativa; 3]> {
             [no("Excluir").escolhe(BIA), sozinha(), sozinha()],
             // O alvo que nunca aparece, e o que falta só em algumas.
             [no("Falta"), no("falta"), no("Falta")],
-            [sem_salvar(), no("Salvar"), no("Salvar")],
-            [no("Salvar"), no("Salvar"), sem_salvar()],
-            [sem_salvar(), sem_salvar(), no("Salvar")],
+            [sem("Salvar"), no("Salvar"), no("Salvar")],
+            [no("Salvar"), no("Salvar"), sem("Salvar")],
+            [sem("Salvar"), sem("Salvar"), no("Salvar")],
+            // O mesmo com um nome parecido, que ora falta, ora leva ao botão.
+            [sem("Salvar agora"), agora(), agora()],
+            [agora(), agora(), sem("Salvar agora")],
+            [sem("Salvar agora"), sem("Salvar agora"), agora()],
+            // Os dois nomes levam ao mesmo botão.
+            [agora(), no("Salvar"), sem("Salvar agora")],
+            [no("Salvar"), agora(), sem("Salvar")],
+            [sem("Salvar"), sem("Salvar agora"), agora()],
         ]);
     }
     iguais.extend([
@@ -237,6 +246,7 @@ async fn passos_diferentes_nao_se_somam() {
         diferentes.extend([
             no("Enviar"),
             no("Falta"),
+            no("Outro"),
             no("Salvar"),
             no("Excluir").escolhe(ANA),
             no("Excluir").escolhe(BIA),
@@ -279,5 +289,9 @@ async fn alvo_que_faltou_nao_junta_dois_elementos_de_mesmo_nome() {
         // Com mais uma do mesmo, chega a três.
         let tentativas = [falta, no(ANA), no(BIA), no(BIA)];
         assert_eq!(parou_na(&tentativas).await, Some(4));
+        // Dois nomes que faltam só são o mesmo passo se um elemento os juntar.
+        let sem = |alvo: &str| no_alvo(alvo)[verbo].clone().sem("botão: Salvar | na barra");
+        let faltas = ["Salvar", "Salvar agora", "Salvar"].map(sem);
+        assert_eq!(parou_na(&faltas).await, None);
     }
 }

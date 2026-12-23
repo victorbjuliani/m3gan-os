@@ -3,7 +3,7 @@
 use serde::Deserialize;
 
 use crate::tela::{palavras, sem_caixa};
-use crate::tetos::Chave;
+use crate::tetos::Falha;
 use crate::{Elemento, Tela};
 
 /// Não guarda o número do elemento, que muda a cada tela.
@@ -69,16 +69,13 @@ impl Passo {
         (cheio(&passo.intencao) && acao && efeito).then_some(passo)
     }
 
-    /// A mesma para o mesmo passo, seja qual for a intenção, a caixa, a ordem das teclas ou o
-    /// nome que levou ao `achado`, o elemento em que ele foi feito.
-    pub(crate) fn chave(&self, app: &str, achado: Option<&Elemento>) -> Chave {
-        let alvo = |nome| sem_caixa(achado.map_or(nome, |achado| &achado.nome));
-        let passo = match &self.acao {
+    /// O que identifica o passo que falhou em `app`: não entram a intenção, a caixa do alvo
+    /// nem a ordem das teclas. `achado` é o elemento em que ele foi feito.
+    pub(crate) fn falha(&self, app: &str, achado: Option<&Elemento>) -> Falha {
+        let com = |alvo: &str| match &self.acao {
             Acao::Abrir(nome) => format!("abrir {}", sem_caixa(nome)),
-            Acao::Clicar(nome) => format!("{app}: clicar {}", alvo(nome)),
-            Acao::Escrever { alvo: nome, texto } => {
-                format!("{app}: escrever {}: {texto}", alvo(nome))
-            }
+            Acao::Clicar(_) => format!("{app}: clicar {}", sem_caixa(alvo)),
+            Acao::Escrever { texto, .. } => format!("{app}: escrever {}: {texto}", sem_caixa(alvo)),
             Acao::Apertar(teclas) => {
                 let mut teclas: Vec<_> = teclas.iter().map(|tecla| sem_caixa(tecla)).collect();
                 teclas.sort();
@@ -86,7 +83,10 @@ impl Passo {
             }
             Acao::Rolar(linhas) => format!("{app}: rolar {}", linhas.signum()),
         };
-        (passo, achado.map(Elemento::descricao))
+        Falha {
+            escrito: com(self.acao.alvo().unwrap_or_default()),
+            achado: achado.map(|achado| (com(&achado.nome), achado.descricao())),
+        }
     }
 }
 
