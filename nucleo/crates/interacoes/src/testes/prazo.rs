@@ -16,6 +16,14 @@ fn dados_de(dias: u32) -> Dados {
     }
 }
 
+/// Vence em meio segundo, com o prazo de 90 dias.
+fn quase_vencida() -> Dados {
+    Dados {
+        quando: SystemTime::now() - DIA * 90 + Duration::from_millis(500),
+        ..dados()
+    }
+}
+
 #[test]
 fn pausa_vale_em_todos_os_caminhos_e_depois_de_reabrir() {
     let pasta = Pasta::nova();
@@ -182,11 +190,7 @@ fn vence_com_o_app_parado() {
     assert!(INTERVALO <= Duration::from_secs(60 * 60));
     let pasta = Pasta::nova();
     let canal = CanalDaPessoa::abrir_com(&pasta.0, Duration::from_millis(20)).unwrap();
-    let quase = Dados {
-        quando: SystemTime::now() - DIA * 90 + Duration::from_millis(500),
-        ..dados()
-    };
-    canal.registrar(Meio::Voz, "girassol".into(), quase);
+    canal.registrar(Meio::Voz, "girassol".into(), quase_vencida());
     assert_eq!(pedidos(&canal), ["girassol"]);
     let limite = Instant::now() + Duration::from_secs(20);
     while pasta.contem("girassol") {
@@ -210,7 +214,20 @@ fn exporta_em_json_sem_perder_campo() {
     assert_eq!(lida["resultado"], "concluido");
     assert_eq!(lida["duracao_em_ms"], 1500);
     assert!(lida["quando_em_ms"].as_i64().unwrap() > 1_700_000_000_000);
-    assert_eq!(json["totais"][0]["quantidade"], 1);
+    let mes = &json["totais"][0]["mes"];
+    assert_eq!(mes.as_str().unwrap().len(), 7);
+    let esperado = serde_json::json!([{
+        "mes": mes,
+        "origem": "voz",
+        "resultado": "concluido",
+        "quantidade": 1,
+        "passos": 3,
+        "duracao_em_ms": 1500,
+        "custo_em_microdolares": 420,
+    }]);
+    assert_eq!(json["totais"], esperado);
+    let esperado = serde_json::json!({"pausado": false, "prazo_em_dias": 90});
+    assert_eq!(json["ajustes"], esperado);
 }
 
 #[test]
@@ -284,12 +301,24 @@ fn commit_recusado_ao_apagar_tudo_e_erro_e_nao_apaga() {
 fn commit_recusado_ao_vencer_nao_conta_nem_apaga() {
     let pasta = Pasta::nova();
     let canal = pasta.abrir();
-    canal.registrar(Meio::Voz, "nova".into(), dados_de(10));
+    canal.registrar(Meio::Voz, "x".into(), quase_vencida());
+    prender(&canal);
+    assert_eq!(canal.falhas(), 0);
+    std::thread::sleep(Duration::from_millis(700));
+    assert_eq!(pedidos(&canal), ["x"]);
+    assert_eq!(canal.falhas(), 1);
+    assert!(canal.totais().unwrap().is_empty());
+}
+
+#[test]
+fn commit_recusado_ao_definir_o_prazo_mantem_o_anterior() {
+    let pasta = Pasta::nova();
+    let canal = pasta.abrir();
+    canal.registrar(Meio::Voz, "x".into(), dados_de(10));
     prender(&canal);
     assert!(matches!(canal.definir_prazo(5), Err(Erro::Banco(_))));
-    assert!(canal.totais().unwrap().is_empty());
-    assert_eq!(pedidos(&canal), ["nova"]);
-    assert!(canal.falhas() > 0);
+    assert_eq!(canal.ajustes().unwrap().prazo_em_dias, 90);
+    assert_eq!(pedidos(&canal), ["x"]);
 }
 
 #[test]
@@ -336,6 +365,7 @@ fn sem_somar_nos_totais_nao_apaga() {
     feito.unwrap();
     assert!(matches!(canal.definir_prazo(5), Err(Erro::Banco(_))));
     assert_eq!(pedidos(&canal), ["x"]);
+    assert_eq!(canal.ajustes().unwrap().prazo_em_dias, 90);
 }
 
 #[test]
@@ -351,4 +381,80 @@ fn sem_apagar_nao_soma_nos_totais() {
     feito.unwrap();
     assert!(matches!(canal.definir_prazo(5), Err(Erro::Banco(_))));
     assert!(canal.totais().unwrap().is_empty());
+}
+
+#[test]
+fn a_primeira_lista_depois_de_vencer_ja_vem_sem_a_interacao() {
+    let pasta = Pasta::nova();
+    let canal = pasta.abrir();
+    canal.registrar(Meio::Voz, "x".into(), quase_vencida());
+    assert_eq!(pedidos(&canal), ["x"]);
+    std::thread::sleep(Duration::from_millis(700));
+    assert!(pedidos(&canal).is_empty());
+}
+
+#[test]
+fn tempo_absurdo_nao_impede_de_vencer() {
+    let pasta = Pasta::nova();
+    let canal = pasta.abrir();
+    let absurdo = |dias| Dados {
+        duracao: Duration::MAX,
+        ..dados_de(dias)
+    };
+    // Duas na mesma rodada e uma na rodada seguinte.
+    canal.registrar(Meio::Voz, "a".into(), absurdo(40));
+    canal.registrar(Meio::Voz, "b".into(), absurdo(40));
+    canal.definir_prazo(30).unwrap();
+    canal.registrar(Meio::Voz, "c".into(), absurdo(40));
+    let totais = canal.totais().unwrap();
+    assert_eq!(totais.len(), 1);
+    assert_eq!(totais[0].quantidade, 3);
+    assert_eq!(totais[0].duracao_em_ms, 3 << 32);
+    assert_eq!(canal.falhas(), 0);
+}
+
+#[test]
+fn pedido_feito_na_pausa_fica_de_fora_mesmo_depois_de_reabrir() {
+    let pasta = Pasta::nova();
+    let canal = pasta.abrir();
+    canal.pausar().unwrap();
+    let feito_na_pausa = dados();
+    canal.retomar().unwrap();
+    drop(canal);
+    let canal = pasta.abrir();
+    canal.registrar(Meio::Voz, "na pausa".into(), feito_na_pausa);
+    assert!(pedidos(&canal).is_empty());
+    std::thread::sleep(Duration::from_millis(5));
+    canal.registrar(Meio::Voz, "depois".into(), dados());
+    assert_eq!(pedidos(&canal), ["depois"]);
+}
+
+#[test]
+fn retomada_no_futuro_vale_so_ate_reabrir() {
+    let pasta = Pasta::nova();
+    drop(pasta.abrir());
+    let direto = Connection::open(pasta.arquivo()).unwrap();
+    let sql = "UPDATE ajustes SET retomado_em = unixepoch() * 1000 + 86400000";
+    direto.execute(sql, []).unwrap();
+    drop(direto);
+    let canal = pasta.abrir();
+    canal.registrar(Meio::Voz, "x".into(), dados());
+    assert_eq!(pedidos(&canal), ["x"]);
+}
+
+#[test]
+fn apagar_tudo_apaga_os_dois_ou_nenhum() {
+    let pasta = Pasta::nova();
+    let canal = pasta.abrir();
+    canal.registrar(Meio::Voz, "velha".into(), dados_de(91));
+    canal.registrar(Meio::Voz, "nova".into(), dados());
+    let feito = canal.porta.pedir(|banco| {
+        let sql = "CREATE TEMP TRIGGER d BEFORE DELETE ON totais
+            BEGIN SELECT RAISE(ABORT, 'd'); END;";
+        Ok(banco.conexao.execute_batch(sql)?)
+    });
+    feito.unwrap();
+    assert!(matches!(canal.apagar_tudo(), Err(Erro::Banco(_))));
+    assert_eq!(pedidos(&canal), ["nova"]);
+    assert_eq!(canal.totais().unwrap().len(), 1);
 }

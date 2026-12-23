@@ -179,9 +179,16 @@ impl CanalDaPessoa {
         struct Tudo {
             interacoes: Vec<Interacao>,
             totais: Vec<Total>,
+            ajustes: Ajustes,
         }
-        let (interacoes, totais) = self.porta.pedir(|b| Ok((b.listar()?, b.totais()?)))?;
-        Ok(serde_json::to_string_pretty(&Tudo { interacoes, totais })?)
+        let tudo = self.porta.pedir(|banco| {
+            Ok(Tudo {
+                interacoes: banco.listar()?,
+                totais: banco.totais()?,
+                ajustes: banco.ajustes()?,
+            })
+        })?;
+        Ok(serde_json::to_string_pretty(&tudo)?)
     }
 
     /// Remove do arquivo. Devolve falso se a interação já não existia.
@@ -199,12 +206,16 @@ impl CanalDaPessoa {
         self.porta.pedir(|banco| banco.pausar(true))
     }
 
-    /// Pedido feito antes deste momento e ainda não registrado fica de fora.
+    /// Pedido feito antes deste momento e ainda não registrado fica de fora, mesmo depois de
+    /// reabrir o app. Vale a hora do sistema: se ela estiver adiantada e for corrigida, os
+    /// pedidos novos ficam de fora até o app reabrir.
     pub fn retomar(&self) -> Result<(), Erro> {
         self.porta.pedir(|banco| banco.pausar(false))
     }
 
-    /// Passado o prazo, a interação é apagada e entra só nos totais do mês.
+    /// Passado o prazo, a interação é apagada e entra só nos totais do mês. Vale a hora do
+    /// sistema: com ela adiantada, as interações vencem antes. Em caso de erro, o prazo
+    /// anterior continua.
     pub fn definir_prazo(&self, dias: u16) -> Result<(), Erro> {
         self.porta.pedir(move |banco| banco.definir_prazo(dias))
     }

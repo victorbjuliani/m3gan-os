@@ -11,5 +11,9 @@ CREATE TABLE totais (
 ) STRICT;
 
 -- Uma linha só.
-CREATE TABLE ajustes (pausado INTEGER NOT NULL, prazo_em_dias INTEGER NOT NULL) STRICT;
-INSERT INTO ajustes VALUES (0, 90);
+CREATE TABLE ajustes (
+    pausado INTEGER NOT NULL,
+    retomado_em INTEGER NOT NULL, -- milissegundos desde 1970, em UTC
+    prazo_em_dias INTEGER NOT NULL
+) STRICT;
+INSERT INTO ajustes VALUES (0, 0, 90);

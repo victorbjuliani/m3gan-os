@@ -156,7 +156,7 @@ pub struct Total {
     pub custo_em_microdolares: Option<i64>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub struct Ajustes {
     pub pausado: bool,
     pub prazo_em_dias: u16,

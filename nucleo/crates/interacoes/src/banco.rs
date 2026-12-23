@@ -5,7 +5,7 @@ use std::io::ErrorKind;
 use std::path::Path;
 use std::time::{Duration, SystemTime};
 
-use rusqlite::{Connection, Row, params};
+use rusqlite::{Connection, Row, Transaction, params};
 
 use crate::canal::Erro;
 use crate::dados::{Ajustes, Avaliacao, Dados, Id, Interacao, Origem, Total, desde_1970, em_ms};
@@ -39,11 +39,15 @@ impl Banco {
         conexao.busy_timeout(Duration::from_secs(1))?;
         conexao.execute_batch(MODO)?;
         migrar(&mut conexao, PASSOS)?;
-        let sql = "SELECT pausado FROM ajustes";
+        let sql = "SELECT pausado, retomado_em FROM ajustes";
+        let ler = |linha: &Row<'_>| Ok((linha.get(0)?, linha.get(1)?));
+        let (pausado, retomado_em): (bool, i64) = conexao.query_row(sql, [], ler)?;
+        let retomado_em = Duration::from_millis(retomado_em.unsigned_abs());
         let mut banco = Self {
-            pausado: conexao.query_row(sql, [], |linha| linha.get(0))?,
-            retomado_em: SystemTime::UNIX_EPOCH,
             conexao,
+            pausado,
+            // Se o relógio estava adiantado ao retomar, vale a hora desta abertura.
+            retomado_em: (SystemTime::UNIX_EPOCH + retomado_em).min(SystemTime::now()),
         };
         banco.vencer()?;
         Ok(banco)
@@ -130,17 +134,22 @@ impl Banco {
     pub(crate) fn pausar(&mut self, pausado: bool) -> Result<(), Erro> {
         // Se a gravação falhar, fica valendo a pausa.
         self.pausado = true;
+        let agora = SystemTime::now();
+        // O milissegundo que começou conta como pausa.
+        let sql = "UPDATE ajustes SET pausado = ?1, retomado_em = ?2 + 1";
         self.conexao
-            .execute("UPDATE ajustes SET pausado = ?1", [pausado])?;
+            .execute(sql, params![pausado, desde_1970(agora)])?;
         self.pausado = pausado;
-        self.retomado_em = SystemTime::now();
+        self.retomado_em = agora;
         Ok(())
     }
 
+    /// Grava o prazo e já o aplica. Se um dos dois falhar, nada muda.
     pub(crate) fn definir_prazo(&mut self, dias: u16) -> Result<(), Erro> {
-        self.conexao
-            .execute("UPDATE ajustes SET prazo_em_dias = ?1", [dias])?;
-        self.vencer()
+        let transacao = self.conexao.transaction()?;
+        transacao.execute("UPDATE ajustes SET prazo_em_dias = ?1", [dias])?;
+        trocar_por_totais(&transacao)?;
+        Ok(transacao.commit()?)
     }
 
     pub(crate) fn ajustes(&self) -> Result<Ajustes, Erro> {
@@ -151,29 +160,35 @@ impl Banco {
         })
     }
 
-    /// Troca as interações vencidas pelos totais do mês.
     pub(crate) fn vencer(&mut self) -> Result<(), Erro> {
         let transacao = self.conexao.transaction()?;
-        let vencidas = "quando <= ?1 - 86400000 * (SELECT prazo_em_dias FROM ajustes)";
-        let agora = [desde_1970(SystemTime::now())];
-        // Custo desconhecido fica vazio, e não zero.
-        let somar = format!(
-            "INSERT INTO totais
-             SELECT strftime('%Y-%m', quando / 1000, 'unixepoch'), origem, resultado, count(*),
-                sum(passos), sum(duracao_em_ms), sum(custo_em_microdolares)
-             FROM interacoes WHERE {vencidas} GROUP BY 1, 2, 3
-             ON CONFLICT DO UPDATE SET
-                quantidade = quantidade + excluded.quantidade,
-                passos = passos + excluded.passos,
-                duracao_em_ms = duracao_em_ms + excluded.duracao_em_ms,
-                custo_em_microdolares = coalesce(
-                    custo_em_microdolares + excluded.custo_em_microdolares,
-                    custo_em_microdolares, excluded.custo_em_microdolares)"
-        );
-        transacao.execute(&somar, agora)?;
-        transacao.execute(&format!("DELETE FROM interacoes WHERE {vencidas}"), agora)?;
+        trocar_por_totais(&transacao)?;
         Ok(transacao.commit()?)
     }
+}
+
+/// Troca as interações vencidas pelos totais do mês.
+fn trocar_por_totais(transacao: &Transaction<'_>) -> Result<(), Erro> {
+    let vencidas = "quando <= ?1 - 86400000 * (SELECT prazo_em_dias FROM ajustes)";
+    let agora = [desde_1970(SystemTime::now())];
+    // Cada duração entra com até 2^32 ms, cerca de 49 dias: um tempo absurdo estouraria a
+    // soma, e nada mais venceria. Custo desconhecido fica vazio, e não zero.
+    let somar = format!(
+        "INSERT INTO totais
+         SELECT strftime('%Y-%m', quando / 1000, 'unixepoch'), origem, resultado, count(*),
+            sum(passos), sum(min(duracao_em_ms, 1 << 32)), sum(custo_em_microdolares)
+         FROM interacoes WHERE {vencidas} GROUP BY 1, 2, 3
+         ON CONFLICT DO UPDATE SET
+            quantidade = quantidade + excluded.quantidade,
+            passos = passos + excluded.passos,
+            duracao_em_ms = duracao_em_ms + excluded.duracao_em_ms,
+            custo_em_microdolares = coalesce(
+                custo_em_microdolares + excluded.custo_em_microdolares,
+                custo_em_microdolares, excluded.custo_em_microdolares)"
+    );
+    transacao.execute(&somar, agora)?;
+    transacao.execute(&format!("DELETE FROM interacoes WHERE {vencidas}"), agora)?;
+    Ok(())
 }
 
 /// O arquivo nasce fechado para os outros usuários, antes de o SQLite escrever nele. O
