@@ -32,7 +32,7 @@ do {
         let leitor = LeitorPorAcessibilidade()
         let parou = try await Percurso.esperarParar {
             // Montando a janela, o app pode ficar um instante sem responder.
-            do { return try await leitor.percorrer(app).lido.itens.count } catch FaltaParaLer.semResposta { return -1 }
+            do { return try await leitor.percorrer(app).lido.itens.count } catch FaltaParaLer.semResposta { return nil }
         }
         // Dez vezes seguidas, para ver quanto o tempo varia. As contagens são da última.
         var leituras: [(segundos: Double, lido: Percurso)] = []

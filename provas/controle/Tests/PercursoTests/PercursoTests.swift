@@ -142,6 +142,10 @@ struct PercursoTests {
             let lido = try Percurso.ler(janela([grupo, texto("b", 0, 40)]))
             #expect(lido.itens.map(\.nome) == ["b"] && lido.semResposta == 1 && lido.parada == nil, "\(mudo)")
         }
+        // O lugar de um grupo não interessa, e o que está dentro dele fica.
+        let grupo = NoDeMentira("AXGroup", filhos: [texto("a", 0, 0)])
+        grupo.mudo = ["lugar"]
+        #expect(try Percurso.ler(janela([grupo])).itens.map(\.nome) == ["a"])
     }
 
     @Test("O tempo e o cancelamento valem entre uma pergunta e outra do mesmo item")
@@ -177,17 +181,20 @@ struct PercursoTests {
 
     @Test("Espera a janela parar de mudar, com um mínimo e um limite")
     func parar() async throws {
-        func esperar(_ contagens: [Int], minimo: Int = 0, limite: Int = 20_000) async throws -> (Bool, Int) {
+        func esperar(_ contagens: [Int?], minimo: Int = 0, limite: Int = 20_000) async throws -> (Bool, Int) {
             var vezes = 0
             let parou = try await Percurso.esperarParar(
                 minimo: .milliseconds(minimo), limite: .milliseconds(limite), passo: .milliseconds(10)
             ) {
                 vezes += 1
-                return vezes <= contagens.count ? contagens[vezes - 1] : contagens.last! + (contagens.count > 3 ? vezes : 0)
+                return vezes <= contagens.count ? contagens[vezes - 1] : contagens.last!.map { $0 + (limite < 1000 ? vezes : 0) }
             }
             return (parou, vezes)
         }
         #expect(try await esperar([1, 5, 5]) == (true, 3))
+        // Um app mudo não parou de mudar.
+        #expect(try await esperar([nil, nil, 5, nil, 5, 5]) == (true, 6))
+        #expect(try await esperar([nil, nil], limite: 200).0 == false)
         // Vazia no começo não é parada: o app ainda não montou nada.
         let vazia = ContinuousClock.now
         #expect(try await esperar([0, 0], minimo: 100).0)

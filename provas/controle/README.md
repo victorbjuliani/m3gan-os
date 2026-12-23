@@ -29,6 +29,8 @@ O programa lê a janela da frente de um app e grava só números. Não usa a int
    provas/controle/.build/release/ContarJanela "Microsoft Outlook"
    ```
 
+   Se ele disser que o app não está aberto, use a identidade, que este comando mostra: `osascript -e 'id of app "Microsoft Outlook"'`.
+
 3. Na primeira vez, ele pede a permissão de Acessibilidade para o Terminal, em Ajustes do Sistema, Privacidade e Segurança, Acessibilidade. Se o Terminal não estiver na lista, use o botão "+" e escolha-o na pasta Utilitários. Depois, rode de novo.
 4. Cada contagem leva uns 5 segundos e termina com o nome do arquivo, como `contagem-1.json`. Anote de qual app ele é: o arquivo não diz, de propósito.
 
@@ -47,7 +49,7 @@ Os arquivos ficam em `~/Library/Application Support/M3gan OS Contagem`. Neles n�
 | `parouDeMudar` | `false` se a janela ainda mudava depois de 15 segundos |
 | `ajuste` | `semResposta` quer dizer que o app não confirmou o ajuste de acessibilidade, e a contagem pode sair quase vazia |
 
-Ctrl+C para na hora e não grava. Apps feitos com Electron só mostram a janela com um ajuste de acessibilidade. O programa o liga, anota em `ajustes.json` e o desfaz ao sair. Se ele cair, a próxima vez que rodar desfaz. O Chrome se abre sozinho para quem pergunta, e fica assim até ser fechado.
+Ctrl+C para na hora e não grava. Apps feitos com Electron só mostram a janela com um ajuste de acessibilidade. O programa o liga, anota em `ajustes.json` e o desfaz ao sair. Se ele cair, a próxima vez que rodar desfaz. O Chrome e os apps feitos com Electron também ligam um modo básico de acessibilidade quando alguém pergunta o que é a janela, e ficam assim até ser fechados.
 
 Para remover tudo, rode o programa mais uma vez e confira que `ajustes.json` não está na pasta. Depois, apague a pasta e desligue a permissão do Terminal, que vale para tudo o que ele rodar.
 

@@ -86,7 +86,7 @@ extension Percurso {
                 if papel == "AXColumn" { continue }
                 // O texto de um botão se repete dentro dele. O de um título, nos filhos.
                 let filhos = papeis[papel] == nil && papel != "AXStaticText" ? try pedir(no.filhos) : []
-                if papel != "AXHeading" || filhos.isEmpty {
+                if papeis[papel] != nil || papel == "AXStaticText" || papel == "AXHeading" && filhos.isEmpty {
                     let lugar = try pedir(no.lugar)
                     let temTamanho = lugar.map { $0.largura > 1 && $0.altura > 1 } ?? false
                     if comTexto.contains(papel), temTamanho {
@@ -107,18 +107,18 @@ extension Percurso {
         return Percurso(itens: rotular(emOrdem(achados)).map(\.item), parada: parada, semResposta: semResposta)
     }
 
-    /// Espera a janela parar de mudar: a mesma contagem duas vezes seguidas, depois do `minimo`. Um
-    /// app feito com Chromium só começa a montar a árvore 2 segundos depois do primeiro pedido.
-    /// Devolve se ela parou antes do `limite`.
+    /// Espera a janela parar de mudar: a mesma contagem duas vezes seguidas, depois do `minimo`. Sem
+    /// resposta (`nil`), a espera continua. Devolve se ela parou antes do `limite`. Um app feito com
+    /// Chromium só começa a montar a árvore 2 segundos depois do primeiro pedido.
     public static func esperarParar(
         minimo: Duration = .seconds(3), limite: Duration = .seconds(15), passo: Duration = .milliseconds(500),
-        isolation: isolated (any Actor)? = #isolation, contar: () async throws -> Int
+        isolation: isolated (any Actor)? = #isolation, contar: () async throws -> Int?
     ) async throws -> Bool {
         let inicio = ContinuousClock.now
         var anterior: Int?
         while ContinuousClock.now - inicio < limite {
             let agora = try await contar()
-            if agora == anterior, ContinuousClock.now - inicio >= minimo { return true }
+            if let agora, agora == anterior, ContinuousClock.now - inicio >= minimo { return true }
             anterior = agora
             try await Task.sleep(for: passo)
         }

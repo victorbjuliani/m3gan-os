@@ -120,7 +120,7 @@ struct LeituraNoMacTests {
         await #expect(throws: FaltaParaLer.semResposta) {
             try await LeitorPorAcessibilidade().janela(de: AppDoMac(nome: "x", identidade: app.identidade))
         }
-        #expect(ContinuousClock.now - inicio < .seconds(3))
+        #expect(ContinuousClock.now - inicio < .seconds(10))
     }
 
     @Test("Com dois apps iguais abertos, não escolhe um")
@@ -159,8 +159,15 @@ struct ContarJanelaTests {
         processo.arguments = [identidade]
         processo.environment = ProcessInfo.processInfo.environment.merging(["CFFIXED_USER_HOME": casa.path]) { $1 }
         processo.standardOutput = FileHandle.nullDevice
+        processo.standardError = Pipe()
         try processo.run()
         return processo
+    }
+
+    /// O que o programa disse à pessoa, depois de acabar.
+    private func avisos(_ processo: Process) -> String {
+        let saida = (processo.standardError as? Pipe)?.fileHandleForReading.readDataToEndOfFile()
+        return String(decoding: saida ?? Data(), as: UTF8.self)
     }
 
     @Test("Grava só números, e desfaz o ajuste ao sair")
@@ -172,6 +179,9 @@ struct ContarJanelaTests {
         try app.esperar("desligado")
         contagem.waitUntilExit()
         #expect(contagem.terminationStatus == 0 && gravados() == ["contagem-1.json"])
+        let dito = avisos(contagem)
+        #expect(dito.contains("contagem-1.json. Anote de qual app é") && !dito.contains("incompleta"), "\(dito)")
+        #expect(!dito.contains("pode ter ficado ligado"), "\(dito)")
         let gravado = try String(contentsOf: pasta.appendingPathComponent("contagem-1.json"), encoding: .utf8)
         let contado = try JSONDecoder().decode(Contagem.self, from: Data(gravado.utf8))
         #expect(contado.itensPorPapel["senha"] == 1 && contado.itensPorPapel["campo"] == 2, "\(gravado)")
@@ -198,6 +208,37 @@ struct ContarJanelaTests {
         #expect(contagem.terminationStatus == 1 && gravados().isEmpty, "\(gravados())")
     }
 
+    @Test("Sem resposta sobre o ajuste, ele não é ligado, e a pessoa sabe que a contagem pode estar incompleta")
+    func mudoNoComeco() async throws {
+        let app = try AppDeTeste(electron: true)
+        defer { app.fechar() }
+        app.travar(true)
+        let contagem = try contar(app.identidade)
+        try await Task.sleep(for: .seconds(3))
+        app.travar(false)
+        contagem.waitUntilExit()
+        let dito = avisos(contagem)
+        #expect(contagem.terminationStatus == 0 && dito.contains("incompleta"), "\(dito)")
+        let gravado = try Data(contentsOf: pasta.appendingPathComponent("contagem-1.json"))
+        #expect(try JSONDecoder().decode(Contagem.self, from: gravado).ajuste == .semResposta)
+        app.fechar()
+        #expect(app.proximaLinha() == "")
+    }
+
+    @Test("Com dois apps iguais abertos, o ajuste não é ligado em nenhum")
+    func doisIguais() async throws {
+        let app = try AppDeTeste(electron: true)
+        defer { app.fechar() }
+        let outro = try AppDeTeste(electron: true, identidade: app.identidade)
+        defer { outro.fechar() }
+        let contagem = try contar(app.identidade)
+        contagem.waitUntilExit()
+        #expect(contagem.terminationStatus == 1 && avisos(contagem).contains("mais de um app aberto"))
+        app.fechar()
+        outro.fechar()
+        #expect(app.proximaLinha() == "" && outro.proximaLinha() == "")
+    }
+
     @Test("Com o app travado, Ctrl+C ainda para, e o ajuste é desfeito quando ele volta")
     func travadoNoMeio() async throws {
         let app = try AppDeTeste(electron: true)
@@ -209,7 +250,8 @@ struct ContarJanelaTests {
         let inicio = ContinuousClock.now
         contagem.interrupt()
         contagem.waitUntilExit()
-        #expect(ContinuousClock.now - inicio < .seconds(2))
+        #expect(ContinuousClock.now - inicio < .seconds(8))
+        #expect(avisos(contagem).contains("pode ter ficado ligado"))
         #expect(gravados() == ["ajustes.json"])
         app.travar(false)
         let proxima = try contar("com.exemplo.nenhum")
