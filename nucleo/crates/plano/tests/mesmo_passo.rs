@@ -322,6 +322,27 @@ async fn passos_diferentes_nao_se_somam() {
 }
 
 #[tokio::test]
+async fn a_terceira_falha_para_com_qualquer_mistura_de_alvo_e_identidade() {
+    for alvo in ["Salvar", "Salvar agora"] {
+        for verbo in [0, 1] {
+            let achou = no_alvo(alvo)[verbo].clone().escolhe(SALVAR);
+            let faltou = achou.clone().sem("botão: Salvar | na barra");
+            let formas = [
+                achou.clone(),
+                faltou.clone(),
+                achou.de("um"),
+                faltou.de("um"),
+            ];
+            // As 64 ordens de três falhas.
+            for n in 0..64 {
+                let tentativas = [n / 16, n / 4 % 4, n % 4].map(|forma| formas[forma].clone());
+                assert_eq!(parou_na(&tentativas).await, Some(3), "{tentativas:#?}");
+            }
+        }
+    }
+}
+
+#[tokio::test]
 async fn uma_falha_sem_identidade_nao_junta_dois_apps_de_mesmo_nome() {
     for acao in [
         r#"{"clicar": "Enviar"}"#,

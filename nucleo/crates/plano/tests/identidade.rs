@@ -349,6 +349,105 @@ async fn o_que_ja_esta_em_outro_app_nao_impede_de_abrir_o_certo() {
 }
 
 #[tokio::test]
+async fn o_que_ja_estava_na_tela_nao_prova_mesmo_se_a_identidade_chega_depois() {
+    let safari: App = ("Safari", "com.apple.Safari");
+    let abrir = |citado: &str| format!(r#"{{"abrir": "{citado}"}}"#);
+    let janela = |nome: &str| format!(r#"{{"janela": "{nome}"}}"#);
+    let mut casos = vec![
+        (CALENDARIO, abrir("Calendar"), APARECE.into(), "Calendar"),
+        (safari, abrir("exemplo.com"), APARECE.into(), "exemplo.com"),
+        (
+            safari,
+            abrir("exemplo.com"),
+            janela("Entrada"),
+            "exemplo.com",
+        ),
+        (
+            CALENDARIO,
+            abrir("Calendar"),
+            janela("Calendar"),
+            "Calendar",
+        ),
+        (
+            CALENDARIO,
+            abrir("Outra coisa"),
+            janela("Calendar"),
+            "Calendar",
+        ),
+    ];
+    for acao in ACOES {
+        casos.push((CALENDARIO, acao.into(), janela("Calendar"), "Calendar"));
+    }
+    // Nada muda na tela, e só depois do passo se sabe de quem é o app: por quem chama, pela
+    // leitura ou pelos dois.
+    let atrasos = [(true, false), (false, true), (true, true)];
+    let com_atraso = |caso| atrasos.map(|atraso| (caso, atraso));
+    for ((frente, acao, efeito, citado), (citar, ler)) in casos.iter().flat_map(com_atraso) {
+        let caso = format!("{frente:?} {acao} {efeito} {citar} {ler}");
+        let passos = [passo("primeiro", acao, efeito), clicar("Seguir", "Fim")];
+        let outro = passo("outro", r#"{"rolar": 3}"#, r#"{"aparece": "Fim"}"#);
+        let planos = vec![plano(&passos), plano(&[outro])];
+        let mut cena = cena(modelo(planos, sem_escolha), regras(livre), true);
+        let parada = em(*frente, "Entrada", "Pronto");
+        let antes = if ler {
+            em((frente.0, ""), "Entrada", "Pronto")
+        } else {
+            parada.clone()
+        };
+        if !citar {
+            cena.tarefa.identificar(citado, Some(frente.1.into()));
+        }
+        let agir = cena.seguir(&antes).await;
+        assert!(agir.starts_with("agir primeiro"), "{caso}: {agir}");
+        cena.tarefa.identificar(citado, Some(frente.1.into()));
+        assert_eq!(cena.seguir(&parada).await, "agir outro em 0", "{caso}");
+        assert_eq!(cena.planos(), 2, "{caso}");
+    }
+}
+
+#[tokio::test]
+async fn o_que_mudou_entre_o_plano_e_o_passo_nao_conta_como_ja_visto() {
+    for acao in ACOES.into_iter().chain([r#"{"abrir": "Mail"}"#]) {
+        for (efeito, com, sem) in [(APARECE, "Pronto", "Nada"), (SOME, "Nada", "Rascunho")] {
+            if efeito == SOME && acao.contains("abrir") {
+                continue;
+            }
+            let caso = format!("{acao} {efeito}");
+            let planos = vec![plano(&[
+                passo("primeiro", acao, efeito),
+                clicar("Seguir", "Fim"),
+            ])];
+            let mut cena = cena(modelo(planos, sem_escolha), regras(livre), true);
+            // O efeito estava na tela do plano, sumiu antes do passo e voltou por causa dele.
+            let volta = cena.ler(&em(MAIL, "Entrada", com), 100, Nenhuma).await;
+            assert_eq!(volta, "olhar", "{caso}");
+            let agir = cena.ler(&em(MAIL, "Entrada", sem), 100, Nenhuma).await;
+            assert!(agir.starts_with("agir primeiro"), "{caso}: {agir}");
+            conferir(cena, &em(MAIL, "Entrada", com), Segue, &caso).await;
+        }
+    }
+}
+
+#[tokio::test]
+async fn o_que_muda_na_tela_prova_com_a_identidade_que_chega_depois() {
+    for (de, acao, efeito) in [
+        (CALENDARIO, r#"{"abrir": "Calendar"}"#, APARECE),
+        (MAIL, r#"{"abrir": "Calendar"}"#, APARECE),
+        (
+            MAIL,
+            r#"{"abrir": "Calendar"}"#,
+            r#"{"janela": "Calendar"}"#,
+        ),
+        (MAIL, r#"{"clicar": "Abrir"}"#, r#"{"janela": "Calendar"}"#),
+    ] {
+        let mut cena = depois_de(de, acao, efeito, &[]).await;
+        cena.tarefa
+            .identificar("Calendar", Some(CALENDARIO.1.into()));
+        conferir(cena, &em(CALENDARIO, "Entrada", "Pronto"), Segue, efeito).await;
+    }
+}
+
+#[tokio::test]
 async fn numa_lista_vazia_o_texto_que_falta_nao_serve_de_efeito() {
     let some = passo("teclar", r#"{"apertar": ["enter"]}"#, SOME);
     let planos = vec![plano(std::slice::from_ref(&some)); 2];

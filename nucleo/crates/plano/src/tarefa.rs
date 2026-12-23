@@ -457,6 +457,7 @@ impl Tarefa {
                 Volta::Confirmar(passo, alvo, motivo)
             }
             Ok(Risco::Livre | Risco::Confirmar(_)) => {
+                self.lugar = tela.clone();
                 self.contas.passos += 1;
                 self.alvo = alvo.clone();
                 let prazos = self.planejador.prazos;
@@ -491,9 +492,10 @@ impl Tarefa {
         }
     }
 
-    /// Uma lista vazia pode ser uma janela que ainda carrega, e não prova nada.
+    /// Uma lista vazia pode ser uma janela que ainda carrega, e não prova nada. Nem o que já
+    /// estava na tela do passo, se só agora se sabe de quem é o app.
     fn apareceu(&self, tela: &Tela) -> bool {
-        !tela.elementos.is_empty() && self.prova(tela)
+        !tela.elementos.is_empty() && self.prova(tela) && !self.prova(&self.lugar.lembrando(tela))
     }
 
     /// Com o efeito na tela, passa para o passo seguinte e diz se não há mais nenhum. Sem ele,

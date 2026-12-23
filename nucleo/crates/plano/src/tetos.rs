@@ -52,10 +52,34 @@ pub(crate) struct Contas {
     pub falhas: Vec<Falha>,
 }
 
+impl Falha {
+    /// Uma falha sem identidade não junta dois apps que a têm: só quem tem serve de `referencia`
+    /// para quem não tem.
+    fn no_app_de(&self, referencia: &Self) -> bool {
+        let (Some((nome, dela)), Some((outro, dele))) = (&self.app, &referencia.app) else {
+            return true;
+        };
+        let (dela, dele) = (dela.as_deref(), dele.as_deref());
+        let junta = conhecida(dele).is_some() || conhecida(dela).is_none();
+        junta && mesmo_app((nome, dela), (outro, dele))
+    }
+
+    /// No mesmo elemento ou, se o alvo faltou, com o nome que levou a ele ou que é o dele.
+    fn no_alvo_de(&self, referencia: &Self) -> bool {
+        match &self.achado {
+            Some(_) => self.achado == referencia.achado,
+            None => {
+                let dele = referencia.achado.as_ref().map(|(dele, _)| dele);
+                self.escrito == referencia.escrito || Some(&self.escrito) == dele
+            }
+        }
+    }
+}
+
 impl Contas {
     /// `sem_plano` diz se o próximo passo depende de um plano novo.
     pub fn teto(&self, tetos: Tetos, sem_plano: bool) -> Option<Teto> {
-        if self.falhas.iter().any(|falha| self.vezes(falha) >= FALHAS) {
+        if self.repetiu() {
             Some(Teto::MesmoPasso)
         } else if self.passos >= tetos.passos {
             Some(Teto::Passos(tetos.passos))
@@ -66,26 +90,13 @@ impl Contas {
         }
     }
 
-    /// Quantas vezes o mesmo passo falhou: no mesmo elemento ou, se o alvo faltou, com o nome
-    /// que levou a ele ou que é o dele.
-    fn vezes(&self, falha: &Falha) -> usize {
-        let no_app = |outra: &&Falha| match (&outra.app, &falha.app) {
-            (Some((nome, dela)), Some((outro, dele))) => {
-                // Uma falha sem identidade não junta dois apps que a têm.
-                let junta =
-                    conhecida(dele.as_deref()).is_some() || conhecida(dela.as_deref()).is_none();
-                junta && mesmo_app((nome, dela.as_deref()), (outro, dele.as_deref()))
-            }
-            _ => true,
-        };
-        let mesmo = |outra: &&Falha| match &outra.achado {
-            Some(_) => outra.achado == falha.achado,
-            None => {
-                let dele = falha.achado.as_ref().map(|(dele, _)| dele);
-                outra.escrito == falha.escrito || Some(&outra.escrito) == dele
-            }
-        };
-        self.falhas.iter().filter(no_app).filter(mesmo).count()
+    /// O app pode ser conhecido por uma falha, e o elemento, por outra.
+    fn repetiu(&self) -> bool {
+        let falhas = || self.falhas.iter();
+        falhas().any(|app| {
+            let no_app = || falhas().filter(|falha| falha.no_app_de(app));
+            no_app().any(|alvo| no_app().filter(|falha| falha.no_alvo_de(alvo)).count() >= FALHAS)
+        })
     }
 }
 
