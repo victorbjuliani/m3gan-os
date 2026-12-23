@@ -14,30 +14,23 @@ final class PastaDeTeste: Sendable {
 
     deinit { try? FileManager.default.removeItem(at: raiz) }
 
-    /// `traduzido` traz o nome por idioma: um arquivo para cada um ou, com `tabela`, todos no
-    /// mesmo, como nos apps da Apple. `declarado` é o nome original, se não for o do arquivo.
+    /// `mostrado` é o nome em inglês, o idioma da máquina da CI, guardado como tradução.
     @discardableResult
-    func app(
-        _ caminho: String, id: String?, declarado: String? = nil, traduzido: [String: String] = [:],
-        tabela: Bool = false
-    ) throws -> URL {
-        let caminho = caminho.lowercased().hasSuffix(".app") ? caminho : caminho + ".app"
-        let app = raiz.appendingPathComponent(caminho)
+    func app(_ caminho: String, id: String?, mostrado: String? = nil) throws -> URL {
+        let app = raiz.appendingPathComponent(
+            caminho.lowercased().hasSuffix(".app") ? caminho : caminho + ".app")
         let conteudo = app.appendingPathComponent("Contents")
-        let nome = declarado ?? app.deletingPathExtension().lastPathComponent
-        var info = ["CFBundleName": nome, "CFBundlePackageType": "APPL"]
+        let arquivo = app.deletingPathExtension().lastPathComponent
+        var info: [String: Any] = [
+            "CFBundleName": arquivo, "CFBundleDisplayName": arquivo, "CFBundlePackageType": "APPL",
+            "CFBundleDevelopmentRegion": "en", "LSHasLocalizedDisplayName": true,
+        ]
         info["CFBundleIdentifier"] = id
         try gravar(info, em: conteudo.appendingPathComponent("Info.plist"))
-        let recursos = conteudo.appendingPathComponent("Resources")
-        let textos = traduzido.mapValues { ["CFBundleName": "Curto", "CFBundleDisplayName": $0] }
-        if tabela {
-            var tudo: [String: Any] = textos
-            tudo["LocProvenance"] = "teste"
-            try gravar(tudo, em: recursos.appendingPathComponent("InfoPlist.loctable"))
-        } else {
-            for (idioma, texto) in textos {
-                try gravar(texto, em: recursos.appendingPathComponent("\(idioma).lproj/InfoPlist.strings"))
-            }
+        if let mostrado {
+            try gravar(
+                ["CFBundleName": mostrado, "CFBundleDisplayName": mostrado],
+                em: conteudo.appendingPathComponent("Resources/en.lproj/InfoPlist.strings"))
         }
         return app
     }
@@ -47,10 +40,12 @@ final class PastaDeTeste: Sendable {
             at: raiz.appendingPathComponent(caminho), withDestinationURL: destino)
     }
 
-    func busca(_ pastas: [String] = [""], idiomas: [String] = ["pt-BR", "en-US"]) -> AppsDoMac {
-        AppsDoMac(
-            lugares: pastas.map { $0.isEmpty ? raiz : raiz.appendingPathComponent($0) },
-            idiomas: idiomas)
+    /// `mostrados` troca o nome que o Finder mostraria, por nome de arquivo.
+    func busca(_ pastas: [String] = [""], mostrados: [String: String] = [:]) -> AppsDoMac {
+        AppsDoMac(lugares: pastas.map { $0.isEmpty ? raiz : raiz.appendingPathComponent($0) }) {
+            let arquivo = ($0 as NSString).lastPathComponent
+            return mostrados[arquivo] ?? arquivo
+        }
     }
 
     private func gravar(_ conteudo: [String: Any], em arquivo: URL) throws {
