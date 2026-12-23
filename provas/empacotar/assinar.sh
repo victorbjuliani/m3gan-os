@@ -18,7 +18,7 @@ falhar() {
 [ "$(stat -f %z "$pacote")" -le 41943040 ] || falhar "o pacote passa de 40 MB"
 
 # Os nomes são conferidos antes de abrir o zip. Um arquivo a mais ou repetido derruba a assinatura.
-# Quem lista também extrai: o ditto pode achar no zip uma entrada que o unzip não lista.
+# O mesmo programa lista e extrai, para os dois verem sempre as mesmas entradas.
 lista=$(printf '%s\n' "$app/" "$app/Contents/"{,Info.plist,MacOS/,_CodeSignature/,_CodeSignature/CodeResources} "$programa")
 [ "$(unzip -Z1 "$pacote" | sort)" = "$(sort <<<"$lista")" ] || falhar "o pacote tem arquivos fora da lista"
 [ -z "$(unzip -Z "$pacote" | grep '^l')" ] || falhar "o pacote tem um link"
