@@ -13,6 +13,7 @@ use Resposta::Nenhuma;
 struct Tentativa {
     acao: String,
     app: &'static str,
+    identidade: Option<&'static str>,
     /// O que há na tela, como "papel: nome" ou "papel: nome | detalhe".
     na_tela: Vec<&'static str>,
     /// A descrição do elemento que o modelo escolhe, se for perguntado.
@@ -34,6 +35,7 @@ fn tentativa(acao: &str) -> Tentativa {
     Tentativa {
         acao: acao.into(),
         app: "Mail",
+        identidade: None,
         na_tela: TUDO.into(),
         escolhe: "",
         com_aviso: false,
@@ -54,6 +56,11 @@ impl Tentativa {
         Self { app, ..self }
     }
 
+    fn de(self, identidade: &'static str) -> Self {
+        let identidade = Some(identidade);
+        Self { identidade, ..self }
+    }
+
     fn tela(&self, etapa: usize) -> Tela {
         let nomes: Vec<_> = self
             .na_tela
@@ -68,6 +75,7 @@ impl Tentativa {
             elemento.papel = papel.into();
         }
         tela.app = self.app.into();
+        tela.identidade = self.identidade.map(Into::into);
         tela
     }
 }
@@ -89,7 +97,16 @@ async fn parou_na(tentativas: &[Tentativa]) -> Option<usize> {
             r#"{"aparece": "Fim"}"#,
         );
         // Se a janela muda depois da falha, o plano feito nela é largado, e vem outro igual.
-        let muda = n > 0 && (tentativas[n - 1].com_aviso || tentativas[n - 1].app != tentativa.app);
+        let muda = n > 0 && {
+            let antes = &tentativas[n - 1];
+            let sabe = antes.identidade.and(tentativa.identidade).is_some();
+            let mudou = if sabe {
+                antes.identidade != tentativa.identidade
+            } else {
+                antes.app != tentativa.app
+            };
+            antes.com_aviso || mudou
+        };
         planos.extend(vec![plano(&[avanca, falha]); 1 + usize::from(muda)]);
     }
     let fim = clicar("Abrir", &format!("Etapa{}", tentativas.len() + 1));
@@ -191,6 +208,8 @@ fn iguais() -> Vec<[Tentativa; 3]> {
                 no("Excluir").escolhe(BIA),
             ],
             [no("Excluir").escolhe(BIA), sozinha(), sozinha()],
+            // O mesmo app com dois nomes.
+            ["Mail", "Correio", "Mail"].map(|app| no("Enviar").em(app).de("com.apple.mail")),
             // O alvo que nunca aparece, e o que falta só em algumas.
             [no("Falta"), no("falta"), no("Falta")],
             [sem("Salvar"), no("Salvar"), no("Salvar")],
@@ -254,6 +273,11 @@ async fn passos_diferentes_nao_se_somam() {
             buscar(verbo, "botão: Buscar"),
             no("Enviar").em("Notas"),
             no("Falta").em("Notas"),
+            // Dois apps de mesmo nome.
+            no("Enviar").de("um"),
+            no("Enviar").de("outro"),
+            no("Falta").de("um"),
+            no("Falta").de("outro"),
         ]);
     }
     for acao in [
@@ -272,6 +296,14 @@ async fn passos_diferentes_nao_se_somam() {
             .enumerate()
             .filter(|(outro, _)| *outro != n)
         {
+            // Sem uma das identidades, o mesmo nome é o mesmo app, e os passos são iguais.
+            let falta = um.identidade.is_none() != outro.identidade.is_none();
+            if falta
+                && (&um.acao, um.app) == (&outro.acao, outro.app)
+                && um.escolhe == outro.escolhe
+            {
+                continue;
+            }
             let tentativas = [um.clone(), outro.clone(), um.clone()];
             assert_eq!(parou_na(&tentativas).await, None, "{tentativas:#?}");
         }

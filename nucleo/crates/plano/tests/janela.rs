@@ -104,9 +104,11 @@ async fn depois_de_agir_no_app_so_ele_prova_o_efeito() {
         for efeito in [APARECE, SOME] {
             conferir(acao, efeito, &homonima, Larga).await;
         }
-        // O plano deu o nome do outro app.
-        let pedido = em("Nova Agenda", "Hoje", &botoes, "Rascunho");
+        // O plano deu o nome do outro app, por inteiro.
+        let pedido = em("Nova", "Hoje", &botoes, "Rascunho");
         conferir(acao, JANELA, &pedido, Segue).await;
+        let parecido = em("Nova Agenda", "Hoje", &botoes, "Rascunho");
+        conferir(acao, JANELA, &parecido, Larga).await;
     }
 }
 
@@ -115,25 +117,17 @@ async fn depois_de_abrir_so_o_app_pedido_prova_o_efeito() {
     use Fim::{Prazo, Segue};
     let botoes = ["Abrir", "Seguir"];
     for (pedido, app, aparece) in [
-        ("Excel", "Microsoft Excel", Segue),
-        ("microsoft excel", "Microsoft Excel", Segue),
+        // Sem a identidade, só o nome igual por inteiro.
+        ("Excel", "Excel", Segue),
+        (" excel ", "Excel", Segue),
+        ("Excel", "Microsoft Excel", Prazo),
+        ("Mail", "Proton Mail", Prazo),
         ("Excel", "WhatsApp", Prazo),
-        ("Excel", "Mail", Prazo),
-        // Pode ser o mesmo app em outra língua, mas não dá para saber.
         ("Calculadora", "Calculator", Prazo),
-        ("https://exemplo.com/a", "Safari", Segue),
-        ("exemplo.com", "Google Chrome", Segue),
-        ("exemplo.com", "Firefox", Segue),
-        ("exemplo.com", "WhatsApp", Prazo),
-        ("exemplo.com", "Mail", Prazo),
-        ("Safari", "Google Chrome", Prazo),
-        // Nem todo nome com ponto ou espaço é um endereço.
+        ("exemplo.com", "Safari", Prazo),
+        ("https://exemplo.com/a", "Google Chrome", Prazo),
         ("Dr. Agenda", "Dr. Agenda", Segue),
-        ("Dr. Agenda", "Safari", Prazo),
-        // Um app com ponto no nome também pode ser um site.
         ("zoom.us", "zoom.us", Segue),
-        ("zoom.us", "Safari", Segue),
-        ("zoom.us", "WhatsApp", Prazo),
     ] {
         let acao = format!(r#"{{"abrir": "{pedido}"}}"#);
         let nova = em(app, "Nova", &botoes, "Pronto");
@@ -142,35 +136,16 @@ async fn depois_de_abrir_so_o_app_pedido_prova_o_efeito() {
         // O título combina, mas o app também precisa ser o certo.
         conferir(&acao, JANELA, &nova, aparece).await;
         // O plano deu o nome do app na janela que espera.
-        let pelo_nome = em("Nova Agenda", "Hoje", &botoes, "Pronto");
+        let pelo_nome = em("Nova", "Hoje", &botoes, "Pronto");
         conferir(&acao, JANELA, &pelo_nome, Segue).await;
         // Na janela de antes, só vale se ela já era do app pedido.
         let antiga = em("Mail", "Entrada", &botoes, "Pronto");
-        conferir(&acao, APARECE, &antiga, Prazo).await;
+        let ja_era = if pedido == "Mail" { Segue } else { Prazo };
+        conferir(&acao, APARECE, &antiga, ja_era).await;
         conferir(&acao, SOME, &antiga, Segue).await;
     }
     let antiga = em("Mail", "Entrada", &botoes, "Pronto");
     conferir(r#"{"abrir": "Mail"}"#, APARECE, &antiga, Segue).await;
-}
-
-#[tokio::test]
-async fn todo_navegador_conhecido_prova_que_o_endereco_abriu() {
-    for app in [
-        "Arc",
-        "Brave Browser",
-        "ChatGPT Atlas",
-        "Chromium",
-        "Comet",
-        "Firefox",
-        "Google Chrome",
-        "Microsoft Edge",
-        "Opera",
-        "Safari",
-        "Vivaldi",
-    ] {
-        let nova = em(app, "Nova", &["Abrir", "Seguir"], "Pronto");
-        conferir(r#"{"abrir": "exemplo.com"}"#, APARECE, &nova, Fim::Segue).await;
-    }
 }
 
 /// A página de um navegador, com um título para cada uma.
@@ -229,7 +204,7 @@ async fn o_exemplo_das_instrucoes_vale_com_a_mensagem_em_janela_separada() {
 
 #[tokio::test]
 async fn o_app_que_abre_com_tela_de_carregamento_nao_perde_o_plano() {
-    let mut cena = depois_de(r#"{"abrir": "Excel"}"#, APARECE).await;
+    let mut cena = depois_de(r#"{"abrir": "Microsoft Excel"}"#, APARECE).await;
     let abrindo = em("Microsoft Excel", "Abrindo", &["Cancelar"], "");
     let vazia = em("Microsoft Excel", "", &[], "");
     for tela in [&vazia, &vazia, &abrindo, &abrindo, &abrindo] {
@@ -306,23 +281,13 @@ fn trocas() -> Vec<(&'static str, &'static str, [Janela; 2])> {
             (APARECE, [("Mail", "Nova"), ("Mail", "Nova antiga")]),
             (JANELA, [("Mail", "Nova 1"), ("Mail", "Nova 2")]),
             (JANELA, [("Mail", "Nova"), ("Mail", "Nova antiga")]),
-            // Muda só o app. O plano deu um nome que serve aos dois.
-            (JANELA, [("Nova Agenda", "Hoje"), ("Nova Loja", "Hoje")]),
-            (JANELA, [("Nova", "Hoje"), ("Nova Loja", "Hoje")]),
+            // Muda só o app: um é o do passo, e o outro, o que o plano citou.
+            (JANELA, [("Mail", "Nova"), ("Nova", "Nova")]),
             // Mudam os dois.
-            (JANELA, [("Mail", "Nova"), ("Nova Loja", "Hoje")]),
+            (JANELA, [("Mail", "Nova"), ("Nova", "Hoje")]),
         ] {
             trocas.push((acao, efeito, janelas));
         }
-    }
-    // Abrir também troca de app com o efeito `aparece`.
-    let abrir = r#"{"abrir": "zoom.us"}"#;
-    for janelas in [
-        [("Safari", "Hoje"), ("zoom.us", "Hoje")],
-        [("zoom.us", "Hoje"), ("zoom.us beta", "Hoje")],
-        [("Safari", "Zoom"), ("zoom.us", "Hoje")],
-    ] {
-        trocas.push((abrir, APARECE, janelas));
     }
     let voltas = trocas.clone().into_iter();
     trocas.extend(voltas.map(|(acao, efeito, [uma, outra])| (acao, efeito, [outra, uma])));

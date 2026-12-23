@@ -91,9 +91,10 @@ impl Passo {
 }
 
 impl Efeito {
-    pub(crate) fn vale(&self, tela: &Tela) -> bool {
+    /// `identidade` é a do app que o efeito cita, se é conhecida.
+    pub(crate) fn vale(&self, tela: &Tela, identidade: Option<&str>) -> bool {
         match self {
-            Self::Janela(nome) => tela.e_de(nome),
+            Self::Janela(nome) => tela.e_o_app(nome, identidade) || tela.tem_titulo(nome),
             Self::Aparece(texto) => tela.mostra(texto),
             Self::Some(texto) => !tela.mostra(texto),
         }

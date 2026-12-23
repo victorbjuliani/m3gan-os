@@ -47,6 +47,7 @@ impl Caso {
             detalhe: opcao.detalhe.clone(),
         });
         Tela {
+            identidade: None,
             app: self.app.clone(),
             janela: self.janela.clone(),
             elementos: elementos.collect(),

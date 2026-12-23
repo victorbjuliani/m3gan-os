@@ -363,7 +363,7 @@ async fn so_o_efeito_esperado_libera_o_passo_seguinte() {
             seguiu("agir seguir em 0"),
         ),
         (
-            r#"{"janela": "Excel"}"#,
+            r#"{"janela": "microsoft excel"}"#,
             excel.clone(),
             seguiu("agir seguir em 0"),
         ),
@@ -382,6 +382,11 @@ async fn so_o_efeito_esperado_libera_o_passo_seguinte() {
         // O nome do app e o da janela não contam como texto que apareceu.
         (
             r#"{"aparece": "Mail"}"#,
+            aberta("Entrada"),
+            replanejou.clone(),
+        ),
+        (
+            r#"{"aparece": "Entrada"}"#,
             aberta("Entrada"),
             replanejou.clone(),
         ),
