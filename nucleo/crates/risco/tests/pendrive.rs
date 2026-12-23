@@ -157,7 +157,8 @@ async fn passos_da_conferencia(planos: &[&[Value]], telas: &[&str]) -> Value {
     }
     let configuracao = Configuracao {
         modelo: "m".into(),
-        limite: 0.9,
+        // Valor de teste. Nenhum limite da conferência foi aprovado.
+        limite: Some(0.9),
     };
     let conferencia = Conferencia::ligar(configuracao, &provedores, medidor);
     let conferencia = conferencia.ok().unwrap();

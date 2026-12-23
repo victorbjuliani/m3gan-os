@@ -1,7 +1,7 @@
 //! Uma tarefa conduzida pelo Swift: ele lê a tela, e a ponte diz o próximo passo.
 //!
 //! Nada aqui clica nem abre. A execução em apps de verdade continua proibida até as outras
-//! travas da issue 4 entrarem e a issue 88 aprovar um limite para a conferência do fim.
+//! travas da issue 4 entrarem e a issue 114 aprovar um limite para a conferência do fim.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};

@@ -29,13 +29,14 @@ const FALTA: usize = 1;
 #[serde(deny_unknown_fields)]
 pub struct Configuracao {
     pub modelo: String,
-    /// A menor confiança aceita, acima de 0,5. É de cada modelo e precisa ser medida.
-    pub limite: f64,
+    /// A menor confiança aceita para concluir, acima de 0,5. É de cada modelo e precisa ser
+    /// medida. Vazio se nenhuma foi aprovada: aí nada é dado como concluído.
+    pub limite: Option<f64>,
 }
 
 pub struct Conferencia {
     modelos: Modelos,
-    limite: f64,
+    limite: Option<f64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -55,7 +56,7 @@ impl Conferencia {
         medidor: Medidor,
     ) -> Result<Self, Falha> {
         let limite = configuracao.limite;
-        if !(limite > 0.5 && limite <= 1.0) {
+        if !limite.is_none_or(|limite| limite > 0.5 && limite <= 1.0) {
             return Err(Falha::Configuracao);
         }
         let claude = ModeloEscolhido {
@@ -108,9 +109,10 @@ impl Conferencia {
             },
             opcoes: OPCOES.map(String::from).into(),
         };
+        let confia = |confianca| self.limite.is_some_and(|limite| confianca >= limite);
         match self.modelos.escolher(&pergunta).await {
             Ok(escolha) if escolha.opcao == Some(FALTA) => Fim::Falta,
-            Ok(escolha) if escolha.opcao == Some(TERMINOU) && escolha.confianca >= self.limite => {
+            Ok(escolha) if escolha.opcao == Some(TERMINOU) && confia(escolha.confianca) => {
                 Fim::Concluida(escolha.confianca)
             }
             Ok(_) => Fim::SemConfirmacao(None),

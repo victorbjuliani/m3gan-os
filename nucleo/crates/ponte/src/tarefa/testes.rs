@@ -26,7 +26,7 @@ fn dentro(pergunta: Option<(u64, Pergunta)>) -> Dentro {
         Planejador::ligar(configuracao, &provedores, Arc::new(|_| {}), regras).unwrap();
     let conferencia = risco::Configuracao {
         modelo: "claude-haiku-5-5".into(),
-        limite: 0.9,
+        limite: None,
     };
     Dentro {
         pedido: String::new(),
