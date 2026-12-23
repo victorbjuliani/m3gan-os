@@ -301,8 +301,9 @@ fn soltar_o_futuro_tambem_solta_o_pedido() {
     cena.soltou.recv_timeout(PRAZO).unwrap();
 }
 
-#[test]
-fn quem_chama_nao_espera_e_tudo_roda_no_mesmo_runtime() {
+/// Mesmo com outro runtime em volta, como o deste teste.
+#[tokio::test]
+async fn quem_chama_nao_espera_e_tudo_roda_no_mesmo_runtime() {
     let mut runtimes = Vec::new();
     for _ in 0..2 {
         let cena = cena(Preparo::Ocupar);
