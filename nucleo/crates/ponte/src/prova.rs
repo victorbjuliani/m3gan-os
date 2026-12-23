@@ -37,7 +37,7 @@ impl ProvedorDeProva {
         self: Arc<Self>,
         configuracao: ConfiguracaoDoCerebro,
     ) -> Result<Arc<Cerebro>, ErroCerebro> {
-        Cerebro::com(&[self], configuracao)
+        Cerebro::com(vec![self], configuracao)
     }
 
     /// Quantos pedidos ainda não foram fechados.

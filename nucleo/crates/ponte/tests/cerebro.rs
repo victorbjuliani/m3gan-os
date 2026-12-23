@@ -68,7 +68,7 @@ fn cena(preparo: Preparo) -> Cena {
         soltou: soltou.into(),
     };
     Cena {
-        cerebro: Cerebro::com(&[Arc::new(falso)], configuracao(Some(0.9))).unwrap(),
+        cerebro: Cerebro::com(vec![Arc::new(falso)], configuracao(Some(0.9))).unwrap(),
         comecou: comecos,
         soltou: soltos,
     }

@@ -88,7 +88,8 @@ async fn fora_da_tela<T: Send + 'static>(
 /// A ligação com os modelos. A chave fica dentro dela, só na memória.
 #[derive(uniffi::Object)]
 pub struct Cerebro {
-    planejador: Arc<Planejador>,
+    provedores: Vec<Arc<dyn Provedor>>,
+    configuracao: Configuracao,
 }
 
 #[uniffi::export]
@@ -101,7 +102,7 @@ impl Cerebro {
     ) -> Result<Arc<Self>, ErroCerebro> {
         let ligar = async move {
             let claude = Claude::novo(&Chave::nova(&chave)?)?;
-            Self::com(&[Arc::new(claude)], configuracao)
+            Self::com(vec![Arc::new(claude)], configuracao)
         };
         fora_da_tela(&*Cancelamento::new()?, ligar).await
     }
@@ -109,7 +110,7 @@ impl Cerebro {
     /// Abre a conexão e confere a chave, sem custo. Chame quando a pessoa começar a falar. No
     /// Swift, use `preparar()`, que cancela junto com a `Task`.
     pub async fn preparar_ate(&self, cancelamento: Arc<Cancelamento>) -> Result<(), ErroCerebro> {
-        let planejador = self.planejador.clone();
+        let planejador = self.planejador()?;
         let preparar = async move { Ok(planejador.preparar().await?) };
         fora_da_tela(&cancelamento, preparar).await
     }
@@ -117,7 +118,7 @@ impl Cerebro {
 
 impl Cerebro {
     pub fn com(
-        provedores: &[Arc<dyn Provedor>],
+        provedores: Vec<Arc<dyn Provedor>>,
         configuracao: ConfiguracaoDoCerebro,
     ) -> Result<Arc<Self>, ErroCerebro> {
         let ConfiguracaoDoCerebro {
@@ -144,11 +145,20 @@ impl Cerebro {
             prazos: Prazos::default(),
             tetos: Tetos::default(),
         };
+        let cerebro = Self {
+            provedores,
+            configuracao,
+        };
+        cerebro.planejador()?;
+        Ok(Arc::new(cerebro))
+    }
+
+    /// Um novo a cada uso, porque o medidor do gasto será de cada passo. A conexão é a mesma.
+    fn planejador(&self) -> Result<Planejador, ErroCerebro> {
         let sem_medidor = Arc::new(|_| {});
         let regras = Arc::new(Regras::default());
-        let planejador = Planejador::ligar(configuracao, provedores, sem_medidor, regras)?;
-        Ok(Arc::new(Self {
-            planejador: Arc::new(planejador),
-        }))
+        let configuracao = self.configuracao.clone();
+        let planejador = Planejador::ligar(configuracao, &self.provedores, sem_medidor, regras)?;
+        Ok(planejador)
     }
 }
