@@ -3,11 +3,17 @@
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::thread::{self, JoinHandle};
+use std::time::Duration;
+
+use serde::Serialize;
 
 use crate::banco::Banco;
-use crate::dados::{Avaliacao, Dados, Id, Interacao, Meio, Origem};
+use crate::dados::{Ajustes, Avaliacao, Dados, Id, Interacao, Meio, Origem, Total};
+
+/// Com o app parado, de quanto em quanto tempo o prazo é conferido.
+pub(crate) const INTERVALO: Duration = Duration::from_secs(60 * 60);
 
 /// As mensagens não levam o conteúdo do registro.
 #[derive(Debug, thiserror::Error)]
@@ -28,9 +34,11 @@ type Gravacao = Box<dyn FnOnce(&Banco) -> Result<(), Erro> + Send>;
 type Controle = Box<dyn FnOnce(&mut Banco) + Send>;
 
 pub(crate) enum Ordem {
-    /// Guarda algo sobre a pessoa. Ninguém espera, e a falha só é contada.
+    /// Guarda algo sobre a pessoa. Em pausa, é descartada. Ninguém espera, e a falha só é
+    /// contada.
     Gravar(Gravacao),
-    /// Controle da pessoa sobre o registro. Quem pede espera a resposta.
+    /// Controle da pessoa sobre o registro. Vale também em pausa, e quem pede espera a
+    /// resposta.
     Controlar(Controle),
     Fechar,
 }
@@ -73,16 +81,21 @@ impl Porta {
     }
 }
 
-fn trabalhar(mut banco: Banco, ordens: Receiver<Ordem>, porta: &Porta) {
-    for ordem in ordens {
+fn trabalhar(mut banco: Banco, ordens: Receiver<Ordem>, porta: &Porta, intervalo: Duration) {
+    let contar = |feito: Result<(), Erro>| {
+        if feito.is_err() {
+            porta.falhas.fetch_add(1, Ordering::Relaxed);
+        }
+    };
+    loop {
+        let ordem = ordens.recv_timeout(intervalo);
+        // Antes da ordem, para nenhuma lista mostrar interação vencida.
+        contar(banco.vencer());
         match ordem {
-            Ordem::Gravar(tarefa) => {
-                if tarefa(&banco).is_err() {
-                    porta.falhas.fetch_add(1, Ordering::Relaxed);
-                }
-            }
-            Ordem::Controlar(tarefa) => tarefa(&mut banco),
-            Ordem::Fechar => return,
+            Ok(Ordem::Gravar(tarefa)) if !banco.pausado => contar(tarefa(&banco)),
+            Ok(Ordem::Gravar(_)) | Err(RecvTimeoutError::Timeout) => {}
+            Ok(Ordem::Controlar(tarefa)) => tarefa(&mut banco),
+            Ok(Ordem::Fechar) | Err(RecvTimeoutError::Disconnected) => return,
         }
     }
 }
@@ -102,6 +115,10 @@ impl CanalDaPessoa {
     /// `pasta` é a pasta de dados do app e já existe. Se o banco estiver aberto em outra
     /// cópia do app, espera até 1 segundo e devolve erro.
     pub fn abrir(pasta: &Path) -> Result<Self, Erro> {
+        Self::abrir_com(pasta, INTERVALO)
+    }
+
+    pub(crate) fn abrir_com(pasta: &Path, intervalo: Duration) -> Result<Self, Erro> {
         let banco = Banco::abrir(pasta)?;
         let (fila, ordens) = channel();
         let porta = Arc::new(Porta {
@@ -112,7 +129,7 @@ impl CanalDaPessoa {
         let da_thread = porta.clone();
         let gravacao = thread::Builder::new()
             .name("interacoes".into())
-            .spawn(move || trabalhar(banco, ordens, &da_thread))?;
+            .spawn(move || trabalhar(banco, ordens, &da_thread, intervalo))?;
         Ok(Self {
             porta,
             gravacao: Some(gravacao),
@@ -151,17 +168,63 @@ impl CanalDaPessoa {
         self.porta.pedir(|banco| banco.listar())
     }
 
+    /// O que sobrou das interações vencidas, por mês, origem e resultado.
+    pub fn totais(&self) -> Result<Vec<Total>, Erro> {
+        self.porta.pedir(|banco| banco.totais())
+    }
+
+    /// Tudo o que está guardado, em JSON.
+    pub fn exportar(&self) -> Result<String, Erro> {
+        #[derive(Serialize)]
+        struct Tudo {
+            interacoes: Vec<Interacao>,
+            totais: Vec<Total>,
+            ajustes: Ajustes,
+        }
+        let tudo = self.porta.pedir(|banco| {
+            Ok(Tudo {
+                interacoes: banco.listar()?,
+                totais: banco.totais()?,
+                ajustes: banco.ajustes()?,
+            })
+        })?;
+        Ok(serde_json::to_string_pretty(&tudo)?)
+    }
+
     /// Remove do arquivo. Devolve falso se a interação já não existia.
     pub fn apagar(&self, id: Id) -> Result<bool, Erro> {
         self.porta.pedir(move |banco| banco.apagar(id))
     }
 
-    /// Remove do arquivo todas as interações.
+    /// Remove do arquivo as interações e os totais. A pausa e o prazo ficam.
     pub fn apagar_tudo(&self) -> Result<(), Erro> {
         self.porta.pedir(|banco| banco.apagar_tudo())
     }
 
-    /// Quantas gravações se perderam desde a abertura.
+    /// Nada entra no registro até `retomar`, nem depois de reabrir o app.
+    pub fn pausar(&self) -> Result<(), Erro> {
+        self.porta.pedir(|banco| banco.pausar(true))
+    }
+
+    /// Pedido feito antes deste momento e ainda não registrado fica de fora, mesmo depois de
+    /// reabrir o app. Vale a hora do sistema: se ela estiver adiantada e for corrigida, os
+    /// pedidos novos ficam de fora até o app reabrir.
+    pub fn retomar(&self) -> Result<(), Erro> {
+        self.porta.pedir(|banco| banco.pausar(false))
+    }
+
+    /// Passado o prazo, a interação é apagada e entra só nos totais do mês. Vale a hora do
+    /// sistema: com ela adiantada, as interações vencem antes. Em caso de erro, o prazo
+    /// anterior continua.
+    pub fn definir_prazo(&self, dias: u16) -> Result<(), Erro> {
+        self.porta.pedir(move |banco| banco.definir_prazo(dias))
+    }
+
+    pub fn ajustes(&self) -> Result<Ajustes, Erro> {
+        self.porta.pedir(|banco| banco.ajustes())
+    }
+
+    /// Quantas vezes gravar ou aplicar o prazo falhou desde a abertura.
     pub fn falhas(&self) -> u64 {
         self.porta.falhas.load(Ordering::Relaxed)
     }

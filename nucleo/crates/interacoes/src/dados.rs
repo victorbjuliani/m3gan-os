@@ -142,6 +142,26 @@ pub struct Interacao {
     pub trabalho: Option<String>,
 }
 
+/// Soma das interações vencidas de um mês, com a mesma origem e o mesmo resultado.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Total {
+    /// `AAAA-MM`, em UTC.
+    pub mes: String,
+    pub origem: Origem,
+    pub resultado: Resultado,
+    pub quantidade: i64,
+    pub passos: i64,
+    pub duracao_em_ms: i64,
+    /// Soma dos custos conhecidos. Vazio se nenhum era.
+    pub custo_em_microdolares: Option<i64>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct Ajustes {
+    pub pausado: bool,
+    pub prazo_em_dias: u16,
+}
+
 pub(crate) fn em_ms(duracao: Duration) -> i64 {
     duracao.as_millis().try_into().unwrap_or(i64::MAX)
 }

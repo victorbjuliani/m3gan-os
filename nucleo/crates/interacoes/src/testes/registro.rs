@@ -12,10 +12,10 @@ use crate::canal::Ordem;
 use crate::*;
 
 /// Pasta própria de cada teste, apagada no fim.
-struct Pasta(PathBuf);
+pub(super) struct Pasta(pub(super) PathBuf);
 
 impl Pasta {
-    fn nova() -> Self {
+    pub(super) fn nova() -> Self {
         static PROXIMA: AtomicU32 = AtomicU32::new(0);
         let nome = format!(
             "interacoes-{}-{}",
@@ -27,16 +27,16 @@ impl Pasta {
         Self(pasta)
     }
 
-    fn abrir(&self) -> CanalDaPessoa {
+    pub(super) fn abrir(&self) -> CanalDaPessoa {
         CanalDaPessoa::abrir(&self.0).unwrap()
     }
 
-    fn arquivo(&self) -> PathBuf {
+    pub(super) fn arquivo(&self) -> PathBuf {
         self.0.join(ARQUIVO)
     }
 
     /// Procura nos bytes de tudo o que está na pasta, incluindo o diário do SQLite.
-    fn contem(&self, trecho: &str) -> bool {
+    pub(super) fn contem(&self, trecho: &str) -> bool {
         fs::read_dir(&self.0).unwrap().any(|arquivo| {
             let bytes = fs::read(arquivo.unwrap().path()).unwrap();
             bytes
@@ -52,7 +52,7 @@ impl Drop for Pasta {
     }
 }
 
-fn dados() -> Dados {
+pub(super) fn dados() -> Dados {
     Dados {
         quando: SystemTime::now(),
         apps: vec![App::novo("com.exemplo.Agenda").unwrap()],
@@ -64,7 +64,7 @@ fn dados() -> Dados {
     }
 }
 
-fn pedidos(canal: &CanalDaPessoa) -> Vec<String> {
+pub(super) fn pedidos(canal: &CanalDaPessoa) -> Vec<String> {
     let lista = canal.listar().unwrap();
     lista
         .into_iter()
@@ -211,10 +211,10 @@ fn canal_fechado_nao_trava_quem_pede() {
 }
 
 /// Textos de vários tamanhos, dos que cabem numa página aos que ocupam a página inteira.
-fn encher(canal: &CanalDaPessoa) -> Vec<Id> {
+pub(super) fn encher(canal: &CanalDaPessoa, dados: &Dados) -> Vec<Id> {
     let registrar = |n: usize| {
         let pedido = format!("girassol {}", "azul ".repeat(n * 7 % 90));
-        let id = canal.registrar(Meio::Voz, pedido, dados());
+        let id = canal.registrar(Meio::Voz, pedido, dados.clone());
         canal.indicar_trabalho(id, "Projeto Margarida".into());
         id
     };
@@ -240,7 +240,7 @@ fn apagar_uma_remove_do_arquivo_e_so_ela() {
 fn apagar_uma_a_uma_nao_deixa_resto() {
     let pasta = Pasta::nova();
     let canal = pasta.abrir();
-    let mut ids = encher(&canal);
+    let mut ids = encher(&canal, &dados());
     // Fora de ordem, para o SQLite juntar e dividir páginas no caminho.
     ids.sort_by_key(|id| id.0 * 37 % 101);
     for id in ids {
@@ -451,7 +451,9 @@ fn linha_que_nao_da_para_ler_e_erro_e_nao_some() {
         let sql = format!("UPDATE interacoes SET {troca}");
         direto.execute(&sql, []).unwrap();
         drop(direto);
-        assert!(pasta.abrir().listar().is_err(), "{troca}");
+        let canal = pasta.abrir();
+        assert!(canal.listar().is_err(), "{troca}");
+        assert!(canal.exportar().is_err(), "{troca}");
     }
 }
 
@@ -468,7 +470,7 @@ fn queda_da_gravacao_nao_derruba_quem_pede() {
 fn apagar_tudo_nao_deixa_resto() {
     let pasta = Pasta::nova();
     let canal = pasta.abrir();
-    encher(&canal);
+    encher(&canal, &dados());
     assert_eq!(canal.listar().unwrap().len(), 120);
     assert!(
         pasta.contem("Margarida"),
