@@ -698,6 +698,9 @@ fn sem_erro_o_limite_mantem_noventa_por_cento_dos_certos() {
     // Onze certos fora de ordem: 90% são 9,9, então dez precisam ficar.
     let onze = [vec![0.9, 0.7, 0.6], vec![0.8; 8]].concat();
     assert_eq!(limite(&onze, &[]), Some(0.7));
+    // Com sete, são 6,3: menos que os sete fica abaixo dos 90%.
+    let sete = [vec![0.6, 0.7], vec![0.8; 5]].concat();
+    assert_eq!(limite(&sete, &[]), Some(0.6));
     assert_eq!(limite(&[], &[]), None);
 }
 

@@ -254,7 +254,10 @@ async fn as_instrucoes_trazem_as_regras_e_as_opcoes_na_ordem() {
     let (_, claude) = conferir(escolha(Some(2), 0.9), Some(&tela(""))).await;
     let (_, instrucoes, _, opcoes) = &claude.recebidas.lock().unwrap()[0];
     for regra in [
+        "Uma assistente operou o computador de uma pessoa.",
         "Escolha a opção que diz se a tarefa terminou.",
+        "\"tarefa\" é o que a pessoa pediu.",
+        "O resto é a tela de agora.",
         "\"passos\" são os que a assistente fez, em ordem, cada um com o efeito que apareceu na tela \
          depois dele.",
         "Cada parte da tarefa precisa de prova: o efeito de um passo ou a tela.",
