@@ -490,15 +490,23 @@ async fn um_app_falso_na_frente_nao_impede_de_abrir_o_certo() {
 #[tokio::test]
 async fn a_identidade_nao_vai_para_o_modelo_nem_para_o_texto() {
     let passos = [clicar("Abrir", "Pronto"), clicar("Excluir", "Fim")];
-    let modelo = modelo(vec![plano(&passos), plano(&[]), plano(&[])], |_| {
-        opcao(None, 1.0)
-    });
+    let modelo = modelo(
+        vec![plano(&passos), plano(&passos), plano(&[]), plano(&[])],
+        |_| opcao(None, 1.0),
+    );
     let mut cena = cena(modelo, regras(livre), true);
     cena.tarefa
         .identificar("Mail", Some("com.apple.mail".into()));
     let mut depois = tela("Nova", &["Excluir | Ana", "Excluir | Bia"], "Pronto");
     depois.identidade = Some("com.apple.mail".into());
     let mut voltas = cena.seguir(&em(MAIL, "Entrada", "")).await;
+    // O primeiro clique não dá certo, e o plano seguinte conta isso ao modelo.
+    voltas += &cena.seguir(&em(MAIL, "Entrada", "")).await;
+    assert!(
+        cena.modelo.pedidos.lock().unwrap()[1]
+            .1
+            .contains("sem prova")
+    );
     voltas += &cena.seguir(&depois).await;
     depois.janela = "Outra".into();
     voltas += &cena.seguir(&depois).await;

@@ -99,7 +99,9 @@ async fn parou_na(tentativas: &[Tentativa]) -> Option<usize> {
         // Se a janela muda depois da falha, o plano feito nela é largado, e vem outro igual.
         let muda = n > 0 && {
             let antes = &tentativas[n - 1];
-            let sabe = antes.identidade.and(tentativa.identidade).is_some();
+            let sabe = [antes, tentativa]
+                .iter()
+                .all(|uma| uma.identidade.is_some_and(|de| de != " "));
             let mudou = if sabe {
                 antes.identidade != tentativa.identidade
             } else {
@@ -327,12 +329,17 @@ async fn uma_falha_sem_identidade_nao_junta_dois_apps_de_mesmo_nome() {
         r#"{"apertar": ["enter"]}"#,
         r#"{"rolar": 3}"#,
     ] {
-        let [sem, um, outro] = [0; 3].map(|_| tentativa(acao));
-        let (um, outro) = (um.de("um"), outro.de("outro"));
-        let tentativas = [sem.clone(), um.clone(), outro.clone()];
-        assert_eq!(parou_na(&tentativas).await, None, "{acao}");
-        let tentativas = [sem, um, outro.clone(), outro];
-        assert_eq!(parou_na(&tentativas).await, Some(4), "{acao}");
+        for vazia in [None, Some(" ")] {
+            let sem = Tentativa {
+                identidade: vazia,
+                ..tentativa(acao)
+            };
+            let [um, outro] = ["um", "outro"].map(|de| tentativa(acao).de(de));
+            let tentativas = [sem.clone(), um.clone(), outro.clone()];
+            assert_eq!(parou_na(&tentativas).await, None, "{acao}");
+            let tentativas = [sem, um, outro.clone(), outro];
+            assert_eq!(parou_na(&tentativas).await, Some(4), "{acao}");
+        }
     }
 }
 
