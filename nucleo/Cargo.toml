@@ -10,6 +10,7 @@ publish = false
 # Uma versão só para todas as caixas. A caixa pede com `workspace = true`.
 [workspace.dependencies]
 estados = { path = "crates/estados" }
+freefall-gate = { path = "../vendor/freefall/clients/brain/gate" }
 regex = "=1.13.2"
 reqwest = { version = "=0.13.5", default-features = false, features = ["http2", "json", "rustls", "stream"] }
 rusqlite = { version = "=0.44.0", features = ["bundled"] }

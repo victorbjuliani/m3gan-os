@@ -1,0 +1,16 @@
+[package]
+name = "risco"
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+freefall-gate.workspace = true
+modelo = { path = "../modelo" }
+plano = { path = "../plano" }
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tokio.workspace = true
