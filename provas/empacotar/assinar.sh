@@ -21,13 +21,13 @@ falhar() {
 # Quem lista também extrai: o ditto pode achar no zip uma entrada que o unzip não lista.
 lista=$(printf '%s\n' "$app/" "$app/Contents/"{,Info.plist,MacOS/,_CodeSignature/,_CodeSignature/CodeResources} "$programa")
 [ "$(unzip -Z1 "$pacote" | sort)" = "$(sort <<<"$lista")" ] || falhar "o pacote tem arquivos fora da lista"
+[ -z "$(unzip -Z "$pacote" | grep '^l')" ] || falhar "o pacote tem um link"
 
 pasta=$(mktemp -d)
 chaveiro=$pasta/assinatura.keychain-db
 trap 'security delete-keychain "$chaveiro" 2>/dev/null || true; rm -rf "$pasta"' EXIT
 unzip -q "$pacote" -d "$pasta/pacote"
 cd "$pasta/pacote"
-[ -z "$(find . -type l)" ] || falhar "o pacote tem um link"
 [ "$(plutil -extract CFBundleIdentifier raw "$app/Contents/Info.plist")" = "$identificador" ] ||
   falhar "o identificador do app não é $identificador"
 [ "$(lipo -archs "$programa")" = arm64 ] || falhar "o programa não é só para chip Apple"
