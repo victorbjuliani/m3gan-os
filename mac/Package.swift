@@ -7,7 +7,8 @@ let package = Package(
     // O mínimo que o código de hoje pede.
     platforms: [.macOS(.v13)],
     products: [
-        .library(name: "M3ganNucleo", targets: ["M3ganNucleo"])
+        .library(name: "M3ganNucleo", targets: ["M3ganNucleo"]),
+        .library(name: "M3ganApps", targets: ["M3ganApps"]),
     ],
     targets: [
         .systemLibrary(name: "m3gan_ponteFFI", path: "Gerado/cabecalho"),
@@ -24,5 +25,7 @@ let package = Package(
         .target(name: "M3ganNucleo", dependencies: ["Ponte"]),
         .executableTarget(name: "ProvaDaPonte", dependencies: ["M3ganNucleo"]),
         .testTarget(name: "M3ganNucleoTests", dependencies: ["M3ganNucleo"]),
+        .target(name: "M3ganApps"),
+        .testTarget(name: "M3ganAppsTests", dependencies: ["M3ganApps"]),
     ]
 )
