@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc;
 use std::thread;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use rusqlite::Connection;
 
@@ -323,8 +323,18 @@ fn so_o_dono_le_o_banco_e_o_diario() {
 fn segunda_copia_do_app_nao_abre_o_mesmo_banco() {
     let pasta = Pasta::nova();
     let canal = pasta.abrir();
-    let segunda = CanalDaPessoa::abrir(&pasta.0);
-    assert!(matches!(segunda, Err(Erro::Banco(_))));
+    // Cada recusa leva 1 segundo. Sem o limite da caixa, o SQLite esperaria 5. A máquina
+    // lenta pode atrasar uma tentativa, então basta que uma volte antes de 4.
+    let inicio = Instant::now();
+    loop {
+        let tentativa = Instant::now();
+        let segunda = CanalDaPessoa::abrir(&pasta.0);
+        assert!(matches!(segunda, Err(Erro::Banco(_))));
+        if tentativa.elapsed() < Duration::from_secs(4) {
+            break;
+        }
+        assert!(inicio.elapsed() < Duration::from_secs(60), "espera demais");
+    }
     canal.registrar(Meio::Voz, "x".into(), dados());
     assert_eq!(pedidos(&canal), ["x"]);
 }

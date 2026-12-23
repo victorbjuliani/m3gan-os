@@ -395,7 +395,8 @@ fn a_primeira_lista_depois_de_vencer_ja_vem_sem_a_interacao() {
     let pasta = Pasta::nova();
     let canal = pasta.abrir();
     canal.registrar(Meio::Voz, "x".into(), dados());
-    assert_eq!(pedidos(&canal), ["x"]);
+    vencer_daqui_a(&canal, Duration::from_secs(60));
+    assert_eq!(pedidos(&canal), ["x"], "venceu antes da hora");
     // A folga existe para a troca da data não valer como a ordem que vence. Se a máquina
     // demorar mais que ela, o resultado é o mesmo.
     vencer_daqui_a(&canal, Duration::from_millis(300));
