@@ -16,11 +16,16 @@ extension ErroCerebro: CustomStringConvertible {}
 /// O UniFFI não leva o cancelamento da `Task` até o Rust. Aqui ele vira um `Cancelamento`.
 func ateCancelar<T: Sendable>(_ pedido: (Cancelamento) async throws -> T) async throws -> T {
     let cancelamento = try Cancelamento()
-    let resposta = try await withTaskCancellationHandler {
-        try await pedido(cancelamento)
-    } onCancel: {
-        try? cancelamento.cancelar()
+    do {
+        let resposta = try await withTaskCancellationHandler {
+            try await pedido(cancelamento)
+        } onCancel: {
+            try? cancelamento.cancelar()
+        }
+        if !Task.isCancelled { return resposta }
+    } catch {
+        if !Task.isCancelled { throw error }
     }
-    if Task.isCancelled { throw ErroCerebro.Cancelado }
-    return resposta
+    // Depois do cancelamento, nem a resposta nem o erro do pedido é entregue.
+    throw ErroCerebro.Cancelado
 }

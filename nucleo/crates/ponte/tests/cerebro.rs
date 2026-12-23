@@ -11,6 +11,7 @@ use m3gan_ponte::{Cancelamento, Cerebro, ConfiguracaoDoCerebro, ErroCerebro};
 use modelo::{
     Escolha, Falha, Ficha, Fluxo, Futuro, Medicao, Pedido, Pergunta, Preco, Provedor, Tarifa,
 };
+use tokio::net::{TcpListener, TcpStream};
 use tokio::runtime::{Handle, Id};
 use tokio::sync::Notify;
 use tokio::time::timeout;
@@ -37,6 +38,8 @@ enum Preparo {
     /// Só responde depois do aviso do teste.
     ResponderDepois,
     Falhar,
+    /// Usa o relógio e a rede do runtime, como o provedor de verdade, sem sair do computador.
+    UsarRede,
     Prender,
     /// Ocupa a thread até o teste liberar, como uma conta demorada.
     Ocupar,
@@ -133,6 +136,14 @@ impl Provedor for Falso {
                     Ok(())
                 }
                 Preparo::Falhar => Err(Falha::ChaveInvalida),
+                Preparo::UsarRede => {
+                    tokio::time::sleep(Duration::from_millis(1)).await;
+                    let servidor = TcpListener::bind("127.0.0.1:0").await.unwrap();
+                    TcpStream::connect(servidor.local_addr().unwrap())
+                        .await
+                        .unwrap();
+                    Ok(())
+                }
                 Preparo::Prender => pending().await,
                 Preparo::Ocupar => {
                     let inicio = Instant::now();
@@ -165,6 +176,17 @@ async fn liga_com_o_claude_sem_usar_a_rede() {
     Cerebro::ligar(CHAVE.into(), configuracao(Some(0.9)))
         .await
         .unwrap();
+}
+
+#[test]
+fn ligar_nao_ocupa_a_thread_de_quem_chama() {
+    // Uma máquina parada bem na hora pode terminar antes da primeira consulta, mas não sempre.
+    let pendente = (0..20).any(|_| {
+        let mut ligar = pin!(Cerebro::ligar(CHAVE.into(), configuracao(Some(0.9))));
+        let mut contexto = Context::from_waker(Waker::noop());
+        ligar.as_mut().poll(&mut contexto).is_pending()
+    });
+    assert!(pendente);
 }
 
 #[tokio::test]
@@ -249,6 +271,7 @@ async fn a_chave_nao_aparece_no_erro() {
 async fn preparar_responde_e_a_falha_chega_com_o_texto_dela() {
     for (preparo, esperado) in [
         (Preparo::Responder, Ok(())),
+        (Preparo::UsarRede, Ok(())),
         (
             Preparo::Falhar,
             Err(ErroCerebro::from(Falha::ChaveInvalida)),
@@ -279,14 +302,16 @@ async fn cancelar_solta_o_pedido_em_andamento() {
 }
 
 #[tokio::test]
-async fn o_que_ja_foi_cancelado_nao_responde() {
+async fn o_que_ja_foi_cancelado_nao_responde_nem_abre_pedido() {
     let cena = cena(Preparo::Responder);
     let cancelamento = Cancelamento::new().unwrap();
     cancelamento.cancelar().unwrap();
-    for _ in 0..100 {
+    for _ in 0..1000 {
         let fim = cena.cerebro.preparar_ate(cancelamento.clone()).await;
         assert_eq!(fim, Err(ErroCerebro::Cancelado));
     }
+    thread::sleep(Duration::from_millis(50));
+    assert!(cena.comecou.try_recv().is_err(), "abriu um pedido");
 }
 
 #[test]

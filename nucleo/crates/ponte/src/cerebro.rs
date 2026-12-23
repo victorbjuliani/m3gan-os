@@ -74,6 +74,10 @@ async fn fora_da_tela<T: Send + 'static>(
     cancelamento: &Cancelamento,
     pedido: impl Future<Output = Result<T, ErroCerebro>> + Send + 'static,
 ) -> Result<T, ErroCerebro> {
+    // Sem isto, o pedido poderia começar antes de ser solto.
+    if *cancelamento.0.borrow() {
+        return Err(ErroCerebro::Cancelado);
+    }
     let runtime = RUNTIME.as_ref().map_err(|_| ErroCerebro::Interno)?;
     let mut cancelado = cancelamento.0.subscribe();
     let mut tarefas = JoinSet::new();
@@ -94,7 +98,8 @@ pub struct Cerebro {
 
 #[uniffi::export]
 impl Cerebro {
-    /// Não usa a rede. Configuração que não serve é recusada aqui, e não no meio da tarefa.
+    /// Não usa a rede, e por isso cancelar a `Task` não o interrompe. Configuração que não serve
+    /// é recusada aqui, e não no meio da tarefa.
     #[uniffi::constructor]
     pub async fn ligar(
         chave: String,

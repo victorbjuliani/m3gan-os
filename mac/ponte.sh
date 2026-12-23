@@ -3,6 +3,9 @@
 #
 #   mac/ponte.sh                       para testar nesta máquina
 #   mac/ponte.sh aarch64-apple-darwin  a biblioteca final, sem a falha de teste
+#
+# O que vem depois da máquina vai para o `cargo`. Com `--features prova`, os testes rodam na
+# biblioteca compilada como a final.
 set -eu
 mac=$(cd "$(dirname "$0")" && pwd)
 cd "$mac/../nucleo"
@@ -11,7 +14,7 @@ cd "$mac/../nucleo"
 # teste fica sem otimização, para aproveitar o que o `cargo test` já compilou.
 if [ $# -gt 0 ]; then
     pasta=target/$1/release
-    set -- --release --target "$1"
+    set -- --release --target "$@"
 else
     pasta=target/debug
     set -- --features prova

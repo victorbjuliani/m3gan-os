@@ -100,11 +100,12 @@ struct CerebroTests {
         }
     }
 
-    @Test("Resposta que chega junto com o cancelamento é descartada")
-    func juntas() async throws {
+    @Test("Resposta ou erro que chega junto com o cancelamento é descartado", arguments: [true, false])
+    func juntos(falha: Bool) async throws {
         let espera = Task {
             try await ateCancelar { _ in
                 withUnsafeCurrentTask { $0?.cancel() }
+                if falha { throw ErroCerebro.Interno }
                 return "resposta"
             }
         }

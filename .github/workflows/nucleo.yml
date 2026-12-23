@@ -40,7 +40,8 @@ jobs:
           echo "$SHA256  $RUNNER_TEMP/deny.tar.gz" | sha256sum -c
           tar xzf "$RUNNER_TEMP/deny.tar.gz" -C "$RUNNER_TEMP"
           "$RUNNER_TEMP/$PACOTE/cargo-deny" --locked check licenses sources
-      - run: ../mac/ponte.sh
+      # Compilada como a final, porque um pânico que derruba o app só aparece nela.
+      - run: ../mac/ponte.sh "$(rustc --print host-tuple)" --features prova
       # swift:6.1-noble, a mesma imagem do comando local do AGENTS.md
       - run: >-
           docker run --rm -v "$PWD/../mac":/w -w /w
