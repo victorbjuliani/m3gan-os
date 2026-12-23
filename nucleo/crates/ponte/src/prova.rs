@@ -9,8 +9,9 @@ use modelo::{
 
 use crate::cerebro::{Cerebro, ConfiguracaoDoCerebro, ErroCerebro};
 
-/// O que o provedor faz quando o cérebro prepara a conexão. `Prender` vale também para o plano,
-/// que para depois das linhas dadas.
+/// O que o provedor faz quando o cérebro prepara a conexão ou pede uma escolha. Ao responder,
+/// escolhe sempre a primeira opção. `Prender` vale também para o plano, que para depois das
+/// linhas dadas.
 #[derive(Clone, Copy, uniffi::Enum)]
 pub enum Preparo {
     Responder,
@@ -62,6 +63,16 @@ impl Drop for Aberto {
 }
 
 impl ProvedorDeProva {
+    async fn reagir(&self) -> Result<(), Falha> {
+        let _aberto = self.abrir();
+        match self.preparo {
+            Preparo::Responder => Ok(()),
+            Preparo::RecusarChave => Err(Falha::ChaveInvalida),
+            Preparo::Prender => std::future::pending().await,
+            Preparo::EntrarEmPanico => panic!("falha proposital"),
+        }
+    }
+
     fn abrir(&self) -> Aberto {
         self.abertos.fetch_add(1, Ordering::SeqCst);
         Aberto(self.abertos.clone())
@@ -108,16 +119,7 @@ impl Provedor for ProvedorDeProva {
     }
 
     fn preparar(&self) -> Futuro<'_, ()> {
-        let aberto = self.abrir();
-        Box::pin(async move {
-            let _aberto = aberto;
-            match self.preparo {
-                Preparo::Responder => Ok(()),
-                Preparo::RecusarChave => Err(Falha::ChaveInvalida),
-                Preparo::Prender => std::future::pending().await,
-                Preparo::EntrarEmPanico => panic!("falha proposital"),
-            }
-        })
+        Box::pin(self.reagir())
     }
 
     fn planejar<'a>(&'a self, _: &'a str, _: &'a Pedido) -> Futuro<'a, Box<dyn Fluxo>> {
@@ -136,6 +138,12 @@ impl Provedor for ProvedorDeProva {
         _: &'a Pergunta,
         _: &'a mut Medicao,
     ) -> Futuro<'a, Escolha> {
-        Box::pin(async { Err(Falha::SemRede) })
+        Box::pin(async {
+            self.reagir().await?;
+            Ok(Escolha {
+                opcao: Some(0),
+                confianca: 1.0,
+            })
+        })
     }
 }

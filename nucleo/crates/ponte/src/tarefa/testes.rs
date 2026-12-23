@@ -21,12 +21,19 @@ fn dentro(pergunta: Option<(u64, Pergunta)>) -> Dentro {
     };
     let claude = Claude::novo(&modelo::Chave::nova("inventada").unwrap()).unwrap();
     let regras = Arc::new(Regras::default());
+    let provedores: [Arc<dyn modelo::Provedor>; 1] = [Arc::new(claude)];
     let planejador =
-        Planejador::ligar(configuracao, &[Arc::new(claude)], Arc::new(|_| {}), regras).unwrap();
+        Planejador::ligar(configuracao, &provedores, Arc::new(|_| {}), regras).unwrap();
+    let conferencia = risco::Configuracao {
+        modelo: "claude-haiku-5-5".into(),
+        limite: 0.9,
+    };
     Dentro {
+        pedido: String::new(),
         tarefa: Tarefa::nova(Arc::new(planejador), String::new()),
+        conferencia: Conferencia::ligar(conferencia, &provedores, Arc::new(|_| {})).unwrap(),
         pergunta,
-        acabou: false,
+        fim: None,
         no_meio: false,
     }
 }

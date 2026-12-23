@@ -7,7 +7,9 @@ private let haiku = "claude-haiku-5-5"
 private let chave = "sk-inventada-1234567890"
 
 private func configuracao(limites: [String: Double] = [haiku: 0.9]) -> ConfiguracaoDoCerebro {
-    ConfiguracaoDoCerebro(modeloDoPlano: haiku, modeloDaEscolha: haiku, limites: limites)
+    ConfiguracaoDoCerebro(
+        modeloDoPlano: haiku, modeloDaEscolha: haiku, limites: limites,
+        modeloDaConferencia: haiku, limiteDaConferencia: 0.9)
 }
 
 @Suite("Comando simples pela ponte")

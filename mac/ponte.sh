@@ -33,6 +33,7 @@ sed '/^open class PassoLiberado:/,/^}/{s/^open class/public final class/;s/^open
     "$fonte" >"$fonte.novo"
 mv "$fonte.novo" "$fonte"
 grep -q '^public final class PassoLiberado:' "$fonte"
+grep -q '^    fileprivate init(noHandle' "$fonte"
 gerar "$mac/Gerado/cabecalho" --headers
 gerar "$mac/Gerado/cabecalho" --modulemap --module-name m3gan_ponteFFI \
     --modulemap-filename module.modulemap

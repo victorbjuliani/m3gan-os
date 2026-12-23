@@ -6,7 +6,7 @@ use std::sync::{Arc, LazyLock};
 
 use modelo::{Chave, Claude, Falha, ModeloEscolhido, Provedor};
 use plano::{Configuracao, Planejador, Prazos, Tetos};
-use risco::Regras;
+use risco::{Conferencia, Regras};
 use tokio::runtime::{Builder, Runtime};
 use tokio::sync::watch;
 use tokio::task::JoinSet;
@@ -24,6 +24,8 @@ static RUNTIME: LazyLock<io::Result<Runtime>> = LazyLock::new(|| {
 pub enum ErroCerebro {
     #[error("O modelo {modelo} está sem um limite de confiança entre 0 e 1 na configuração.")]
     SemLimite { modelo: String },
+    #[error("O modelo {modelo} está sem um limite, acima de 0,5 e até 1, para conferir o fim.")]
+    SemLimiteDoFim { modelo: String },
     /// O texto é o que a pessoa lê.
     #[error("{texto}")]
     Modelo { texto: String },
@@ -53,6 +55,11 @@ pub struct ConfiguracaoDoCerebro {
     /// A menor confiança aceita na escolha, pelo nome do modelo. O de quem escolhe é
     /// obrigatório e precisa ter sido medido.
     pub limites: HashMap<String, f64>,
+    /// Quem confere se a tarefa terminou.
+    pub modelo_da_conferencia: String,
+    /// A menor confiança aceita para dizer "concluído", acima de 0,5. Não é o limite da escolha.
+    /// Nenhum valor foi aprovado: todos são provisórios até a medição da issue 88 passar.
+    pub limite_da_conferencia: f64,
 }
 
 /// Cancela um pedido em andamento. Vale para um pedido só, e não tem volta.
@@ -104,6 +111,7 @@ pub(crate) async fn fora_da_tela<T: Send + 'static>(
 pub struct Cerebro {
     provedores: Vec<Arc<dyn Provedor>>,
     configuracao: Configuracao,
+    conferencia: risco::Configuracao,
 }
 
 #[uniffi::export]
@@ -140,11 +148,21 @@ impl Cerebro {
             modelo_do_plano,
             modelo_da_escolha,
             limites,
+            modelo_da_conferencia,
+            limite_da_conferencia,
         } = configuracao;
         let limite = limites.get(&modelo_da_escolha);
         if !limite.is_some_and(|limite| *limite > 0.0 && *limite <= 1.0) {
             let modelo = modelo_da_escolha;
             return Err(ErroCerebro::SemLimite { modelo });
+        }
+        let conferencia = risco::Configuracao {
+            modelo: modelo_da_conferencia,
+            limite: limite_da_conferencia,
+        };
+        if !(conferencia.limite > 0.5 && conferencia.limite <= 1.0) {
+            let modelo = conferencia.modelo;
+            return Err(ErroCerebro::SemLimiteDoFim { modelo });
         }
         let do_claude = |modelo| ModeloEscolhido {
             provedor: "claude".into(),
@@ -163,8 +181,10 @@ impl Cerebro {
         let cerebro = Self {
             provedores,
             configuracao,
+            conferencia,
         };
         cerebro.planejador()?;
+        cerebro.conferencia()?;
         Ok(Arc::new(cerebro))
     }
 
@@ -175,5 +195,15 @@ impl Cerebro {
         let configuracao = self.configuracao.clone();
         let planejador = Planejador::ligar(configuracao, &self.provedores, sem_medidor, regras)?;
         Ok(planejador)
+    }
+
+    pub(crate) fn conferencia(&self) -> Result<Conferencia, ErroCerebro> {
+        let sem_medidor = Arc::new(|_| {});
+        let configuracao = self.conferencia.clone();
+        Ok(Conferencia::ligar(
+            configuracao,
+            &self.provedores,
+            sem_medidor,
+        )?)
     }
 }

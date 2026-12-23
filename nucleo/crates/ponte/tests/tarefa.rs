@@ -92,7 +92,7 @@ async fn o_plano_inteiro_chega_antes_do_primeiro_passo_e_nao_libera_nada() {
 }
 
 #[tokio::test]
-async fn a_tarefa_segue_ate_o_fim_e_nunca_diz_concluido() {
+async fn a_tarefa_segue_passo_a_passo_ate_o_fim() {
     let (tarefa, _) = tarefa("lê a mensagem", vec![plano(&[PASSO, ROLAR])]);
     let andamento = ler(&tarefa, &tela("Entrada", &["Abrir"], ""), None).await;
     assert_eq!(andamento.faltam.len(), 2);
@@ -226,7 +226,7 @@ async fn a_escolha_rapida_vem_antes_da_pessoa_e_respeita_o_limite() {
         // Os dois botões precisam ser diferentes para o modelo.
         let mut entrada = entrada.clone();
         entrada.elementos[1].detalhe = Some("da Bia".into());
-        let (tarefa, _) = tarefa_com("lê a mensagem", vec![plano(&[PASSO])], escolha);
+        let (tarefa, _) = tarefa_com("lê a mensagem", vec![plano(&[PASSO])], escolha, &[]);
         let mut andamento = ler(&tarefa, &entrada, None).await;
         if let Agora::OlharDeNovo = andamento.agora {
             andamento = ler(&tarefa, &entrada, None).await;

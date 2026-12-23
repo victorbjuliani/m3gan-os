@@ -1,13 +1,14 @@
 //! Uma tarefa conduzida pelo Swift: ele lê a tela, e a ponte diz o próximo passo.
 //!
-//! Nada aqui clica nem abre. A execução em apps de verdade continua proibida até a conferência
-//! do fim e as outras travas da issue 4 entrarem.
+//! Nada aqui clica nem abre. A execução em apps de verdade continua proibida até as outras
+//! travas da issue 4 entrarem e a issue 88 aprovar um limite para a conferência do fim.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
 use plano::{Acao, Efeito, Elemento, Motivo, Passo, Resposta, Tarefa, Tela, Volta};
+use risco::{Conferencia, Fim};
 
 use crate::cerebro::{Cancelamento, Cerebro, ErroCerebro, fora_da_tela};
 
@@ -112,8 +113,11 @@ pub enum Agora {
     },
     /// A tarefa chegou a um teto. O texto pergunta à pessoa se ela continua.
     Continuar { pergunta: u64, texto: String },
-    /// O plano acabou, e nada conferiu se a tarefa terminou.
-    SemConfirmacao,
+    /// A conferência achou prova de cada parte da tarefa, que acabou.
+    Concluido,
+    /// O plano acabou, e não dá para saber se a tarefa terminou. O motivo só vem se foi uma
+    /// falha que impediu a conferência.
+    SemConfirmacao { motivo: Option<String> },
     /// A tarefa parou. O texto diz à pessoa por quê.
     Parar { texto: String },
 }
@@ -199,10 +203,13 @@ pub struct TarefaEmAndamento {
 }
 
 struct Dentro {
+    pedido: String,
     tarefa: Tarefa,
+    conferencia: Conferencia,
     /// A pergunta que está na tela e o que o sim a ela quer dizer.
     pergunta: Option<(u64, Pergunta)>,
-    acabou: bool,
+    /// O que a conferência disse, se a tarefa acabou.
+    fim: Option<Fim>,
     /// Ligado durante cada chamada. Se já estava, um pânico deixou a tarefa pela metade.
     no_meio: bool,
 }
@@ -221,9 +228,11 @@ impl Cerebro {
         let planejador = Arc::new(self.planejador()?);
         Ok(Arc::new(TarefaEmAndamento {
             dentro: tokio::sync::Mutex::new(Dentro {
-                tarefa: Tarefa::nova(planejador, pedido),
+                tarefa: Tarefa::nova(planejador, pedido.clone()),
+                pedido,
+                conferencia: self.conferencia()?,
                 pergunta: None,
-                acabou: false,
+                fim: None,
                 no_meio: false,
             }),
             citados: Mutex::default(),
@@ -255,9 +264,9 @@ impl TarefaEmAndamento {
         self.controle.cancelamento.cancelar()
     }
 
-    /// No Swift, use `proximo(tela:resposta:)`, que cancela a tarefa junto com a `Task`. Uma
-    /// falha do modelo não acaba com a tarefa, e chamar de novo tenta outra vez. Depois de
-    /// `Interno`, a tarefa não segue mais.
+    /// No Swift, use `proximo(tela:resposta:)`, que cancela a tarefa se a `Task` for cancelada
+    /// durante a chamada. Uma falha do modelo não acaba com a tarefa, e chamar de novo tenta
+    /// outra vez. Depois de `Interno`, a tarefa não segue mais.
     pub async fn proximo_ate(
         self: Arc<Self>,
         tela: Tela,
@@ -275,11 +284,13 @@ impl TarefaEmAndamento {
                 dentro.tarefa.identificar(&citado, identidade);
             }
             let resposta = dentro.traduzir(resposta);
-            let agora = if dentro.acabou {
-                Ok(Agora::SemConfirmacao)
+            let agora = if let Some(fim) = dentro.fim {
+                Ok(acabar(fim))
             } else {
-                let volta = dentro.tarefa.proximo(&tela, agora, resposta).await;
-                volta.map(|volta| dentro.mostrar(volta, &self.controle))
+                match dentro.tarefa.proximo(&tela, agora, resposta).await {
+                    Ok(volta) => Ok(dentro.mostrar(volta, &tela, &self.controle).await),
+                    Err(falha) => Err(falha),
+                }
             };
             dentro.no_meio = false;
             let agora = agora?;
@@ -319,7 +330,7 @@ impl Dentro {
         numero
     }
 
-    fn mostrar(&mut self, volta: Volta, controle: &Arc<Controle>) -> Agora {
+    async fn mostrar(&mut self, volta: Volta, tela: &Tela, controle: &Arc<Controle>) -> Agora {
         match volta {
             Volta::OlharDeNovo => Agora::OlharDeNovo,
             Volta::Esperar => Agora::Esperar,
@@ -346,9 +357,16 @@ impl Dentro {
                 pergunta: self.perguntar(Pergunta::Escolher),
                 opcoes,
             },
-            Volta::Conferir { .. } => {
-                self.acabou = true;
-                Agora::SemConfirmacao
+            Volta::Conferir { assentou } => {
+                // Uma tela que ainda muda não prova o fim.
+                let tela = assentou.then_some(tela);
+                let provados = self.tarefa.provados();
+                let fim = self
+                    .conferencia
+                    .conferir(&self.pedido, provados, tela)
+                    .await;
+                self.fim = (fim != Fim::Falta).then_some(fim);
+                acabar(fim)
             }
             Volta::Parar(motivo) => {
                 let texto = motivo.texto();
@@ -361,5 +379,16 @@ impl Dentro {
                 }
             }
         }
+    }
+}
+
+fn acabar(fim: Fim) -> Agora {
+    match fim {
+        Fim::Concluida(_) => Agora::Concluido,
+        // A tarefa segue, com outro plano.
+        Fim::Falta => Agora::OlharDeNovo,
+        Fim::SemConfirmacao(falha) => Agora::SemConfirmacao {
+            motivo: falha.map(|falha| falha.to_string()),
+        },
     }
 }
