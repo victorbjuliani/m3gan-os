@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 
 use comum::*;
 use modelo::{Falha, Raciocinio};
-use plano::{Acao, Passo, Planejador, Resposta, Risco, SemAvaliacao, Tela};
+use plano::{Acao, Efeito, Passo, Planejador, Resposta, Risco, SemAvaliacao, Tela};
 
 use Resposta::{Nenhuma, Opcao, Sim};
 
@@ -531,6 +531,38 @@ async fn depois_de_dois_planos_sem_avanco_para_e_explica() {
     );
     let porque = "o efeito esperado não apareceu";
     assert_eq!(conteudo["travou"], serde_json::json!(["Enviar", porque]));
+}
+
+/// O que cada passo provou, para a conferência do fim.
+#[tokio::test]
+async fn so_o_passo_que_mostrou_o_efeito_fica_provado() {
+    let planos = vec![
+        plano(&[clicar("Nova mensagem", "Para"), clicar("Enviar", "Pronto")]),
+        plano(&[clicar("Para", "Pronto"), clicar("Enviar", "Fim")]),
+    ];
+    let mut cena = direta(planos);
+    let intencoes = |cena: &Cena| -> Vec<String> {
+        let provados = cena.tarefa.provados().iter();
+        provados.map(|passo| passo.intencao.clone()).collect()
+    };
+    assert_eq!(cena.seguir(&caixa()).await, "agir Nova mensagem em 1");
+    assert!(
+        intencoes(&cena).is_empty(),
+        "o passo ainda não mostrou nada"
+    );
+    let aberta = tela("Entrada", &["Enviar", "Para"], "");
+    assert_eq!(cena.seguir(&aberta).await, "agir Enviar em 1");
+    assert_eq!(intencoes(&cena), ["Nova mensagem"]);
+    // "Enviar" não mostrou "Pronto": o plano novo segue, e ele fica de fora.
+    assert_eq!(cena.seguir(&aberta).await, "agir Para em 2");
+    assert_eq!(intencoes(&cena), ["Nova mensagem"]);
+    let pronta = tela("Entrada", &["Enviar", "Para"], "Pronto");
+    assert_eq!(cena.seguir(&pronta).await, "agir Enviar em 1");
+    let fim = tela("Entrada", &["Enviar", "Para"], "Fim");
+    assert_eq!(cena.seguir(&fim).await, "conferir");
+    assert_eq!(intencoes(&cena), ["Nova mensagem", "Para", "Enviar"]);
+    let ultimo = cena.tarefa.provados().last().unwrap();
+    assert!(ultimo.efeito == Efeito::Aparece("Fim".into()));
 }
 
 #[tokio::test]
