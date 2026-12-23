@@ -172,7 +172,12 @@ pub fn provou(acao: &Acao, alvo: Option<&Elemento>, antes: &Tela, depois: &Tela)
     match (acao, alvo) {
         (Acao::Abrir(citado), _) if !endereco(citado) => match identidade_de(citado) {
             Some(dele) => depois.identidade == Some(dele),
-            None => depois.app.to_lowercase() == citado.trim().to_lowercase(),
+            // Um app que o Mac não conhece, ou uma pasta, que abre com o nome no título.
+            None => {
+                let citado = citado.trim().to_lowercase();
+                let titulo = |tela: &Tela| tela.janela.to_lowercase() == citado;
+                depois.app.to_lowercase() == citado || titulo(depois) && !titulo(antes)
+            }
         },
         (Acao::Escrever { texto, .. }, Some(alvo)) => {
             let mesmo = |e: &&Elemento| e.nome == alvo.nome && e.papel == alvo.papel;

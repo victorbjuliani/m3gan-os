@@ -56,6 +56,8 @@ pub struct Espiao {
     pub maximo: u32,
     /// Quanto esperar antes de tentar de novo o que caiu.
     pub pausa: Duration,
+    /// Quantas dessas pausas antes de cada nova tentativa.
+    pub pausas: &'static [u32],
 }
 
 /// A falha que não diz nada sobre o texto e pode não se repetir.
@@ -89,6 +91,7 @@ impl Espiao {
             visto: Arc::default(),
             maximo: 1,
             pausa: Duration::ZERO,
+            pausas: &[1],
         }
     }
 

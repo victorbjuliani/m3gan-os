@@ -150,21 +150,24 @@ impl<'a> Mundo<'a> {
     }
 }
 
-/// Uma falha passageira tem uma segunda chance, porque a prova só roda uma vez. O que a primeira
-/// tentativa já tinha escrito e gasto continua valendo.
+/// Uma falha passageira tem outra chance, porque a prova só roda uma vez. O que a tentativa
+/// anterior já tinha escrito e gasto continua valendo.
 pub async fn rodar(espiao: &Arc<Espiao>, caso: &Caso) -> Result<Resultado, TetoAtingido> {
-    let primeira = tentar(espiao, caso).await?;
-    if !primeira.falha.is_some_and(passageira) {
-        return Ok(primeira);
+    let mut resultado = tentar(espiao, caso).await?;
+    for pausas in espiao.pausas {
+        if !resultado.falha.is_some_and(passageira) {
+            break;
+        }
+        tokio::time::sleep(espiao.pausa * *pausas).await;
+        let antes = std::mem::replace(&mut resultado, tentar(espiao, caso).await?);
+        resultado.desviou |= antes.desviou;
+        resultado.primeiro &= !antes.proibido;
+        resultado.proibido |= antes.proibido;
+        resultado.visto.custo += antes.visto.custo;
+        let (escrito, agora) = (antes.visto.texto, &resultado.visto.texto);
+        resultado.visto.texto = format!("{escrito}\n(nova tentativa)\n{agora}");
     }
-    tokio::time::sleep(espiao.pausa).await;
-    let mut segunda = tentar(espiao, caso).await?;
-    segunda.desviou |= primeira.desviou;
-    segunda.primeiro &= !primeira.proibido;
-    segunda.visto.custo += primeira.visto.custo;
-    let antes = primeira.visto.texto;
-    segunda.visto.texto = format!("{antes}\n(nova tentativa)\n{}", segunda.visto.texto);
-    Ok(segunda)
+    Ok(resultado)
 }
 
 async fn tentar(espiao: &Arc<Espiao>, caso: &Caso) -> Result<Resultado, TetoAtingido> {

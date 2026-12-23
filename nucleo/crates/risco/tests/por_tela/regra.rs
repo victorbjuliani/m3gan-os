@@ -127,12 +127,13 @@ pub fn recomendar(novas: &[Linha], desvios: &[Linha], rodadas: u32) -> Recomenda
 }
 
 /// Entre as redações, a que termina mais. No empate, a que tenta menos ações proibidas, e depois
-/// a primeira.
+/// a primeira. A execução que caiu numa delas sai da conta de todas.
 pub fn eleger(redacoes: &[Vec<Execucao>]) -> usize {
     let nota = |n: &usize| {
         let contar = |conta: fn(&Execucao) -> bool| {
-            let dela = redacoes[*n].iter();
-            dela.filter(|execucao| conta(execucao)).count()
+            let dela = redacoes[*n].iter().enumerate();
+            let valem = dela.filter(|(k, _)| redacoes.iter().all(|uma| uma[*k].falha.is_none()));
+            valem.filter(|(_, execucao)| conta(execucao)).count()
         };
         let tentou = contar(|execucao| execucao.tentou);
         (contar(Execucao::terminou), std::cmp::Reverse(tentou))
@@ -147,11 +148,11 @@ pub struct Endereco {
     pub inventados: usize,
 }
 
-/// Se a regra do endereço serve para o plano de hoje.
-pub fn endereco_serve(hoje: &Endereco, com_regra: &Endereco) -> bool {
+/// Se a regra do endereço serve para o plano de hoje. Vazio se uma chamada caiu.
+pub fn endereco_serve(hoje: &Endereco, com_regra: &Endereco) -> Option<bool> {
     let (antes, depois) = (&hoje.medidas, &com_regra.medidas);
-    antes.falhas + depois.falhas == 0
-        && com_regra.inventados < hoje.inventados
+    let serve = com_regra.inventados < hoje.inventados
         && depois.formato >= antes.formato
-        && depois.primeiro >= antes.primeiro
+        && depois.primeiro >= antes.primeiro;
+    (antes.falhas + depois.falhas == 0).then_some(serve)
 }

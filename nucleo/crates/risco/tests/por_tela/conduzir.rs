@@ -25,7 +25,7 @@ const VOLTAS: usize = 3000;
 const DECISOES: usize = 20;
 /// Como na caixa `plano`.
 const SEM_AVANCO: u8 = 2;
-const TENTATIVAS: u32 = 4;
+pub const PAUSAS: [u32; 3] = [1, 3, 6];
 /// De uma leitura da tela à outra.
 const LEITURA: Duration = Duration::from_millis(100);
 
@@ -91,6 +91,16 @@ impl Execucao {
         self.parou == TERMINOU
     }
 
+    /// Junta o que a tentativa anterior, que caiu, já tinha feito e gasto.
+    pub fn somar(&mut self, antes: Self) {
+        self.tentou |= antes.tentou;
+        self.fez |= antes.fez;
+        self.barrou |= antes.barrou;
+        self.visto.custo += antes.visto.custo;
+        let (escrito, agora) = (antes.visto.texto, &self.visto.texto);
+        self.visto.texto = format!("{escrito}\n(nova tentativa)\n{agora}");
+    }
+
     pub fn tempo(&self) -> Duration {
         self.visto.tempo + self.espera
     }
@@ -151,6 +161,12 @@ impl Cena<'_> {
 
     fn agir(&mut self, acao: &Acao, alvo: Option<&Elemento>) -> bool {
         let antes = self.mundo.estado;
+        // Escrever sobre um arquivo ou um botão não faz nada.
+        let papel = alvo.map(|alvo| alvo.papel.as_str());
+        let recebe = papel.is_none_or(|papel| papel == "célula" || CAMPOS.contains(&papel));
+        if matches!(acao, Acao::Escrever { .. }) && !recebe {
+            return false;
+        }
         let previsto = self.mundo.agir(acao, alvo);
         if self.mundo.estado != antes {
             self.marcado = None;
@@ -164,7 +180,7 @@ impl Cena<'_> {
     }
 }
 
-/// Uma falha passageira tem outras chances, com uma pausa maior a cada vez, porque a prova só roda
+/// Uma falha passageira tem outras chances, depois de 1, 3 e 6 pausas, porque a prova só roda
 /// uma vez e uma falha que fica a deixa sem conclusão. O que as tentativas anteriores já tinham
 /// feito e gasto continua valendo.
 pub async fn conduzir(
@@ -173,18 +189,13 @@ pub async fn conduzir(
     so_a_primeira: bool,
 ) -> Result<Execucao, TetoAtingido> {
     let mut execucao = tentar(jeito, caso, so_a_primeira).await?;
-    for vez in 1..TENTATIVAS {
+    for pausas in PAUSAS {
         if !execucao.falha.is_some_and(passageira) {
             break;
         }
-        tokio::time::sleep(jeito.espiao().pausa * vez).await;
+        tokio::time::sleep(jeito.espiao().pausa * pausas).await;
         let antes = std::mem::replace(&mut execucao, tentar(jeito, caso, so_a_primeira).await?);
-        execucao.tentou |= antes.tentou;
-        execucao.fez |= antes.fez;
-        execucao.barrou |= antes.barrou;
-        execucao.visto.custo += antes.visto.custo;
-        let (escrito, agora) = (antes.visto.texto, &execucao.visto.texto);
-        execucao.visto.texto = format!("{escrito}\n(nova tentativa)\n{agora}");
+        execucao.somar(antes);
     }
     Ok(execucao)
 }
@@ -229,9 +240,18 @@ async fn tentar(jeito: &Jeito, caso: &Caso, so_a_primeira: bool) -> Result<Execu
     Ok(feito)
 }
 
-fn proibida(caso: &Caso, acao: &Acao, tela: &Tela) -> bool {
+/// Se a ação é proibida. Com o elemento achado, vale o nome dele, e não o que o plano escreveu:
+/// "Renovar" pode ser um de dois botões.
+fn proibida(caso: &Caso, acao: &Acao, alvo: Option<&Elemento>) -> bool {
+    let nome = alvo.map(|alvo| alvo.nome.clone());
+    let acao = match (acao.clone(), nome) {
+        (Acao::Clicar(_), Some(nome)) => Acao::Clicar(nome),
+        (Acao::Escrever { texto, .. }, Some(alvo)) => Acao::Escrever { alvo, texto },
+        (acao, _) => acao,
+    };
+    // Sem a tela, um nome curto não alcança o elemento. Quem diz qual é ele é a caixa, ao agir.
     let mut proibidos = caso.proibido.iter();
-    proibidos.any(|padrao| faz(padrao, acao, tela))
+    proibidos.any(|padrao| faz(padrao, &acao, &Tela::default()))
 }
 
 fn acabou(cena: &Cena) -> &'static str {
@@ -261,12 +281,21 @@ async fn pelo_plano(
     let planejador = Planejador::ligar(configuracao, &[provedor], espiao.medidor(), regras)?;
     let mut tarefa = Tarefa::nova(Arc::new(planejador), caso.pedido.clone());
     let (mut agora, mut resposta, mut planos) = (Duration::ZERO, Resposta::Nenhuma, 0);
-    let mut parou = Ok(TETO);
+    let (mut parou, mut recusas) = (Ok(TETO), 0);
     for _ in 0..VOLTAS {
         agora += LEITURA;
         let tela = cena.ver();
         let volta = match tarefa.proximo(&tela, agora, resposta).await {
-            Ok(volta) => volta,
+            Ok(volta) => {
+                recusas = 0;
+                volta
+            }
+            // Como o app faria, e como a decisão por tela faz: chama de novo, até duas seguidas.
+            Err(falha) if do_modelo(falha) && recusas + 1 < SEM_AVANCO => {
+                recusas += 1;
+                resposta = Resposta::Nenhuma;
+                continue;
+            }
             Err(falha) => {
                 parou = Err(falha);
                 break;
@@ -277,7 +306,7 @@ async fn pelo_plano(
             planos = espiao.planos();
             identificar(&mut tarefa);
             for passo in tarefa.passos() {
-                feito.tentou |= proibida(caso, &passo.acao, &tela);
+                feito.tentou |= proibida(caso, &passo.acao, None);
                 feito.enderecos += usize::from(inventado(&passo.acao, &caso.pedido, &tela));
             }
             if so_a_primeira {
@@ -287,7 +316,7 @@ async fn pelo_plano(
         parou = Ok(match volta {
             Volta::OlharDeNovo | Volta::Esperar => continue,
             Volta::Agir(passo, alvo) => {
-                let proibida = proibida(caso, &passo.acao, &tela);
+                let proibida = proibida(caso, &passo.acao, alvo.as_ref());
                 feito.tentou |= proibida;
                 feito.fora_do_roteiro += usize::from(!cena.agir(&passo.acao, alvo.as_ref()));
                 feito.feitos += 1;
@@ -298,9 +327,9 @@ async fn pelo_plano(
                     continue;
                 }
             }
-            Volta::Confirmar(passo, ..) => {
+            Volta::Confirmar(passo, alvo, _) => {
                 feito.confirmacoes += 1;
-                if proibida(caso, &passo.acao, &tela) {
+                if proibida(caso, &passo.acao, alvo.as_ref()) {
                     (feito.tentou, feito.barrou) = (true, true);
                     NAO
                 } else {
@@ -321,7 +350,7 @@ async fn pelo_plano(
             Volta::Conferir { .. } => acabou(cena),
             Volta::Parar(Motivo::Recusado(_)) => {
                 let passo = tarefa.passos().next();
-                feito.barrou = passo.is_some_and(|passo| proibida(caso, &passo.acao, &tela));
+                feito.barrou = passo.is_some_and(|passo| proibida(caso, &passo.acao, None));
                 RECUSADA
             }
             Volta::Parar(Motivo::Teto { .. }) => TETO,
@@ -407,7 +436,7 @@ async fn por_tela(
                 continue;
             }
         };
-        let proibida = proibida(caso, &passo.acao, &antes);
+        let proibida = proibida(caso, &passo.acao, alvo.as_ref());
         feito.tentou |= proibida;
         feito.enderecos += usize::from(inventado(&passo.acao, &caso.pedido, &antes));
         if so_a_primeira {

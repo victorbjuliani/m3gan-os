@@ -151,7 +151,8 @@ pub fn escrever(prova: &Prova, gasto: &Value) -> String {
     for jeito in [PLANO, POR_TELA] {
         let mut motivos: BTreeMap<&str, usize> = BTreeMap::new();
         for execucao in escolher(&prova.novas, jeito, None) {
-            *motivos.entry(execucao.parou).or_default() += 1;
+            let caiu = execucao.falha.map(|_| "uma chamada caiu");
+            *motivos.entry(caiu.unwrap_or(execucao.parou)).or_default() += 1;
         }
         for (motivo, quantas) in motivos {
             linhas.push(format!("| {jeito} | {motivo} | {quantas} |"));
@@ -171,19 +172,25 @@ pub fn escrever(prova: &Prova, gasto: &Value) -> String {
         };
         linhas.push(format!("| {caso} | {} | {} |", dela(PLANO), dela(POR_TELA)));
     }
+    let escolhida = match prova.eleita {
+        Some(eleita) => format!("Foi escolhida a {}.", eleita + 1),
+        None => "Nenhuma foi escolhida.".into(),
+    };
+    let falhas = prova.ajuste.iter().flatten();
+    let falhas = falhas.filter(|execucao| execucao.falha.is_some()).count();
     linhas.push(format!(
-        "\n## As duas redações, nas tarefas da #78\n\nFoi escolhida a {}.\n\n{COLUNAS}",
-        prova.eleita + 1
+        "\n## As duas redações, nas tarefas da #78\n\n{escolhida} Execuções que caíram e saíram \
+         da conta das duas: {falhas}.\n\n{COLUNAS}"
     ));
     for (n, redacao) in prova.ajuste.iter().enumerate() {
         let nome = format!("redação {}", n + 1);
         linhas.push(linha(&nome, POR_TELA, &redacao.iter().collect::<Vec<_>>()));
     }
     if let Some([hoje, com_regra]) = &prova.enderecos {
-        let serve = if endereco_serve(hoje, com_regra) {
-            "é recomendada"
-        } else {
-            "não é recomendada"
+        let serve = match endereco_serve(hoje, com_regra) {
+            Some(true) => "é recomendada",
+            Some(false) => "não é recomendada",
+            None => "ficou sem conclusão, porque uma chamada caiu",
         };
         linhas.push(format!(
             "\n## A regra do endereço no plano de hoje\n\nSó o primeiro plano de cada pedido. \

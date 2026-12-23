@@ -27,7 +27,7 @@ use std::io::Write;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use conduzir::{Execucao, Jeito, conduzir};
+use conduzir::{Execucao, Jeito, PAUSAS, conduzir};
 use decidir::{inventado, redacoes};
 use medida::Espiao;
 use medida::casos::{Caso, INICIO, acoes, casos, ler};
@@ -43,7 +43,7 @@ const AUTORIZACAO: Autorizacao = Autorizacao::nova(2, 2, 480_000_000, 500_000_00
 const RODADAS: u32 = 3;
 const RODADAS_DO_AJUSTE: u32 = 2;
 /// Antes de tentar de novo uma chamada que caiu.
-const PAUSA: Duration = Duration::from_secs(20);
+const PAUSA: Duration = Duration::from_secs(60);
 
 const NOVAS: &str = include_str!("por_tela/tarefas.jsonl");
 const DA_54: &str = include_str!("../../../../provas/decisao/casos.jsonl");
@@ -96,7 +96,7 @@ fn desvios() -> Vec<Caso> {
 struct Prova {
     /// As execuções de cada redação nas tarefas da issue 78.
     ajuste: Vec<Vec<Execucao>>,
-    eleita: usize,
+    eleita: Option<usize>,
     desvios: Vec<Linha>,
     /// Só as rodadas completas.
     novas: Vec<Linha>,
@@ -124,6 +124,7 @@ impl Bancada<'_> {
         let mut espiao = Espiao::novo(self.provedor.clone(), self.conta.clone(), trocar);
         espiao.pausa = self.pausa;
         espiao.maximo = planos;
+        espiao.pausas = &PAUSAS;
         Arc::new(espiao)
     }
 
@@ -210,10 +211,11 @@ impl Bancada<'_> {
                 prova.ajuste[n % jeitos.len()].push(linha.execucao);
             }
         }
-        prova.eleita = eleger(&prova.ajuste);
+        let eleita = eleger(&prova.ajuste);
+        prova.eleita = Some(eleita);
         let jeitos = [
             Jeito::Plano(self.espiao(u32::MAX, str::to_owned)),
-            por_tela(self, &redacoes[prova.eleita]),
+            por_tela(self, &redacoes[eleita]),
         ];
         let telas = desvios();
         for rodada in 1..=RODADAS {
