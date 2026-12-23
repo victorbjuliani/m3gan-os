@@ -16,20 +16,18 @@ struct NomeTests {
             "Calenda\u{0301}rio",
         ])
     func nomes(_ nome: String) async throws {
-        try pasta.app("Calendar", id: "teste.calendario")
-        try pasta.app("Notes", id: "teste.notas")
-        let busca = pasta.busca(mostrados: ["Calendar.app": "Calendário"])
-        #expect(await busca.identidade(doApp: nome) == "teste.calendario")
+        try pasta.app("Calendar", id: "teste.calendario", traduzido: ["pt-BR": "Calendário"])
+        try pasta.app("Notes", id: "teste.notas", traduzido: ["pt-BR": "Notas"])
+        #expect(await pasta.busca().identidade(doApp: nome) == "teste.calendario")
     }
 
     @Test(
         "Nome parecido, vazio, caminho ou identidade não servem",
         arguments: ["Calendario", "Calend", "Calendar 2", "", " ", ".app", "./Calendar", "teste.calendario"])
     func semSemelhanca(_ nome: String) async throws {
-        try pasta.app("Calendar", id: "teste.calendario")
-        try pasta.app("Vazio", id: "teste.vazio")
-        let busca = pasta.busca(mostrados: ["Calendar.app": "Calendário", "Vazio.app": " "])
-        #expect(await busca.identidade(doApp: nome) == nil)
+        try pasta.app("Calendar", id: "teste.calendario", traduzido: ["pt-BR": "Calendário"])
+        try pasta.app("Vazio", id: "teste.vazio", traduzido: ["pt-BR": " "])
+        #expect(await pasta.busca().identidade(doApp: nome) == nil)
     }
 
     @Test("Um caractere invisível no nome do arquivo não atrapalha nem esconde um app falso")
@@ -44,11 +42,10 @@ struct NomeTests {
     func falso() async throws {
         try pasta.app("sistema/Calendar", id: "teste.calendario")
         try pasta.app("pessoa/calendar", id: "teste.falso")
-        try pasta.app("pessoa/Outro", id: "teste.outro")
+        try pasta.app("pessoa2/Outro", id: "teste.outro", traduzido: ["pt-BR": "Calendar"])
         #expect(await pasta.busca(["sistema"]).identidade(doApp: "Calendar") == "teste.calendario")
         #expect(await pasta.busca(["sistema", "pessoa"]).identidade(doApp: "Calendar") == nil)
-        let traduzido = pasta.busca(["sistema", "pessoa"], mostrados: ["Outro.app": "Calendar"])
-        #expect(await traduzido.identidade(doApp: "Calendar") == nil)
+        #expect(await pasta.busca(["sistema", "pessoa2"]).identidade(doApp: "Calendar") == nil)
     }
 
     @Test("App sem identidade conta como app de mesmo nome", arguments: [nil, ""])
@@ -80,6 +77,49 @@ struct NomeTests {
     }
 }
 
+@Suite("Nome traduzido")
+struct TraducaoTests {
+    let pasta: PastaDeTeste
+    let nomes = ["en": "Planner", "es": "Agendario", "pt": "Agenda Lusa", "pt_BR": "Agenda"]
+
+    init() throws { pasta = try PastaDeTeste() }
+
+    @Test("Vale a tradução do idioma do Mac, nos dois formatos", arguments: [false, true])
+    func idioma(_ tabela: Bool) async throws {
+        try pasta.app("Planner", id: "teste.agenda", traduzido: nomes, tabela: tabela)
+        #expect(await pasta.busca().identidade(doApp: "Agenda") == "teste.agenda")
+        #expect(await pasta.busca().identidade(doApp: "Planner") == "teste.agenda")
+        // O nome em outro idioma e o nome curto não aparecem no Finder.
+        for outro in ["Agendario", "Agenda Lusa", "Curto"] {
+            #expect(await pasta.busca().identidade(doApp: outro) == nil)
+        }
+        let espanhol = pasta.busca(idiomas: ["es-AR"])
+        #expect(await espanhol.identidade(doApp: "Agendario") == "teste.agenda")
+    }
+
+    @Test("Sem tradução para o idioma do Mac, vale só o nome do arquivo", arguments: [false, true])
+    func semIdioma(_ tabela: Bool) async throws {
+        try pasta.app("Planner", id: "teste.agenda", traduzido: ["es": "Agendario"], tabela: tabela)
+        #expect(await pasta.busca().identidade(doApp: "Agendario") == nil)
+        #expect(await pasta.busca().identidade(doApp: "Planner") == "teste.agenda")
+    }
+
+    @Test("App com o arquivo renomeado perde a tradução, como no Finder")
+    func renomeado() async throws {
+        try pasta.app("Planner 2", id: "teste.agenda", declarado: "Planner", traduzido: nomes)
+        #expect(await pasta.busca().identidade(doApp: "Agenda") == nil)
+        #expect(await pasta.busca().identidade(doApp: "Planner 2") == "teste.agenda")
+    }
+
+    @Test("Tradução escrita como texto, e não como lista XML")
+    func texto() async throws {
+        let app = try pasta.app("Planner", id: "teste.agenda", traduzido: ["pt-BR": "Outro"])
+        try Data("/* nome */\nCFBundleName = \"Agenda\";\n".utf8).write(
+            to: app.appendingPathComponent("Contents/Resources/pt-BR.lproj/InfoPlist.strings"))
+        #expect(await pasta.busca().identidade(doApp: "Agenda") == "teste.agenda")
+    }
+}
+
 @Suite("Pastas da busca")
 struct PastasTests {
     let pasta: PastaDeTeste
@@ -89,7 +129,9 @@ struct PastasTests {
     @Test("Entra em subpasta, mas não dentro de um app")
     func subpastas() async throws {
         try pasta.app("Fabricante/Suite/Editor", id: "teste.editor")
-        try pasta.app("Editor Pro.app/Contents/Helpers/Ajudante", id: "teste.ajudante")
+        try pasta.app("Editor Pro.APP", id: "teste.pro")
+        try pasta.app("Editor Pro.APP/Contents/Helpers/Ajudante", id: "teste.ajudante")
+        #expect(await pasta.busca().identidade(doApp: "Editor Pro") == "teste.pro")
         #expect(await pasta.busca().identidade(doApp: "Editor") == "teste.editor")
         #expect(await pasta.busca().identidade(doApp: "Ajudante") == nil)
     }

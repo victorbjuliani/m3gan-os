@@ -10,16 +10,16 @@ import Foundation
 /// é `nil`. Os apps instalados são dado da pessoa: nenhum nome vai para log ou erro.
 public actor AppsDoMac {
     private let lugares: [URL]
-    private let nomeMostrado: @Sendable (String) -> String
+    private let idiomas: [String]
 
     public init() {
-        self.init(lugares: Self.lugaresDoMac) { FileManager.default.displayName(atPath: $0) }
+        self.init(lugares: Self.lugaresDoMac, idiomas: Locale.preferredLanguages)
     }
 
     /// Cada lugar é uma pasta, vista com as subpastas, ou um app só.
-    init(lugares: [URL], nomeMostrado: @escaping @Sendable (String) -> String) {
+    init(lugares: [URL], idiomas: [String]) {
         self.lugares = lugares
-        self.nomeMostrado = nomeMostrado
+        self.idiomas = idiomas
     }
 
     /// O app com este nome, no arquivo ou como o Finder mostra. A caixa das letras não conta.
@@ -29,12 +29,10 @@ public actor AppsDoMac {
     public func identidade(doApp nome: String) -> String? {
         let nome = Self.comparavel(nome)
         guard !nome.isEmpty else { return nil }
-        let apps = lugares.flatMap(Self.apps)
-        let achados = apps.filter { app in
-            [app.lastPathComponent, nomeMostrado(app.path)].contains { Self.comparavel($0) == nome }
-        }
-        guard achados.count == 1, let identidade = Self.identidade(achados[0]) else { return nil }
-        let donos = apps.filter { Self.identidade($0)?.lowercased() == identidade.lowercased() }
+        let apps = lugares.flatMap(Self.apps).map { AppInstalado($0, idiomas: idiomas) }
+        let achados = apps.filter { $0.nomes.contains { Self.comparavel($0) == nome } }
+        guard achados.count == 1, let identidade = achados[0].identidade else { return nil }
+        let donos = apps.filter { $0.identidade?.lowercased() == identidade.lowercased() }
         return donos.count == 1 ? identidade : nil
     }
 
@@ -44,12 +42,12 @@ public actor AppsDoMac {
         public func identidade(doEndereco endereco: String) -> String? {
             Endereco.url(endereco)
                 .flatMap { NSWorkspace.shared.urlForApplication(toOpen: $0) }
-                .flatMap(Self.identidade)
+                .flatMap { AppInstalado($0, idiomas: []).identidade }
         }
 
         /// O app que recebe o teclado agora. Não espera a busca nas pastas.
         public nonisolated func identidadeDaFrente() -> String? {
-            Self.preenchida(NSWorkspace.shared.frontmostApplication?.bundleIdentifier)
+            AppInstalado.preenchida(NSWorkspace.shared.frontmostApplication?.bundleIdentifier)
         }
     #endif
 
@@ -91,18 +89,5 @@ public actor AppsDoMac {
         let nome = String(String.UnicodeScalarView(visiveis)).lowercased()
             .trimmingCharacters(in: .whitespacesAndNewlines)
         return nome.hasSuffix(".app") ? String(nome.dropLast(4)) : nome
-    }
-
-    /// Lida do arquivo a cada vez. O `Bundle` guarda a de um app que já foi trocado.
-    private static func identidade(_ app: URL) -> String? {
-        let arquivo = app.appendingPathComponent("Contents/Info.plist")
-        guard let dados = try? Data(contentsOf: arquivo) else { return nil }
-        let info = try? PropertyListSerialization.propertyList(from: dados, format: nil)
-        return preenchida((info as? [String: Any])?["CFBundleIdentifier"] as? String)
-    }
-
-    /// Identidade vazia seria igual à de outro app sem identidade.
-    private static func preenchida(_ identidade: String?) -> String? {
-        identidade?.isEmpty == false ? identidade : nil
     }
 }

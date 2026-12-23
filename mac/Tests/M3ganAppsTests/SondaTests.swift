@@ -5,30 +5,46 @@
     @testable import M3ganApps
 
     @Test func sonda() async throws {
-        let script = FileManager.default.temporaryDirectory.appendingPathComponent("sonda.swift")
+        let temp = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+        let script = temp.appendingPathComponent("sonda.swift")
         try #"""
         import AppKit
-        for a in ["/System/Applications/Calendar.app", "/System/Applications/Notes.app", "/System/Library/CoreServices/Finder.app"] {
-            let r = try? URL(fileURLWithPath: a).resourceValues(forKeys: [.localizedNameKey]).localizedName
-            print("SONDA", Locale.preferredLanguages.first ?? "-", a, FileManager.default.displayName(atPath: a), r ?? "-", Bundle(path: a)?.localizedInfoDictionary?["CFBundleDisplayName"] ?? "-")
-        }
+        for a in CommandLine.arguments.dropFirst().prefix(while: { $0 != "-AppleLanguages" }) { print(a + "\t" + FileManager.default.displayName(atPath: a)) }
         """#.write(to: script, atomically: true, encoding: .utf8)
-        func rodar(_ linha: String) throws {
-            let p = Process(); p.executableURL = URL(fileURLWithPath: "/bin/sh"); p.arguments = ["-c", linha]
-            try p.run(); p.waitUntilExit()
+        let info = temp.appendingPathComponent("Info.plist")
+        try PropertyListSerialization.data(fromPropertyList: ["CFBundleIdentifier": "teste.sonda", "CFBundleAllowMixedLocalizations": true, "CFBundleDevelopmentRegion": "en"], format: .xml, options: 0).write(to: info)
+        func rodar(_ linha: String) throws -> String {
+            let p = Process(), saida = Pipe(); p.executableURL = URL(fileURLWithPath: "/bin/sh"); p.arguments = ["-c", linha]
+            p.standardOutput = saida
+            try p.run(); let d = saida.fileHandleForReading.readDataToEndOfFile(); p.waitUntilExit()
+            return String(decoding: d, as: UTF8.self)
         }
-        try rodar("swiftc -o /tmp/sonda \(script.path) && /tmp/sonda; /tmp/sonda -AppleLanguages '(pt-BR)'; ls -ld /Applications/Safari.app /System/Cryptexes/App; ls /System/Cryptexes/App/System/Applications /System/Library/CoreServices/Applications; ls -d /System/Applications/Calendar.app/Contents/Resources/*Info*; sw_vers")
+        _ = try rodar("cd \(temp.path) && swiftc -o sonda sonda.swift -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker Info.plist")
+        for idioma in ["pt-BR", "en-US", "fr-CA"] {
+            let saida = try rodar("cd \(temp.path) && find /Applications /System/Applications /System/Library/CoreServices/Applications /System/Volumes/Preboot/Cryptexes/App/System/Applications -maxdepth 3 -name '*.app' -prune -type d -print0 | xargs -0 -J % ./sonda % -AppleLanguages '(\(idioma))'")
+            var iguais = 0, traduzidos = 0
+            for linha in saida.split(separator: "\n") {
+                let partes = linha.split(separator: "\t").map(String.init)
+                guard partes.count == 2 else { print("SONDA?", linha); continue }
+                let nosso = AppInstalado(URL(fileURLWithPath: partes[0]), idiomas: [idioma]).nomes
+                let finder = partes[1].replacingOccurrences(of: ".app", with: "")
+                if nosso.count > 1 && nosso[1] != nosso[0] { traduzidos += 1 }
+                if nosso.last == finder { iguais += 1 } else { print("SONDA difere", idioma, partes[0], "finder:", finder, "nosso:", nosso) }
+            }
+            print("SONDA", idioma, "iguais", iguais, "traduzidos", traduzidos)
+        }
         let apps = AppsDoMac()
         for _ in 0..<3 {
             let antes = Date()
             _ = await apps.identidade(doApp: "Calendar")
             print("SONDA busca", Date().timeIntervalSince(antes))
         }
-        for e in ["example.com", "zoommtg://example.com/join", "msteams:/l/x", "mailto:a@example.com"] {
-            print("SONDA", e, await apps.identidade(doEndereco: e) ?? "nil")
-        }
-        for n in ["Siri", "Notes", "Google Chrome", "Mail", "System Settings", "Xcode"] {
-            print("SONDA", n, await apps.identidade(doApp: n) ?? "nil")
+        // O enumerador do Mac segue uma raiz que é atalho?
+        let pasta = try PastaDeTeste()
+        try pasta.app("fora/Alfa", id: "x")
+        try pasta.atalho("atalho", para: pasta.raiz.appendingPathComponent("fora"))
+        for raiz in [pasta.raiz.appendingPathComponent("atalho"), URL(fileURLWithPath: pasta.raiz.path + "/atalho", isDirectory: true)] {
+            print("SONDA raiz", raiz.absoluteString.hasSuffix("/"), FileManager.default.enumerator(at: raiz, includingPropertiesForKeys: nil)?.allObjects.count ?? -1)
         }
     }
 #endif

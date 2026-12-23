@@ -7,16 +7,16 @@
     /// Perguntas ao macOS de verdade. Nenhuma abre um app.
     @Suite("Consulta ao macOS")
     struct SistemaTests {
-        /// O nome mostrado vem do sistema, e não do teste.
-        @Test("Acha pelo nome traduzido que o sistema mostra")
-        func traduzido() async throws {
-            let pasta = try PastaDeTeste()
-            try pasta.app("Agenda Original", id: "teste.agenda", mostrado: "Agenda Traduzida")
-            let busca = AppsDoMac(lugares: [pasta.raiz]) {
-                FileManager.default.displayName(atPath: $0)
-            }
-            #expect(await busca.identidade(doApp: "agenda traduzida") == "teste.agenda")
-            #expect(await busca.identidade(doApp: "Agenda Original") == "teste.agenda")
+        @Test(
+            "Acha os apps que vêm no macOS pelo nome em português",
+            arguments: [
+                ("Calendário", "com.apple.iCal"), ("Notas", "com.apple.Notes"),
+                ("Ajustes do Sistema", "com.apple.systempreferences"),
+                ("Calendar", "com.apple.iCal"), ("Safari", "com.apple.Safari"),
+            ])
+        func emPortugues(_ nome: String, _ identidade: String) async {
+            let apps = AppsDoMac(lugares: AppsDoMac.lugaresDoMac, idiomas: ["pt-BR"])
+            #expect(await apps.identidade(doApp: nome) == identidade)
         }
 
         @Test(
@@ -44,9 +44,7 @@
         @Test("O app da frente é o que o sistema informa")
         func daFrente() throws {
             let doSistema = try lsappinfo("info", "-only", "bundleid", lsappinfo("front"))
-            print("lsappinfo: \(doSistema)")
             let daFrente = AppsDoMac().identidadeDaFrente()
-            print("frente: \(daFrente ?? "nenhum")")
             #expect(doSistema.contains("\"\(daFrente ?? "nenhum")\""))
         }
 
