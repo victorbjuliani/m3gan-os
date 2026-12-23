@@ -7,16 +7,17 @@ set -eu
 mac=$(cd "$(dirname "$0")" && pwd)
 cd "$mac/../nucleo"
 
+# Só a biblioteca estática: junto da `lib`, que os testes em Rust usam, o LTO não vale. A de
+# teste fica sem otimização, para aproveitar o que o `cargo test` já compilou.
 if [ $# -gt 0 ]; then
-    alvo=$1
-    set --
+    pasta=target/$1/release
+    set -- --release --target "$1"
 else
-    alvo=$(rustc --print host-tuple)
+    pasta=target/debug
     set -- --features prova
 fi
-# Só a biblioteca estática: junto da `lib`, que os testes em Rust usam, o LTO não vale.
-cargo rustc --locked --release -p ponte --lib --crate-type staticlib --target "$alvo" "$@"
-biblioteca=target/$alvo/release/libm3gan_ponte.a
+cargo rustc --locked -p ponte --lib --crate-type staticlib "$@"
+biblioteca=$pasta/libm3gan_ponte.a
 
 rm -rf "$mac/Gerado"
 mkdir -p "$mac/Gerado/biblioteca" "$mac/Gerado/cabecalho" "$mac/Gerado/swift"

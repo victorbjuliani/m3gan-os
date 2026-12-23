@@ -80,8 +80,8 @@ jobs:
         run: |
           ./ponte.sh aarch64-apple-darwin
           tamanho=$(stat -f %z Gerado/biblioteca/libm3gan_ponte.a)
-          echo "Biblioteca para arm64: $tamanho bytes, com teto de 20000000." | tee -a "$GITHUB_STEP_SUMMARY"
-          test "$tamanho" -le 20000000
+          echo "Biblioteca para arm64: $tamanho bytes, com teto de 11200000." | tee -a "$GITHUB_STEP_SUMMARY"
+          test "$tamanho" -le 11200000
           if grep -qiE 'falhar_de_proposito|provedordeprova' Gerado/biblioteca/libm3gan_ponte.a; then
             echo "A falha ou o provedor de teste foi parar na biblioteca final."
             exit 1
@@ -93,8 +93,8 @@ jobs:
           test "$(lipo -archs "$executavel")" = arm64
           strip "$executavel"
           tamanho=$(stat -f %z "$executavel")
-          echo "Executável para arm64: $tamanho bytes, com teto de 12000000." | tee -a "$GITHUB_STEP_SUMMARY"
-          test "$tamanho" -le 12000000
+          echo "Executável para arm64: $tamanho bytes, com teto de 4900000." | tee -a "$GITHUB_STEP_SUMMARY"
+          test "$tamanho" -le 4900000
 
   windows:
     name: Compila no Windows
