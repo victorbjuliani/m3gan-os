@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use modelo::{
     Escolha, Falha, Ficha, Fluxo, Futuro, Medicao, Pedido, Pergunta, Preco, Provedor, Tarifa,
 };
+use tokio::sync::Notify;
 
 use crate::cerebro::{Cerebro, ConfiguracaoDoCerebro, ErroCerebro};
 
@@ -15,6 +16,8 @@ use crate::cerebro::{Cerebro, ConfiguracaoDoCerebro, ErroCerebro};
 #[derive(Clone, Copy, uniffi::Enum)]
 pub enum Preparo {
     Responder,
+    /// Só responde depois de `liberar`.
+    ResponderDepois,
     RecusarChave,
     /// Nunca responde.
     Prender,
@@ -27,6 +30,7 @@ pub struct ProvedorDeProva {
     /// As linhas de todo plano.
     plano: Vec<String>,
     abertos: Arc<AtomicU32>,
+    liberado: Notify,
 }
 
 #[uniffi::export]
@@ -38,6 +42,7 @@ impl ProvedorDeProva {
             preparo,
             plano,
             abertos,
+            liberado: Notify::new(),
         }))
     }
 
@@ -46,6 +51,11 @@ impl ProvedorDeProva {
         configuracao: ConfiguracaoDoCerebro,
     ) -> Result<Arc<Cerebro>, ErroCerebro> {
         Cerebro::com(vec![self], configuracao)
+    }
+
+    pub fn liberar(&self) -> Result<(), ErroCerebro> {
+        self.liberado.notify_one();
+        Ok(())
     }
 
     /// Quantos pedidos ainda não foram fechados.
@@ -67,6 +77,10 @@ impl ProvedorDeProva {
         let _aberto = self.abrir();
         match self.preparo {
             Preparo::Responder => Ok(()),
+            Preparo::ResponderDepois => {
+                self.liberado.notified().await;
+                Ok(())
+            }
             Preparo::RecusarChave => Err(Falha::ChaveInvalida),
             Preparo::Prender => std::future::pending().await,
             Preparo::EntrarEmPanico => panic!("falha proposital"),

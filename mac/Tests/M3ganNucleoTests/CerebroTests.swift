@@ -113,4 +113,23 @@ struct CerebroTests {
         }
         await #expect(throws: ErroCerebro.Cancelado) { try await espera.value }
     }
+
+    @Test("Preparar que termina com a thread da tela ocupada não responde depois de cancelado")
+    @MainActor
+    func prepararPronto() async throws {
+        let provedor = try ProvedorDeProva(preparo: .responderDepois)
+        let cerebro = try provedor.cerebro(configuracao: configuracao())
+        let espera = Task { @MainActor in try await cerebro.preparar() }
+        while try provedor.abertos() == 0 { try await Task.sleep(for: .milliseconds(1)) }
+        try responderComATelaOcupada(provedor)
+        espera.cancel()
+        await #expect(throws: ErroCerebro.Cancelado) { try await espera.value }
+    }
+}
+
+/// A resposta sai e volta ao Swift sem que a thread da tela, ocupada aqui, possa lê-la.
+@MainActor func responderComATelaOcupada(_ provedor: ProvedorDeProva) throws {
+    try provedor.liberar()
+    while try provedor.abertos() > 0 { usleep(1_000) }
+    usleep(100_000)
 }
