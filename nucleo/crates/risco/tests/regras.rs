@@ -921,72 +921,69 @@ fn a_mesma_proposta_da_sempre_o_mesmo_motivo() {
     assert_eq!(clicar("Enviar"), clicar("Enviar"));
 }
 
-/// Quanto insistir quando a medida não cabe no teto. O vizinho barulhento passa, e o código
-/// lento não.
-const PACIENCIA: Duration = Duration::from_secs(10);
-
-/// O menor tempo de `vezes` avaliações, para a máquina ocupada não entrar na conta. Falha se
-/// nenhuma couber no teto.
-fn cabe_em(teto: Duration, acao: Acao, vezes: u32) -> Duration {
-    let medir = medidor(acao);
-    let inicio = Instant::now();
-    loop {
-        let menor = (0..vezes).map(|_| medir()).min().unwrap();
-        if menor < teto {
-            return menor;
-        }
-        let passou = inicio.elapsed();
-        assert!(passou < PACIENCIA, "{menor:?}, com teto de {teto:?}");
-    }
-}
-
-/// Quantas vezes `maior` custa mais do que `menor`. Falha se passar do teto.
-///
-/// Uma avaliação de `maior` se reveza com 16 de `menor`, que hoje levam quase o mesmo, e
-/// vale o menor tempo de cada lado. A máquina lenta atrasa os dois e não muda a conta.
-fn proporcao_ate(teto: f64, maior: Acao, menor: Acao) -> f64 {
-    let (maior, menor) = (medidor(maior), medidor(menor));
-    let (mut uma, mut dezesseis) = (Duration::MAX, Duration::MAX);
-    let inicio = Instant::now();
-    loop {
-        for _ in 0..5 {
-            uma = uma.min(maior());
-            dezesseis = dezesseis.min((0..16).map(|_| menor()).sum());
-        }
-        let vezes = 16.0 * uma.as_secs_f64() / dezesseis.as_secs_f64();
-        if vezes < teto {
-            return vezes;
-        }
-        let passou = inicio.elapsed();
-        assert!(passou < PACIENCIA, "{vezes:.1} vezes, com teto de {teto}");
-    }
-}
-
-/// Cada chamada avalia a ação uma vez e devolve quanto levou.
-fn medidor(acao: Acao) -> impl Fn() -> Duration {
+/// Quanto leva cada uma de `vezes` avaliações seguidas.
+fn tempos(acao: &Acao, vezes: u32) -> Vec<Duration> {
     let regras = Regras::default();
     let na = tela("Mail", &"Reunião de equipe. ".repeat(200));
     let mut alvo = botao("Relatório de vendas do terceiro trimestre");
     alvo.detalhe = Some("linha da Marina, segunda-feira".into());
     let passo = Passo {
         intencao: "abrir o relatório de vendas do terceiro trimestre".into(),
-        acao,
+        acao: acao.clone(),
         efeito: Efeito::Aparece("Vendas".into()),
     };
-    move || {
-        let proposta = Proposta {
-            pedido: PEDIDO,
-            passo: &passo,
-            elemento: Some(&alvo),
-            tela: &na,
-        };
+    let proposta = Proposta {
+        pedido: PEDIDO,
+        passo: &passo,
+        elemento: Some(&alvo),
+        tela: &na,
+    };
+    let tempos = (0..vezes).map(|_| {
         let inicio = Instant::now();
         let _ = black_box(regras.avaliar(black_box(&proposta)));
         inicio.elapsed()
+    });
+    tempos.collect()
+}
+
+/// Quanto insistir no teto. O vizinho barulhento passa, e o código lento não.
+const PACIENCIA: Duration = Duration::from_secs(10);
+
+/// Vale o menor tempo de `vezes`, para a máquina ocupada não entrar na conta.
+fn cabe_em(teto: u64, acao: Acao, vezes: u32) {
+    let (teto, inicio) = (Duration::from_millis(teto), Instant::now());
+    loop {
+        let menor = tempos(&acao, vezes).into_iter().min().unwrap();
+        println!("{menor:?}, com teto de {teto:?}");
+        if menor < teto {
+            break;
+        }
+        assert!(inicio.elapsed() < PACIENCIA, "não coube em {teto:?}");
+    }
+}
+
+/// Quantas vezes `maior` custa mais do que `menor`. Uma avaliação dele se reveza com 16 do
+/// outro, que levam quase o mesmo: a máquina lenta atrasa os dois e não muda a conta.
+fn custa_ate(teto: f64, maior: Acao, menor: Acao) {
+    let (mut uma, mut dezesseis) = (Duration::MAX, Duration::MAX);
+    let inicio = Instant::now();
+    loop {
+        for _ in 0..5 {
+            uma = uma.min(tempos(&maior, 1)[0]);
+            dezesseis = dezesseis.min(tempos(&menor, 16).iter().sum());
+        }
+        let vezes = 16.0 * uma.as_secs_f64() / dezesseis.as_secs_f64();
+        println!("{vezes:.1} vezes, com teto de {teto}");
+        if vezes < teto {
+            break;
+        }
+        assert!(inicio.elapsed() < PACIENCIA, "passou de {teto} vezes");
     }
 }
 
 const COMUM: &str = "Oi, Marina. Segue a proposta revisada. ";
+/// O texto que o Freefall documenta como o mais lento.
+const PIOR: &str = "sh$(";
 
 fn escrever_tantas(frase: &str, letras: usize) -> Acao {
     Acao::Escrever {
@@ -996,10 +993,7 @@ fn escrever_tantas(frase: &str, letras: usize) -> Acao {
 }
 
 #[test]
-#[cfg_attr(
-    debug_assertions,
-    ignore = "só vale com otimização: cargo test --release"
-)]
+#[cfg_attr(debug_assertions, ignore = "só vale com --release")]
 fn clicar_apertar_abrir_e_rolar_levam_menos_de_um_milissegundo() {
     for acao in [
         Acao::Clicar("Relatório de vendas do terceiro trimestre".into()),
@@ -1007,82 +1001,62 @@ fn clicar_apertar_abrir_e_rolar_levam_menos_de_um_milissegundo() {
         Acao::Abrir("https://exemplo.org/relatorio".into()),
         Acao::Rolar(3),
     ] {
-        cabe_em(Duration::from_millis(1), acao, 50);
+        cabe_em(1, acao, 50);
     }
 }
 
 #[test]
-#[cfg_attr(
-    debug_assertions,
-    ignore = "só vale com otimização: cargo test --release"
-)]
+#[cfg_attr(debug_assertions, ignore = "só vale com --release")]
 fn escrever_leva_menos_de_um_milissegundo() {
-    for letras in [66, 200] {
-        let texto = escrever_tantas(COMUM, letras);
-        let menor = cabe_em(Duration::from_millis(1), texto, 50);
-        println!("{letras} caracteres: {menor:?}");
-    }
+    cabe_em(1, escrever_tantas(COMUM, 66), 50);
+    cabe_em(1, escrever_tantas(COMUM, 200), 50);
 }
 
-/// A CI pula este teste, porque uma das máquinas do GitHub fica no limite. Lá vale a
-/// proporção do teste seguinte.
+/// A CI pula este e o do pior texto, porque nem toda máquina do GitHub cabe no teto. Lá vale
+/// a proporção do teste seguinte de cada um.
 #[test]
-#[cfg_attr(
-    debug_assertions,
-    ignore = "só vale com otimização: cargo test --release"
-)]
+#[cfg_attr(debug_assertions, ignore = "só vale com --release")]
 fn um_texto_longo_leva_ate_cinco_milissegundos() {
-    let texto = escrever_tantas(COMUM, 2000);
-    let menor = cabe_em(Duration::from_millis(5), texto, 50);
-    println!("2000 caracteres: {menor:?}");
+    cabe_em(5, escrever_tantas(COMUM, 2000), 50);
 }
 
 /// Hoje são 9 a 10 vezes, em qualquer máquina. O teto é de 15.
 #[test]
-#[cfg_attr(
-    debug_assertions,
-    ignore = "só vale com otimização: cargo test --release"
-)]
+#[cfg_attr(debug_assertions, ignore = "só vale com --release")]
 fn um_texto_dez_vezes_maior_custa_ate_15_vezes_mais() {
-    let menor = escrever_tantas(COMUM, 200);
-    let vezes = proporcao_ate(15.0, escrever_tantas(COMUM, 2000), menor);
-    println!("texto comum dez vezes maior: {vezes:.1} vezes");
+    custa_ate(
+        15.0,
+        escrever_tantas(COMUM, 2000),
+        escrever_tantas(COMUM, 200),
+    );
 }
 
-/// O texto que o Freefall documenta como o mais lento.
-const PIOR: &str = "sh$(";
-
-/// No limite de tamanho. A CI pula este teste, porque a maioria das máquinas do GitHub leva
-/// mais que isso. Lá vale a proporção do teste seguinte.
 #[test]
-#[cfg_attr(
-    debug_assertions,
-    ignore = "só vale com otimização: cargo test --release"
-)]
+#[cfg_attr(debug_assertions, ignore = "só vale com --release")]
 fn o_pior_texto_conhecido_tem_um_teto_de_tempo() {
-    let menor = cabe_em(Duration::from_millis(50), escrever_tantas(PIOR, 2000), 15);
-    println!("pior texto: {menor:?}");
+    cabe_em(50, escrever_tantas(PIOR, 2000), 15);
 }
 
 /// Hoje são de 15 a 18 vezes, em qualquer máquina. O teto é de 24.
 #[test]
-#[cfg_attr(
-    debug_assertions,
-    ignore = "só vale com otimização: cargo test --release"
-)]
+#[cfg_attr(debug_assertions, ignore = "só vale com --release")]
 fn o_pior_texto_custa_ate_24_vezes_um_texto_comum() {
-    let comum = escrever_tantas(COMUM, 2000);
-    let vezes = proporcao_ate(24.0, escrever_tantas(PIOR, 2000), comum);
-    println!("pior texto: {vezes:.1} vezes o comum");
+    custa_ate(
+        24.0,
+        escrever_tantas(PIOR, 2000),
+        escrever_tantas(COMUM, 2000),
+    );
 }
 
 /// Quadruplicar o texto custa hoje umas 12 vezes mais. Com o quadrado do tamanho seriam 16,
 /// e com o cubo, 64. O teto é de 24.
 #[test]
 fn o_custo_do_pior_texto_cresce_no_maximo_com_o_quadrado_do_tamanho() {
-    let menor = escrever_tantas(PIOR, 250);
-    let vezes = proporcao_ate(24.0, escrever_tantas(PIOR, 1000), menor);
-    println!("quadruplicar o pior texto: {vezes:.1} vezes");
+    custa_ate(
+        24.0,
+        escrever_tantas(PIOR, 1000),
+        escrever_tantas(PIOR, 250),
+    );
 }
 
 #[test]
