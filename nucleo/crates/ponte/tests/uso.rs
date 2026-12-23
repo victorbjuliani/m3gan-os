@@ -102,10 +102,23 @@ async fn a_chamada_cancelada_tambem_aparece() {
 
 #[tokio::test]
 async fn cada_tarefa_tem_o_proprio_uso() {
-    let (cerebro, _modelo) = cerebro_com(vec![plano(&[ABRIR])], None, &[]);
+    let planos = vec![plano(&[ABRIR]), plano(&[ABRIR])];
+    let fins = [Resposta::Diz(0, 0.9), Resposta::Falha(Falha::SemRede)];
+    let (cerebro, _modelo) = cerebro_com(planos, Some((1, 0.95)), &fins);
     let [uma, outra] = ["lê", "abre"].map(|pedido| cerebro.nova_tarefa(pedido.into()).unwrap());
-    let entrada = tela("Entrada", &["Abrir"], "");
-    uma.clone().proximo_ate(entrada, None).await.unwrap();
-    assert_eq!(vistos(&uma).len(), 1);
+    let ate_a_conferencia = |desfecho| {
+        [
+            (Plano, "m".into(), Concluida),
+            (Escolha, "m".into(), Concluida),
+            (Conferencia, "fim".into(), desfecho),
+        ]
+    };
+    ate_o_fim(&uma).await;
+    assert_eq!(vistos(&uma), ate_a_conferencia(Concluida));
     assert!(vistos(&outra).is_empty());
+    // A segunda também chama o modelo, e a lista da primeira não muda.
+    ate_o_fim(&outra).await;
+    assert_eq!(vistos(&uma), ate_a_conferencia(Concluida));
+    let texto = Falha::SemRede.to_string();
+    assert_eq!(vistos(&outra), ate_a_conferencia(Falhou { texto }));
 }
