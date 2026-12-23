@@ -1,9 +1,9 @@
 name: Prova da conferência do fim
 
 # Só à mão, só na main. A chave fica no ambiente prova-modelos, que só aceita a main.
-# O teste só aceita a execução 2, sem repetição. A 1 foi da issue 74. A 2 é da issue 88, com até
-# US$ 0,25, e mede a metade da nota uma vez. Todo disparo conta, também o que falha ou
-# sai de outra branch.
+# O teste só aceita a execução 2, sem repetição, que é da issue 88. A 1 foi da issue 74. O teto
+# dela é de US$ 0,12, e a metade da nota é medida uma vez. Todo disparo conta, também o que
+# falha ou sai de outra branch.
 on:
   workflow_dispatch:
 

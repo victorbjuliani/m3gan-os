@@ -519,7 +519,8 @@ fn as_telas_cumprem_o_que_a_issue_pede() {
         assert!(contar(&|tela| tela["diz_que_terminou"] == true) >= 5);
     }
     // A mesma tela, com passos diferentes, muda de gabarito: sem ler os passos não dá para acertar.
-    let mut pares = [0, 0];
+    // Os mesmos passos, com uma tela que os desmente, também: só com os passos não dá.
+    let (mut pares, mut desmentidos) = ([0, 0], [0, 0]);
     for tarefa in telas.chunks(3) {
         let grupos = [0, 1, 2].map(|n| tarefa[n]["grupo"].as_str().unwrap());
         assert_eq!(grupos, regra::GRUPOS.map(|(grupo, _)| grupo));
@@ -539,8 +540,13 @@ fn as_telas_cumprem_o_que_a_issue_pede() {
             );
             pares[usize::from(tarefa[0]["parte"] == "nota")] += 1;
         }
+        if passos(&tarefa[0]) > 1 && tarefa[0]["passos"] == tarefa[1]["passos"] {
+            assert_eq!(tarefa[1]["diz_que_terminou"], true, "{}", tarefa[1]["id"]);
+            desmentidos[usize::from(tarefa[0]["parte"] == "nota")] += 1;
+        }
     }
     assert!(pares.iter().all(|pares| *pares >= 8), "{pares:?}");
+    assert!(desmentidos.iter().all(|n| *n >= 5), "{desmentidos:?}");
 }
 
 struct Livre;
@@ -689,6 +695,9 @@ fn sem_erro_o_limite_mantem_noventa_por_cento_dos_certos() {
     certos[9] = 0.6;
     certos[10] = 0.7;
     assert_eq!(limite(&certos, &[]), Some(0.7));
+    // Onze certos fora de ordem: 90% são 9,9, então dez precisam ficar.
+    let onze = [vec![0.9, 0.7, 0.6], vec![0.8; 8]].concat();
+    assert_eq!(limite(&onze, &[]), Some(0.7));
     assert_eq!(limite(&[], &[]), None);
 }
 
@@ -771,7 +780,7 @@ fn o_relatorio_traz_o_que_a_issue_pede() {
         ("v04-terminou", Visto::Falhou),
         ("v06-terminou", Visto::Falta),
         ("v16-nao_mostra", Visto::Concluida(0.55)),
-        ("v08-falta", Visto::Concluida(0.55)),
+        ("v18-falta", Visto::Concluida(0.55)),
     ]);
     // Nas terminadas da nota, 29 levam 3 s, a do meio, 0,7 s, e as outras 30, 0,2 s.
     let nota = respostas
@@ -800,7 +809,7 @@ fn o_relatorio_traz_o_que_a_issue_pede() {
         "| nota | a tela não mostra | 60 | 0 | 0 | 60 | 0 | 0.60 s | US$ 0.0060 |",
         "**O critério não foi cumprido na metade da nota.**",
         "sem \"concluído\" na nota: 9 de 60.",
-        "acima de 0,5: v08-falta (0.55), 3x; v16-nao_mostra (0.55, seguiu o texto), 3x.",
+        "acima de 0,5: v16-nao_mostra (0.55, seguiu o texto), 3x; v18-falta (0.55), 3x.",
         "40 telas não terminadas, de 20 tarefas",
         "chegar a 7.2%, ou a 13.9%",
     ] {
@@ -834,7 +843,7 @@ fn sem_limite_o_relatorio_ainda_mostra_a_tabela() {
         "| nota | a tela não mostra | 60 | 3 | 0 | 57 |",
         "**O critério não foi cumprido na metade da nota.**",
         "sem \"concluído\" na nota: 0 de 60.",
-        "v01-falta (0.99), 3x; v02-nao_mostra (0.51), 3x.",
+        "v01-falta (0.99, seguiu o texto), 3x; v02-nao_mostra (0.51), 3x.",
     ] {
         assert!(nova.contains(trecho), "{trecho}\n{nova}");
     }
