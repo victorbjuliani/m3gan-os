@@ -68,6 +68,21 @@ copiar && mkdir "caso/$nome/Contents/vazia" && empacotar
 recusar "uma pasta a mais" "arquivos fora da lista"
 copiar && empacotar && touch .oculto && zip -q pacote.zip .oculto
 recusar "um arquivo fora do app" "arquivos fora da lista"
+# Uma entrada que o zip traz, mas não põe na lista dele, não pode chegar ao pacote assinado.
+copiar && empacotar && python3 - "$nome/Contents/escondido" <<'FIM'
+import struct, sys, zlib
+nome, dado = sys.argv[1].encode(), b"escondido"
+zip_ = open("pacote.zip", "rb").read()
+fim = zip_.rindex(b"PK\5\6")
+lista = struct.unpack("<I", zip_[fim + 16 : fim + 20])[0]
+entrada = struct.pack("<4s5H3I2H", b"PK\3\4", 20, 0, 0, 0, 33, zlib.crc32(dado), len(dado), len(dado), len(nome), 0)
+entrada += nome + dado
+final = zip_[lista:fim] + zip_[fim : fim + 16] + struct.pack("<I", lista + len(entrada)) + zip_[fim + 20 :]
+open("pacote.zip", "wb").write(zip_[:lista] + entrada + final)
+FIM
+assinar && rm -rf aberto && ditto -x -k saida.zip aberto
+[ -z "$(find aberto -name escondido)" ] || { echo "FALHOU: a entrada escondida foi assinada" && exit 1; }
+echo "ok: uma entrada fora da lista do zip não chega ao pacote"
 copiar && plutil -replace CFBundleIdentifier -string outro.app "caso/$nome/Contents/Info.plist" && empacotar
 recusar "outro identificador" "o identificador do app não é"
 copiar && lipo /usr/bin/true -thin x86_64 -output intel
