@@ -27,6 +27,7 @@ fn dentro(pergunta: Option<(u64, Pergunta)>) -> Dentro {
         tarefa: Tarefa::nova(Arc::new(planejador), String::new()),
         pergunta,
         acabou: false,
+        no_meio: false,
     }
 }
 

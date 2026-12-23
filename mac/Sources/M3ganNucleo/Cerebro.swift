@@ -19,13 +19,20 @@ extension ErroCerebro: CustomStringConvertible {}
 extension TarefaEmAndamento {
     /// Diz o próximo passo com a tela que acabou de ser lida.
     ///
-    /// Não prende a thread de quem chama. Cancelar a `Task` cancela a tarefa inteira: fecha o
-    /// pedido ao modelo, e nenhum passo chega ou vale depois disso.
+    /// Não prende a thread de quem chama. Cancelar a `Task` que chamou cancela a tarefa inteira:
+    /// fecha o pedido ao modelo, e nenhum passo chega ou vale depois disso. De fora dessa
+    /// `Task`, quem para a tarefa é `cancelar()`.
     public func proximo(tela: Tela, resposta: RespostaDaPessoa? = nil) async throws -> Andamento {
         try await ateCancelar({ try? self.cancelar() }) {
             try await self.proximoAte(tela: tela, resposta: resposta)
         }
     }
+}
+
+extension PassoLiberado {
+    /// Entrega a ação, uma vez. Chame na `Task` que executa, imediatamente antes de executar: se
+    /// ela foi cancelada, a ação não sai, e a tarefa inteira é cancelada.
+    public func tirar() throws -> Execucao { try tirarSe(cancelada: Task.isCancelled) }
 }
 
 /// O UniFFI não leva o cancelamento da `Task` até o Rust. Aqui, `cancelar` faz isso.

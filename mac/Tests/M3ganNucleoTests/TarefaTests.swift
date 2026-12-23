@@ -106,6 +106,23 @@ struct TarefaTests {
         try tarefa.cancelar()
         #expect(throws: ErroCerebro.Cancelado) { try liberado.tirar() }
     }
+
+    @Test("Passo que chegou antes do cancelamento da Task não é entregue depois dele")
+    func passoNaTaskCancelada() async throws {
+        let tarefa = try tarefa(provedor(.responder, abrir))
+        let execucao = Task {
+            _ = try await tarefa.proximo(tela: tela(["Abrir"]))
+            guard case .agir(let liberado, _) = try await tarefa.proximo(tela: tela(["Abrir"])).agora
+            else { throw Inesperado() }
+            withUnsafeCurrentTask { $0?.cancel() }
+            return try liberado.tirar()
+        }
+        await #expect(throws: ErroCerebro.Cancelado) { try await execucao.value }
+        // E a tarefa inteira parou, também para quem a chamar de outra Task.
+        await #expect(throws: ErroCerebro.Cancelado) {
+            try await tarefa.proximo(tela: tela(["Abrir"]))
+        }
+    }
 }
 
 private struct Inesperado: Error {}

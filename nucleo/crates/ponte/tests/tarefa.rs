@@ -96,14 +96,14 @@ async fn a_tarefa_segue_ate_o_fim_e_nunca_diz_concluido() {
     let (tarefa, _) = tarefa("lê a mensagem", vec![plano(&[PASSO, ROLAR])]);
     let andamento = ler(&tarefa, &tela("Entrada", &["Abrir"], ""), None).await;
     assert_eq!(andamento.faltam.len(), 2);
-    let execucao = liberado(andamento).tirar().unwrap();
+    let execucao = liberado(andamento).tirar_se(false).unwrap();
     assert!(execucao.acao == Acao::Clicar("Abrir".into()));
     assert_eq!(execucao.alvo.unwrap().numero, 1);
 
     let lida = tela("Entrada", &["Abrir"], "Lida");
     let andamento = assentar(&tarefa, &lida).await;
     assert_eq!(andamento.faltam.len(), 1);
-    let execucao = liberado(andamento).tirar().unwrap();
+    let execucao = liberado(andamento).tirar_se(false).unwrap();
     assert!(execucao.acao == Acao::Rolar(3));
     assert!(execucao.alvo.is_none());
 
@@ -121,14 +121,14 @@ async fn um_passo_vale_uma_vez_e_so_ate_a_leitura_seguinte() {
     let (tarefa, _) = tarefa("lê a mensagem", vec![plano(&[PASSO, ROLAR])]);
     let entrada = tela("Entrada", &["Abrir"], "");
     let passo = liberado(ler(&tarefa, &entrada, None).await);
-    passo.tirar().unwrap();
-    assert_eq!(passo.tirar().err(), Some(ErroCerebro::PassoVencido));
+    passo.tirar_se(false).unwrap();
+    assert_eq!(passo.tirar_se(false).err(), Some(ErroCerebro::PassoVencido));
 
     let lida = tela("Entrada", &["Abrir"], "Lida");
     let velho = liberado(assentar(&tarefa, &lida).await);
     let andamento = ler(&tarefa, &lida, None).await;
     assert_eq!(nome(&andamento.agora), "esperar");
-    assert_eq!(velho.tirar().err(), Some(ErroCerebro::PassoVencido));
+    assert_eq!(velho.tirar_se(false).err(), Some(ErroCerebro::PassoVencido));
 }
 
 #[tokio::test]
@@ -139,8 +139,8 @@ async fn passo_de_uma_tarefa_nao_vence_nem_vale_por_outra() {
     let da_uma = liberado(ler(&uma, &entrada, None).await);
     let da_outra = liberado(ler(&outra, &entrada, None).await);
     outra.cancelar().unwrap();
-    da_uma.tirar().unwrap();
-    assert_eq!(da_outra.tirar().err(), Some(ErroCerebro::Cancelado));
+    da_uma.tirar_se(false).unwrap();
+    assert_eq!(da_outra.tirar_se(false).err(), Some(ErroCerebro::Cancelado));
 }
 
 #[tokio::test]
@@ -169,7 +169,7 @@ async fn o_sim_so_vale_para_a_pergunta_que_esta_na_tela() {
     // Uma posição não é um sim.
     let quarta = pergunta(ler(&tarefa, &entrada, opcao(terceira, 0)).await);
     let execucao = liberado(ler(&tarefa, &entrada, sim(quarta)).await)
-        .tirar()
+        .tirar_se(false)
         .unwrap();
     assert!(execucao.acao == Acao::Clicar("Enviar".into()));
 }
@@ -213,7 +213,7 @@ async fn a_escolha_da_pessoa_leva_ao_elemento_certo() {
         pergunta(ler(&tarefa, &entrada, opcao(atual, 2)).await)
     };
     let execucao = liberado(ler(&tarefa, &entrada, opcao(atual, 1)).await)
-        .tirar()
+        .tirar_se(false)
         .unwrap();
     assert_eq!(execucao.alvo.unwrap().numero, 2);
 }
@@ -233,7 +233,7 @@ async fn a_escolha_rapida_vem_antes_da_pessoa_e_respeita_o_limite() {
         }
         assert_eq!(nome(&andamento.agora), esperado, "{confianca}");
         if esperado == "agir" {
-            let execucao = liberado(andamento).tirar().unwrap();
+            let execucao = liberado(andamento).tirar_se(false).unwrap();
             assert_eq!(execucao.alvo.unwrap().numero, 2);
         }
     }
@@ -255,7 +255,7 @@ async fn no_teto_so_o_sim_da_pessoa_continua() {
     let etapa = |n: u32| tela("Entrada", &["Abrir"], &format!("Etapa{n}"));
     let mut andamento = ler(&tarefa, &etapa(0), None).await;
     for n in 1..=3 {
-        liberado(andamento).tirar().unwrap();
+        liberado(andamento).tirar_se(false).unwrap();
         andamento = assentar(&tarefa, &etapa(n)).await;
     }
     let pergunta = |andamento: Andamento| match andamento.agora {
@@ -334,7 +334,7 @@ async fn a_identidade_chega_ao_plano_antes_ou_depois_do_passo() {
                 .unwrap();
         }
         liberado(ler(&tarefa, &tela("Entrada", &["Abrir"], ""), None).await)
-            .tirar()
+            .tirar_se(false)
             .unwrap();
         if depois.is_some() {
             tarefa
@@ -385,8 +385,19 @@ async fn passo_entregue_deixa_de_valer_com_o_cancelamento() {
     let passo = liberado(ler(&tarefa, &tela("Entrada", &["Abrir"], ""), None).await);
     tarefa.cancelar().unwrap();
     for _ in 0..2 {
-        assert_eq!(passo.tirar().err(), Some(ErroCerebro::Cancelado));
+        assert_eq!(passo.tirar_se(false).err(), Some(ErroCerebro::Cancelado));
     }
+}
+
+#[tokio::test]
+async fn tirar_numa_task_cancelada_cancela_a_tarefa() {
+    let entrada = tela("Entrada", &["Abrir"], "");
+    let (tarefa, _) = tarefa("lê a mensagem", vec![plano(&[PASSO])]);
+    let passo = liberado(ler(&tarefa, &entrada, None).await);
+    assert_eq!(passo.tirar_se(true).err(), Some(ErroCerebro::Cancelado));
+    assert_eq!(passo.tirar_se(false).err(), Some(ErroCerebro::Cancelado));
+    let depois = tarefa.clone().proximo_ate(entrada, None).await;
+    assert_eq!(depois.err(), Some(ErroCerebro::Cancelado));
 }
 
 #[tokio::test]
@@ -400,19 +411,16 @@ async fn a_falha_do_modelo_nao_acaba_com_a_tarefa_e_o_panico_acaba() {
         .err();
     assert_eq!(erro, Some(modelo::Falha::SemRede.into()));
     liberado(ler(&com_falha, &entrada, None).await)
-        .tirar()
+        .tirar_se(false)
         .unwrap();
 
-    // Sem plano para dar, o modelo de mentira entra em pânico.
-    let (com_panico, _) = tarefa("lê", vec![]);
-    let erro = com_panico
-        .clone()
-        .proximo_ate(entrada.clone(), None)
-        .await
-        .err();
-    assert_eq!(erro, Some(ErroCerebro::Interno));
-    let erro = com_panico.clone().proximo_ate(entrada, None).await.err();
-    assert_eq!(erro, Some(ErroCerebro::Cancelado));
+    // Sem plano para dar, o modelo de mentira entra em pânico, e a tarefa não segue mais.
+    let (com_panico, modelo) = tarefa("lê", vec![]);
+    for _ in 0..3 {
+        let erro = com_panico.clone().proximo_ate(entrada.clone(), None).await;
+        assert_eq!(erro.err(), Some(ErroCerebro::Interno));
+    }
+    assert_eq!(modelo.pedidos.lock().unwrap().len(), 1);
 }
 
 #[tokio::test]
@@ -443,7 +451,7 @@ async fn vale_a_ultima_identidade_de_cada_nome_citado() {
         let (tarefa, _modelo) = tarefa("abre", vec![plano(&[abrir]), plano(&[ROLAR])]);
         let entrada = tela("Entrada", &["Abrir"], "");
         liberado(ler(&tarefa, &entrada, None).await)
-            .tirar()
+            .tirar_se(false)
             .unwrap();
         for (citado, identidade) in citados {
             tarefa.identificar(citado.into(), identidade).unwrap();

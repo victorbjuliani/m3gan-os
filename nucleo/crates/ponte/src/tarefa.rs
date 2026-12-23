@@ -155,8 +155,12 @@ pub struct Execucao {
 
 #[uniffi::export]
 impl PassoLiberado {
-    /// Entrega a ação, imediatamente antes de executar. A segunda vez é erro.
-    pub fn tirar(&self) -> Result<Execucao, ErroCerebro> {
+    /// No Swift, use `tirar()`, que diz se a `Task` de quem executa foi cancelada. Se foi, a
+    /// tarefa inteira é cancelada.
+    pub fn tirar_se(&self, cancelada: bool) -> Result<Execucao, ErroCerebro> {
+        if cancelada {
+            self.controle.cancelamento.cancelar()?;
+        }
         let liberado = &self.controle.liberado;
         let vale = liberado.compare_exchange(self.numero, 0, Ordering::SeqCst, Ordering::SeqCst);
         if self.controle.cancelamento.cancelado() {
@@ -199,6 +203,8 @@ struct Dentro {
     /// A pergunta que está na tela e o que o sim a ela quer dizer.
     pergunta: Option<(u64, Pergunta)>,
     acabou: bool,
+    /// Ligado durante cada chamada. Se já estava, um pânico deixou a tarefa pela metade.
+    no_meio: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -218,6 +224,7 @@ impl Cerebro {
                 tarefa: Tarefa::nova(planejador, pedido),
                 pergunta: None,
                 acabou: false,
+                no_meio: false,
             }),
             citados: Mutex::default(),
             controle: Arc::new(Controle {
@@ -249,7 +256,8 @@ impl TarefaEmAndamento {
     }
 
     /// No Swift, use `proximo(tela:resposta:)`, que cancela a tarefa junto com a `Task`. Uma
-    /// falha do modelo não acaba com a tarefa, e chamar de novo tenta outra vez.
+    /// falha do modelo não acaba com a tarefa, e chamar de novo tenta outra vez. Depois de
+    /// `Interno`, a tarefa não segue mais.
     pub async fn proximo_ate(
         self: Arc<Self>,
         tela: Tela,
@@ -260,25 +268,25 @@ impl TarefaEmAndamento {
         let proximo = async move {
             let mut dentro = self.dentro.try_lock().map_err(|_| ErroCerebro::Ocupada)?;
             self.controle.liberado.store(0, Ordering::SeqCst);
+            if std::mem::replace(&mut dentro.no_meio, true) {
+                return Err(ErroCerebro::Interno);
+            }
             for (citado, identidade) in std::mem::take(&mut *self.citados()) {
                 dentro.tarefa.identificar(&citado, identidade);
             }
             let resposta = dentro.traduzir(resposta);
             let agora = if dentro.acabou {
-                Agora::SemConfirmacao
+                Ok(Agora::SemConfirmacao)
             } else {
-                let volta = dentro.tarefa.proximo(&tela, agora, resposta).await?;
-                dentro.mostrar(volta, &self.controle)
+                let volta = dentro.tarefa.proximo(&tela, agora, resposta).await;
+                volta.map(|volta| dentro.mostrar(volta, &self.controle))
             };
+            dentro.no_meio = false;
+            let agora = agora?;
             let faltam = dentro.tarefa.passos().cloned().map(Into::into).collect();
             Ok(Andamento { agora, faltam })
         };
-        let fim = fora_da_tela(&cancelamento, proximo).await;
-        if matches!(fim, Err(ErroCerebro::Interno)) {
-            // Um pânico pode ter deixado a tarefa pela metade.
-            cancelamento.cancelar()?;
-        }
-        fim
+        fora_da_tela(&cancelamento, proximo).await
     }
 }
 
