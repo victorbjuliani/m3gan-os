@@ -15,7 +15,9 @@ struct LeituraTests {
 
     @Test("Controle e texto guardam o que se vê")
     func itens() {
-        let campo = ItemLido.controle("campo", "ana", detalhe: "Usuário")
+        let lugar = Retangulo(x: 1, y: 2, largura: 3, altura: 4)
+        let campo = ItemLido.controle("campo", "ana", detalhe: "Usuário", lugar: lugar)
+        #expect(campo.lugar == lugar && ItemLido.texto("a", lugar: lugar).lugar == lugar)
         #expect(campo.tipo == .controle(papel: "campo") && campo.nome == "ana" && campo.detalhe == "Usuário")
         let texto = ItemLido.texto("Bem-vinda")
         #expect(texto.tipo == .texto && texto.nome == "Bem-vinda" && texto.detalhe == nil && texto.lugar == nil)
@@ -28,6 +30,8 @@ struct LeituraTests {
             (Retangulo(x: 1500, y: 0, largura: 20, altura: 10), "Direita", 70, 105),
             (Retangulo(x: -1900, y: 30, largura: 20, altura: 10), "Esquerda", 30, 35),
             (Retangulo(x: 10, y: -1000, largura: 20, altura: 10), "Acima", 20, 85),
+            // O centro quebrado fica no ponto em que está, sem passar para o seguinte.
+            (Retangulo(x: 1429.7, y: 894.6, largura: 20, altura: 10), "Tela do Mac", 1439, 899),
         ])
     func posicao(item: Retangulo, monitor: String, x: Int, y: Int) throws {
         let monitores = [
@@ -39,6 +43,21 @@ struct LeituraTests {
         ]
         let posicao = try #require(Posicao(de: item, em: monitores))
         #expect(posicao.monitor == monitor && posicao.x == x && posicao.y == y)
+    }
+
+    @Test("Quem lê entrega o app, o título, os itens em ordem e os monitores")
+    func leitor() async throws {
+        struct LeitorInventado: LeitorDoMac {
+            func janela(de app: AppDoMac) async throws -> JanelaLida {
+                let itens = [ItemLido.texto("Oi"), .controle("botão", "Sair"), .senha()]
+                return JanelaLida(app: app, titulo: "Entrada", itens: itens, monitores: [principal])
+            }
+        }
+        let leitor: any LeitorDoMac = LeitorInventado()
+        let lida = try await leitor.janela(de: AppDoMac(nome: "Correio", identidade: "com.exemplo.correio"))
+        #expect(lida.app.nome == "Correio" && lida.app.identidade == "com.exemplo.correio")
+        #expect(lida.titulo == "Entrada" && lida.monitores == [principal])
+        #expect(lida.itens.map(\.nome) == ["Oi", "Sair", ""])
     }
 
     @Test("Item sem lugar ou com o centro fora dos monitores não tem posição")

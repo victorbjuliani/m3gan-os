@@ -13,6 +13,7 @@ public struct Retangulo: Hashable, Sendable {
 }
 
 public struct Monitor: Hashable, Sendable {
+    /// Sem repetir numa mesma leitura: é por ele que a posição diz qual é o monitor.
     public var nome: String
     public var lugar: Retangulo
 
@@ -22,7 +23,7 @@ public struct Monitor: Hashable, Sendable {
     }
 }
 
-/// O centro de um item, contado do canto do monitor em que ele está. A escala do monitor não
+/// O centro de um item, em pontos inteiros contados do canto do monitor em que ele está. A escala do monitor não
 /// entra: o macOS já dá o lugar das janelas em pontos.
 public struct Posicao: Hashable, Sendable {
     public let monitor: String
@@ -34,7 +35,7 @@ public struct Posicao: Hashable, Sendable {
         let (x, y) = (item.x + item.largura / 2, item.y + item.altura / 2)
         guard let monitor = monitores.first(where: { $0.lugar.contem(x: x, y: y) }) else { return nil }
         self.monitor = monitor.nome
-        self.x = Int((x - monitor.lugar.x).rounded())
-        self.y = Int((y - monitor.lugar.y).rounded())
+        self.x = Int((x - monitor.lugar.x).rounded(.down))
+        self.y = Int((y - monitor.lugar.y).rounded(.down))
     }
 }
