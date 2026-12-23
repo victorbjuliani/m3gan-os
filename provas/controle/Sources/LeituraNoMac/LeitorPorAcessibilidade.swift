@@ -51,7 +51,9 @@ public struct LeitorPorAcessibilidade: LeitorDoMac {
             do {
                 // Esta pergunta faz o Chrome mostrar a página.
                 _ = try raiz.papel
+                try Task.checkCancellation()
                 let daFrente = try raiz.no(kAXFocusedWindowAttribute) ?? raiz.no(kAXMainWindowAttribute)
+                try Task.checkCancellation()
                 let janela = try daFrente ?? raiz.nos(kAXWindowsAttribute).first
                 guard let janela else { throw FaltaParaLer.janela }
                 return (dele, try janela.titulo, try Percurso.ler(janela, teto: teto))
@@ -60,12 +62,11 @@ public struct LeitorPorAcessibilidade: LeitorDoMac {
         return try await withTaskCancellationHandler { try await leitura.value } onCancel: { leitura.cancel() }
     }
 
-    /// Pela identidade, se houver uma, ou pelo nome que o macOS mostra.
+    /// Pela identidade, se houver uma, ou pelo nome que o macOS mostra. A lista do `NSWorkspace` pode
+    /// atrasar em relação ao que está aberto, e por isso só serve ao nome.
     public static func abertos(_ app: AppDoMac) -> [NSRunningApplication] {
-        NSWorkspace.shared.runningApplications.filter {
-            app.identidade.map { [atual = $0.bundleIdentifier] in atual?.lowercased() == $0.lowercased() }
-                ?? ($0.localizedName?.lowercased() == app.nome.lowercased())
-        }
+        if let identidade = app.identidade { return NSRunningApplication.runningApplications(withBundleIdentifier: identidade) }
+        return NSWorkspace.shared.runningApplications.filter { $0.localizedName?.lowercased() == app.nome.lowercased() }
     }
 
     public static func monitores() -> [Monitor] {

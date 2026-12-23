@@ -36,11 +36,14 @@ final class AppDeTeste {
         processo.standardOutput = saida
         try processo.run()
         try esperar("pronta")
-        // O macOS põe o app na lista de abertos um pouco depois. Parado antes disso, ele não entra.
-        let pid = processo.processIdentifier
-        for _ in 0..<200 where !NSWorkspace.shared.runningApplications.contains(where: { $0.processIdentifier == pid }) {
-            usleep(50_000)
+        // O macOS pode levar um instante para dizer que o app está aberto. Parado antes disso, ele não entra.
+        let (este, pid) = (AppDoMac(nome: "", identidade: self.identidade), processo.processIdentifier)
+        var aberto = false
+        for _ in 0..<200 where !aberto {
+            aberto = LeitorPorAcessibilidade.abertos(este).contains { $0.processIdentifier == pid }
+            if !aberto { usleep(50_000) }
         }
+        #expect(aberto, "O macOS não disse em 10 segundos que o app de teste está aberto")
     }
 
     /// Lê o que o app diz, uma linha por vez.
@@ -90,6 +93,7 @@ func esperarFim(_ processo: Process) async throws {
     if processo.isRunning {
         Issue.record("O programa não acabou em 60 segundos")
         kill(processo.processIdentifier, SIGKILL)
+        while processo.isRunning { try await Task.sleep(for: .milliseconds(50)) }
     }
 }
 
@@ -244,8 +248,9 @@ struct ContarJanelaTests {
         defer { app.fechar() }
         app.travar(true)
         let contagem = try contar(app.identidade)
-        // Passa do mínimo de 3 segundos da espera: um app mudo não conta como janela parada.
-        try await Task.sleep(for: .seconds(6))
+        // Passa do mínimo de 3 segundos da espera, com folga para abrir o programa e para o prazo de
+        // cada pergunta: um app mudo não conta como janela parada.
+        try await Task.sleep(for: .seconds(10))
         app.travar(false)
         try await esperarFim(contagem)
         let dito = avisos(contagem)
