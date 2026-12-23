@@ -11,6 +11,7 @@ use plano::{Acao, Efeito, Elemento, Motivo, Passo, Resposta, Tarefa, Tela, Volta
 use risco::{Conferencia, Fim};
 
 use crate::cerebro::{Cancelamento, Cerebro, ErroCerebro, fora_da_tela};
+use crate::uso::{UsoDaChamada, Usos};
 
 #[cfg(test)]
 mod testes;
@@ -195,6 +196,7 @@ fn numero() -> u64 {
 #[derive(uniffi::Object)]
 pub struct TarefaEmAndamento {
     dentro: tokio::sync::Mutex<Dentro>,
+    usos: Usos,
     /// As identidades que chegaram desde a última leitura.
     citados: Mutex<Vec<(String, Option<String>)>>,
     controle: Arc<Controle>,
@@ -225,16 +227,18 @@ enum Pergunta {
 impl Cerebro {
     /// `pedido` é a fala da pessoa, e nunca um texto lido na tela.
     pub fn nova_tarefa(&self, pedido: String) -> Result<Arc<TarefaEmAndamento>, ErroCerebro> {
-        let planejador = Arc::new(self.planejador()?);
+        let usos = Usos::default();
+        let planejador = Arc::new(self.planejador(usos.medidor(false))?);
         Ok(Arc::new(TarefaEmAndamento {
             dentro: tokio::sync::Mutex::new(Dentro {
                 tarefa: Tarefa::nova(planejador, pedido.clone()),
                 pedido,
-                conferencia: self.conferencia()?,
+                conferencia: self.conferencia(usos.medidor(true))?,
                 pergunta: None,
                 fim: None,
                 no_meio: false,
             }),
+            usos,
             citados: Mutex::default(),
             controle: Arc::new(Controle {
                 cancelamento: Cancelamento::new()?,
@@ -263,6 +267,12 @@ impl TarefaEmAndamento {
     /// outra thread, uma resposta que já estava saindo ainda pode chegar.
     pub fn cancelar(&self) -> Result<(), ErroCerebro> {
         self.controle.cancelamento.cancelar()
+    }
+
+    /// O uso de cada chamada ao modelo que já acabou. A de um pedido cancelado chega logo depois
+    /// do cancelamento.
+    pub fn usos(&self) -> Result<Vec<UsoDaChamada>, ErroCerebro> {
+        Ok(self.usos.todos())
     }
 
     pub fn cancelamento(&self) -> Result<Arc<Cancelamento>, ErroCerebro> {
