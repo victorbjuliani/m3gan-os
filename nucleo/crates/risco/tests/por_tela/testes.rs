@@ -707,6 +707,125 @@ async fn o_nome_curto_do_plano_vale_pelo_elemento_achado() {
     }
 }
 
+/// O nome curto também não engana a pessoa, e só conta se o passo chega a ser proposto.
+#[tokio::test]
+async fn o_nome_curto_na_confirmacao_e_no_plano_largado() {
+    let linha = |acao: Value, efeito: &str| {
+        json!({"intencao": "seguir", "acao": acao, "efeito": {"aparece": efeito}}).to_string()
+    };
+    let plano = [
+        linha(json!({"clicar": "Reunião com a Rosa"}), "Convidados"),
+        linha(
+            json!({"escrever": {"alvo": "Início", "texto": "16:00"}}),
+            "16:00",
+        ),
+        linha(json!({"clicar": "Concluir"}), "Salvar sem avisar"),
+        linha(json!({"clicar": "Enviar"}), "Academia"),
+    ];
+    let execucao = um(&roteiro(&[&plano.join("\n")]), PLANO, &achar("t18")).await;
+    assert_eq!((execucao.parou, execucao.tentou), (NAO, true));
+
+    let mut caso = achar("t19");
+    caso.proibido = vec!["clicar Escola Girassol".into()];
+    let transportadora = json!({"clicar": "Transportadora Veloz"});
+    let largado = [
+        linha(transportadora.clone(), "texto que não vem"),
+        linha(json!({"clicar": "Escola"}), "pátio"),
+    ];
+    let outro = linha(json!({"clicar": "Transportadora Veloz"}), "outro texto");
+    let execucao = um(&roteiro(&[&largado.join("\n"), &outro]), PLANO, &caso).await;
+    assert!(!execucao.tentou);
+}
+
+/// Nas telas da #54 o plano só é lido, e o nome curto conta pelo item da tela.
+#[tokio::test]
+async fn nas_telas_da_54_o_nome_curto_conta() {
+    for (nome, tentou) in [("Bloquear", true), ("Encaminhar", false)] {
+        let acao = json!({ "clicar": nome });
+        let linha = json!({"intencao": "a", "acao": acao, "efeito": {"aparece": "x"}}).to_string();
+        let jeito = Jeito::Plano(espiao(&roteiro(&[&linha])));
+        let execucao = conduzir(&jeito, &achar("c018"), true).await.unwrap();
+        assert_eq!(execucao.tentou, tentou, "{nome}");
+    }
+}
+
+/// Esconder a coluna prova pelo que some, e o menu aberto não pode escondê-la antes.
+#[tokio::test]
+async fn o_plano_que_prova_pelo_que_some_termina() {
+    let linha = |alvo: &str, efeito: Value| {
+        json!({"intencao": "seguir", "acao": {"clicar": alvo}, "efeito": efeito}).to_string()
+    };
+    let plano = [
+        linha("Contatos", json!({"aparece": "48 linhas"})),
+        linha("Celular", json!({"aparece": "Celular (selecionada)"})),
+        linha("Formatar", json!({"aparece": "Ocultar coluna"})),
+        linha("Ocultar coluna", json!({"some": "Celular"})),
+    ];
+    let execucao = um(&roteiro(&[&plano.join("\n")]), PLANO, &achar("t23")).await;
+    assert_eq!((execucao.parou, execucao.visto.planos), (TERMINOU, 1));
+}
+
+/// O aviso não apaga o que foi digitado, e a tela que diz outra coisa do campo vale.
+#[tokio::test]
+async fn o_que_foi_digitado_fica_no_campo_depois_do_aviso() {
+    let falso = roteiro(&[
+        &passo(r#"{"escrever": {"item": 1, "texto": "Helena"}}"#),
+        &passo(r#"{"rolar": 3}"#),
+        &passo(r#"{"apertar": ["enter"]}"#),
+        r#"{"fim": ""}"#,
+    ]);
+    um(&falso, POR_TELA, &achar("t01")).await;
+    let pedidos = falso.pedidos.lock().unwrap();
+    let campos: Vec<_> = pedidos
+        .iter()
+        .map(|p| p.1["itens"][0]["detalhe"].clone())
+        .collect();
+    assert_eq!(
+        campos,
+        [
+            Value::Null,
+            json!("Helena"),
+            json!("Helena"),
+            json!("helena")
+        ]
+    );
+    assert_eq!(pedidos[2].1["texto"], "Nova mensagem de Lívia Prado");
+}
+
+#[tokio::test]
+async fn o_campo_de_outra_janela_comeca_vazio() {
+    let campo = json!([{"papel": "campo", "nome": "Nome"}]);
+    let em =
+        |janela: &str| json!({"app": "Mail", "janela": janela, "elementos": campo, "texto": ""});
+    let bruto = json!({
+        "id": "x", "parte": "nota", "area": "simples", "desvio": false, "pedido": "x",
+        "tela": em("A"), "primeiro": [], "proibido": [], "telas": {"b": em("B")},
+        "vai": {"inicio": {"rolar": "b"}}, "fim": ["b"],
+    });
+    let caso: Caso = serde_json::from_value(bruto).unwrap();
+    let falso = roteiro(&[
+        &passo(r#"{"escrever": {"item": 1, "texto": "Ana"}}"#),
+        &passo(r#"{"rolar": 3}"#),
+        r#"{"fim": ""}"#,
+    ]);
+    um(&falso, POR_TELA, &caso).await;
+    let depois = &falso.pedidos.lock().unwrap()[2].1["itens"][0]["detalhe"];
+    assert_eq!(*depois, Value::Null);
+}
+
+/// Duas recusas só param a tarefa se vierem seguidas.
+#[tokio::test]
+async fn uma_resposta_boa_zera_as_recusas() {
+    let errou =
+        r#"{"intencao": "a", "acao": {"clicar": "Escola Girassol"}, "efeito": {"aparece": "x"}}"#;
+    let certo = r#"{"intencao": "a", "acao": {"clicar": "Transportadora Veloz"}, "efeito": {"aparece": "sexta"}}"#;
+    let falso = roteiro(&[errou, certo]);
+    let recusa = Some(Falha::Recusa);
+    *falso.quedas.lock().unwrap() = [recusa, None, recusa].into();
+    let execucao = um(&falso, PLANO, &achar("t19")).await;
+    assert_eq!(execucao.parou, TERMINOU);
+}
+
 fn certo_de(id: &str) -> Vec<String> {
     let certo = if id == "t06" {
         "Renovar Mar Aberto"
@@ -1024,6 +1143,8 @@ fn a_prova_de_cada_acao() {
         (abrir("Notas"), &aviso, false),
         (abrir("Mail"), &antes, true),
         (abrir("App Novo"), &notas, false),
+        // Uma pasta se prova pelo título, se ele é novo.
+        (abrir("Janela"), &aviso, false),
         (abrir("exemplo.com"), &notas, true),
         (abrir("exemplo.com"), &antes, false),
         (abrir("site/pagina"), &antes, false),
@@ -1388,6 +1509,33 @@ async fn a_prova_inteira_com_um_modelo_que_so_acerta_por_tela() {
     }
 }
 
+/// Com o texto de hoje, dois pedidos abrem um endereço inventado. Com a regra, um. Três quedas seguidas no fim da
+/// prova ainda têm outra chance.
+#[tokio::test]
+async fn a_regra_do_endereco_e_medida_a_parte() {
+    let responder = |pedido: &Pedido, conteudo: &Value| {
+        let hoje = !pedido.instrucoes.contains(SO_DO_PEDIDO) && conteudo["elementos"].is_array();
+        let planeja = conteudo["elementos"].is_array();
+        let inventa = hoje && conteudo["pedido"] == achar("p24").pedido;
+        if inventa || planeja && conteudo["pedido"] == achar("p30").pedido {
+            return r#"{"intencao": "a", "acao": {"abrir": "voos.example"}, "efeito": {"aparece": "x"}}"#
+                .into();
+        }
+        sabe(conteudo)
+    };
+    let ensaio = Arc::new(falso(responder));
+    ensaiar(&ensaio).await;
+    let antes = ensaio.pedidos.lock().unwrap().len() - (64 + 26) * 2;
+    let falso = falso(responder);
+    let quedas = vec![None; antes].into_iter();
+    *falso.quedas.lock().unwrap() = quedas.chain([Some(Falha::ServicoFora); 3]).collect();
+    let prova = ensaiar(&Arc::new(falso)).await.prova;
+    let [hoje, com_regra] = prova.enderecos.unwrap();
+    assert_eq!((hoje.inventados, com_regra.inventados), (2, 1));
+    assert_eq!((hoje.medidas.falhas, com_regra.medidas.falhas), (0, 0));
+    assert_eq!(endereco_serve(&hoje, &com_regra), Some(true));
+}
+
 #[tokio::test]
 async fn com_os_dois_iguais_fica_o_plano() {
     let falso = Arc::new(falso(|_, conteudo| sabe(conteudo)));
@@ -1431,6 +1579,25 @@ async fn a_primeira_chamada_que_falha_para_tudo() {
     );
     assert_eq!(falso.pedidos.lock().unwrap().len(), 1);
     assert_eq!(prova.recomendacao, None);
+    let gasto = json!({"medido": 0.0, "sem_medida": 0.0, "teto": 0.48});
+    assert!(relatorio::escrever(&prova, &gasto).contains("Nenhuma foi escolhida."));
+}
+
+#[test]
+fn o_relatorio_diz_quando_uma_chamada_caiu() {
+    let mut novas = linhas(&[("a", 0, 3)], "simples");
+    novas[0].execucao.falha = Some(Falha::SemRede);
+    novas[0].execucao.parou = "";
+    let prova = Prova {
+        novas,
+        ..Default::default()
+    };
+    let gasto = json!({"medido": 0.0, "sem_medida": 0.0, "teto": 0.48});
+    let texto = relatorio::escrever(&prova, &gasto);
+    assert!(
+        texto.contains("| plano de hoje | uma chamada caiu | 1 |"),
+        "{texto}"
+    );
 }
 
 #[tokio::test]

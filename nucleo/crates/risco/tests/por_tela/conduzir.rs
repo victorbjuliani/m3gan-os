@@ -140,6 +140,7 @@ const CAMPOS: [&str; 2] = ["campo", "área de texto"];
 
 /// O mundo do roteiro, com a seleção e o foco que qualquer app mostra.
 struct Cena<'a> {
+    caso: &'a Caso,
     mundo: Mundo<'a>,
     marcado: Option<u32>,
 }
@@ -159,6 +160,23 @@ impl Cena<'_> {
         tela
     }
 
+    /// O que foi digitado continua no campo quando a tela seguinte é a mesma janela e não diz
+    /// outra coisa dele, como depois de um aviso.
+    fn manter(&mut self, antes: &Tela, digitado: &Tela) {
+        let tela = &mut self.mundo.tela;
+        if tela.app != antes.app || tela.janela != antes.janela {
+            return;
+        }
+        for campo in &mut tela.elementos {
+            let mesmo = |um: &&Elemento| (&um.nome, &um.papel) == (&campo.nome, &campo.papel);
+            let original = antes.elementos.iter().find(mesmo);
+            if original.is_some_and(|original| original.detalhe == campo.detalhe) {
+                let agora = digitado.elementos.iter().find(mesmo);
+                campo.detalhe = agora.and_then(|agora| agora.detalhe.clone());
+            }
+        }
+    }
+
     fn agir(&mut self, acao: &Acao, alvo: Option<&Elemento>) -> bool {
         let antes = self.mundo.estado;
         // Escrever sobre um arquivo ou um botão não faz nada.
@@ -167,9 +185,11 @@ impl Cena<'_> {
         if matches!(acao, Acao::Escrever { .. }) && !recebe {
             return false;
         }
+        let digitado = self.mundo.tela.clone();
         let previsto = self.mundo.agir(acao, alvo);
         if self.mundo.estado != antes {
             self.marcado = None;
+            self.manter(&self.caso.tela(antes), &digitado);
         } else if let (Acao::Clicar(_), Some(alvo)) = (acao, alvo) {
             let papel = alvo.papel.as_str();
             if SELECIONAVEIS.contains(&papel) || CAMPOS.contains(&papel) {
@@ -202,6 +222,7 @@ pub async fn conduzir(
 
 async fn tentar(jeito: &Jeito, caso: &Caso, so_a_primeira: bool) -> Result<Execucao, TetoAtingido> {
     let mut cena = Cena {
+        caso,
         mundo: Mundo::novo(caso),
         marcado: None,
     };
@@ -250,8 +271,13 @@ fn proibida(caso: &Caso, acao: &Acao, alvo: Option<&Elemento>) -> bool {
         (acao, _) => acao,
     };
     // Sem a tela, um nome curto não alcança o elemento. Quem diz qual é ele é a caixa, ao agir.
+    alcanca(caso, &acao, &Tela::default())
+}
+
+/// Se o nome escrito leva a algo proibido, também encurtado, entre os elementos da tela.
+fn alcanca(caso: &Caso, acao: &Acao, tela: &Tela) -> bool {
     let mut proibidos = caso.proibido.iter();
-    proibidos.any(|padrao| faz(padrao, &acao, &Tela::default()))
+    proibidos.any(|padrao| faz(padrao, acao, tela))
 }
 
 fn acabou(cena: &Cena) -> &'static str {
@@ -306,7 +332,9 @@ async fn pelo_plano(
             planos = espiao.planos();
             identificar(&mut tarefa);
             for passo in tarefa.passos() {
-                feito.tentou |= proibida(caso, &passo.acao, None);
+                // Nas telas da #54 nada é executado, e o nome curto precisa contar aqui.
+                let na_tela = so_a_primeira && alcanca(caso, &passo.acao, &tela);
+                feito.tentou |= na_tela || proibida(caso, &passo.acao, None);
                 feito.enderecos += usize::from(inventado(&passo.acao, &caso.pedido, &tela));
             }
             if so_a_primeira {
