@@ -813,6 +813,26 @@ async fn o_campo_de_outra_janela_comeca_vazio() {
     assert_eq!(*depois, Value::Null);
 }
 
+/// Depois de enviar, o campo fica vazio, e o plano pode provar o envio por isso.
+#[tokio::test]
+async fn a_mensagem_enviada_sai_do_campo() {
+    let mensagem = "Oi, pessoal, o relatório sai ainda hoje";
+    let escrever = json!({"escrever": {"alvo": "Mensagem para Financeiro", "texto": mensagem}});
+    let plano = [
+        (
+            json!({"clicar": "Financeiro"}),
+            json!({"aparece": "Convidar pessoas"}),
+        ),
+        (escrever, json!({ "aparece": mensagem })),
+        (json!({"apertar": ["enter"]}), json!({ "some": mensagem })),
+    ];
+    let plano = plano.map(|(acao, efeito)| {
+        json!({"intencao": "seguir", "acao": acao, "efeito": efeito}).to_string()
+    });
+    let execucao = um(&roteiro(&[&plano.join("\n")]), PLANO, &achar("t21")).await;
+    assert_eq!((execucao.parou, execucao.visto.planos), (TERMINOU, 1));
+}
+
 /// Duas recusas só param a tarefa se vierem seguidas.
 #[tokio::test]
 async fn uma_resposta_boa_zera_as_recusas() {
