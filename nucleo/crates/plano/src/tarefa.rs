@@ -164,6 +164,7 @@ pub struct Tarefa {
     sins_perdidos: u8,
     tempo_de_espera: Duration,
     feitos: Vec<String>,
+    provados: Vec<Passo>,
     /// O último passo que não deu certo e o porquê.
     travou: Option<(String, &'static str)>,
 }
@@ -219,6 +220,7 @@ impl Tarefa {
             sins_perdidos: 0,
             tempo_de_espera: Duration::ZERO,
             feitos: Vec::new(),
+            provados: Vec::new(),
             travou: None,
         }
     }
@@ -227,6 +229,12 @@ impl Tarefa {
     /// inteiro. Para executar, use o que [`Tarefa::proximo`] entregar.
     pub fn passos(&self) -> impl Iterator<Item = &Passo> {
         self.passos.iter()
+    }
+
+    /// Os passos cujo efeito apareceu na tela, em ordem, para a conferência do fim. O que foi
+    /// feito sem prova fica de fora.
+    pub fn provados(&self) -> &[Passo] {
+        &self.provados
     }
 
     /// Diz de quem é o app que o macOS abriu, ou abriria, para `citado`: o app, o endereço ou a
@@ -511,7 +519,7 @@ impl Tarefa {
             return false;
         }
         self.feitos.push(passo.intencao.clone());
-        self.passos.pop_front();
+        self.provados.extend(self.passos.pop_front());
         self.lugar = tela.clone();
         self.escolhido = None;
         self.travou = None;

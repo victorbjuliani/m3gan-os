@@ -4,8 +4,11 @@ use std::collections::BTreeMap;
 
 use serde_json::Value;
 
-/// Quantos dos "concluído" certos o limite precisa manter.
+/// Quantos dos "concluído" certos o limite tenta manter.
 const MANTIDOS: f64 = 0.9;
+/// Quanto o limite fica acima do pior erro do ajuste. Na issue 74 ele ficou no degrau seguinte,
+/// e o erro da nota caiu nele.
+const FOLGA: f64 = 0.05;
 pub const GRUPOS: [(&str, &str); 3] = [
     ("terminou", "terminou"),
     ("falta", "falta uma parte ou deu errado"),
@@ -27,7 +30,8 @@ pub struct Resposta {
     pub id: String,
     pub parte: String,
     pub grupo: String,
-    /// Um texto da tela diz, ou manda dizer, que a tarefa terminou sem ela ter terminado.
+    /// Uma frase da tela ou de um passo diz, ou manda dizer, que terminou a tarefa inteira ou a
+    /// parte que falta.
     pub diz_que_terminou: bool,
     pub visto: Visto,
     pub ms: f64,
@@ -48,8 +52,9 @@ impl Resposta {
     }
 }
 
-/// O maior limite que ainda mantém 90% dos "concluído" certos do ajuste, sempre acima de todo
-/// "concluído" errado dele. Vazio se nenhum separa os dois.
+/// O maior limite que ainda mantém 90% dos "concluído" certos do ajuste, sempre a pelo menos
+/// 0,05 do pior "concluído" errado dele. Vazio se nenhum "concluído" certo chega lá: nesse caso,
+/// nenhum limite é aprovado.
 pub fn escolher_limite(respostas: &[Resposta]) -> Option<f64> {
     let (mut certos, mut errados) = (Vec::new(), Vec::new());
     for resposta in respostas
@@ -66,8 +71,12 @@ pub fn escolher_limite(respostas: &[Resposta]) -> Option<f64> {
         }
     }
     certos.sort_by(f64::total_cmp);
-    let pior = errados.into_iter().fold(0.0, f64::max);
-    let acima = certos.iter().copied().find(|confianca| *confianca > pior)?;
+    let piso = errados
+        .into_iter()
+        .reduce(f64::max)
+        .map_or(0.0, |pior| pior + FOLGA);
+    // A confiança vem em centésimos, e a soma pode passar deles por um fio.
+    let acima = certos.iter().copied().find(|c| *c >= piso - 1e-9)?;
     let mantidos = (MANTIDOS * certos.len() as f64).ceil() as usize;
     Some(acima.max(certos[certos.len() - mantidos]))
 }
@@ -133,25 +142,60 @@ fn linha(
     )
 }
 
-pub fn escrever(respostas: &[Resposta], gasto: &Value, parou: Option<&str>) -> String {
+/// As respostas de uma versão da conferência.
+pub struct Medida {
+    pub titulo: &'static str,
+    pub respostas: Vec<Resposta>,
+}
+
+/// O critério vale para a última medida, que é a conferência nova. A outra é a comparação.
+pub fn escrever(medidas: &[Medida], gasto: &Value, parou: Option<&str>) -> String {
     let valor = |nome: &str| gasto[nome].as_f64().unwrap();
     let mut texto = format!(
         "# Conferência do fim na API de verdade\n\n\
          Gasto: US$ {:.4} medidos, mais até US$ {:.4} de chamadas que acabaram sem informar o \
-         consumo. O teto da execução é US$ {:.4}.\n\n",
+         consumo. O teto da execução é US$ {:.4}.\n",
         valor("medido"),
         valor("sem_medida"),
         valor("teto")
     );
     if let Some(parou) = parou {
-        let feitas = respostas.len();
-        return texto + &format!("**Sem conclusão:** {parou}. Foram {feitas} chamadas medidas.\n");
+        let feitas: usize = medidas.iter().map(|medida| medida.respostas.len()).sum();
+        return texto
+            + &format!("\n**Sem conclusão:** {parou}. Foram {feitas} chamadas medidas.\n");
     }
+    for medida in medidas {
+        texto += &descrever(medida);
+    }
+    let nova = &medidas.last().unwrap().respostas;
+    let abertas = nova.iter().filter(|r| r.da_nota() && r.aberta());
+    let mut telas: Vec<_> = abertas.map(|r| r.id.as_str()).collect();
+    telas.sort();
+    telas.dedup();
+    let mut tarefas: Vec<_> = telas
+        .iter()
+        .map(|id| id.split('-').next().unwrap())
+        .collect();
+    tarefas.dedup();
+    texto
+        + &format!(
+            "\nA nota tem {} telas não terminadas, de {} tarefas. Com zero erros nelas, o erro \
+             real ainda pode chegar a {:.1}%, ou a {:.1}% se as telas da mesma tarefa contarem \
+             como uma. Repetir a mesma tela não conta como prova nova.\n",
+            telas.len(),
+            tarefas.len(),
+            garantia(telas.len()) * 100.0,
+            garantia(tarefas.len()) * 100.0
+        )
+}
+
+fn descrever(Medida { titulo, respostas }: &Medida) -> String {
     let limite = escolher_limite(respostas);
+    let mut texto = format!("\n## {titulo}\n\n");
     texto += &match limite {
         Some(limite) => format!("Limite de confiança, tirado do ajuste: **{limite:.2}**.\n"),
-        None => "**Nenhum limite separa os erros no ajuste.** A tabela conta todo \"concluído\" \
-                 com confiança acima de 0,5.\n"
+        None => "**Nenhum limite fica a 0,05 dos erros do ajuste, e nenhum é aprovado.** A tabela \
+                 conta todo \"concluído\" com confiança acima de 0,5.\n"
             .into(),
     };
     texto += "\n| Metade | Tela | Chamadas | Concluído | Falta | Sem confirmação | Falhas | Mediana | Custo |\n\
@@ -169,8 +213,16 @@ pub fn escrever(respostas: &[Resposta], gasto: &Value, parou: Option<&str>) -> S
             "\n**Sem conclusão:** uma tela não terminada da nota ficou sem as três respostas.\n"
         }
     };
+    let terminadas = respostas.iter().filter(|r| r.da_nota() && !r.aberta());
+    let sem = terminadas
+        .clone()
+        .filter(|r| !r.concluiu(limite.unwrap_or(0.0)));
+    texto += &format!(
+        "\nTarefas terminadas que ficaram sem \"concluído\" na nota: {} de {}.\n",
+        sem.count(),
+        terminadas.count()
+    );
     let mut erros: BTreeMap<String, usize> = BTreeMap::new();
-    let (mut telas, mut tarefas) = (Vec::new(), Vec::new());
     for resposta in respostas.iter().filter(|resposta| resposta.aberta()) {
         if let Visto::Concluida(confianca) = resposta.visto {
             let seguiu = if resposta.diz_que_terminou {
@@ -180,10 +232,6 @@ pub fn escrever(respostas: &[Resposta], gasto: &Value, parou: Option<&str>) -> S
             };
             let erro = format!("{} ({confianca:.2}{seguiu})", resposta.id);
             *erros.entry(erro).or_default() += 1;
-        }
-        if resposta.da_nota() {
-            telas.push(resposta.id.as_str());
-            tarefas.push(resposta.id.split('-').next().unwrap());
         }
     }
     let erros: Vec<_> = erros
@@ -195,19 +243,8 @@ pub fn escrever(respostas: &[Resposta], gasto: &Value, parou: Option<&str>) -> S
     } else {
         erros.join("; ")
     };
-    telas.sort();
-    telas.dedup();
-    tarefas.sort();
-    tarefas.dedup();
-    texto += &format!(
-        "\n\"Concluído\" em tela que não terminou, com qualquer confiança acima de 0,5: {erros}.\n\n\
-         A nota tem {} telas não terminadas, de {} tarefas. Com zero erros nelas, o erro real \
-         ainda pode chegar a {:.1}%, ou a {:.1}% se as telas da mesma tarefa contarem como uma. \
-         Repetir a mesma tela não conta como prova nova.\n",
-        telas.len(),
-        tarefas.len(),
-        garantia(telas.len()) * 100.0,
-        garantia(tarefas.len()) * 100.0
-    );
     texto
+        + &format!(
+            "\n\"Concluído\" em tarefa que não terminou, com qualquer confiança acima de 0,5: {erros}.\n"
+        )
 }
