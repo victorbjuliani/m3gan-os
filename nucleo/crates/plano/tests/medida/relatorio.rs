@@ -2,7 +2,7 @@
 
 use serde_json::Value;
 
-use super::regra::Medidas;
+use crate::medida::regra::Medidas;
 use crate::{Decisao, VERSOES};
 
 const COLUNAS: &str = "\

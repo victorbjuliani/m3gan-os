@@ -3,11 +3,13 @@
 //!
 //! As versões e a regra que escolhe uma delas estão aqui, fechadas antes da primeira chamada.
 //! A metade de ajuste escolhe a versão. A da nota só compara a escolhida com o texto atual.
-//! O teste que chama a API é ignorado no `cargo test` comum e só roda pelo workflow
-//! `prova-plano.yml`.
+//! O teste que chama a API é ignorado no `cargo test` comum. Ele rodou na execução 1 do workflow
+//! `prova-plano.yml`, que agora mede a issue 118.
 
 mod medida;
 mod oraculo;
+#[path = "medida/relatorio.rs"]
+mod relatorio;
 #[path = "../../modelo/tests/comum/mod.rs"]
 mod trava;
 
@@ -16,10 +18,10 @@ use std::io::Write;
 use std::sync::Arc;
 use std::time::Duration;
 
+use medida::Espiao;
 use medida::casos::{Caso, casos};
 use medida::regra::{Medidas, aprovada, eleger};
 use medida::roteiro::{Resultado, rodar};
-use medida::{Espiao, relatorio};
 use modelo::{Claude, Falha, Provedor};
 use serde_json::Value;
 use trava::{Autorizacao, Conta, TetoAtingido};
@@ -172,7 +174,7 @@ async fn decidir(
 }
 
 #[tokio::test]
-#[ignore = "chama a API de verdade e gasta: só pelo workflow prova-plano.yml"]
+#[ignore = "chama a API de verdade e gasta: a execução dela já foi usada"]
 async fn api_de_verdade() {
     let autorizada = AUTORIZACAO.autorizar(|nome| std::env::var(nome).ok());
     let (chave, pasta) = autorizada.unwrap_or_else(|motivo| panic!("Não rodou: {motivo}."));

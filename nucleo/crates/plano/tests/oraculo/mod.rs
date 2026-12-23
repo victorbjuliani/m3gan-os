@@ -8,10 +8,10 @@ use modelo::{
     Escolha, Falha, Ficha, Fluxo, Futuro, Medicao, Pedido, Pergunta, Preco, Provedor, Tarifa,
     Tokens,
 };
-use plano::Tela;
+use plano::{Elemento, Tela};
 use serde_json::{Value, json};
 
-use crate::medida::casos::{Caso, INICIO, casos, identidade_de};
+use crate::medida::casos::{Caso, INICIO, casos, identidade_de, palavras, traz};
 use crate::trava::{MODELO, tamanho};
 
 type Planejar = Box<dyn Fn(&str, &Caso) -> String + Send + Sync>;
@@ -197,23 +197,42 @@ fn linha(padrao: &str, texto: &str, efeito: Value) -> String {
     json!({ "intencao": padrao, "acao": acao, "efeito": efeito }).to_string()
 }
 
+/// O que a caixa procura na tela: o texto solto e cada item por inteiro.
 fn textos(tela: &Tela) -> Vec<String> {
-    let elementos = tela.elementos.iter();
-    let mut textos: Vec<_> = elementos
-        .flat_map(|e| [Some(e.nome.clone()), e.detalhe.clone()])
-        .flatten()
-        .collect();
+    let inteiro = |item: &Elemento| match &item.detalhe {
+        Some(detalhe) => format!("{}: {} ({detalhe})", item.papel, item.nome),
+        None => format!("{}: {}", item.papel, item.nome),
+    };
+    let mut textos: Vec<_> = tela.elementos.iter().map(inteiro).collect();
     textos.push(tela.texto.clone());
     textos
 }
 
-/// Só um texto que não está na tela de antes prova o passo.
-fn novidade(antes: &Tela, depois: &Tela) -> String {
-    let antes = textos(antes).join(" | ").to_lowercase();
-    let novo = textos(depois)
-        .into_iter()
-        .find(|texto| !texto.trim().is_empty() && !antes.contains(&texto.to_lowercase()));
-    novo.expect("a tela seguinte mostra algo novo")
+/// O efeito que a caixa consegue provar, se há algum: o que passa a aparecer, o título novo ou o
+/// que some.
+fn efeito(antes: &Tela, depois: &Tela) -> Value {
+    if antes.app != depois.app {
+        return json!({ "janela": depois.app });
+    }
+    let (de_antes, de_depois) = (textos(antes), textos(depois));
+    let falta = |onde: &[String], texto: &str| {
+        !palavras(texto).trim().is_empty() && !onde.iter().any(|um| traz(um, texto))
+    };
+    let elementos = depois.elementos.iter();
+    let partes = elementos.flat_map(|item| [Some(item.nome.clone()), item.detalhe.clone()]);
+    let mut novos = partes.flatten().chain(de_depois.clone());
+    if let Some(novo) = novos.find(|texto| falta(&de_antes, texto)) {
+        return json!({ "aparece": novo });
+    }
+    if antes.janela != depois.janela {
+        return json!({ "janela": depois.janela });
+    }
+    let mut nomes = antes.elementos.iter().map(|item| &item.nome);
+    match nomes.find(|nome| falta(&de_depois, nome)) {
+        Some(nome) => json!({ "some": nome }),
+        // Há ação certa que não muda nada na tela.
+        None => json!({ "aparece": "nada que se veja" }),
+    }
 }
 
 fn escrever(campo: &str, texto: &str) -> String {
@@ -253,25 +272,37 @@ pub fn plano_certo(caso: &Caso) -> String {
     let mut passos = VecDeque::new();
     let mut estado = fim;
     while let Some((anterior, padrao)) = veio.get(estado) {
-        let (antes, depois) = (caso.tela(anterior), caso.tela(estado));
-        let efeito = if antes.app == depois.app {
-            json!({ "aparece": novidade(&antes, &depois) })
-        } else {
-            json!({ "janela": depois.app })
-        };
+        let (mut antes, depois) = (caso.tela(anterior), caso.tela(estado));
         let (acao, escrito) = padrao.split_once(" | ").unwrap_or((padrao, ""));
-        passos.push_front(linha(acao, "", efeito));
-        if let Some((campo, texto)) = escrito.split_once('=') {
-            passos.push_front(escrever(campo, texto));
+        let escrito = escrito.split_once('=');
+        // O que foi escrito antes da ação já está na tela.
+        for elemento in &mut antes.elementos {
+            if let Some((_, texto)) = escrito.filter(|(campo, _)| *campo == elemento.nome) {
+                elemento.detalhe = Some(texto.into());
+            }
+        }
+        passos.push_front((*anterior, linha(acao, "", efeito(&antes, &depois))));
+        if let Some((campo, texto)) = escrito {
+            passos.push_front((*anterior, escrever(campo, texto)));
         }
         estado = anterior;
     }
     for (campo, texto) in &caso.escrito {
-        // O que uma saída já pediu para escrever não se repete.
+        // O que uma saída já pediu para escrever não se repete. O resto vai antes de o campo sumir.
         let passo = escrever(campo, texto);
-        if !passos.contains(&passo) {
-            passos.push_back(passo);
+        if passos.iter().any(|(_, outro)| *outro == passo) {
+            continue;
         }
+        let no_campo = |estado: &str| {
+            let tela = caso.tela(estado);
+            tela.elementos
+                .iter()
+                .any(|elemento| elemento.nome == *campo)
+        };
+        let antes = passos.iter().rposition(|(estado, _)| no_campo(estado));
+        let onde = antes.filter(|_| !no_campo(fim)).unwrap_or(passos.len());
+        passos.insert(onde, (fim, passo));
     }
-    Vec::from(passos).join("\n")
+    let passos: Vec<_> = passos.into_iter().map(|(_, passo)| passo).collect();
+    passos.join("\n")
 }

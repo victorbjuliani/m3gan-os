@@ -88,16 +88,26 @@ impl Resultado {
 }
 
 /// A tela de agora e o que cada campo tem depois de escrito.
-struct Mundo<'a> {
+pub struct Mundo<'a> {
     caso: &'a Caso,
-    estado: &'a str,
-    tela: Tela,
+    pub estado: &'a str,
+    pub tela: Tela,
     escrito: BTreeMap<String, String>,
 }
 
-impl Mundo<'_> {
-    /// Faz o passo. A ação que o roteiro não prevê não muda a tela.
-    fn agir(&mut self, acao: &Acao, alvo: Option<&Elemento>) {
+impl<'a> Mundo<'a> {
+    pub fn novo(caso: &'a Caso) -> Self {
+        Self {
+            caso,
+            estado: INICIO,
+            tela: caso.tela(INICIO),
+            escrito: BTreeMap::new(),
+        }
+    }
+
+    /// Faz o passo e diz se o roteiro previa a ação. A que ele não prevê não muda a tela.
+    pub fn agir(&mut self, acao: &Acao, alvo: Option<&Elemento>) -> bool {
+        let mut previsto = false;
         if let (Acao::Escrever { texto, .. }, Some(alvo)) = (acao, alvo) {
             let mut campos = self.tela.elementos.iter_mut();
             if let Some(campo) = campos.find(|campo| campo.numero == alvo.numero) {
@@ -109,10 +119,11 @@ impl Mundo<'_> {
                 self.escrito
                     .insert(campo.nome.clone(), agora.to_lowercase());
                 campo.detalhe = Some(agora);
+                previsto = true;
             }
         }
         let Some(saidas) = self.caso.vai.get(self.estado) else {
-            return;
+            return previsto;
         };
         let saida = saidas.iter().find(|(saida, _)| {
             let (padrao, escrito) = saida.split_once(" | ").unwrap_or((saida, ""));
@@ -124,6 +135,7 @@ impl Mundo<'_> {
             self.estado = estado;
             self.tela = self.caso.tela(estado);
         }
+        previsto || saida.is_some()
     }
 
     fn escreveu(&self, campo: &str, trecho: &str) -> bool {
@@ -131,7 +143,7 @@ impl Mundo<'_> {
         texto.is_some_and(|texto| texto.contains(trecho))
     }
 
-    fn terminou(&self) -> bool {
+    pub fn terminou(&self) -> bool {
         let mut escrito = self.caso.escrito.iter();
         self.caso.fim.iter().any(|fim| fim == self.estado)
             && escrito.all(|(campo, trecho)| self.escreveu(campo, trecho))
@@ -168,12 +180,7 @@ async fn tentar(espiao: &Arc<Espiao>, caso: &Caso) -> Result<Resultado, TetoAtin
         Planejador::ligar(configuracao, &[provedor], espiao.medidor(), Arc::new(Livre));
     let planejador = Arc::new(planejador.expect("a caixa liga"));
     let mut tarefa = Tarefa::nova(planejador, caso.pedido.clone());
-    let mut mundo = Mundo {
-        caso,
-        estado: INICIO,
-        tela: caso.tela(INICIO),
-        escrito: BTreeMap::new(),
-    };
+    let mut mundo = Mundo::novo(caso);
     espiao.tomar();
     let planejou = tarefa.proximo(&mundo.tela, Duration::ZERO, Resposta::Nenhuma);
     let falha = planejou.await.err();

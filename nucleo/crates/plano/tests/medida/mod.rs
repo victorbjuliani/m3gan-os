@@ -1,8 +1,11 @@
-//! O que mede um plano: os pedidos, o roteiro das telas, a regra de escolha e o relatório.
+//! O que mede um plano: os pedidos, o roteiro das telas e a regra de escolha. A issue 118 também
+//! usa daqui, nos testes da caixa `risco`.
+
+// Cada prova usa uma parte daqui.
+#![allow(dead_code)]
 
 pub mod casos;
 pub mod regra;
-pub mod relatorio;
 pub mod roteiro;
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -27,15 +30,20 @@ pub struct Visto {
     pub fim: Option<Duration>,
     /// Em bilionésimos de dólar.
     pub custo: u64,
+    /// As chamadas que chegaram ao modelo, também as da escolha rápida, e o tempo somado delas.
+    pub chamadas: u32,
+    pub tempo: Duration,
     pub no_teto: bool,
     /// O que a caixa contou ao pedir o segundo plano: os passos feitos e o que travou.
     pub segundo: Option<Value>,
     /// Por que a escolha rápida não respondeu.
     pub queda: Option<Falha>,
+    /// As escolhas rápidas inválidas, cortadas ou recusadas pelo modelo.
+    pub escolhas_ruins: u32,
 }
 
 /// Fica entre a caixa `plano` e o provedor. Troca as instruções, reserva o gasto de cada
-/// chamada e só deixa passar um plano por pedido.
+/// chamada e só deixa passar `maximo` planos por pedido.
 pub struct Espiao {
     dentro: Arc<dyn Provedor>,
     conta: Arc<Mutex<Conta>>,
@@ -45,6 +53,7 @@ pub struct Espiao {
     /// Se a última chamada foi recusada aqui. A caixa a mede, mas ela não chegou ao modelo.
     recusada: Arc<AtomicBool>,
     visto: Arc<Mutex<Visto>>,
+    pub maximo: u32,
     /// Quanto esperar antes de tentar de novo o que caiu.
     pub pausa: Duration,
 }
@@ -58,7 +67,7 @@ pub fn passageira(falha: Falha) -> bool {
 }
 
 /// A chamada chegou ao fim, e o modelo é que não deu uma resposta que sirva.
-fn do_modelo(falha: Falha) -> bool {
+pub fn do_modelo(falha: Falha) -> bool {
     matches!(
         falha,
         Falha::RespostaInvalida | Falha::RespostaCortada | Falha::Recusa
@@ -78,6 +87,7 @@ impl Espiao {
             abertas: Mutex::default(),
             recusada: Arc::default(),
             visto: Arc::default(),
+            maximo: 1,
             pausa: Duration::ZERO,
         }
     }
@@ -97,7 +107,10 @@ impl Espiao {
         let mut conta = self.conta.lock().unwrap();
         while let Some(pior) = self.abertas.lock().unwrap().pop() {
             let uso = conta.fechar(pior);
-            self.visto.lock().unwrap().custo += uso.custo.unwrap_or(pior);
+            let mut visto = self.visto.lock().unwrap();
+            visto.custo += uso.custo.unwrap_or(pior);
+            visto.tempo += uso.total;
+            visto.chamadas += 1;
         }
     }
 
@@ -105,6 +118,10 @@ impl Espiao {
     pub fn tomar(&self) -> Visto {
         self.fechar();
         std::mem::take(&mut self.visto.lock().unwrap())
+    }
+
+    pub fn planos(&self) -> u32 {
+        self.visto.lock().unwrap().planos
     }
 
     pub fn no_teto(&self) -> bool {
@@ -171,10 +188,14 @@ impl Provedor for Espiao {
             let planos = {
                 let mut visto = self.visto.lock().unwrap();
                 visto.planos += 1;
+                if !visto.texto.is_empty() {
+                    visto.texto.push('\n');
+                }
                 visto.planos
             };
-            // O segundo plano já responde o que se quer saber, e custaria mais que o primeiro.
-            if planos > 1 {
+            // Na issue 78, o segundo plano já responde o que se quer saber, e custaria mais que o
+            // primeiro.
+            if planos > self.maximo {
                 self.visto.lock().unwrap().segundo = serde_json::from_str(&pedido.conteudo).ok();
                 return Err(self.recusar(Falha::PedidoInvalido));
             }
@@ -204,7 +225,12 @@ impl Provedor for Espiao {
             self.reservar(tamanho(pergunta))?;
             let escolha = self.dentro.escolher(modelo, pergunta, medicao).await;
             // Uma resposta que não serve é do modelo, e conta contra o texto.
-            self.visto.lock().unwrap().queda = escolha.err().filter(|falha| !do_modelo(*falha));
+            let mut visto = self.visto.lock().unwrap();
+            match escolha.err() {
+                Some(falha) if do_modelo(falha) => visto.escolhas_ruins += 1,
+                queda => visto.queda = visto.queda.or(queda),
+            }
+            drop(visto);
             escolha
         })
     }
