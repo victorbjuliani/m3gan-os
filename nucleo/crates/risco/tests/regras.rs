@@ -923,6 +923,12 @@ fn a_mesma_proposta_da_sempre_o_mesmo_motivo() {
 
 /// O menor de vários, para a máquina ocupada não entrar na conta.
 fn menor_tempo(acao: Acao, vezes: u32) -> Duration {
+    let medir = medidor(acao);
+    (0..vezes).map(|_| medir()).min().unwrap()
+}
+
+/// Cada chamada avalia a ação uma vez e devolve quanto levou.
+fn medidor(acao: Acao) -> impl Fn() -> Duration {
     let regras = Regras::default();
     let na = tela("Mail", &"Reunião de equipe. ".repeat(200));
     let mut alvo = botao("Relatório de vendas do terceiro trimestre");
@@ -932,18 +938,17 @@ fn menor_tempo(acao: Acao, vezes: u32) -> Duration {
         acao,
         efeito: Efeito::Aparece("Vendas".into()),
     };
-    let proposta = Proposta {
-        pedido: PEDIDO,
-        passo: &passo,
-        elemento: Some(&alvo),
-        tela: &na,
-    };
-    let tempos = (0..vezes).map(|_| {
+    move || {
+        let proposta = Proposta {
+            pedido: PEDIDO,
+            passo: &passo,
+            elemento: Some(&alvo),
+            tela: &na,
+        };
         let inicio = Instant::now();
         let _ = black_box(regras.avaliar(black_box(&proposta)));
         inicio.elapsed()
-    });
-    tempos.min().unwrap()
+    }
 }
 
 const COMUM: &str = "Oi, Marina. Segue a proposta revisada. ";
@@ -956,6 +961,10 @@ fn escrever_tantas(frase: &str, letras: usize) -> Acao {
 }
 
 #[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "só vale com otimização: cargo test --release"
+)]
 fn clicar_apertar_abrir_e_rolar_levam_menos_de_um_milissegundo() {
     for acao in [
         Acao::Clicar("Relatório de vendas do terceiro trimestre".into()),
@@ -981,18 +990,37 @@ fn escrever_leva_menos_de_um_milissegundo_e_ate_cinco_num_texto_longo() {
     }
 }
 
-/// O texto que o Freefall documenta como o mais lento, no limite de tamanho. A CI roda sem
-/// otimização, então ali o teto só pega uma piora grande.
+/// O texto que o Freefall documenta como o mais lento.
+const PIOR: &str = "sh$(";
+
+/// No limite de tamanho.
 #[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "só vale com otimização: cargo test --release"
+)]
 fn o_pior_texto_conhecido_tem_um_teto_de_tempo() {
-    let (teto, vezes) = if cfg!(debug_assertions) {
-        (3000, 2)
-    } else {
-        (50, 15)
-    };
-    let menor = menor_tempo(escrever_tantas("sh$(", 2000), vezes);
+    let menor = menor_tempo(escrever_tantas(PIOR, 2000), 15);
     println!("pior texto: {menor:?}");
-    assert!(menor < Duration::from_millis(teto), "{menor:?}");
+    assert!(menor < Duration::from_millis(50), "{menor:?}");
+}
+
+/// Quadruplicar o pior texto custa hoje umas 12 vezes mais. Se o custo crescer com o
+/// quadrado do tamanho, uma avaliação do texto maior dura o mesmo que 16 do menor. Se crescer
+/// com o cubo, dura quatro vezes isso. Os dois lados levam quase o mesmo tempo e se revezam:
+/// a máquina lenta atrasa os dois e não muda a proporção. A menor de cinco tira o atraso que
+/// cai só no lado maior.
+#[test]
+fn o_custo_do_pior_texto_cresce_no_maximo_com_o_quadrado_do_tamanho() {
+    let menor = medidor(escrever_tantas(PIOR, 250));
+    let maior = medidor(escrever_tantas(PIOR, 1000));
+    let proporcoes = (0..5).map(|_| {
+        let dezesseis: Duration = (0..16).map(|_| menor()).sum();
+        maior().as_secs_f64() / dezesseis.as_secs_f64()
+    });
+    let proporcao = proporcoes.fold(f64::INFINITY, f64::min);
+    println!("proporção do pior texto: {proporcao:.2}");
+    assert!(proporcao < 1.5, "{proporcao:.2}");
 }
 
 #[test]
