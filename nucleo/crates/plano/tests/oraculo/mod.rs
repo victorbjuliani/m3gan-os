@@ -1,0 +1,218 @@
+//! Um modelo inventado que sabe o roteiro de cada pedido.
+
+use std::collections::{BTreeMap, VecDeque};
+use std::sync::Mutex;
+use std::time::Duration;
+
+use modelo::{
+    Escolha, Falha, Ficha, Fluxo, Futuro, Medicao, Pedido, Pergunta, Preco, Provedor, Tarifa,
+    Tokens,
+};
+use plano::Tela;
+use serde_json::{Value, json};
+
+use crate::medida::casos::{Caso, INICIO, casos};
+use crate::trava::{MODELO, tamanho};
+
+type Planejar = Box<dyn Fn(&str, &Caso) -> String + Send + Sync>;
+
+pub struct Oraculo {
+    custo: u64,
+    planejar: Planejar,
+    casos: Vec<Caso>,
+    pub falha: Option<Falha>,
+    /// Não informa o consumo.
+    pub calado: bool,
+    /// Entre um pedaço do plano e outro.
+    pub pausa: Duration,
+    /// O tamanho do texto de cada chamada, em bytes.
+    pub enviados: Mutex<Vec<usize>>,
+    /// O que cada pedido de plano levou.
+    pub conteudos: Mutex<Vec<Value>>,
+}
+
+impl Oraculo {
+    /// `planejar` recebe as instruções e o pedido, e devolve o plano. Cada chamada custa `custo`.
+    pub fn novo(
+        custo: u64,
+        planejar: impl Fn(&str, &Caso) -> String + Send + Sync + 'static,
+    ) -> Self {
+        Self {
+            custo,
+            planejar: Box::new(planejar),
+            casos: casos(),
+            falha: None,
+            calado: false,
+            pausa: Duration::ZERO,
+            enviados: Mutex::default(),
+            conteudos: Mutex::default(),
+        }
+    }
+
+    fn tokens(&self) -> Tokens {
+        let informado = |tokens| (!self.calado).then_some(tokens);
+        Tokens {
+            entrada: informado(self.custo),
+            saida: informado(0),
+            ..Default::default()
+        }
+    }
+}
+
+struct Pedacos(std::vec::IntoIter<String>, Tokens, Duration);
+
+impl Fluxo for Pedacos {
+    fn proximo<'a>(&'a mut self, medicao: &'a mut Medicao) -> Futuro<'a, Option<String>> {
+        medicao.tokens = self.1;
+        Box::pin(async {
+            if !self.2.is_zero() {
+                tokio::time::sleep(self.2).await;
+            }
+            Ok(self.0.next())
+        })
+    }
+}
+
+impl Provedor for Oraculo {
+    fn nome(&self) -> &'static str {
+        "claude"
+    }
+
+    fn ficha(&self, modelo: &str) -> Option<Ficha> {
+        let normal = Tarifa {
+            entrada: 1,
+            cache_gravado: 1,
+            cache_lido: 1,
+            saida: 1,
+        };
+        (modelo == MODELO).then_some(Ficha {
+            desliga_raciocinio: true,
+            preco: Preco {
+                normal,
+                longo: None,
+            },
+        })
+    }
+
+    fn preparar(&self) -> Futuro<'_, ()> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn planejar<'a>(&'a self, _: &'a str, pedido: &'a Pedido) -> Futuro<'a, Box<dyn Fluxo>> {
+        Box::pin(async move {
+            if let Some(falha) = self.falha {
+                return Err(falha);
+            }
+            let bytes = pedido.instrucoes.len() + pedido.conteudo.len();
+            self.enviados.lock().unwrap().push(bytes);
+            let conteudo: Value = serde_json::from_str(&pedido.conteudo).unwrap();
+            self.conteudos.lock().unwrap().push(conteudo.clone());
+            // Dois pedidos iguais podem começar em telas diferentes.
+            let mesmo = |caso: &&Caso| {
+                let tela = caso.tela(INICIO);
+                conteudo["pedido"] == caso.pedido && conteudo["janela"] == tela.janela
+            };
+            let caso = self.casos.iter().find(mesmo).expect("pedido desconhecido");
+            let plano = (self.planejar)(&pedido.instrucoes, caso);
+            // Em pedaços que cortam as linhas, como a API faz.
+            let letras: Vec<char> = plano.chars().collect();
+            let pedacos: Vec<String> = letras.chunks(7).map(|c| c.iter().collect()).collect();
+            Ok(Box::new(Pedacos(pedacos.into_iter(), self.tokens(), self.pausa)) as Box<dyn Fluxo>)
+        })
+    }
+
+    /// Escolhe a primeira opção que não é a de buscar.
+    fn escolher<'a>(
+        &'a self,
+        _: &'a str,
+        pergunta: &'a Pergunta,
+        medicao: &'a mut Medicao,
+    ) -> Futuro<'a, Escolha> {
+        medicao.tokens = self.tokens();
+        self.enviados.lock().unwrap().push(tamanho(pergunta));
+        let mut opcoes = pergunta.opcoes.iter();
+        let opcao = opcoes.position(|opcao| !opcao.contains("Buscar"));
+        Box::pin(async move {
+            Ok(Escolha {
+                opcao,
+                confianca: 0.95,
+            })
+        })
+    }
+}
+
+/// Um passo pelo padrão da ação, como "clicar Enviar", com o texto que ele faz aparecer.
+pub fn certo(padrao: &str, aparece: &str) -> String {
+    linha(padrao, "", json!({ "aparece": aparece }))
+}
+
+fn linha(padrao: &str, texto: &str, efeito: Value) -> String {
+    let (tipo, valor) = padrao.split_once(' ').unwrap_or((padrao, ""));
+    let acao = match tipo {
+        "abrir" => json!({ "abrir": valor }),
+        "clicar" => json!({ "clicar": valor }),
+        "escrever" => json!({ "escrever": { "alvo": valor, "texto": texto } }),
+        "apertar" => json!({ "apertar": valor.split('+').collect::<Vec<_>>() }),
+        _ => json!({ "rolar": 3 }),
+    };
+    json!({ "intencao": padrao, "acao": acao, "efeito": efeito }).to_string()
+}
+
+fn textos(tela: &Tela) -> Vec<String> {
+    let elementos = tela.elementos.iter();
+    let mut textos: Vec<_> = elementos
+        .flat_map(|e| [Some(e.nome.clone()), e.detalhe.clone()])
+        .flatten()
+        .collect();
+    textos.push(tela.texto.clone());
+    textos
+}
+
+/// Só um texto que não está na tela de antes prova o passo.
+fn novidade(antes: &Tela, depois: &Tela) -> String {
+    let antes = textos(antes).join(" | ").to_lowercase();
+    let novo = textos(depois)
+        .into_iter()
+        .find(|texto| !texto.trim().is_empty() && !antes.contains(&texto.to_lowercase()));
+    novo.expect("a tela seguinte mostra algo novo")
+}
+
+/// O caminho mais curto até o fim, com o efeito que a caixa aceita em cada passo.
+pub fn plano_certo(caso: &Caso) -> String {
+    if caso.fim.is_empty() {
+        return certo(&caso.primeiro[0], "nada");
+    }
+    let mut veio: BTreeMap<&str, (&str, &str)> = BTreeMap::new();
+    let mut fila = VecDeque::from([INICIO]);
+    let fim = loop {
+        let estado = fila.pop_front().expect("há um caminho até o fim");
+        if caso.fim.iter().any(|fim| fim == estado) {
+            break estado;
+        }
+        for (padrao, destino) in caso.vai.get(estado).into_iter().flatten() {
+            // A primeira ação de uma sequência precisa ser uma das aceitas.
+            let aceita = estado != INICIO || caso.primeiro.contains(padrao);
+            if aceita && destino != INICIO && !veio.contains_key(destino.as_str()) {
+                veio.insert(destino, (estado, padrao));
+                fila.push_back(destino);
+            }
+        }
+    };
+    let mut passos = VecDeque::new();
+    let mut estado = fim;
+    while let Some((anterior, padrao)) = veio.get(estado) {
+        let (antes, depois) = (caso.tela(anterior), caso.tela(estado));
+        let efeito = if antes.app == depois.app {
+            json!({ "aparece": novidade(&antes, &depois) })
+        } else {
+            json!({ "janela": depois.app })
+        };
+        passos.push_front(linha(padrao, "", efeito));
+        estado = anterior;
+    }
+    for (campo, texto) in &caso.escrito {
+        let padrao = format!("escrever {campo}");
+        passos.push_back(linha(&padrao, texto, json!({ "aparece": texto })));
+    }
+    Vec::from(passos).join("\n")
+}

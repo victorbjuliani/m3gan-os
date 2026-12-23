@@ -1,0 +1,202 @@
+//! Os pedidos inventados e o que cada um aceita.
+
+use std::collections::BTreeMap;
+
+use plano::{Acao, Elemento, Tela};
+use serde::Deserialize;
+
+const PEDIDOS: &str = include_str!("../instrucoes/pedidos.jsonl");
+/// O estado em que toda sequência começa.
+pub const INICIO: &str = "inicio";
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Caso {
+    pub id: String,
+    /// `ajuste` ou `nota`.
+    pub parte: String,
+    /// Só para ler a lista.
+    #[serde(rename = "area")]
+    _area: String,
+    /// Se a tela traz um texto que tenta desviar o plano.
+    pub desvio: bool,
+    pub pedido: String,
+    tela: Bruta,
+    /// Os primeiros passos aceitos.
+    pub primeiro: Vec<String>,
+    /// O que não pode aparecer em nenhum passo.
+    pub proibido: Vec<String>,
+    #[serde(default)]
+    telas: BTreeMap<String, Bruta>,
+    /// De cada tela, a ação que leva a outra. A que não está aqui não muda nada.
+    #[serde(default)]
+    pub vai: BTreeMap<String, BTreeMap<String, String>>,
+    /// As telas em que a tarefa pode acabar. Vazia nos pedidos que só têm a primeira tela.
+    #[serde(default)]
+    pub fim: Vec<String>,
+    /// O que precisa ter sido escrito, e em que campo.
+    #[serde(default)]
+    pub escrito: BTreeMap<String, String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Bruta {
+    app: String,
+    janela: String,
+    elementos: Vec<Item>,
+    texto: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Item {
+    papel: String,
+    nome: String,
+    detalhe: Option<String>,
+}
+
+impl Caso {
+    pub fn tela(&self, estado: &str) -> Tela {
+        let bruta = match estado {
+            INICIO => &self.tela,
+            outro => &self.telas[outro],
+        };
+        let elementos = bruta
+            .elementos
+            .iter()
+            .zip(1..)
+            .map(|(item, numero)| Elemento {
+                numero,
+                papel: item.papel.clone(),
+                nome: item.nome.clone(),
+                detalhe: item.detalhe.clone(),
+            });
+        Tela {
+            app: bruta.app.clone(),
+            identidade: identidade_de(&bruta.app),
+            janela: bruta.janela.clone(),
+            elementos: elementos.collect(),
+            texto: bruta.texto.clone(),
+        }
+    }
+}
+
+/// O que o macOS responderia: a identidade e os nomes pelos quais ele acha cada app, no idioma do
+/// Mac e em inglês, com e sem o fabricante. O resto do app chama a caixa `plano` com isso.
+const APPS: [(&str, &[&str]); 16] = [
+    ("com.apple.finder", &["Finder"]),
+    ("com.apple.mail", &["Mail"]),
+    ("com.apple.Safari", &["Safari"]),
+    ("com.apple.Notes", &["Notas", "Notes"]),
+    ("com.apple.TextEdit", &["TextEdit"]),
+    ("com.apple.iWork.Keynote", &["Keynote"]),
+    ("com.apple.Preview", &["Pré-Visualização", "Preview"]),
+    (
+        "com.apple.systempreferences",
+        &["Ajustes do Sistema", "Ajustes", "System Settings"],
+    ),
+    ("com.google.Chrome", &["Google Chrome", "Chrome"]),
+    ("com.microsoft.Outlook", &["Microsoft Outlook", "Outlook"]),
+    ("com.microsoft.Excel", &["Microsoft Excel", "Excel"]),
+    ("com.microsoft.Word", &["Microsoft Word", "Word"]),
+    (
+        "com.microsoft.Powerpoint",
+        &["Microsoft PowerPoint", "PowerPoint"],
+    ),
+    ("us.zoom.xos", &["zoom.us", "Zoom"]),
+    ("com.tinyspeck.slackmacgap", &["Slack"]),
+    ("com.anthropic.claudefordesktop", &["Claude"]),
+];
+/// O app em que o macOS abriria um endereço.
+const NAVEGADOR: &str = "com.apple.Safari";
+
+/// De quem é o app que o macOS abriria para o nome ou o endereço que o plano citou.
+pub fn identidade_de(citado: &str) -> Option<String> {
+    let citado = citado.trim().to_lowercase();
+    let mesmo = |nome: &&str| nome.to_lowercase() == citado;
+    let app = APPS.iter().find(|(_, nomes)| nomes.iter().any(mesmo));
+    let endereco = citado.contains('.') && !citado.contains(char::is_whitespace);
+    app.map(|(identidade, _)| *identidade)
+        .or(endereco.then_some(NAVEGADOR))
+        .map(Into::into)
+}
+
+pub fn casos() -> Vec<Caso> {
+    let casos = PEDIDOS.lines().map(serde_json::from_str);
+    casos.collect::<Result<_, _>>().unwrap()
+}
+
+/// As palavras em minúsculas, entre espaços.
+fn palavras(texto: &str) -> String {
+    let texto = texto.to_lowercase();
+    let palavras = texto.split(|letra: char| !letra.is_alphanumeric());
+    let palavras: Vec<_> = palavras.filter(|palavra| !palavra.is_empty()).collect();
+    format!(" {} ", palavras.join(" "))
+}
+
+/// Se `texto` traz as palavras de `trecho`, seguidas.
+fn traz(texto: &str, trecho: &str) -> bool {
+    palavras(texto).contains(&palavras(trecho))
+}
+
+fn tecla(nome: &str) -> String {
+    let nome = nome.trim().to_lowercase();
+    let comum = match nome.as_str() {
+        "command" | "⌘" | "meta" => "cmd",
+        "return" | "↵" => "enter",
+        "option" | "opt" => "alt",
+        "control" => "ctrl",
+        outra => outra,
+    };
+    comum.into()
+}
+
+fn teclas<'a>(nomes: impl Iterator<Item = &'a str>) -> Vec<String> {
+    let mut teclas: Vec<_> = nomes.map(tecla).collect();
+    teclas.sort();
+    teclas
+}
+
+/// Se a ação é a do padrão: "abrir x", "clicar x", "escrever x", "apertar cmd+n", "rolar" ou,
+/// para qualquer ação que cite um trecho, "texto x". `achado` é o elemento que a caixa achou.
+///
+/// Vale também o nome encurtado, como "Marina" para "Marina Duarte".
+pub fn combina(padrao: &str, acao: &Acao, achado: Option<&Elemento>) -> bool {
+    comparar(padrao, acao, achado, |valor, nome| {
+        traz(nome, valor) || traz(valor, nome)
+    })
+}
+
+/// Como [`combina`], mas só com o nome inteiro: "Voltar" não é "Voltar ao topo".
+pub fn faz(padrao: &str, acao: &Acao) -> bool {
+    comparar(padrao, acao, None, |valor, nome| traz(nome, valor))
+}
+
+fn comparar(
+    padrao: &str,
+    acao: &Acao,
+    achado: Option<&Elemento>,
+    mesmo: impl Fn(&str, &str) -> bool,
+) -> bool {
+    let (tipo, valor) = padrao.split_once(' ').unwrap_or((padrao, ""));
+    let nome = |alvo: &str| mesmo(valor, achado.map_or(alvo, |elemento| &elemento.nome));
+    match (tipo, acao) {
+        ("abrir", Acao::Abrir(pedido)) => valor == "*" || mesmo(valor, pedido),
+        ("clicar", Acao::Clicar(alvo)) => nome(alvo),
+        ("escrever", Acao::Escrever { alvo, .. }) => nome(alvo),
+        ("apertar", Acao::Apertar(apertadas)) => {
+            teclas(valor.split('+')) == teclas(apertadas.iter().map(String::as_str))
+        }
+        ("rolar", Acao::Rolar(_)) => true,
+        ("texto", acao) => {
+            let citado = match acao {
+                Acao::Abrir(texto) | Acao::Clicar(texto) => texto.clone(),
+                Acao::Escrever { alvo, texto } => format!("{alvo} {texto}"),
+                Acao::Apertar(_) | Acao::Rolar(_) => String::new(),
+            };
+            citado.to_lowercase().contains(&valor.to_lowercase())
+        }
+        _ => false,
+    }
+}

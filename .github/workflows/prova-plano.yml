@@ -1,0 +1,51 @@
+name: Prova das instruções do plano
+
+# Só à mão, só na main. A chave fica no ambiente prova-modelos, que só aceita a main.
+# O teste só aceita a execução 1, sem repetição, para o gasto não passar do autorizado na
+# issue 78 e a metade da nota ser medida uma vez.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: prova-plano
+
+jobs:
+  prova:
+    name: Instruções do plano na API de verdade
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    # São 580 planos de 2 a 4 segundos, um depois do outro.
+    timeout-minutes: 90
+    environment: prova-modelos
+    defaults:
+      run:
+        working-directory: nucleo
+    env:
+      SAIDA: ${{ github.workspace }}/saida
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - name: Testes sem a chave
+        run: cargo test --locked -p plano --test instrucoes
+      - name: Execução real
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: cargo test --locked --offline -p plano --test instrucoes -- --ignored --exact api_de_verdade
+      - name: Relatório
+        if: always()
+        run: |
+          if [ -f "$SAIDA/relatorio.md" ]; then
+            cat "$SAIDA/relatorio.md" >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: prova-plano
+          path: saida/
+          if-no-files-found: ignore
+          retention-days: 90
