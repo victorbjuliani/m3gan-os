@@ -1,5 +1,8 @@
 //! Os estados da assistente, as mudanças permitidas e o que cada uma mostra ou fala.
 
+#[cfg(test)]
+mod testes;
+
 /// Em que parte da tarefa a assistente está. Só existe com `1 <= atual <= total`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Passo {
@@ -67,6 +70,33 @@ pub enum Evento {
     Parar,
 }
 
+/// O que o pé da etiqueta mostra sobre parar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum LinhaDeParar {
+    /// O botão de parar e o lembrete do Esc.
+    BotaoELembrete,
+    /// Só o lembrete: os botões da etiqueta já são o sim e o não.
+    SoLembrete,
+    /// Sem linha: não há o que interromper, ou a etiqueta já traz a saída.
+    Nenhuma,
+}
+
+impl LinhaDeParar {
+    /// Texto do botão, quando ele aparece.
+    pub fn botao(self) -> Option<&'static str> {
+        matches!(self, Self::BotaoELembrete).then_some("Parar")
+    }
+
+    /// Texto do lembrete, quando ele aparece. Na tela, "esc" é desenhado como tecla.
+    pub fn lembrete(self) -> Option<&'static str> {
+        match self {
+            Self::BotaoELembrete => Some("ou aperte esc duas vezes"),
+            Self::SoLembrete => Some("esc duas vezes também cancela"),
+            Self::Nenhuma => None,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct TransicaoInvalida {
     pub estado: Estado,
@@ -96,6 +126,19 @@ impl Estado {
             Self::Esperando | Self::Ouvindo | Self::Concluido => Cor::Osso,
             Self::Pensando | Self::Trabalhando(_) | Self::ConferindoNaTela => Cor::Amarelo,
             Self::PedindoConfirmacao | Self::SemConfirmacao | Self::Travou => Cor::Vermelho,
+        }
+    }
+
+    /// O que o pé da etiqueta mostra sobre parar. Há linha em todo estado com algo em andamento.
+    pub fn linha_de_parar(self) -> LinhaDeParar {
+        match self {
+            Self::Ouvindo | Self::Pensando | Self::Trabalhando(_) | Self::ConferindoNaTela => {
+                LinhaDeParar::BotaoELembrete
+            }
+            Self::PedindoConfirmacao => LinhaDeParar::SoLembrete,
+            Self::Esperando | Self::Concluido | Self::SemConfirmacao | Self::Travou => {
+                LinhaDeParar::Nenhuma
+            }
         }
     }
 
