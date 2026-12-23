@@ -40,9 +40,12 @@ final class AppDeTeste {
         #expect(proximaLinha() == linha)
     }
 
+    /// Sem nada por 20 segundos, desiste: a leitura de um pipe não para com o prazo do teste.
     func proximaLinha() -> String {
         var linha = Data()
+        var espera = pollfd(fd: saida.fileHandleForReading.fileDescriptor, events: Int16(POLLIN), revents: 0)
         while true {
+            guard poll(&espera, 1, 20_000) > 0 else { return "nada em 20 segundos" }
             let letra = saida.fileHandleForReading.readData(ofLength: 1)
             if letra.isEmpty || letra == Data("\n".utf8) { return String(decoding: linha, as: UTF8.self) }
             linha += letra
@@ -75,6 +78,8 @@ struct LeituraNoMacTests {
         #expect(nomes.filter(["Bem-vinda", "Apelido", "ana-inventada", "Código", "Continuar"].contains)
             == ["Bem-vinda", "Apelido", "ana-inventada", "Código", "Continuar"], "\(lida.itens)")
         #expect(lida.itens.first { $0.nome == "ana-inventada" }?.detalhe == "Apelido")
+        // Este rótulo está longe do campo, e só o app sabe que é dele.
+        #expect(lida.itens.first { $0.nome == "Lisboa" }?.detalhe == "Cidade")
         #expect(lida.itens.filter { $0.tipo == .senha }.count == 1)
         #expect(!"\(lida)".contains("rosa azul") && !"\(lida)".contains("texto-de-tras"), "\(lida.itens)")
         for item in lida.itens { #expect(Posicao(de: item.lugar, em: lida.monitores) != nil, "\(item)") }
@@ -139,7 +144,7 @@ struct ContarJanelaTests {
         #expect(contagem.terminationStatus == 0 && gravados() == ["contagem-1.json"])
         let gravado = try String(contentsOf: pasta.appendingPathComponent("contagem-1.json"), encoding: .utf8)
         let contado = try JSONDecoder().decode(Contagem.self, from: Data(gravado.utf8))
-        #expect(contado.itensPorPapel["senha"] == 1 && contado.itensPorPapel["campo"] == 1, "\(gravado)")
+        #expect(contado.itensPorPapel["senha"] == 1 && contado.itensPorPapel["campo"] == 2, "\(gravado)")
         #expect(contado.segundos.count == 10 && contado.picoDeMemoriaMB > 0 && contado.monitores > 0)
         for texto in ["ana-inventada", "rosa azul", "Apelido", "Código", "Bem-vinda", "Continuar", "Entrar na conta", app.identidade] {
             #expect(!gravado.contains(texto), "\(texto): \(gravado)")

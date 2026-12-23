@@ -54,6 +54,10 @@ for vista: NSView in [
 ] {
     janela.contentView?.addSubview(vista)
 }
+let (cidade, lisboa) = (rotulo("Cidade", 20), campo(NSTextField(), "Lisboa", em: NSRect(x: 380, y: 230, width: 100, height: 24)))
+lisboa.setAccessibilityTitleUIElement(cidade)
+janela.contentView?.addSubview(cidade)
+janela.contentView?.addSubview(lisboa)
 // Outra janela do mesmo app, atrás da primeira, que não pode ser lida.
 let outra = NSWindow(
     contentRect: NSRect(x: 100, y: 100, width: 300, height: 200), styleMask: [.titled], backing: .buffered, defer: false)
