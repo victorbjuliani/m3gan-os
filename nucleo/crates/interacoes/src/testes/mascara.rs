@@ -1,4 +1,7 @@
-use crate::{LIMITE, MARCA, mascarar};
+use crate::{
+    LIMITE, MARCA, cita_segredo, fala_de_frase, fala_de_segredo, formatos, mascarar, segredos,
+    trocar,
+};
 
 #[test]
 fn pedido_que_fala_de_segredo_sai_inteiro() {
@@ -315,6 +318,14 @@ fn numero_comprido_sai_sem_palavra_nenhuma() {
         ("usa 22-12-4826", "usa [oculto]"),
         ("usa A2026-12-22", "usa A[oculto]"),
         ("usa ABCDEFGHIJKLMNOPQRST", "usa [oculto]"),
+        (
+            "usa sk-inventada-1234567890 e 482913",
+            "usa [oculto] e [oculto]",
+        ),
+        (
+            "usa 482913 e sk-inventada-1234567890",
+            "usa [oculto] e [oculto]",
+        ),
     ] {
         assert_eq!(mascarar(pedido), esperado, "{pedido}");
     }
@@ -471,4 +482,216 @@ fn texto_longo_e_cortado_so_depois_da_mascara() {
     // O corte cairia no meio do número e deixaria "4829".
     let no_corte = format!("{}482913", "á ".repeat((LIMITE - 4) / 2));
     assert!(!mascarar(&no_corte).contains('4'));
+}
+
+/// Uma frase por linha, com `\n` no lugar da quebra. Juntam as listas das revisões desta regra.
+fn frases(arquivo: &str) -> Vec<String> {
+    arquivo
+        .lines()
+        .map(|uma| uma.replace("\\n", "\n"))
+        .collect()
+}
+
+#[test]
+fn a_tela_que_fala_de_um_segredo_e_reconhecida_e_a_comum_nao() {
+    let fala = |uma: &String| fala_de_segredo(uma) || fala_de_frase(uma);
+    let mut calados = frases(include_str!("frases-de-segredo.txt"));
+    calados.retain(|uma| !fala(uma));
+    assert!(calados.is_empty(), "{calados:?}");
+    let mut ligadas = frases(include_str!("frases-comuns.txt"));
+    ligadas.retain(fala);
+    assert!(ligadas.is_empty(), "{ligadas:?}");
+}
+
+#[test]
+fn um_pedido_so_cita_o_codigo_que_e_um_segredo() {
+    for pedido in [
+        "revisa o código da PR",
+        "revisa o código do login",
+        "abre o código do pedido",
+        "copy the code",
+        "abre o VS Code",
+        "security code review",
+        "access code samples",
+        "abre o código temporariamente",
+        "postcode sent",
+        "copy the consent code",
+        "abre a apresentação do código",
+        "copy the bypass code",
+        "escreve um código para validar o formulário",
+        "escreve código com validação",
+        "manda o código por e-mail",
+        "codificado de backup",
+        "abre o código de loginterno",
+    ] {
+        assert!(!cita_segredo(pedido), "{pedido}");
+    }
+    // "Cód." não é o "código" que `mascarar` já conhece.
+    let de = [
+        "acesso",
+        "ativação",
+        "autenticação",
+        "autorização",
+        "backup",
+        "backups",
+        "confirmação",
+        "emergência",
+        "entrada",
+        "liberação",
+        "login",
+        "recuperação",
+        "reserva",
+        "segurança",
+        "uso único",
+        "uso unico",
+        "validação",
+        "verificação",
+    ];
+    let de = de.map(|nome| format!("usa o cód. de {nome} margarida"));
+    let em_ingles = [
+        "access",
+        "activation",
+        "auth",
+        "authentication",
+        "authorization",
+        "backup",
+        "confirmation",
+        "6 digit",
+        "login",
+        "log in",
+        "one-time",
+        "pass",
+        "recovery",
+        "reset",
+        "security",
+        "sign in",
+        "temporary",
+        "unlock",
+        "verification",
+        "verify",
+    ];
+    let em_ingles = em_ingles.map(|nome| format!("the {nome} code margarida"));
+    let outros = [
+        "a minha senha é margarida",
+        "o segundo fator é margarida",
+        "a chave de backup é margarida",
+        "usa os códigos de backup margarida",
+        "usa o código login margarida",
+        "usa o cód login margarida",
+        "usa o código p/ login margarida",
+        "usa o código para login margarida",
+        "usa o código do seu login margarida",
+        "usa o código de 6 dígitos margarida",
+        "usa o código com seis dígitos margarida",
+        "usa o código de 2 fatores margarida",
+        "usa o código de dois fatores margarida",
+        "usa o código de duas etapas margarida",
+        "usa o código de 2 etapas margarida",
+        "usa o código para confirmar acesso margarida",
+        "usa o código para abrir a conta margarida",
+        "usa o código para abrir o acesso margarida",
+        "usa o código para abrir minha conta margarida",
+        "usa o código para abrir sua conta margarida",
+        "usa o código para abrir seu login margarida",
+        "usa o código para provar a identidade margarida",
+        "the backup codes margarida",
+        "usa o código secreto margarida",
+        "usa os códigos temporários margarida",
+        "usa o código único margarida",
+        "usa os códigos unicos margarida",
+        "usa o código único de acesso margarida",
+        "use the code you receive margarida",
+        "use the code I'm receiving margarida",
+        "use the code my phone receives margarida",
+        "usa o código temporário margarida",
+        "usa o código enviado margarida",
+        "usa o código reenviado margarida",
+        "enviamos o código margarida",
+        "enviaremos o código margarida",
+        "usa o código que recebi margarida",
+        "usa o código que recebemos margarida",
+        "usa o código que chegou margarida",
+        "usa o código por sms margarida",
+        "use the code sent margarida",
+        "use the code received margarida",
+        "use the code texted margarida",
+        "use the code emailed margarida",
+    ];
+    for pedido in de
+        .iter()
+        .chain(&em_ingles)
+        .map(String::as_str)
+        .chain(outros)
+    {
+        assert!(cita_segredo(pedido), "{pedido}");
+    }
+}
+
+#[test]
+fn os_nomes_de_uma_frase_de_recuperacao_sao_conhecidos() {
+    let falas = [
+        "Frase de recuperação",
+        "Frase de segurança",
+        "Frase de backup",
+        "Frase secreta",
+        "Frases secretas",
+        "Frase-semente",
+        "Palavras secretas",
+        "Palavras-chave de recuperação",
+        "Mnemônica",
+        "Mnemônico",
+        "Mnemonic",
+        "Mnemonics",
+        "Seed phrase",
+        "Seed words",
+        "Recovery phrase",
+        "Secret phrase",
+        "Backup phrase",
+        "Mnemônicos",
+        "Palavra de segurança",
+        "Seed phrases",
+        "recovery_phrase",
+        "seed_phrase",
+        "frase_de_recuperacao",
+        "Recovery\u{2011}phrase",
+        "Recovery seed",
+        "Backup seed",
+        "Semente de recuperação",
+    ];
+    let calados: Vec<_> = falas.iter().filter(|uma| !fala_de_frase(uma)).collect();
+    assert!(calados.is_empty(), "{calados:?}");
+    let comuns = [
+        "Frase do dia",
+        "Palavra-chave",
+        "Segurança",
+        "Passphrase",
+        "Key words",
+        "Backup WordPress",
+        "Linseed words",
+        "Semente de girassol",
+        "Palavras\nSecretas",
+    ];
+    let ligados: Vec<_> = comuns.iter().filter(|uma| fala_de_frase(uma)).collect();
+    assert!(ligados.is_empty(), "{ligados:?}");
+}
+
+#[test]
+fn acha_os_formatos_em_qualquer_ponto_de_um_texto_longo() {
+    let longo = "Oi, Ana. ".repeat(200);
+    let chave = "sk-inventada-1234567890abc";
+    let texto = format!("{longo}Pedido 482913, senha nova, {chave}, dia 14:30");
+    let achados = formatos(&texto);
+    let achados: Vec<_> = achados.iter().map(|onde| &texto[onde.clone()]).collect();
+    assert_eq!(achados, ["482913", chave]);
+    // Já `segredos` esconde o texto inteiro, como `mascarar`.
+    assert_eq!(segredos(&texto).first(), Some(&(0..texto.len())));
+    let mut vistos = Vec::new();
+    let trocado = trocar("a bc d", &[2..4, 5..6], |um| {
+        vistos.push(um.to_string());
+        vistos.len().to_string()
+    });
+    assert_eq!(
+        (trocado.as_str(), vistos.join(",").as_str()),
+        ("a 1 2", "bc,d")
+    );
 }

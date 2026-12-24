@@ -1,8 +1,10 @@
 //! Tira senha, código e número de cartão do texto. Na dúvida, tira a mais.
 
+use std::borrow::Cow;
+use std::ops::Range;
 use std::sync::LazyLock;
 
-use regex::{Captures, Regex};
+use regex::Regex;
 
 /// O que fica no lugar do segredo.
 pub const MARCA: &str = "[oculto]";
@@ -21,9 +23,45 @@ const LETRAS: &str = "[b-df-np-z]|be|ce|efe|ge|aga|jota|ka|eme|ene|pe|erre|dabli
 /// Letra que também é palavra comum. Só conta no meio dos outros.
 const COMUNS: &str = "a|e|o|de|ele|esse|que|te|ve";
 
+/// O que vem antes de "key" e depois de "chave" quando se fala de um segredo.
+const CHAVES_EM_INGLES: &str = "access|auth|authentication|backup|decryption|encryption|master|\
+    private|recovery|security|signing|ssh|unlock";
+const CHAVES: &str = "assinatura|autenticacao|backup|criptogra\\w+|desbloqueio|encriptacao|filevault|\
+    login|mestr[ae]s?|recuperacao|reserva|ssh";
+/// O começo das palavras que, na mesma linha de "duas etapas", falam de entrar numa conta.
+const ENTRAR: &str = "acess|aprov|ativ|autentic|configur|confirm|entra|prote|segur|valid|\
+    approv|auth|enabl|log|secur|sign|turn|verif";
+/// Os códigos que, pelo nome, são um segredo, depois e antes da palavra.
+const CODIGO_DE: &str = "acesso|ativacao|autenticacao|autorizacao|backups?|confirmacao|emergencia|\
+    entrada|liberacao|login|recuperacao|reserva|seguranca|uso [uú]nico|validacao|verificacao";
+const CODE_DE: &str = "access|activation|auth|authentication|authorization|backup|confirmation|digit|\
+    log ?in|one time|pass|recovery|reset|security|sign in|temporary|unlock|verification|verify";
+/// Os usos de "código" e de "code" que não são um segredo. Os outros, na dúvida, contam: "Escreva o
+/// código" pode vir antes de "que enviamos".
+const DEPOIS_DE_CODIGO: &str = "fonte|postal|civil|penal|tributario|fiscal|aberto|limpo|promocional|\
+    de (?:acessibilidade|area|barras|conduta|cupom|desconto|erro|ehtica|rastreio)|\
+    (?:d[aeo]s? )?(?:api|clientes?|fornecedor(?:es)?|ite(?:m|ns)|materia(?:l|is)|pais|produtos?|projeto)|\
+    (?:de|dos?) pedidos?";
+const ANTES_DE_CODIGO: &str = "bloco|editor|exemplo|linhas?|qualidade|trecho";
+const ANTES_DE_CODE: &str = "source|zip|postal|area|country|error|exit|status|promo|discount|\
+    coupon|product|item|vs|visual studio|claude";
+const DEPOIS_DE_CODE: &str = "of conduct|review|blocks?|editor|quality|samples?|snippets?";
+
 struct Regras {
     /// O segredo pode vir antes ou depois destas palavras.
     segredo: Regex,
+    /// Outros nomes de segredo, para saber se uma tela fala de um.
+    outros_nomes: Regex,
+    passos: Regex,
+    entrar: Regex,
+    colado: Regex,
+    codigo: Regex,
+    /// Um código que alguém mandou, seja qual for o nome dele.
+    chegou: Regex,
+    codigo_de_acesso: Regex,
+    codigo_comum: Regex,
+    /// As palavras que abrem uma carteira ou uma conta.
+    frase: Regex,
     /// Palavras comuns, que só contam com um indício de que o segredo está no pedido.
     suspeita: Regex,
     indicio: Regex,
@@ -49,6 +87,25 @@ static REGRAS: LazyLock<Regras> = LazyLock::new(|| {
         segredo: regex(format!(
             r"\b(?:(?:contras)?senha\w*|palavras?[- ]passe|\w*password\w*|passcodes?|pins?\d*|cvvs?|cvcs?|tokens?|otp|api[ -]?key|segredos?|palavras? secretas?|frases? de recuperacao|credencia(?:l|is)|(?:chaves? (?:d[aeo] )?(?:{chave_de})|codigos? (?:d[aeo] )?(?:{codigo_de}))\w*)\b"
         )),
+        // Estas, até `frase`, leem uma linha por vez, já com espaço no lugar de `_` e de hífen.
+        outros_nomes: regex(format!(
+            r"\b(?:contrase(?:nh?|ñ)as?|pass ?phrases?|pass ?keys?|passwd|pwd|credentials?|secrets?|otps|(?:cvv|cvc)2|puk\d?|csc|cvn|api ?keys|(?:{CHAVES_EM_INGLES}) keys?|chaves? (?:(?:d[aeo]|para) )?(?:{CHAVES})|2fa|mfa|(?:2|two|dual|multi) ?factor|(?:2|dois) fatores|multi ?fator|authenticator|autenticador|os (?:\d+|{UNIDADES}) digitos|segundo fator|second factor)\b|\bp\.i\.n\b"
+        )),
+        passos: regex(r"\b(?:(?:em )?(?:2|dois|duas|dos) (?:pasos|passos|etapas)|(?:2|two|multi) ?step)".into()),
+        entrar: regex(format!(r"\b(?:{ENTRAR})")),
+        colado: regex(r"(\p{Ll})(\p{Lu})".into()),
+        codigo: regex(r"\b(?:codigos?|cod|codes?)\b".into()),
+        chegou: regex(r"\b(?:(?:re)?envi(?:ad|amos|aremos)|receb[ei]|chegou|sms|sent|receiv|texted|emailed)".into()),
+        codigo_de_acesso: regex(format!(
+            r"\b(?:(?:{CODE_DE}) codes?|(?:codigos?|cod\.?) (?:(?:(?:de|p/|para|do seu) )?(?:{CODIGO_DE})|(?:de|com) (?:\d+|{UNIDADES}) digitos|(?:secreto|temporario|[uú]nico)s?|de (?:2|duas) etapas|para \w+ (?:[ao] )?(?:(?:minha|sua|seu) )?(?:acesso|conta|identidade|login)))\b"
+        )),
+        codigo_comum: regex(format!(
+            r"\b(?:(?:codigos?|cod\.?) (?:{DEPOIS_DE_CODIGO})|(?:{ANTES_DE_CODIGO}) de codigos?|(?:{ANTES_DE_CODE}) codes?|codes? (?:{DEPOIS_DE_CODE}))\b|^(?:copiar codigo|copy code)$|\b(?:(?:execut|revis|test)\w*(?: d?[oe])? codigos?|(?:review|run|test)\w*(?: the)? codes?)(?:$| (?:abaixo|below)\b)"
+        )),
+        frase: regex(
+            r"\b(?:mnem[oô]nic(?:s|[ao]s?)?|(?:frases?|palavras?)(?: chave)? (?:(?:d[ae]|para) (?:acesso|recuperacao|seguranca|backup)|secretas?|semente)|semente de recuperacao|(?:seed|recovery|secret|backup) ?(?:phrases?|words)|(?:12|24|doze) palavras|(?:12|24) word|(?:recovery|backup) seed)\b"
+                .into(),
+        ),
         suspeita: regex(r"\b(?:codigos?|chaves?)\b".into()),
         indicio: regex(format!(
             r"\d|[:=]|\b(?:eh|sao|sera|era|foi|como (?:\w+ )?(?:codigo|chave)|(?:digit|inform)(?:a|e|o|ar|ei|ou|ando)|insir[ao]|inser(?:e|ir|i|iu|indo)|preench(?:a|e|o|er|i|eu|endo)|{DEZENAS}|{CENTENAS}|mil)\b"
@@ -77,29 +134,107 @@ static REGRAS: LazyLock<Regras> = LazyLock::new(|| {
 /// sem outro indício, um símbolo só ditado perto dela e um número curto sem nada que o
 /// anuncie.
 pub fn mascarar(texto: &str) -> String {
+    let texto = trocar(texto, &segredos(texto), |_| MARCA.into());
+    texto.chars().take(LIMITE).collect()
+}
+
+/// Onde estão os segredos, em bytes e em ordem. Vale o que [`mascarar`] reconhece.
+pub fn segredos(texto: &str) -> Vec<Range<usize>> {
     let regras = &*REGRAS;
     let simples = simplificar(texto);
+    let inteiro = 0..texto.len();
     if regras.segredo.is_match(&simples) {
-        return MARCA.into();
+        return vec![inteiro];
     }
     if regras.suspeita.is_match(&simples) {
         let resto = simplificar(&regras.sem_indicio.replace_all(texto, " "));
         let indicios = [&regras.indicio, &regras.ditado];
         if indicios.iter().any(|regra| regra.is_match(&resto)) || regras.sigla.is_match(texto) {
-            return MARCA.into();
+            return vec![inteiro];
         }
     }
-    let sem_chaves = regras.longa.replace_all(texto, |achado: &Captures<'_>| {
-        // "otorrinolaringologista" também passa de 20 letras.
-        let comum = regras.palavra_comum.is_match(&achado[0]);
-        if comum {
-            achado[0].to_owned()
-        } else {
-            MARCA.to_owned()
-        }
-    });
-    let sem_numeros = trocar_numeros(&sem_chaves, regras.cartao.is_match(&simples));
-    sem_numeros.chars().take(LIMITE).collect()
+    formatos(texto)
+}
+
+/// Onde estão os números de seis algarismos ou mais, os de cartão e as chaves compridas, que se
+/// conhecem pela forma. Em bytes e em ordem.
+pub fn formatos(texto: &str) -> Vec<Range<usize>> {
+    let regras = &*REGRAS;
+    // "otorrinolaringologista" também passa de 20 letras.
+    let chaves = regras.longa.find_iter(texto).map(|achado| achado.range());
+    let comum = |onde: &Range<usize>| regras.palavra_comum.is_match(&texto[onde.clone()]);
+    let mut achados: Vec<_> = chaves.filter(|onde| !comum(onde)).collect();
+    // Os números de uma chave já saíram. O que fica no lugar dela tem o mesmo tamanho.
+    let sem_chaves = trocar(texto, &achados, |chave| "\0".repeat(chave.len()));
+    achados.extend(numeros(
+        &sem_chaves,
+        regras.cartao.is_match(&simplificar(texto)),
+    ));
+    achados.sort_by_key(|onde| onde.start);
+    achados
+}
+
+/// Troca cada trecho pelo que `marca` devolver. Eles precisam vir em ordem e sem se sobrepor, como
+/// em [`segredos`] e [`formatos`]. Senão, há pânico.
+pub fn trocar(
+    texto: &str,
+    trechos: &[Range<usize>],
+    mut marca: impl FnMut(&str) -> String,
+) -> String {
+    let mut saida = String::new();
+    let mut copiado = 0;
+    for onde in trechos {
+        saida += &texto[copiado..onde.start];
+        saida += &marca(&texto[onde.clone()]);
+        copiado = onde.end;
+    }
+    saida + &texto[copiado..]
+}
+
+/// Se o texto cita senha, PIN, chave de API ou outro nome de segredo, com ou sem o segredo.
+/// "Chave" e "cartão" sozinhos são comuns demais.
+pub fn cita_segredo(texto: &str) -> bool {
+    alguma_linha(texto, |linha| {
+        REGRAS.segredo.is_match(linha)
+            || REGRAS.outros_nomes.is_match(linha)
+            || REGRAS
+                .passos
+                .find(linha)
+                .is_some_and(|achado| achado.len() == linha.len() || REGRAS.entrar.is_match(linha))
+            || REGRAS.codigo.is_match(linha) && REGRAS.chegou.is_match(linha)
+            || REGRAS.codigo_de_acesso.is_match(&sem_usos_comuns(linha))
+    })
+}
+
+fn sem_usos_comuns(linha: &str) -> Cow<'_, str> {
+    REGRAS.codigo_comum.replace_all(linha, " ")
+}
+
+/// Se uma tela pode falar de um segredo: o que [`cita_segredo`] acha e qualquer frase com "código"
+/// ou "code" que não seja um uso comum. Na dúvida, fala. Uma linha só com a palavra é o título de
+/// uma coluna ou de uma aba, e não conta.
+pub fn fala_de_segredo(texto: &str) -> bool {
+    cita_segredo(texto)
+        || alguma_linha(texto, |linha| {
+            let resto = sem_usos_comuns(linha);
+            let mut palavras = resto.split(|letra: char| !letra.is_alphanumeric());
+            REGRAS.codigo.is_match(&resto)
+                && palavras.any(|uma| !uma.is_empty() && !REGRAS.codigo.is_match(uma))
+        })
+}
+
+/// Se o texto fala de uma frase de recuperação. Cada palavra dela é comum, e nenhuma regra acha
+/// onde ela termina.
+pub fn fala_de_frase(texto: &str) -> bool {
+    alguma_linha(texto, |linha| REGRAS.frase.is_match(linha))
+}
+
+/// O segundo hífen é o que não quebra linha, comum em página de ajuda. Um nome colado, como
+/// "clientSecret", também é lido com um espaço no meio.
+fn alguma_linha(texto: &str, regra: impl Fn(&str) -> bool) -> bool {
+    let regra = |linha: &str| regra(&simplificar(linha).replace(['_', '-', '\u{2011}'], " "));
+    let mut linhas = texto.lines();
+    linhas.any(|linha| regra(linha) || regra(&REGRAS.colado.replace_all(linha, "$1 $2")))
 }
 
 /// Minúsculas com um espaço só entre palavras, sem os acentos que o vocabulário usa. Aceita
@@ -125,19 +260,16 @@ fn simplificar(texto: &str) -> String {
     texto.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// Troca pela marca cada sequência de seis algarismos ou mais, contando os ditos por
+/// Acha cada sequência de seis algarismos ou mais, contando os ditos por
 /// extenso. Perto de "cartão" bastam três, para pegar o final do número e o código de trás.
-fn trocar_numeros(texto: &str, perto_de_cartao: bool) -> String {
+fn numeros(texto: &str, perto_de_cartao: bool) -> Vec<Range<usize>> {
     let (minimo, mil) = if perto_de_cartao { (3, 3) } else { (6, 1) };
-    let mut saida = String::new();
-    let mut copiado = 0;
+    let mut achados = Vec::new();
     // Início, fim, algarismos da sequência e algarismos do último número dela.
     let mut atual = (0, 0, 0, 0);
     let mut fechar = |(inicio, fim, soma, _): (usize, usize, usize, usize)| {
         if soma >= minimo {
-            saida.push_str(&texto[copiado..inicio]);
-            saida.push_str(MARCA);
-            copiado = fim;
+            achados.push(inicio..fim);
         }
     };
     for achado in REGRAS.numero.captures_iter(texto) {
@@ -171,5 +303,5 @@ fn trocar_numeros(texto: &str, perto_de_cartao: bool) -> String {
         };
     }
     fechar(atual);
-    saida + &texto[copiado..]
+    achados
 }

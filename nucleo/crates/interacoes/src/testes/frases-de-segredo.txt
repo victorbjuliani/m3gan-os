@@ -1,0 +1,1062 @@
+Senha
+SENHAS SALVAS
+Nova_senha
+Sua senha expira em 3 dias
+PIN
+P.I.N.
+PIN_CODE
+PUK
+CVV
+CVV2
+CVC2
+Token
+access_token
+ACCESS_TOKEN
+token_api
+OTP
+OTPs
+Passwd
+PWD
+API key
+API keys
+API_KEY
+secret_key
+Client secret
+API secret
+Credentials
+Passkey
+Passkeys
+Passphrase
+Password
+Contrasenha
+Contraseña
+Contrasena
+Cód. de confirmação
+Cód. de ativação
+Contra-senha
+Chave de API
+Private key
+Access keys
+Security key
+Encryption key
+Master key
+Recovery key
+SSH key
+Chave de recuperação
+Chave de criptografia
+Chave mestra
+Chaves mestras
+Chave SSH
+2FA
+MFA code
+Two-factor
+2-factor authentication
+Multi-factor authentication
+2-step verification
+Two-step verification
+Autenticação de dois fatores
+Verificação em dois passos
+Verificação em duas etapas
+Verificação em 2 etapas
+O segundo fator é margarida
+Código de acesso
+Códigos de acesso
+Código para acesso
+Código de segurança
+Cód. de segurança
+Cód de segurança
+Cod. verificação
+Código de verificação
+Código p/ verificação
+Código para autenticação
+Código de confirmação
+Código de autenticação
+Código do app autenticador
+Código de autorização
+Código de validação
+Código de liberação
+Código de ativação
+Código de entrada
+Código de login
+Código único
+Código de uso único
+Código de uso unico
+Código de recuperação
+Códigos de backup
+Códigos de reserva
+Código temporário
+Código enviado por SMS
+Código que enviamos
+Código recebido
+Código por SMS
+Digite o código que enviamos para o seu celular
+Código de 6 dígitos
+Código de três dígitos
+Código de quatro dígitos
+Código de seis dígitos
+Seu código é
+Enviamos um código para você
+Mandaram seu código
+Access code
+Security code
+Verification code
+Verify code
+Confirmation code
+Authentication code
+Authenticator code
+Auth code
+Login code
+Sign-in code
+One-time code
+Backup codes
+Recovery codes
+Activation code
+Unlock code
+Pass code
+Enter the 6-digit code
+Enter the code we sent you
+The code we texted
+Codes we emailed
+Credential
+Passphrases
+Secrets
+Contraseñas
+Contrasenhas
+APIKeys
+Cód.segurança
+Códigos únicos
+Código unico
+2factor
+Verificação de 2 fatores
+Verificação com dois fatores
+Confirmação em duas etapas
+Login em duas etapas
+Acesso em dois passos
+Two-step login
+Two-step sign-in
+Two-step authentication
+Multi-step verification
+We sent you a code
+We sent a code to your phone
+We’ve sent a code to your email
+We've sent a code
+We texted you a code
+We emailed you a new code
+We just sent codes
+Enter the code sent to your phone
+Enter the code we just sent you
+Your code was sent
+Six-digit code
+Four-digit code
+Eight-digit code
+Authorization code
+Enviaremos um código para o seu celular
+Vamos enviar um código para o seu celular
+Enviamos um novo código
+Enviamos códigos
+O código foi enviado para o seu celular
+Código que você recebeu por SMS
+Código que mandamos
+Código via SMS
+Código por e-mail
+Código por email
+Código via e-mail
+Código com 6 dígitos
+Código numérico de 6 dígitos
+Código de oito dígitos
+Código do aplicativo autenticador
+Código secreto
+Códigos temporários
+Use este código para acessar sua conta
+Código para confirmar seu e-mail
+Código para verificar sua conta
+Código para validar seu telefone
+Código para ativar sua conta
+Código para liberar o acesso
+Código para autenticar sua conta
+Código para autorizar a compra
+Código para autorizar o pagamento
+Código para recuperar sua conta
+Código de dois fatores
+Códigos de duas etapas
+Autenticação por dois fatores
+Autenticação via dois fatores
+Verificação de segurança em duas etapas
+Validação em duas etapas
+Autenticação 2 fatores
+Two-step code
+Two-step codes
+Chave criptográfica
+Chaves criptográficas
+Código com oito dígitos
+Código que você vai receber
+O código será enviado
+Código por WhatsApp
+Código por mensagem
+Vamos te enviar um código
+Vamos mandar um código
+Você receberá um código
+Enviamos um e-mail com o código
+Enviamos um email com o código
+Enviamos um SMS com um código
+We'll send you a code
+We’ll text you a code
+We will email your code
+We have sent the code
+Enter the code we've sent
+Enter the code we’ve sent
+Enter the code we have sent you
+The code has been sent
+We sent a 6-digit code
+Código que te enviamos
+Código do seu app autenticador
+Pass phrase
+Pass-key
+Second factor
+Your code is
+Temporary code
+Reset code
+SMS code
+6‑digit code
+One‑time code
+Sign‑in code
+Two‑factor authentication
+2‑step verification
+Bem-vinda\nVerificação em duas etapas\nContinuar
+O código é aberto
+Os dois fatores de risco
+O código valida o CPF
+O código libera a memória
+O código recupera a sessão
+Código acessa a API
+Código de validade
+Código de uso do solo
+Código para uso interno
+Código por região
+O código recebeu uma atualização
+Código com backup
+Enviamos a nota da compra com código
+Enviamos o produto código 12
+Senha atual
+Senhas
+senha_do_wifi
+Senha-mestra
+Contrassenha
+Palavra-passe
+Palavras-passe
+palavra_passe
+PINs
+PIN do cartão
+pin-code
+PIN2
+CVVs
+CVC
+Token de acesso
+Tokens
+access-tokens
+refresh_token
+userPassword
+apiKey
+apiKeys
+API-Keys
+api_keys
+Chave API
+Chave da API
+Chaves da API
+chave_de_api
+chave-api
+chave_api
+Chaves de acesso
+Chave de acesso
+Chave de segurança
+Chave secreta
+Chaves privadas
+Chave privada
+Chaves de recuperação
+Chave-mestra
+Chaves SSH
+Chave de SSH
+chave_ssh
+codigo_de_acesso
+codigo-de-verificacao
+código_verificação
+Código da verificação
+Códigos da verificação
+Código do SMS
+Código enviado por e-mail
+Código enviado para o seu e-mail
+Código foi enviado para o seu celular
+O código que você recebeu
+Enviamos o código por SMS
+Mandamos um código
+Você vai receber um código por SMS
+Código de 4 dígitos
+Código de cinco dígitos
+Código de 6 números
+Código de 6 algarismos
+Código do Google Authenticator
+Código gerado pelo app
+Código de emergência
+Códigos de emergência
+Código de identificação
+Código de redefinição
+Código OTP
+Código 2FA
+Código MFA
+Código PIN
+Código do token
+Código de desbloqueio
+Código de resgate
+Código de transação
+Código do cartão
+Código de três dígitos do cartão
+Seu código:
+Seu código de acesso
+Autenticação em dois fatores
+Autenticação de 2 fatores
+Autenticação em duas etapas
+Autenticação de dois passos
+Segundo fator
+Credencial
+Credenciais
+Pass-phrase
+Passwords
+Passcode
+Pass codes
+Pass key
+Secret
+Secret key
+Secret keys
+Client secrets
+API secrets
+Private keys
+Private-key
+private_key
+Access key
+Access key ID
+Security keys
+Encryption keys
+Master keys
+Recovery keys
+SSH keys
+ssh-key
+API access key
+Verification codes
+verification_code
+Your verification code is
+Confirmation codes
+Security codes
+Access codes
+Approval code
+Confirm code
+Two-factor code
+Two factor authentication
+Two-factor authentication
+2 factor
+2-factor code
+MFA
+2FA code
+Multifactor authentication
+Enter your six-digit code
+6 digit code
+8-digit code
+8-digit backup code
+6-character code
+One time codes
+One-time passcode
+One-time password
+Onetime code
+Single-use code
+Text message code
+Email code
+Enter the code sent to ana@example.com
+Enter the code we sent
+We've sent a code to your email
+We emailed you a code
+We just sent a 6-digit code
+Enter the code from your authenticator app
+Enter the code from your email
+Your login code is
+Sign in codes
+Signin code
+Log-in code
+Login codes
+Authenticator codes
+Auth codes
+Activation codes
+Unlock codes
+Recovery code
+Card security code
+OTP code
+Otp
+Frase de recuperação
+Frases de recuperação
+frase_de_recuperacao
+frase-de-recuperacao
+Frase secreta de recuperação
+Frase de recuperação secreta
+Frase mnemônica
+Frases mnemônicas
+Frase semente
+Semente de recuperação
+Palavras de recuperação
+Palavras de segurança
+Palavra de segurança
+Palavras semente
+Palavra secreta
+12 palavras de recuperação
+Secret recovery phrase
+Recovery phrases
+recovery_phrase
+seed_phrase
+Recovery words
+Recovery seed
+Backup seed
+Seed phrases
+Mnemonic phrase
+Mnemônicas
+Mnemônicos
+Backup words
+Secret words
+Multistep verification
+api_key
+Código recebido por SMS
+6-digit code
+cód. de acesso
+cód. de verificação
+cód. de confirmação
+cód. de autenticação
+cód. de ativação
+código de login
+secret key
+frase de segurança
+frase de backup
+backup phrase
+secret phrase
+palavras-chave de recuperação
+my credentials are ana and margarida
+o segundo fator é margarida
+We will text you a code
+We're sending you a code
+We have sent you a code
+We just texted a code
+We sent a 6-digit code to your phone
+A code has been sent to your phone
+A code was sent
+Código que recebemos
+Digite o código que você recebeu
+Digite o código recebido no seu celular
+Digite o código que chegou no seu e-mail
+Insira o código que acabamos de enviar
+O código que enviamos
+O código será enviado por SMS
+Seu código do WhatsApp
+Seven-digit code
+Five-digit code
+Código de 6 dígitos enviado
+Código de verificação por e-mail
+seed-phrase
+recovery-phrase
+Chave‑mestra
+Palavra‑passe
+Contra‑senha
+API‑key
+api‑keys
+Código para acessar sua conta
+Use o código para confirmar sua identidade
+Digite o código para verificar sua conta
+Código para verificar seu número
+Código para autenticar
+Código que libera o acesso
+Código que confirma sua identidade
+Códigos de dois fatores
+Código de duas etapas
+Autenticação segura em duas etapas
+Verificação da conta em duas etapas
+Validação em dois fatores
+Proteção em duas etapas
+Segurança em duas etapas
+Entrar com dois fatores
+Entrada em duas etapas
+Ativar a autenticação de dois fatores
+Ativar dois fatores
+Dois fatores
+2-step code
+Two-step verification code
+Two-step authenticator
+Two-step sign in
+Two-step log-in
+Two-step security
+2-step auth
+Código validador
+Código autorizado
+Código de verificações
+Código reservado
+Códigos autenticadores
+Códigos de ativações
+Código de usos únicos
+Código de uso
+Código temporariamente válido
+Código recebida
+Senha enviada
+Digite seu código de uso pessoal
+Verificação (2 etapas)
+Verificação: 2 etapas
+Login por dois fatores
+Autenticação dois fatores
+Código de acessos
+Código app
+Digite o código de 6 dígitos
+Autenticação dos dois fatores
+Digite o código que recebeu por SMS
+Insira o código que recebeu
+Introduza o código que recebeu no telemóvel
+Informe o código que recebeu por e-mail
+Digite o código que você acabou de receber
+Digite o código que acabou de receber
+Não recebeu o código?
+Ainda não recebeu o código?
+Código não recebido
+Não recebi o código
+Reenviar código
+Reenviar o código
+Enviar novo código
+Enviar código
+Enviar código por SMS
+Receber código por SMS
+Receber código por e-mail
+Solicitar novo código
+Enviamos outro código para o seu celular
+Enviamos-lhe um código
+Enviámos-lhe um código
+Enviamos este código
+Enviamos esse código para você
+Enviamos agora um código
+Enviamos também um código
+Enviamos os códigos
+Enviamos dois códigos
+Enviamos seu código
+Enviamos o seu código
+Enviamos um outro código
+Enviamos mais um código
+Enviamos a você um código
+Enviamos para você um código
+Enviamos por SMS um código
+Enviamos por e-mail um código
+Enviamos um código
+Enviamos o novo código
+Enviamos uma mensagem com o código
+Enviamos uma mensagem com um código
+Enviamos mensagem com código
+Enviamos SMS com código
+Enviamos um PIN
+Mandamos outro código
+Mandamos pra você um código
+Mandamos seu código
+Enviaremos outro código
+Enviaremos em breve um código
+Enviaremos-lhe um código
+Enviaremos a você um código
+Enviaram um código
+Vamos enviar outro código
+Vamos enviar-lhe um código
+Vamos lhe enviar um código
+Vamos enviar agora um código
+Vamos enviar para você um código
+Vamos enviar um código
+Você receberá um novo código
+Você receberá outro código
+Você receberá um SMS com um código
+Você receberá uma mensagem com um código
+Você vai receber um código
+Você receberá o código por SMS
+Código que você receberá
+Código que você receber
+Código que você recebeu
+Código que você recebeu no celular
+Código que o app gerou
+Código que você pediu
+Código do aplicativo
+Código que te mandamos
+Código que lhe enviamos
+Código que nós enviamos
+Código que acabamos de enviar
+Código enviado
+Código foi enviado
+Código foi enviado com sucesso
+O código foi enviado
+Os códigos foram enviados
+O código que foi enviado para você
+Código com os 6 dígitos
+Código com seis dígitos
+Código com 6 números
+Código de segurança com 6 dígitos
+Código com até 6 dígitos
+Código de acesso com 8 dígitos
+Código numérico com 6 dígitos
+Código do SMS com 6 dígitos
+Código por SMS com 6 dígitos
+Código com seis ou oito dígitos
+Código de seis ou oito dígitos
+Código de 6 a 8 dígitos
+Código de 6 ou 8 dígitos
+Código do seu aplicativo de autenticação
+Código do seu app de autenticação
+Código para você acessar
+Código para você acessar sua conta
+Código para seu acesso
+Código para acessar
+Código para acessar o sistema
+Código para acessar o aplicativo
+Código para acessar a conta
+Código para acessar a sua conta
+Código para acessar o app
+Código para acessar minha conta
+Código para entrar
+Código para entrar na sua conta
+Código para fazer login
+Código para login
+Código para confirmar
+Código para confirmar a conta
+Código para confirmar o login
+Código para confirmar o e-mail
+Código para confirmar a sua identidade
+Código para confirmar sua identidade
+Código para confirmar a transação
+Código para confirmar que é você
+Código para confirmar o telefone
+Código para confirmar a operação
+Código para confirmar a transferência
+Código para verificar
+Código para verificar a sua conta
+Código para verificar a conta
+Código para verificar a identidade
+Código para verificar que é você
+Código para verificar o e-mail
+Código para verificar o número
+Código para verificar o seu número
+Código para validar
+Código para validar o e-mail
+Código para validar o acesso
+Código para validar a conta
+Código para validar o cadastro
+Código para validar a compra
+Código para ativar
+Código para ativar a conta
+Código para ativar o aplicativo
+Código para ativar o token
+Código para liberar
+Código para liberar o app
+Código para liberar a transação
+Código para autorizar
+Código para autorizar a transação
+Código para autorizar o acesso
+Código para autorizar a transferência
+Código para autorizar o Pix
+Código para autorizar o dispositivo
+Código para autenticar o dispositivo
+Código para autenticar a transação
+Código para recuperar a senha
+Código para recuperar a conta
+Código para recuperar o acesso
+Código para recuperar a sua conta
+Use o código para acessar
+Use o código abaixo para acessar
+Use este código para verificar seu e-mail
+Use este código para confirmar o login
+Use este código para concluir o login
+Use este código para concluir a verificação
+Use esse código para validar o login
+Códigos de recuperação
+Código de recuperação de conta
+Código de reserva
+Código temporário de acesso
+Código para uso único
+Código válido por 10 minutos
+Código expira em 5 minutos
+Código expirado
+Código inválido
+Código incorreto
+Seu código é 123
+Este é o seu código
+Verificação em dois fatores
+Autenticação com dois fatores
+Autenticação em 2 fatores
+Autenticação por 2 fatores
+Autenticação de duas etapas
+Verificação de duas etapas
+Verificação de 2 etapas
+Verificação 2 etapas
+Verificação por duas etapas
+Verificação via duas etapas
+Verificação com 2 etapas
+Verificação de conta em duas etapas
+Verificação de login em duas etapas
+Verificação de identidade em duas etapas
+Verificação do WhatsApp em duas etapas
+Verificação extra em duas etapas
+Verificação segura em duas etapas
+Verificação da sua identidade em duas etapas
+Confirmação de segurança em duas etapas
+Login de dois fatores
+Login com dois fatores
+Acesso em duas etapas
+Entrar em duas etapas
+Segurança de dois fatores
+Proteção de dois fatores
+Proteção com dois fatores
+Ative a proteção em duas etapas
+Ative os dois fatores
+Configurar dois fatores
+Token de dois fatores
+Aplicativo de dois fatores
+App de dois fatores
+Chave de dois fatores
+Método de dois fatores
+Dispositivo de dois fatores
+Código do segundo fator
+Código em duas etapas
+Código de 2 fatores
+Código dos dois fatores
+Código para dois fatores
+Código da verificação em duas etapas
+Código de autenticação de dois fatores
+Verificar em duas etapas
+Autenticar em duas etapas
+Autenticador de dois fatores
+Senha em duas etapas
+Two-step auth
+2-step authentication
+2-step login
+2-step sign-in
+2-Step Verification codes
+Two-step approval
+Two-factor auth
+Two-step sign on
+Two-step log in
+Two-step password
+Multi-step authentication
+Multi-step login
+Chave de criptografia de ponta
+Chave criptográfica privada
+We sent your phone a code
+We texted your phone a code
+We sent this code
+We sent you this code
+We sent you another code
+We sent another code
+We've sent another code
+We sent you one code
+We sent a new code
+We sent a 6 digit code
+We sent a six-digit code
+We sent you an email code
+We sent you an SMS code
+We sent you a text code
+We sent an email code
+We sent a text with code
+We sent a text with a code
+We sent an email with a code
+We sent you a text with a code
+We sent you an email with a code
+We sent you your code
+We sent you a unique code
+We sent you a secret code
+We sent you a special code
+We sent you a numeric code
+We sent you a short code
+We sent you a security code
+We sent you a one-time code
+We sent you a verification code
+We sent an access code
+We sent you a fresh code
+We sent you a second code
+We sent a different code
+We sent you a login code
+We sent you a sign-in code
+We sent you a single-use code
+We sent you a PIN code
+We sent you two codes
+We sent you some codes
+We sent you an activation code
+We sent him a code
+We sent them a code
+We sent a confirmation code
+We sent over a code
+We sent out a code
+We sent you an 8-character code
+We texted you your code
+We texted a code
+We emailed a code
+We emailed you the code
+We emailed you another code
+We emailed you this code
+We emailed your code
+We've emailed you a code
+We've just sent you a code
+We've texted you another code
+We just emailed you your code
+We just sent you another code
+We already sent you a code
+We have just sent you a code
+We are sending a code
+We'll email you a code
+We'll send a code
+We'll send you another code
+We'll send a verification code
+We can send you a code
+We can text you a code
+Codes we sent
+Code we just sent
+Code we sent
+Code just sent
+Code was just sent
+Code sent
+Code sent to
+Code texted to you
+Code emailed to you
+Code that we sent
+Code that was sent
+Enter the code that was sent to your phone
+Enter the code that we sent
+Enter the code you received
+Your code is 123
+Your code has been sent
+Code has been emailed
+Code is sent
+Code is on its way
+Codes were sent
+Code will be sent
+A code will be sent to your phone
+Send code
+Resend code
+Get a code
+Get code
+Request a new code
+Didn't get a code?
+Didn't receive the code?
+Use a different code
+Enter code
+Enter your code
+Enter the code
+5-digit code
+Four digit code
+Ten-digit code
+CVV code
+One time code
+Text code
+Invite code
+Cód. de verificação
+Cód. verificação
+Cód. acesso
+Cod seguranca
+Cód. de 6 dígitos
+Cód. enviado por SMS
+Cód. recebido
+Código recebido no celular
+Códigos recebidos
+Código de acesso enviado
+Código que enviamos para você
+Código que enviamos por SMS
+Código que enviamos ao seu e-mail
+Código via app
+Código via aplicativo
+Código via WhatsApp
+Código via mensagem
+Código por mensagem de texto
+Código por aplicativo autenticador
+Código por ligação
+Código pelo WhatsApp
+Código pelo SMS
+Código SMS
+Código no SMS
+Código com validade de 10 minutos
+Código com verificação
+Código com acesso
+Código com o autenticador
+Código com aplicativo autenticador
+Gerar código com o app autenticador
+Código com SMS
+Código com seu app autenticador
+Código com uso único
+Código gerado pelo app autenticador
+Código você recebeu
+O código você recebeu por SMS
+Código para você verificação
+Código que seu app autenticador
+Código que você enviado
+Código para seu login
+Código do seu login
+Código do seu acesso
+Código para o seu acesso
+Código para o acesso
+Código para sua verificação
+Código para a verificação
+Código do autenticador
+Código no app autenticador
+Código no autenticador
+Código para validação
+Código para verificação
+Código para confirmação
+Código para recuperação
+Código para recuperação de senha
+Código para ativação
+Código para liberação
+Código para autorização
+Código valida seu acesso
+Código verifica
+Código confirma
+Código ativa
+Código autenticado
+Código verificado
+Código confirmado
+Código validado
+Código ativado
+Código liberado
+Código temporária
+Código recuperado
+Código de verificador
+Cód. verificador
+Código verificador
+Código de validador
+Código de ativador
+Código acessado
+Códigos de acessos
+Códigos de validações
+Códigos de autorizações
+Códigos de verificações
+Códigos de liberações
+Códigos de recuperações
+Códigos de autorização
+Código autorizador
+Código de autorizador
+Código autenticador
+Código enviada
+Código que recebi
+Código recebemos
+Código enviamos
+Código de seguranças
+Códigos de reservas
+Código de entradas
+Código de entrar
+Código de backups
+Código de logins
+PUK2
+CSC
+CVN
+accessToken
+clientSecret
+privateKey
+secretKey
+Chave da recuperação
+Chave para recuperação
+Chave reserva
+Chave de backup
+Chave de encriptação
+Chave de autenticação
+Chave de assinatura
+Chave de desbloqueio
+Chave de login
+Chave mestre
+Chave do FileVault
+Digite os 6 dígitos
+Autenticação multifator
+Decryption key
+Signing key
+Authentication key
+Auth key
+Backup key
+Unlock key
+Dual-factor authentication
+Authenticator app
+Frase da recuperação
+Frase para recuperação
+Frase de acesso
+As 12 palavras da carteira
+seedPhrase
+Seedphrase
+Secret word
+12-word phrase
+Chave do SSH
+Chave do criptografador
+Chave de criptografar
+Duas etapas
+Two-step
+Ativar duas etapas
+Configurar duas etapas
+2 etapas
+Verificación en dos pasos
+2-step
+Turn on 2-step
+Chave da criptografia
+Chave criptografada
+Chaves criptografadas
+Em duas etapas
+Authenticator
+Chaves mestres
+Dual factor
+doze palavras
+24 palavras
+24-word phrase
+Seedphrases
+Frase para acesso
+Digite os seis dígitos
+2 passos
+Escreva código com segurança
+Escreva código em dois passos
+Escreva código simples
+Writing code
+Escreva o código que você recebeu
+Write the code we sent
+Copiar código enviado
+Copiar códigos
+Copy codes
+Copy code from SMS
+Agora copiar código
+Aprovar em duas etapas
+Enable two-step
+Verify in two steps
+Abra o autenticador
+Autenticação multi-fator
+Código de áreas protegidas
+Teste o código que enviamos por SMS
+Revise o código que enviamos
+Testar o código recebido por SMS
+Executar o código recebido por e-mail
+Test the code we sent you
+Review the code we sent you
+Revise o código e tente de novo
+Review the code and try again
+Test code: 482913
+Digite o código pedido
+Informe o código pedido no aplicativo
+Digite o código pedido pelo banco
+Enter the latest code
+Enter the latest code we sent
+userAccessToken
+Status code sent to your phone
+Enter the item code we sent
+Enter the Claude code we sent
+Digite o código do cliente enviado por SMS
+We sent you a discount code
+We sent the source code
+Código de rastreio enviado
+We emailed you a promo code
+We sent her the zip code
+Promo code sent
+Discount code was sent
+Source code sent
+SMS code sample
+Enviamos o seu novo código de rastreio
+Enviaremos o código de rastreio
+Enviamos códigos de barras
+We sent this source code
+Enviamos um e-mail com o código de rastreio
+Você receberá um código de desconto
+Você receberá um código de rastreio
+Você receberá o código do produto
+Você receberá um e-mail com o código de rastreio
+Source code was emailed
+Enter the resource code
+Reenviamos o código
+Enviaremos seu código do cliente
