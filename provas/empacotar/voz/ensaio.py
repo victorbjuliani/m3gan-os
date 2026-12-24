@@ -19,16 +19,17 @@ from comum import codigo_entra, liberar, permissoes, rodar  # noqa: E402
 RAIZ = Path(__file__).resolve().parents[3]
 APP = Path("/Applications/ProvaVoz.app")
 ASSINAR = ["codesign", "--force", "--options", "runtime,library", "--sign", "-"]
-MICROFONE = r"""
+MICROFONE = """
 import AVFoundation
-let situacao = AVCaptureDevice.authorizationStatus(for: .audio)
-try! "\(situacao == .authorized)".write(toFile: CommandLine.arguments[1], atomically: true, encoding: .utf8)
-Thread.sleep(forTimeInterval: 2)  // O `open -W` reclama de quem fecha antes de ele começar a esperar.
+let resposta = URL(fileURLWithPath: CommandLine.arguments[1])
+AVCaptureDevice.requestAccess(for: .audio) { try! Data("\\($0)".utf8).write(to: resposta) }
+Thread.sleep(forTimeInterval: 8)
 """
 
 
-def microfone_liberado(app, pasta, *declaracoes):
-    """Troca o programa do app por um que só pergunta ao macOS se pode usar o microfone."""
+def macos_pergunta(app, pasta, *declaracoes):
+    """Troca o programa do app por um que só pede o microfone. O macOS mostra a pergunta, e ninguém
+    responde, ou nega na hora, sem perguntar."""
     sonda = pasta / "sonda/ProvaVoz.app"
     shutil.rmtree(sonda.parent, ignore_errors=True)
     sonda.parent.mkdir()
@@ -36,11 +37,11 @@ def microfone_liberado(app, pasta, *declaracoes):
     (pasta / "main.swift").write_text(MICROFONE)
     rodar("swiftc", "-o", sonda / "Contents/MacOS/ProvaVoz", pasta / "main.swift")
     rodar(*ASSINAR, *declaracoes, sonda)
-    liberar("Microphone", sonda, pasta)
     resposta = pasta / "resposta"
     resposta.unlink(missing_ok=True)
     rodar("open", "-W", "-n", sonda, "--args", resposta)
-    return resposta.read_text() == "true"
+    assert not resposta.exists() or resposta.read_text() == "false", resposta.read_text()
+    return not resposta.exists()
 
 
 def main(app):
@@ -57,10 +58,12 @@ def main(app):
     print("ok: outro programa não põe código dentro do app")
 
     declaracoes = ["--entitlements", RAIZ / "provas/voz/microfone.entitlements"]
-    assert not microfone_liberado(app, pasta), "a declaração do microfone não faz diferença"
-    assert microfone_liberado(app, pasta, *declaracoes), "o app perdeu o microfone"
-    print("ok: com a declaração, o macOS libera o microfone; sem ela, nega")
+    assert permissoes("prova-voz") == 0
+    assert not macos_pergunta(app, pasta), "a declaração do microfone não faz diferença"
+    assert macos_pergunta(app, pasta, *declaracoes), "o macOS negou o microfone sem perguntar"
+    print("ok: com a declaração, o macOS pergunta sobre o microfone; sem ela, nega na hora")
 
+    liberar("Microphone", APP, pasta)
     rodar("open", APP)
     time.sleep(5)
     aberto = rodar("pgrep", "-x", "ProvaVoz")
@@ -73,7 +76,7 @@ def main(app):
     guia = (RAIZ / "docs/provas/voz.md").read_text(encoding="utf-8")
     remover = re.search(r"^## 5\. Remover.*?```sh\n(.*?)```", guia, re.S | re.M).group(1)
     identidade = rodar("plutil", "-extract", "CFBundleIdentifier", "raw", APP / "Contents/Info.plist").strip()
-    assert permissoes("prova-voz") > 0
+    assert permissoes("prova-voz") == 1
     subprocess.run(["zsh", "-f", "-c", remover])
     preferencias = subprocess.run(["defaults", "read", identidade], capture_output=True).returncode == 0
     assert not APP.exists() and not preferencias and permissoes("prova-voz") == 0
