@@ -28,9 +28,9 @@ extension Verbo {
 
 /// A marca do alvo de um passo: quatro colchetes em volta dele e, quando há, o verbo. As medidas
 /// são as do protótipo aprovado, em pontos, com a origem no canto de cima, à esquerda, e o y
-/// crescendo para baixo, como em `Lugar`.
+/// crescendo para baixo, como em `AreaDoMonitor`.
 public struct Mira: Equatable, Sendable {
-    /// O retângulo que leva um colchete em cada canto.
+    /// O retângulo que leva um colchete em cada canto. O traço fica todo por dentro dele.
     public var colchetes: CGRect
     /// O comprimento dos braços de cada colchete, na horizontal e na vertical.
     public var braco: CGSize

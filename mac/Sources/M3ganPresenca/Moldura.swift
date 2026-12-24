@@ -7,7 +7,7 @@ import Foundation
 
 /// A moldura do trabalho: uma linha fina em volta do monitor, abaixo da barra de menus, com fita
 /// zebrada só nos quatro cantos. As medidas são as do protótipo aprovado, em pontos, com a origem
-/// no canto de cima, à esquerda, e o y crescendo para baixo, como em `Lugar`.
+/// no canto de cima, à esquerda, e o y crescendo para baixo, como em `AreaDoMonitor`.
 public struct Moldura: Equatable, Sendable {
     /// Um canto da fita. O meio dela vai de `inicio` até `quina` e de lá até `fim`, com as pontas
     /// retas e a quina em esquadro.
@@ -25,8 +25,8 @@ public struct Moldura: Equatable, Sendable {
     public static let espessuraDoFio: CGFloat = 2
     public static let espessuraDaSombra: CGFloat = 4
     public static let larguraDaFita: CGFloat = 10
-    /// A largura de cada listra da fita, preta ou amarela. As listras correm a 45 graus, descendo
-    /// para a direita, e são contadas a partir da origem da área.
+    /// A largura de cada listra da fita, amarela ou preta. As listras correm a 45 graus, descendo
+    /// para a direita. Pela borda de cima da área, a partir da origem dela, a primeira é a amarela.
     public static let listra: CGFloat = 16
 }
 
