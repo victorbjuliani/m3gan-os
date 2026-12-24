@@ -7,45 +7,36 @@ import Percurso
 
 func avisar(_ texto: String) { FileHandle.standardError.write(Data((texto + "\n").utf8)) }
 
-func sair(_ texto: String) -> Never {
-    avisar(texto)
-    exit(1)
-}
+func sair(_ texto: String) -> Never { avisar(texto); exit(1) }
 
 guard CommandLine.arguments.count == 2 else {
     sair("Diga o app: o nome, como \"Microsoft Outlook\", ou a identidade, como com.apple.Safari.")
 }
 let citado = CommandLine.arguments[1]
-let porIdentidade = AppDoMac(nome: citado, identidade: citado)
-let app =
-    LeitorPorAcessibilidade.abertos(porIdentidade).isEmpty ? AppDoMac(nome: citado, identidade: nil) : porIdentidade
+let (porIdentidade, porNome) = (AppDoMac(nome: citado, identidade: citado), AppDoMac(nome: citado, identidade: nil))
 let pasta = URL.applicationSupportDirectory.appendingPathComponent("M3gan OS Contagem")
 
 do {
     let ajustes = try Ajustes(AcessibilidadeDoMac(), arquivo: pasta.appendingPathComponent("ajustes.json"))
     let leitura = Task {
-        var ajuste = Ajuste.semNecessidade
-        let abertos = LeitorPorAcessibilidade.abertos(app)
-        if abertos.count == 1, AcessibilidadeDoMac.precisa(abertos[0]) {
-            ajuste = try ajustes.ligar(em: abertos[0].processIdentifier)
-        }
+        let aberto = try await AppAberto.achar(porIdentidade, porNome)
+        let ajuste = AcessibilidadeDoMac.precisa(aberto.pid) ? try ajustes.ligar(em: aberto.pid) : .semNecessidade
         let leitor = LeitorPorAcessibilidade()
         let parou = try await Percurso.esperarParar {
             // Montando a janela, o app pode ficar um instante sem responder.
-            do { return try await leitor.percorrer(app).lido.itens.count } catch FaltaParaLer.semResposta { return nil }
+            do { return try await leitor.percorrer(aberto).lido.itens.count } catch FaltaParaLer.semResposta { return nil }
         }
-        // Dez vezes seguidas, para ver quanto o tempo varia. As contagens são da última.
+        // Dez vezes, para ver quanto o tempo varia. As contagens são da última.
         var leituras: [(segundos: Double, lido: Percurso)] = []
         for _ in 0..<10 {
             let inicio = ContinuousClock.now
-            let lido = try await leitor.percorrer(app).lido
+            let lido = try await leitor.percorrer(aberto).lido
             leituras.append(((ContinuousClock.now - inicio) / .seconds(1), lido))
         }
         var uso = rusage()
         getrusage(RUSAGE_SELF, &uso)
-        return Contagem(
-            leituras[9].lido, monitores: LeitorPorAcessibilidade.monitores(), segundos: leituras.map(\.segundos),
-            picoDeMemoriaMB: uso.ru_maxrss / 1_048_576, parouDeMudar: parou, ajuste: ajuste)
+        let (monitores, segundos, memoria) = (LeitorPorAcessibilidade.monitores(), leituras.map(\.segundos), uso.ru_maxrss / 1_048_576)
+        return Contagem(leituras[9].lido, monitores: monitores, segundos: segundos, picoDeMemoriaMB: memoria, parouDeMudar: parou, ajuste: ajuste)
     }
     // Ctrl+C, fechar o Terminal ou encerrar o programa.
     let sinais = [SIGINT, SIGHUP, SIGTERM].map { sinal in
@@ -75,8 +66,4 @@ do {
         avisar("A contagem pode estar incompleta. Veja no README o que cada campo quer dizer.")
     }
     withExtendedLifetime(sinais) {}
-} catch is CancellationError {
-    sair("Parei. Nada foi gravado.")
-} catch {
-    sair("\(error)")
-}
+} catch is CancellationError { sair("Parei. Nada foi gravado.") } catch { sair("\(error)") }

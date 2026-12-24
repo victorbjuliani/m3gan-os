@@ -140,8 +140,9 @@ struct LeituraNoMacTests {
         let app = try AppDeTeste()
         defer { app.fechar() }
         let leitor = LeitorPorAcessibilidade(teto: Teto(itens: 2))
+        let este = AppDoMac(nome: "x", identidade: app.identidade)
         let lido = try await comPaciencia {
-            try await leitor.percorrer(AppDoMac(nome: "x", identidade: app.identidade)).lido
+            try await leitor.percorrer(AppAberto.achar(este)).lido
         }
         #expect(lido.itens.count == 2 && lido.parada == .itens)
     }
@@ -156,6 +157,22 @@ struct LeituraNoMacTests {
             try await LeitorPorAcessibilidade().janela(de: AppDoMac(nome: "x", identidade: app.identidade))
         }
         #expect(ContinuousClock.now - inicio < .seconds(5))
+    }
+
+    @Test("A lista de apps vazia por um instante não é app fechado, e quem já foi achado não é procurado de novo")
+    func listaVazia() async throws {
+        let app = try AppDeTeste()
+        defer { app.fechar() }
+        let (este, nenhum) = (AppDoMac(nome: "x", identidade: app.identidade), AppDoMac(nome: "nenhum", identidade: nil))
+        var vezes = 0
+        let aberto = try await AppAberto.achar(nenhum, este) { um in
+            vezes += 1
+            return vezes < 5 ? [] : LeitorPorAcessibilidade.abertos(um)
+        }
+        #expect(aberto.pid == app.processo.processIdentifier && aberto.app.identidade == app.identidade)
+        #expect(try await comPaciencia { try await LeitorPorAcessibilidade().percorrer(aberto).titulo } == "Entrar na conta")
+        app.fechar()
+        await #expect(throws: FaltaParaLer.semResposta) { try await LeitorPorAcessibilidade().percorrer(aberto) }
     }
 
     @Test("Com dois apps iguais abertos, não escolhe um")

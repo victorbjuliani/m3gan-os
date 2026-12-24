@@ -29,7 +29,7 @@ O programa lê a janela da frente de um app e grava só números. Não usa a int
    provas/controle/.build/release/ContarJanela "Microsoft Outlook"
    ```
 
-   Se ele disser que o app não está aberto, use a identidade, que este comando mostra: `osascript -e 'id of app "Microsoft Outlook"'`.
+   Se ele disser que o app não está aberto, use a identidade no lugar do nome, copiada como este comando mostra, porque as maiúsculas contam: `osascript -e 'id of app "Microsoft Outlook"'`.
 
 3. Na primeira vez, ele pede a permissão de Acessibilidade para o Terminal, em Ajustes do Sistema, Privacidade e Segurança, Acessibilidade. Se o Terminal não estiver na lista, use o botão "+" e escolha-o na pasta Utilitários. Depois, rode de novo.
 4. Cada contagem leva uns 5 segundos e termina com o nome do arquivo, como `contagem-1.json`. Anote de qual app ele é: o arquivo não diz, de propósito.

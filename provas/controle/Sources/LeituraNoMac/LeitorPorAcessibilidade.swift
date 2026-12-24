@@ -8,16 +8,35 @@ public enum FaltaParaLer: Error, Equatable, CustomStringConvertible {
     public var description: String {
         switch self {
         case .permissao:
-            """
-            Falta a permissão de Acessibilidade. Abra Ajustes do Sistema, Privacidade e Segurança, \
-            Acessibilidade, e ligue o app de onde você rodou isto, como o Terminal. Depois, rode de \
-            novo. Nada foi lido.
-            """
+            "Falta a permissão de Acessibilidade. Nos Ajustes do Sistema, em Privacidade e Segurança, Acessibilidade, "
+                + "ligue o app de onde você rodou isto, como o Terminal. Depois, rode de novo. Nada foi lido."
         case .appFechado: "Este app não está aberto. Nada foi lido."
         case .doisAbertos: "Há mais de um app aberto com este nome. Feche um deles. Nada foi lido."
         case .semResposta: "O app não respondeu. Veja se ele está travado e tente de novo. Nada foi lido."
         case .janela: "Este app não tem uma janela aberta que eu possa ler. Nada foi lido."
         }
+    }
+}
+
+/// Um app achado uma vez. Quem faz várias leituras guarda este: a lista de apps do macOS às vezes vem
+/// atrasada ou vazia, e o processo não muda. Se o app fechar, a leitura diz que ele não respondeu.
+public struct AppAberto: Sendable {
+    public let pid: Int32
+    public let app: AppDoMac
+
+    /// Pela primeira das `formas` que achar algum. Insiste por 1 segundo.
+    public static func achar(
+        _ formas: AppDoMac..., em lista: (AppDoMac) -> [NSRunningApplication] = LeitorPorAcessibilidade.abertos
+    ) async throws -> Self {
+        for _ in 0..<5 {
+            if let abertos = formas.map(lista).first(where: { !$0.isEmpty }) {
+                guard abertos.count == 1 else { throw FaltaParaLer.doisAbertos }
+                let app = AppDoMac(nome: abertos[0].localizedName ?? "", identidade: abertos[0].bundleIdentifier)
+                return Self(pid: abertos[0].processIdentifier, app: app)
+            }
+            try await Task.sleep(for: .milliseconds(200))
+        }
+        throw FaltaParaLer.appFechado
     }
 }
 
@@ -27,26 +46,21 @@ public struct LeitorPorAcessibilidade: LeitorDoMac {
     private let permitido: @Sendable () -> Bool
 
     public init(teto: Teto = Teto()) { self.init(teto: teto) { AXIsProcessTrusted() } }
-
     init(teto: Teto = Teto(), permitido: @escaping @Sendable () -> Bool) {
         (self.teto, self.permitido) = (teto, permitido)
     }
 
     public func janela(de app: AppDoMac) async throws -> JanelaLida {
-        let lida = try await percorrer(app)
-        return JanelaLida(app: lida.app, titulo: lida.titulo, itens: lida.lido.itens, monitores: Self.monitores())
+        let aberto = try await AppAberto.achar(app)
+        let (titulo, lido) = try await percorrer(aberto)
+        return JanelaLida(app: aberto.app, titulo: titulo, itens: lido.itens, monitores: Self.monitores())
     }
 
-    /// As perguntas ao outro app podem demorar, e por isso saem da thread de quem chama. O app volta
-    /// com o nome e a identidade que o macOS dá a ele.
-    public func percorrer(_ app: AppDoMac) async throws -> (app: AppDoMac, titulo: String, lido: Percurso) {
+    /// As perguntas ao outro app podem demorar, e por isso saem da thread de quem chama.
+    public func percorrer(_ aberto: AppAberto) async throws -> (titulo: String, lido: Percurso) {
         guard permitido() else { throw FaltaParaLer.permissao }
-        let abertos = Self.abertos(app)
-        guard let aberto = abertos.first else { throw FaltaParaLer.appFechado }
-        guard abertos.count == 1 else { throw FaltaParaLer.doisAbertos }
-        let (pid, dele) = (aberto.processIdentifier, AppDoMac(nome: aberto.localizedName ?? app.nome, identidade: aberto.bundleIdentifier))
         let leitura = Task.detached { [teto] in
-            let raiz = NoDoMac(elemento: AXUIElementCreateApplication(pid))
+            let raiz = NoDoMac(elemento: AXUIElementCreateApplication(aberto.pid))
             NoDoMac.prazoCurto()
             do {
                 // Esta pergunta faz o Chrome mostrar a página.
@@ -54,16 +68,14 @@ public struct LeitorPorAcessibilidade: LeitorDoMac {
                 try Task.checkCancellation()
                 let daFrente = try raiz.no(kAXFocusedWindowAttribute) ?? raiz.no(kAXMainWindowAttribute)
                 try Task.checkCancellation()
-                let janela = try daFrente ?? raiz.nos(kAXWindowsAttribute).first
-                guard let janela else { throw FaltaParaLer.janela }
-                return (dele, try janela.titulo, try Percurso.ler(janela, teto: teto))
+                guard let janela = try daFrente ?? raiz.nos(kAXWindowsAttribute).first else { throw FaltaParaLer.janela }
+                return (try janela.titulo, try Percurso.ler(janela, teto: teto))
             } catch is SemResposta { throw FaltaParaLer.semResposta }
         }
         return try await withTaskCancellationHandler { try await leitura.value } onCancel: { leitura.cancel() }
     }
 
-    /// Pela identidade, se houver uma, ou pelo nome que o macOS mostra. A lista do `NSWorkspace` pode
-    /// atrasar em relação ao que está aberto, e por isso só serve ao nome.
+    /// Pela identidade, se houver uma, ou pelo nome que o macOS mostra.
     public static func abertos(_ app: AppDoMac) -> [NSRunningApplication] {
         if let identidade = app.identidade { return NSRunningApplication.runningApplications(withBundleIdentifier: identidade) }
         return NSWorkspace.shared.runningApplications.filter { $0.localizedName?.lowercased() == app.nome.lowercased() }

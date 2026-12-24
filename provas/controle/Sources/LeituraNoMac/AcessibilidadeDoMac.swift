@@ -9,9 +9,9 @@ public struct AcessibilidadeDoMac: Acessibilidade {
 
     public init() { NoDoMac.prazoCurto() }
 
-    public static func precisa(_ app: NSRunningApplication) -> Bool {
-        let electron = app.bundleURL?.appendingPathComponent("Contents/Frameworks/Electron Framework.framework")
-        return electron.map { FileManager.default.fileExists(atPath: $0.path) } ?? false
+    public static func precisa(_ pid: Int32) -> Bool {
+        let app = NSRunningApplication(processIdentifier: pid)?.bundleURL?.path ?? ""
+        return FileManager.default.fileExists(atPath: app + "/Contents/Frameworks/Electron Framework.framework")
     }
 
     public func processo(_ pid: Int32) -> Processo? {
