@@ -107,6 +107,8 @@ pub enum Motivo {
     SemAvaliacao,
     /// A tela mudou de novo entre a pergunta e o sim.
     TelaInstavel,
+    /// A pessoa disse sim, a ação foi feita, e a tela não mudou. Não dá para saber se funcionou.
+    SemResposta(String),
     /// A tarefa só segue com [`Resposta::Continuar`].
     Teto {
         teto: Teto,
@@ -125,6 +127,9 @@ impl Motivo {
                 format!("Tentei de dois jeitos e não consegui avançar. Parei neste passo: {passo}.")
             }
             Self::Recusado(motivo) => format!("Parei porque não posso fazer isto: {motivo}."),
+            Self::SemResposta(feita) => {
+                format!("Fiz isto e não vi a tela mudar: {feita}. Confira antes de pedir de novo.")
+            }
             Self::SemAvaliacao => "Parei porque não consegui checar o risco do passo.".into(),
             Self::Teto {
                 teto,
