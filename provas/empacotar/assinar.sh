@@ -1,7 +1,7 @@
 #!/bin/bash
 # Confere o app que a compilação entregou, assina e empacota de novo. Não executa nada do pacote.
-# Uso: assinar.sh <pacote.zip> <sha256> <nome do app> <identificador> <certificado.pem> <saida.zip> [protegido]
-# Protegido, o macOS não deixa outro programa pôr código dentro do app e usar as permissões dele.
+# Uso: assinar.sh <pacote.zip> <sha256> <nome do app> <identificador> <certificado.pem> <saida.zip> [declarações]
+# As declarações são o arquivo .entitlements do repositório, com o que o app pode pedir ao macOS.
 # A chave privada do certificado, em PEM, vem na variável CHAVE_DE_ASSINATURA.
 set -euo pipefail
 pacote=$1 sha256=$2 app=$3.app identificador=$4 saida=$6
@@ -20,7 +20,7 @@ falhar() {
 pasta=$(mktemp -d)
 chaveiro=$pasta/assinatura.keychain-db
 trap 'security delete-keychain "$chaveiro" 2>/dev/null || true; rm -rf "$pasta"' EXIT
-raiz=$PWD
+raiz=$PWD declaracoes=${7:+$PWD/$7}
 unzip -q "$pacote" -d "$pasta/pacote" && cd "$pasta/pacote" && [ -z "$(find . -type l)" ] ||
   falhar "o pacote tem um link ou não abre"
 # A conferência olha o que foi extraído, sem confiar no que o zip diz de si. Nada pode sobrar nem faltar.
@@ -46,6 +46,7 @@ security import "$pasta/identidade.p12" -k "$chaveiro" -P "$senha" -T /usr/bin/c
 security set-key-partition-list -S apple-tool:,apple: -s -k "$senha" "$chaveiro" >/dev/null
 # O codesign só procura a chave nos chaveiros da lista. Apagar este no fim o tira dela.
 security list-keychains -d user | xargs security list-keychains -d user -s "$chaveiro"
-codesign --force ${7:+--options runtime,library} --keychain "$chaveiro" --sign "$digital" "$app"
+# Assinado assim, o macOS não deixa outro programa pôr código dentro do app e usar as permissões dele.
+codesign --force --options runtime,library ${declaracoes:+--entitlements "$declaracoes"} --keychain "$chaveiro" --sign "$digital" "$app"
 cd "$raiz"
 ditto -c -k --norsrc --keepParent "$pasta/pacote/$app" "$saida"

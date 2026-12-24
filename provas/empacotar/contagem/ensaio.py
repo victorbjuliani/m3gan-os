@@ -17,28 +17,12 @@ import tempfile
 import time
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from comum import codigo_entra, liberar, permissoes, rodar  # noqa: E402
+
 RAIZ = Path(__file__).resolve().parents[3]
 APP = Path("/Applications/ContarJanela.app")
 DADOS = Path.home() / "Library/Application Support/M3gan OS Contagem"
-PERMISSOES = "/Library/Application Support/com.apple.TCC/TCC.db"
-
-
-def rodar(*comando):
-    return subprocess.run(comando, check=True, capture_output=True, text=True).stdout
-
-
-def liberar(pasta):
-    """Dá a Acessibilidade só ao app, presa à assinatura dele, como os Ajustes do Sistema."""
-    identidade = rodar("plutil", "-extract", "CFBundleIdentifier", "raw", APP / "Contents/Info.plist").strip()
-    requisito = rodar("codesign", "-d", "-r-", APP).split("=>", 1)[1].strip()
-    rodar("csreq", f"-r={requisito}", "-b", pasta / "requisito")
-    codigo = (pasta / "requisito").read_bytes().hex()
-    rodar(
-        "sudo", "sqlite3", PERMISSOES,
-        "INSERT OR REPLACE INTO access (service, client, client_type, auth_value, auth_reason, auth_version, csreq,"
-        " indirect_object_identifier_type, indirect_object_identifier, flags) VALUES"
-        f" ('kTCCServiceAccessibility', '{identidade}', 0, 2, 3, 1, X'{codigo}', 0, 'UNUSED', 0)",
-    )
 
 
 def contar(funcao, app, parar_quando=None, pode_acabar_antes=False):
@@ -63,22 +47,6 @@ def contar(funcao, app, parar_quando=None, pode_acabar_antes=False):
         time.sleep(0.05)
     assert apertou or pode_acabar_antes or not parar_quando, "a leitura acabou antes do Ctrl+C"
     return texto
-
-
-def codigo_entra(app, pasta):
-    """Tenta pôr uma biblioteca dentro do app, como faria outro programa atrás da permissão dele.
-
-    O Mac da CI roda sem a proteção de integridade do sistema. Nele, só a parte `library` da assinatura
-    barra a tentativa. Num Mac comum, a parte `runtime` barra também.
-    """
-    marca = pasta / "entrei"
-    marca.unlink(missing_ok=True)
-    fonte = pasta / "intruso.c"
-    fonte.write_text(f'#include <stdio.h>\n__attribute__((constructor)) void f(void) {{ fclose(fopen("{marca}", "w")); }}')
-    rodar("clang", "-dynamiclib", "-o", pasta / "intruso.dylib", fonte)
-    ambiente = {**os.environ, "DYLD_INSERT_LIBRARIES": str(pasta / "intruso.dylib")}
-    subprocess.run([app / "Contents/MacOS/ContarJanela", "nenhum"], env=ambiente, capture_output=True)
-    return marca.exists()
 
 
 def aberto():
@@ -127,7 +95,7 @@ def main(app, janela):
         assert gravados() == [] and diz.read_text() == "pronta\n", gravados()
         print("ok: sem a permissão, avisa e não lê nada")
 
-        liberar(pasta)
+        liberar("Accessibility", APP, pasta)
         texto = contar(funcao, "com.exemplo.janela")
         assert '"itensPorPapel"' in texto and gravados() == ["contagem-1.json"], (texto, gravados())
         assert diz.read_text() == "pronta\nligado\ndesligado\n", diz.read_text()
@@ -160,8 +128,7 @@ def main(app, janela):
         print("ok: quando o app volta, a contagem seguinte funciona e nenhum ajuste fica ligado")
 
         rodar("zsh", "-f", "-e", "-c", remover)
-        sobrou = rodar("sudo", "sqlite3", PERMISSOES, "SELECT count(*) FROM access WHERE client LIKE '%prova-contagem'")
-        assert not APP.exists() and not DADOS.exists() and sobrou.strip() == "0", sobrou
+        assert not APP.exists() and not DADOS.exists() and permissoes("prova-contagem") == 0
         print("ok: o passo 6 tira a permissão, os números e o app")
     finally:
         aberta.kill()
