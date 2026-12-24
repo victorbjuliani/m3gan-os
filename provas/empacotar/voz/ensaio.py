@@ -23,6 +23,7 @@ MICROFONE = r"""
 import AVFoundation
 let situacao = AVCaptureDevice.authorizationStatus(for: .audio)
 try! "\(situacao == .authorized)".write(toFile: CommandLine.arguments[1], atomically: true, encoding: .utf8)
+Thread.sleep(forTimeInterval: 2)  // O `open -W` reclama de quem fecha antes de ele começar a esperar.
 """
 
 
