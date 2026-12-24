@@ -100,7 +100,7 @@
             guard let textura = aparelho.makeTexture(descriptor: descricao) else { return nil }
             let tamanho = SIMD2(repeating: Float(lado))
             desenha(Medidor.poses[0].numeros(tamanho: tamanho), em: textura)?.waitUntilCompleted()
-            var medidor = Medidor()
+            var medidor = Medidor(preparo: 0)
             for pose in Medidor.poses {
                 let inicio = ProcessInfo.processInfo.systemUptime
                 guard let comandos = desenha(pose.numeros(tamanho: tamanho), em: textura)

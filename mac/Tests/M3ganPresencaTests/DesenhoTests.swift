@@ -86,4 +86,37 @@ struct UltimoDesenhoTests {
         #expect(!ultimo.pede(outro))
         #expect(ultimo.pede(desenhado))
     }
+
+    /// O que `falhou` responde a cada falha seguida com os mesmos números.
+    private func falhas(_ ultimo: inout UltimoDesenho, _ numeros: [Float], _ vezes: Int) -> [Bool] {
+        (0..<vezes).map { _ in ultimo.falhou(numeros) }
+    }
+
+    @Test("Um desenho que não saiu continua pedido, e vale tentar de novo até três vezes")
+    func falha() {
+        var ultimo = UltimoDesenho()
+        #expect(UltimoDesenho.tentativas == 3)
+        // Na quarta falha seguida, o rosto parado espera a próxima mudança.
+        let respostas = falhas(&ultimo, desenhado, 5)
+        #expect(respostas == [true, true, true, false, false])
+        #expect(ultimo.pede(desenhado))
+    }
+
+    @Test("A conta das falhas recomeça quando um desenho sai ou quando os números mudam")
+    func falhaRecomeca() {
+        let outro = Pose(.ouvindo).numeros(tamanho: [640, 480])
+        var ultimo = UltimoDesenho()
+        _ = falhas(&ultimo, desenhado, 4)
+        // Outros números são outro desenho, com as três tentativas dele.
+        let doOutro = falhas(&ultimo, outro, 4)
+        #expect(doOutro == [true, true, true, false])
+        // Voltar aos números de antes também recomeça.
+        let deVolta = falhas(&ultimo, desenhado, 4)
+        #expect(deVolta == [true, true, true, false])
+        // Depois de um desenho que saiu, a falha seguinte é a primeira de novo.
+        ultimo.desenhou(desenhado)
+        #expect(!ultimo.pede(desenhado))
+        let depois = falhas(&ultimo, desenhado, 4)
+        #expect(depois == [true, true, true, false])
+    }
 }
