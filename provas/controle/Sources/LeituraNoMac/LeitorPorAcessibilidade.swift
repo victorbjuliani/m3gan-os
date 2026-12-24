@@ -9,12 +9,18 @@ public enum FaltaParaLer: Error, Equatable, CustomStringConvertible {
         switch self {
         case .permissao:
             "Falta a permissão de Acessibilidade. Nos Ajustes do Sistema, em Privacidade e Segurança, Acessibilidade, "
-                + "ligue o app de onde você rodou isto, como o Terminal. Depois, rode de novo. Nada foi lido."
+                + "\(Self.quemLigar(Bundle.main.bundleURL)) Depois, rode de novo. Nada foi lido."
         case .appFechado: "Este app não está aberto. Nada foi lido."
         case .doisAbertos: "Há mais de um app aberto com este nome. Feche um deles. Nada foi lido."
         case .semResposta: "O app não respondeu. Veja se ele está travado e tente de novo. Nada foi lido."
         case .janela: "Este app não tem uma janela aberta que eu possa ler. Nada foi lido."
         }
+    }
+
+    /// Um app pede a permissão para si. Um programa solto usa a do app que o abriu.
+    static func quemLigar(_ programa: URL) -> String {
+        guard programa.pathExtension == "app" else { return "ligue o app de onde você rodou isto, como o Terminal." }
+        return "ligue só o \(programa.deletingPathExtension().lastPathComponent)."
     }
 }
 

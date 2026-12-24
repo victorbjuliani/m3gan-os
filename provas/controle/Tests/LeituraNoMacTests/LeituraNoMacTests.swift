@@ -134,6 +134,8 @@ struct LeituraNoMacTests {
             try await LeitorPorAcessibilidade(permitido: { false }).janela(de: AppDoMac(nome: "x", identidade: app.identidade))
         }
         #expect(FaltaParaLer.permissao.description.contains("Privacidade e Segurança"))
+        #expect(FaltaParaLer.quemLigar(URL(filePath: "/Applications/ContarJanela.app")) == "ligue só o ContarJanela.")
+        #expect(FaltaParaLer.quemLigar(URL(filePath: "/tmp/.build/debug")).contains("Terminal"))
     }
 
     @Test("O teto para a leitura de um app de verdade")
