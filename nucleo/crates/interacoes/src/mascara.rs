@@ -95,7 +95,7 @@ static REGRAS: LazyLock<Regras> = LazyLock::new(|| {
         entrar: regex(format!(r"\b(?:{ENTRAR})")),
         colado: regex(r"(\p{Ll})(\p{Lu})".into()),
         codigo: regex(r"\b(?:codigos?|cod|codes?)\b".into()),
-        chegou: regex(r"\b(?:(?:re)?envi(?:ad|amos|aremos)|receb[ei]|chegou|sms|(?:sent|received?|texted|emailed)\b)".into()),
+        chegou: regex(r"\b(?:(?:re)?envi(?:ad|amos|aremos)|receb[ei]|chegou|sms|sent|receiv|texted|emailed)".into()),
         codigo_de_acesso: regex(format!(
             r"\b(?:(?:{CODE_DE}) codes?|(?:codigos?|cod\.?) (?:(?:(?:de|p/|para|do seu) )?(?:{CODIGO_DE})|(?:de|com) (?:\d+|{UNIDADES}) digitos|(?:secreto|temporario|[uú]nico)s?|de (?:2|duas) etapas|para \w+ (?:[ao] )?(?:(?:minha|sua|seu) )?(?:acesso|conta|identidade|login)))\b"
         )),
