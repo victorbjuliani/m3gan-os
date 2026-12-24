@@ -396,28 +396,93 @@ async fn o_sim_vale_so_com_a_tela_inteira_igual() {
     assert!(rumo.starts_with("parar: Parei porque a tela"), "{rumo}");
 }
 
-/// Quando a lista anda, o item daquele lugar pode ser outro com o mesmo nome.
+/// Quando a lista muda, o item daquele lugar pode ser outro, ou ser para outra pessoa.
 #[tokio::test]
-async fn um_item_repetido_nao_vale_se_a_lista_mudou() {
-    let antes = tela("Entrada", &["Abrir", "Fatura", "Abrir"], "");
+async fn o_item_vale_so_com_a_lista_em_que_foi_escolhido() {
+    let antes = tela("Entrada", &["Abrir", "Fatura", "Abrir", "Toca | 1:07"], "");
     for (depois, rumo) in [
         (
-            tela("Entrada", &["Abrir", "Boleto", "Abrir", "Fatura"], ""),
+            tela("Entrada", &["Abrir", "Boleto", "Abrir", "Toca | 1:07"], ""),
+            "conferir true",
+        ),
+        // A lista encolheu.
+        (
+            tela("Entrada", &["Abrir", "Toca | 1:07"], ""),
             "conferir true",
         ),
         (
-            tela("Entrada", &["Abrir", "Fatura", "Abrir"], "1 nova"),
+            tela(
+                "Entrada",
+                &["Abrir", "Fatura", "Abrir", "Toca | 1:07", "Nova"],
+                "",
+            ),
+            "conferir true",
+        ),
+        (
+            tela(
+                "Entrada",
+                &["Abrir", "Fatura", "Abrir", "Toca | 1:07"],
+                "1 nova",
+            ),
             "agir: clicar no 1",
         ),
         (
-            tela("Entrada", &["Abrir", "Fatura", "Abrir | 2"], ""),
+            tela(
+                "Entrada",
+                &["Abrir", "Fatura", "Abrir | 2", "Toca | 1:07"],
+                "",
+            ),
+            "conferir true",
+        ),
+        // O relógio da música anda sozinho. Outra música, não.
+        (
+            tela("Entrada", &["Abrir", "Fatura", "Abrir", "Toca | 1:37"], ""),
             "agir: clicar no 1",
+        ),
+        (
+            tela("Entrada", &["Abrir", "Fatura", "Abrir", "Para | 1:07"], ""),
+            "conferir true",
         ),
     ] {
         let mut cena = cena(&[clicar(1), fim()]);
         cena.ler(&antes, 0, Resposta::Nenhuma).await;
-        assert_eq!(cena.ler(&depois, 100, Resposta::Nenhuma).await, rumo);
+        assert_eq!(cena.ler(&depois, 30_000, Resposta::Nenhuma).await, rumo);
     }
+}
+
+#[tokio::test]
+async fn o_papel_o_numero_e_a_hora_de_um_item_tambem_contam() {
+    let antes = tela("Entrada", &["Abrir", "Agora | 14:32:05"], "");
+    let mut papel = antes.clone();
+    papel.elementos[1].papel = "link".into();
+    let mut numero = antes.clone();
+    numero.elementos[1].numero = 9;
+    let andou = tela("Entrada", &["Abrir", "Agora | 14:32:35"], "");
+    for (depois, rumo) in [
+        (papel, "conferir true"),
+        (numero, "conferir true"),
+        (andou, "agir: clicar no 1"),
+    ] {
+        let mut cena = cena(&[clicar(1), fim()]);
+        cena.ler(&antes, 0, Resposta::Nenhuma).await;
+        assert_eq!(cena.ler(&depois, 30_000, Resposta::Nenhuma).await, rumo);
+    }
+}
+
+/// Rolar não depende da lista. O sim para rolar, sim: a pessoa respondeu sobre a tela parada.
+#[tokio::test]
+async fn rolar_vale_com_a_lista_mudada_se_ninguem_perguntou() {
+    let (a, outra) = (entrada(""), tela("Entrada", &["Abrir", "Nova"], ""));
+    let mut cena = cena(&[rolar(), fim()]);
+    cena.ler(&a, 0, Resposta::Nenhuma).await;
+    let rumo = cena.ler(&outra, 100, Resposta::Nenhuma).await;
+    assert_eq!(rumo, "agir: descer");
+
+    let mut cena = self::cena(&[clicar(1), rolar(), fim()]);
+    cena.seguir(&a).await;
+    let pergunta = "confirmar: descer [sem efeito: clicar no 1]";
+    assert_eq!(cena.seguir(&a).await, pergunta);
+    assert_eq!(cena.sim(&outra).await, "conferir false");
 }
 
 /// Um aviso fez "Enviar" parecer feito, ou o envio deu certo: nos dois casos, decidir enviar de
@@ -497,10 +562,15 @@ async fn a_acao_ja_feita_e_achada_pela_identidade_do_app() {
 async fn a_acao_ja_feita_e_achada_escrita_de_outro_jeito() {
     let teclas = |teclas: &str| acao("enviar", &format!(r#"{{"apertar": {teclas}}}"#));
     let abrir = |nome: &str| acao("enviar", &format!(r#"{{"abrir": "{nome}"}}"#));
-    let sem = entrada("");
+    let escrever = |item: u32, texto: &str| {
+        let escrever = format!(r#"{{"escrever": {{"item": {item}, "texto": "{texto}"}}}}"#);
+        acao("enviar", &escrever)
+    };
+    let itens = ["Para", "Abrir", "Enviar", "PARA"];
+    let sem = tela("Entrada", &itens, "");
     let com = |texto: &str| Tela {
         identidade: Some("com.apple.mail".into()),
-        ..entrada(texto)
+        ..tela("Entrada", &itens, texto)
     };
     let notas = Tela {
         app: "Notas".into(),
@@ -526,6 +596,26 @@ async fn a_acao_ja_feita_e_achada_escrita_de_outro_jeito() {
             com("1"),
             true,
         ),
+        (
+            teclas(r#"["cmd", "backspace"]"#),
+            teclas(r#"["⌘", "delete"]"#),
+            com("1"),
+            true,
+        ),
+        (
+            teclas(r#"["cmd", "delete"]"#),
+            teclas(r#"["cmd", "forwarddelete"]"#),
+            com("1"),
+            false,
+        ),
+        (
+            teclas(r#"["alt", "esc"]"#),
+            teclas(r#"["option", "escape"]"#),
+            com("1"),
+            true,
+        ),
+        (escrever(1, "oi"), escrever(1, "tchau"), com("1"), false),
+        (escrever(1, "oi"), escrever(4, "oi"), com("1"), true),
         (
             teclas(r#"["ctrl", "d"]"#),
             teclas(r#"["control", "d"]"#),
@@ -641,8 +731,32 @@ async fn a_tela_vazia_no_fim_do_prazo_nao_mostra_o_resultado() {
     cena.seguir(&a).await;
     let pergunta = "confirmar: descer [sem efeito: clicar no 1]";
     assert_eq!(cena.seguir(&vazia).await, pergunta);
+    assert_eq!(cena.feitos().0, ["clicar no 1 (a tela ficou vazia)"]);
     let historia = cena.conducao.historia();
     assert_eq!(historia, ["clicar no 1, mas não vi o resultado"]);
+
+    // Se ela volta igual, a primeira ação continua sem efeito.
+    let mut cena = self::cena(&[clicar(1), rolar(), rolar()]);
+    cena.seguir(&a).await;
+    assert_eq!(cena.seguir(&vazia).await, pergunta);
+    assert_eq!(cena.sim(&a).await, "olhar");
+    assert_eq!(cena.seguir(&a).await, pergunta);
+}
+
+/// Só o relógio andou: o clique não fez nada.
+#[tokio::test]
+async fn o_relogio_que_anda_nao_e_o_resultado() {
+    let mut cena = cena(&[clicar(1), rolar()]);
+    assert_eq!(cena.seguir(&entrada("14:32:05")).await, "agir: clicar no 1");
+    let mut rumo = "esperar".to_owned();
+    for segundo in 6..30 {
+        if rumo != "esperar" && rumo != "olhar" {
+            break;
+        }
+        let tela = entrada(&format!("14:32:{segundo:02}"));
+        rumo = cena.ler(&tela, 1000, Resposta::Nenhuma).await;
+    }
+    assert_eq!(rumo, "confirmar: descer [sem efeito: clicar no 1]");
 }
 
 /// O campo formatou o telefone, ou escondeu a senha. A tela mudou, e nada disso é dito errado.
@@ -671,8 +785,15 @@ async fn um_campo_que_muda_o_texto_nao_conta_como_tela_parada() {
     cena.seguir(&a).await;
     assert_eq!(cena.seguir(&depois).await, "agir: preencher");
     let outra = tela("Entrada", &["Abrir | 1 1987", "Enviar", "Senha"], "");
-    let parou = cena.seguir(&outra).await;
-    assert!(parou.starts_with("parar: "), "{parou}");
+    let parou =
+        "parar: Tentei de dois jeitos e não consegui avançar. Parei neste passo: preencher.";
+    assert_eq!(cena.seguir(&outra).await, parou);
+    // Depois de uma ação que deu certo, a parada não fala mais do campo.
+    let mut cena = self::cena(&[escrever(1), rolar(), "x".into(), "x".into()]);
+    cena.seguir(&a).await;
+    assert_eq!(cena.seguir(&depois).await, "agir: descer");
+    let parou = "parar: Parei porque não consegui planejar esta tarefa.";
+    assert_eq!(cena.seguir(&outra).await, parou);
 }
 
 /// Pausar a música com o botão e, sem ver mudança, com o espaço, faria ela voltar a tocar.
@@ -705,7 +826,8 @@ async fn a_reacao_que_chega_depois_do_prazo_tira_a_duvida() {
     }
     assert_eq!((rumo.as_str(), cena.pedidos()), ("olhar", 2));
     let depois = tela("Entrada", &["Abrir", "Ler", "Nova"], "");
-    assert_eq!(cena.seguir(&depois).await, "agir: clicar no 2");
+    // A decisão tomada antes da reação também já não vale.
+    assert_eq!(cena.seguir(&depois).await, "agir: clicar no 1");
 
     // Os mesmos itens em outra janela também são outra tela.
     let mut cena = self::cena(&[clicar(1), clicar(2), clicar(2)]);
@@ -835,7 +957,8 @@ async fn o_que_o_decisor_recusa_ou_nao_avalia_nao_segue() {
     }
 }
 
-/// Um decisor que só conhece o plano único não libera nada na condução.
+/// Um decisor que só conhece o plano único não libera nada na condução, nem abrir um app que a
+/// pessoa não citou.
 #[tokio::test]
 async fn o_decisor_sem_a_pergunta_nova_nao_libera_nada() {
     struct Antigo;
@@ -844,14 +967,16 @@ async fn o_decisor_sem_a_pergunta_nova_nao_libera_nada() {
             Ok(Risco::Livre)
         }
     }
-    let mut cena = cena(&[]);
-    let modelo = modelo(vec![plano(&[clicar(1)])], sem_escolha);
-    cena.conducao = ligar(modelo, Arc::new(Antigo), 40);
-    let rumo = cena.seguir(&entrada("")).await;
-    assert_eq!(
-        rumo,
-        "parar: Parei porque não consegui checar o risco do passo."
-    );
+    for resposta in [clicar(1), acao("abrir", r#"{"abrir": "Calendário"}"#)] {
+        let mut cena = cena(&[]);
+        let modelo = modelo(vec![plano(&[resposta])], sem_escolha);
+        cena.conducao = ligar(modelo, Arc::new(Antigo), 40);
+        let rumo = cena.seguir(&entrada("")).await;
+        assert_eq!(
+            rumo,
+            "parar: Parei porque não consegui checar o risco do passo."
+        );
+    }
 }
 
 fn no(app: &str, identidade: Option<&str>) -> Tela {

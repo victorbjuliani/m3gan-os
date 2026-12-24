@@ -109,6 +109,22 @@ impl Tela {
         self.elementos == vista.elementos && mesmo_texto(&self.texto, &vista.texto, passou)
     }
 
+    /// Se os itens são os mesmos, fora o relógio que anda num deles. Não serve para o sim da pessoa.
+    pub(crate) fn mesmos_itens(&self, vista: &Self, passou: Duration) -> bool {
+        // "1:07" também pode ser o tempo de uma música, em minutos e segundos.
+        let mesmo = |um: &str, visto: &str| {
+            mesmo_texto(um, visto, passou) || mesmo_texto(um, visto, passou * 60)
+        };
+        let mut pares = self.elementos.iter().zip(&vista.elementos);
+        self.elementos.len() == vista.elementos.len()
+            && pares.all(|(um, visto)| {
+                let detalhes = [um, visto].map(|item| item.detalhe.as_deref().unwrap_or_default());
+                (um.numero, &um.papel) == (visto.numero, &visto.papel)
+                    && mesmo(&um.nome, &visto.nome)
+                    && mesmo(detalhes[0], detalhes[1])
+            })
+    }
+
     pub(crate) fn tem_titulo(&self, titulo: &str) -> bool {
         palavras(&self.janela).contains(&palavras(titulo))
     }

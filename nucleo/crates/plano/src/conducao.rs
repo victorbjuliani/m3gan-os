@@ -125,6 +125,7 @@ enum Espera {
 }
 
 /// Uma ação, a tela em que ela foi decidida e a hora da leitura.
+#[derive(Clone)]
 struct Decidida {
     escolhida: Escolhida,
     vista: Tela,
@@ -151,6 +152,8 @@ pub struct Conducao {
     com_sim: Vec<(String, Tela, JaFeita)>,
     /// A última ação, se ela não mudou a tela.
     sem_efeito: Option<Decidida>,
+    /// A última ação de que não se viu o resultado.
+    travou: Option<String>,
     parado: u8,
     mudancas: u8,
     passos: u32,
@@ -176,6 +179,7 @@ impl Conducao {
             historia: Vec::new(),
             com_sim: Vec::new(),
             sem_efeito: None,
+            travou: None,
             parado: 0,
             mudancas: 0,
             passos: 0,
@@ -259,9 +263,7 @@ impl Conducao {
                 return Ok(Rumo::Parar(Motivo::SemResposta(feita.clone())));
             }
             if self.parado >= SEM_AVANCO {
-                let ultima = self.sem_efeito.as_ref();
-                let ultima = ultima.map(|ultima| ultima.escolhida.intencao.clone());
-                return Ok(Rumo::Parar(Motivo::SemAvanco(ultima)));
+                return Ok(Rumo::Parar(Motivo::SemAvanco(self.travou.clone())));
             }
             if self.mudancas >= MUDANCAS {
                 return Ok(Rumo::Parar(Motivo::TelaMudando));
@@ -286,8 +288,9 @@ impl Conducao {
                     }
                     Decisao::Fim => {
                         self.disse_fim = true;
-                        let assentou = self.assentou;
-                        return Ok(Rumo::Conferir { assentou });
+                        return Ok(Rumo::Conferir {
+                            assentou: self.assentou,
+                        });
                     }
                     Decisao::Invalida(porque) => {
                         self.parado += 1;
@@ -298,14 +301,16 @@ impl Conducao {
             };
             // O sim é para a tela que a pessoa viu, e não só para o item.
             let inteira = decidida.na_mesma_tela(tela, agora);
-            if !inteira && (confirmada.is_some() || !decidida.vale(tela)) {
+            if !inteira && (confirmada.is_some() || !decidida.vale(tela, agora)) {
                 self.mudancas += 1;
                 continue;
             }
             let escolhida = decidida.escolhida;
-            // A tela pode ter reagido depois do prazo.
+            // A tela pode ter reagido depois do prazo. Vazia, ela ainda não mostrou nada.
             let parada = |ultima: &mut Decidida| {
-                tela.mesma_janela(&ultima.vista) && tela.elementos == ultima.vista.elementos
+                let passou = agora.saturating_sub(ultima.hora);
+                tela.elementos.is_empty()
+                    || tela.mesma_janela(&ultima.vista) && tela.mesmos_itens(&ultima.vista, passou)
             };
             self.sem_efeito = self.sem_efeito.take_if(parada);
             // Sem efeito uma vez, a mesma ação na mesma tela não vai ter outro.
@@ -314,9 +319,9 @@ impl Conducao {
                 (&ultima.acao, &ultima.alvo) == (&escolhida.acao, &escolhida.alvo)
             }) {
                 self.parado += 1;
-                let Escolhida { intencao, .. } = escolhida;
-                let porque = "não repetido, porque não mudou a tela";
-                self.feitos.push(format!("({porque}: {intencao})"));
+                let intencao = escolhida.intencao;
+                let porque = format!("(não repetido, porque não mudou a tela: {intencao})");
+                self.feitos.push(porque);
                 continue;
             }
             match self.avaliar(escolhida, tela, agora, confirmada.take(), inteira) {
@@ -392,16 +397,18 @@ impl Conducao {
                 intencao: intencao.clone(),
                 mostrou,
             };
-            self.com_sim.push((chave(escolhida), vista.clone(), feita));
+            self.com_sim
+                .push((escolhida.acao.chave(None), vista.clone(), feita));
         }
         if provou {
             self.feitos.push(intencao.clone());
             self.historia.push(intencao);
-            (self.parado, self.mudancas, self.sem_efeito) = (0, 0, None);
+            (self.parado, self.mudancas, self.sem_efeito, self.travou) = (0, 0, None, None);
             return true;
         }
-        let sem_ver = format!("{intencao}, mas não vi o resultado");
-        self.historia.push(sem_ver);
+        self.historia
+            .push(format!("{intencao}, mas não vi o resultado"));
+        self.travou = Some(intencao.clone());
         self.parado += 1;
         // Um campo pode mudar o jeito do que foi escrito, como num telefone. Algo aconteceu.
         if cheia && !feita.na_mesma_tela(tela, agora) {
@@ -409,13 +416,10 @@ impl Conducao {
             self.feitos.push(format!("{intencao} ({mudou})"));
             return true;
         }
-        self.feitos.push(format!("{intencao} (a tela não mudou)"));
+        let como = ["ficou vazia", "não mudou"][usize::from(cheia)];
+        self.feitos.push(format!("{intencao} (a tela {como})"));
         self.encerrada = com_sim.then_some(intencao);
-        self.sem_efeito = Some(Decidida {
-            escolhida: escolhida.clone(),
-            vista: tela.clone(),
-            hora: agora,
-        });
+        self.sem_efeito = Some(feita.clone());
         true
     }
 
@@ -449,7 +453,8 @@ impl Conducao {
             Ok(Risco::Confirmar(motivo)) => Some(motivo),
             Ok(Risco::Livre) => None,
         };
-        let (esta, abre) = (chave(&escolhida), matches!(escolhida.acao, Acao::Abrir(_)));
+        let acao = &escolhida.acao;
+        let (esta, abre) = (acao.chave(None), matches!(acao, Acao::Abrir(_)));
         let mut antes = self.com_sim.iter().rev();
         let ja_feita = antes.find(|(chave, onde, _)| {
             // Abrir é o mesmo em qualquer app.
@@ -494,27 +499,17 @@ impl Decidida {
         tela.mesma_janela(&self.vista) && tela.e_a_mesma(&self.vista, passou)
     }
 
-    /// Se a decisão ainda serve para uma tela que mudou um pouco. O item precisa estar onde
-    /// estava e ser o único assim. Uma tecla cai no que estiver em foco, e por isso não serve.
-    fn vale(&self, tela: &Tela) -> bool {
-        let (acao, mudou) = (&self.escolhida.acao, tela.elementos != self.vista.elementos);
-        let serve = match &self.escolhida.alvo {
-            Some((posicao, alvo)) => {
-                let iguais = tela.elementos.iter();
-                let iguais = iguais.filter(|item| item.descricao() == alvo.descricao());
-                tela.elementos.get(*posicao) == Some(alvo) && !(mudou && iguais.count() > 1)
-            }
-            None => !matches!(acao, Acao::Apertar(_)),
+    /// Se a decisão ainda serve para uma tela que mudou um pouco. O item só vale com a lista em que
+    /// foi escolhido. Uma tecla cai no que estiver em foco, e por isso pede a tela inteira.
+    fn vale(&self, tela: &Tela, agora: Duration) -> bool {
+        let passou = agora.saturating_sub(self.hora);
+        let serve = match &self.escolhida.acao {
+            Acao::Abrir(_) | Acao::Rolar(_) => true,
+            Acao::Clicar(_) | Acao::Escrever { .. } => tela.mesmos_itens(&self.vista, passou),
+            Acao::Apertar(_) => false,
         };
         serve && tela.mesma_janela(&self.vista)
     }
-}
-
-/// O que faz duas ações serem a mesma. O app é conferido à parte.
-fn chave(escolhida: &Escolhida) -> String {
-    escolhida
-        .acao
-        .chave(escolhida.acao.alvo().unwrap_or_default())
 }
 
 /// O que a tela de depois mostra que a de antes não mostrava: o título novo, o texto de um item

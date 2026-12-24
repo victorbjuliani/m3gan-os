@@ -1,5 +1,6 @@
 //! O passo que o modelo escreve, um por linha, em JSON.
 
+use freefall_gate::keys::reported_name;
 use serde::Deserialize;
 
 use crate::tela::{palavras, sem_caixa};
@@ -51,21 +52,18 @@ impl Acao {
         }
     }
 
-    /// O que faz duas ações serem a mesma, com o alvo de nome `alvo`: não entram a caixa, a ordem
-    /// das teclas nem o outro nome de uma tecla.
-    pub(crate) fn chave(&self, alvo: &str) -> String {
+    /// O que faz duas ações serem a mesma, com o alvo de nome `achado` ou o que ela cita: não entram
+    /// a caixa, a ordem das teclas nem o outro nome de uma tecla.
+    pub(crate) fn chave(&self, achado: Option<&str>) -> String {
+        let alvo = achado.or(self.alvo()).unwrap_or_default();
         match self {
             Self::Abrir(nome) => format!("abrir {}", sem_caixa(nome)),
             Self::Clicar(_) => format!("clicar {}", sem_caixa(alvo)),
             Self::Escrever { texto, .. } => format!("escrever {}: {texto}", sem_caixa(alvo)),
             Self::Apertar(teclas) => {
-                let tecla = |tecla: &String| match sem_caixa(tecla).as_str() {
-                    "return" => "enter".into(),
-                    "command" => "cmd".into(),
-                    "control" => "ctrl".into(),
-                    tecla => tecla.to_owned(),
-                };
-                let mut teclas: Vec<String> = teclas.iter().map(tecla).collect();
+                // Os mesmos nomes que as regras de risco usam: "backspace" e "delete" são a mesma.
+                let nomes = teclas.iter().map(|tecla| reported_name(tecla, false));
+                let mut teclas: Vec<_> = nomes.collect();
                 teclas.sort();
                 format!("apertar {}", teclas.join(" "))
             }
@@ -94,12 +92,11 @@ impl Passo {
     /// O que identifica o passo que falhou em `lugar`: não entram a intenção, a caixa do alvo
     /// nem a ordem das teclas. `achado` é o elemento em que ele foi feito.
     pub(crate) fn falha(&self, lugar: &Tela, achado: Option<&Elemento>) -> Falha {
-        let com = |alvo: &str| self.acao.chave(alvo);
         let abre = matches!(self.acao, Acao::Abrir(_));
         Falha {
             app: (!abre).then(|| (lugar.app.clone(), lugar.identidade.clone())),
-            escrito: com(self.acao.alvo().unwrap_or_default()),
-            achado: achado.map(|achado| (com(&achado.nome), achado.descricao())),
+            escrito: self.acao.chave(None),
+            achado: achado.map(|um| (self.acao.chave(Some(&um.nome)), um.descricao())),
         }
     }
 }
