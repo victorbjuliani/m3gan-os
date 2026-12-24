@@ -1,0 +1,130 @@
+import Foundation
+import Leitura
+import M3ganNucleo
+
+@testable import Simulacao
+
+let correio = AppDoMac(nome: "Correio", identidade: "com.exemplo.correio")
+let agenda = AppDoMac(nome: "Agenda", identidade: "com.exemplo.agenda")
+let principal = Monitor(nome: "Tela do Mac", lugar: Retangulo(x: 0, y: 0, largura: 1440, altura: 900))
+
+func botao(_ nome: String, detalhe: String? = nil, em lugar: Retangulo? = nil) -> ItemLido {
+    .controle("botão", nome, detalhe: detalhe, lugar: lugar)
+}
+
+func passo(_ intencao: String, _ acao: String, _ efeito: String) -> String {
+    #"{"intencao": "\#(intencao)", "acao": \#(acao), "efeito": \#(efeito)}"#
+}
+
+let abrirMensagem = passo("abrir a mensagem", #"{"clicar": "Abrir"}"#, #"{"aparece": "Lida"}"#)
+let arquivar = passo("arquivar", #"{"clicar": "Arquivar"}"#, #"{"aparece": "Arquivada"}"#)
+let enviar = passo("enviar", #"{"clicar": "Enviar"}"#, #"{"aparece": "Enviada"}"#)
+
+/// Um Mac de mentira. Conta cada leitura e guarda de quem foi.
+actor MacDeMentira: LeitorInventado {
+    private var itens: [ItemLido]
+    /// O que as próximas leituras mostram, antes de voltar a `itens`.
+    private var antes: [[ItemLido]] = []
+    private var preso = false
+    /// Uma leitura do macOS termina mesmo depois de cancelada.
+    private var surdo = false
+    private var perguntaPresa = false
+    private var falha = false
+    private var naFrente: AppDoMac?
+    private(set) var lidos: [AppDoMac] = []
+    private(set) var perguntados: [String] = []
+    private let apps: [String: AppDoMac]
+
+    init(_ itens: [ItemLido], apps: [String: AppDoMac] = [:]) {
+        self.itens = itens
+        self.apps = apps
+    }
+
+    struct SemJanela: Error, CustomStringConvertible {
+        var description: String { "Não achei a janela do app." }
+    }
+
+    func mostrar(_ itens: [ItemLido]) { self.itens = itens }
+    func mostrar(antes: [[ItemLido]]) { self.antes = antes }
+    func prender(_ sim: Bool, surdo: Bool = false) { (preso, self.surdo) = (sim, surdo) }
+    func prenderPergunta(_ sim: Bool) { perguntaPresa = sim }
+    func falhar(_ sim: Bool) { falha = sim }
+    func trocarAFrente(_ app: AppDoMac) { naFrente = app }
+
+    func janela(de app: AppDoMac) async throws -> JanelaLida {
+        lidos.append(app)
+        while preso {
+            if surdo { await Task.yield() } else { try await Task.sleep(for: .milliseconds(1)) }
+        }
+        if falha { throw SemJanela() }
+        let agora = antes.isEmpty ? itens : antes.removeFirst()
+        return JanelaLida(app: naFrente ?? app, titulo: "Entrada", itens: agora, monitores: [principal])
+    }
+
+    func quemAbre(_ citado: String) async -> AppDoMac? {
+        perguntados.append(citado)
+        while perguntaPresa { await Task.yield() }
+        return apps[citado]
+    }
+}
+
+/// Um teclado em que "[" sai com Option e "=", com Shift. Não tem "ß".
+struct TecladoDeMentira: Teclado {
+    let nome = "Inventado"
+
+    func combinacao(para caractere: String) -> Combinacao? {
+        switch caractere {
+        case "[": Combinacao(tecla: "5", option: true)
+        case "=": Combinacao(tecla: "0", shift: true)
+        case "ß": nil
+        default: Combinacao(tecla: caractere.uppercased())
+        }
+    }
+}
+
+@MainActor
+struct Cena {
+    let mac: MacDeMentira
+    let provedor: ProvedorDeProva
+    let simulador: Simulador
+
+    init(
+        _ plano: [String], _ itens: [ItemLido], preparo: Preparo = .responder, bloqueio: Bloqueio = Bloqueio(),
+        apps: [String: AppDoMac] = [:], limite: Double? = nil
+    ) throws {
+        mac = MacDeMentira(itens, apps: apps)
+        provedor = try ProvedorDeProva(preparo: preparo, plano: plano)
+        let modelo = "claude-haiku-5-5"
+        let cerebro = try provedor.cerebro(
+            configuracao: ConfiguracaoDoCerebro(
+                modeloDoPlano: modelo, modeloDaEscolha: modelo, limites: [modelo: 0.9],
+                modeloDaConferencia: modelo, limiteDaConferencia: limite))
+        simulador = Simulador(
+            cerebro: cerebro, leitor: mac, teclado: TecladoDeMentira(), bloqueio: bloqueio,
+            intervalo: .milliseconds(20), memoriaMB: { 42 })
+    }
+
+    /// Começa e aceita o envio.
+    func comecar(_ comando: String = "cuida da mensagem", em app: AppDoMac = correio) {
+        simulador.comecar(comando, em: app)
+        simulador.aceitarEnvio()
+    }
+
+    /// Espera a vez da pessoa ou o fim, por até 10 segundos.
+    func parada() async throws -> Momento {
+        for _ in 0..<2000 {
+            switch simulador.estado {
+            case .pensando, .esperandoOApp: try await Task.sleep(for: .milliseconds(5))
+            default: return simulador.estado
+            }
+        }
+        return simulador.estado
+    }
+
+    /// A pessoa faz o passo, a janela muda, e o simulador segue.
+    func fazer(_ itens: [ItemLido]) async throws -> Momento {
+        await mac.mostrar(itens)
+        simulador.fiz()
+        return try await parada()
+    }
+}

@@ -95,14 +95,17 @@ async fn o_plano_inteiro_chega_antes_do_primeiro_passo_e_nao_libera_nada() {
 async fn a_tarefa_segue_passo_a_passo_ate_o_fim() {
     let (tarefa, _) = tarefa("lê a mensagem", vec![plano(&[PASSO, ROLAR])]);
     let andamento = ler(&tarefa, &tela("Entrada", &["Abrir"], ""), None).await;
-    assert_eq!(andamento.faltam.len(), 2);
+    assert_eq!((andamento.faltam.len(), andamento.provados), (2, 0));
+    // O alvo vem junto para mostrar, sem tirar a ação.
+    assert!(matches!(&andamento.agora, Agora::Agir { alvo: Some(alvo), .. } if alvo.numero == 1));
     let execucao = liberado(andamento).tirar_se(false).unwrap();
     assert!(execucao.acao == Acao::Clicar("Abrir".into()));
     assert_eq!(execucao.alvo.unwrap().numero, 1);
 
     let lida = tela("Entrada", &["Abrir"], "Lida");
     let andamento = assentar(&tarefa, &lida).await;
-    assert_eq!(andamento.faltam.len(), 1);
+    assert_eq!((andamento.faltam.len(), andamento.provados), (1, 1));
+    assert!(matches!(&andamento.agora, Agora::Agir { alvo: None, .. }));
     let execucao = liberado(andamento).tirar_se(false).unwrap();
     assert!(execucao.acao == Acao::Rolar(3));
     assert!(execucao.alvo.is_none());
