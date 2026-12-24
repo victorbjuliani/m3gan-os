@@ -969,6 +969,17 @@ async fn o_que_a_regra_escondeu_nao_vale_como_sumido() {
             com("Notas", &botoes, "Saldo oculto: 482913"),
             com("Notas", &botoes, "Saldo oculto: 482913\nDigite sua senha"),
         ),
+        // Sem os colchetes, em qualquer das palavras.
+        (
+            "Item oculto oculto1",
+            com("Notas", &botoes, "Item oculto 482913"),
+            com("Notas", &botoes, "Item oculto 482913\nDigite sua senha"),
+        ),
+        (
+            "oculto1 oculto",
+            com("Notas", &botoes, "482913 oculto"),
+            com("Notas", &botoes, "482913 oculto\nDigite sua senha"),
+        ),
         (
             "Pedido [oculto]",
             com("Notas", &botoes, "Pedido 482913\nDigite sua senha"),
@@ -1002,16 +1013,11 @@ async fn o_que_a_regra_escondeu_nao_vale_como_sumido() {
         let (qual, esperado, veio) = caso.unwrap();
         assert_eq!(veio, esperado, "{qual}");
     }
-    // "Oculto" sem um número é uma palavra comum.
-    let oculto = com("Notas", &botoes, "Item oculto");
-    assert!(
-        provou(
-            "Item oculto",
-            oculto,
-            com("Notas", &botoes, "Digite sua senha")
-        )
-        .await
-    );
+    // "Oculto" sem um número colado é uma palavra comum.
+    for comum in ["Item oculto", "Oculto 2 de 5"] {
+        let [antes, depois] = [comum, "Digite sua senha"].map(|texto| com("Notas", &botoes, texto));
+        assert!(provou(comum, antes, depois).await, "{comum}");
+    }
     // Outra palavra que começa igual não é o texto do plano.
     let anabela = com("Notas", &botoes, "Anabela\nDigite sua senha");
     assert!(provou("Ana", com("Notas", &botoes, "Ana"), anabela).await);
