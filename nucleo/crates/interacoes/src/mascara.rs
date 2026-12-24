@@ -36,6 +36,18 @@ const CODIGO_DE: &str = "acesso|ativacao|autenticacao|autorizacao|backups?|confi
     entrada|liberacao|login|recuperacao|reserva|seguranca|uso [uú]nico|validacao|verificacao";
 const CODE_DE: &str = "access|activation|auth|authentication|authorization|backup|confirmation|digit|\
     log ?in|one time|pass|recovery|reset|security|sign in|temporary|unlock|verification|verify";
+/// As palavras que, no rótulo de um campo, falam de um segredo em qualquer lugar de um nome colado,
+/// como em "alterarsenha", e os nomes comuns que começam por uma delas ou a têm dentro.
+const DENTRO: &str = "cart(?:ao|oes)|codigo|secret|segredo|senha|token";
+const COMUNS_COM_ELAS: &str = "resenha|(?:re)?desenh|secretar[iy]|tokeni[sz]";
+/// Estas contam inteiras, ou coladas a outra ou a uma de [`JUNTO`]: "Ricardo" tem "card", "Codec" tem
+/// "code", e nomes assim não acabam. Colada a uma palavra fora de [`JUNTO`], ela não é reconhecida.
+const DE_CAMPO: &str = "cards?|cardno|chaves?|codes?|cods?|keys?|palavrapasse|pwds?";
+const JUNTO: &str = "(?:de)?(?:acesso|credito|debito|seguranca|verificacao)|access|activation|api|atual|\
+    auth|backup|client|confirm(?:a|ar|ation|e)?|credit|current|cv[cv]|d[ao]|debit|digite|id|info|\
+    license|login|master|mestra|meu|mfa|minha|my|new|nov[ao]|num|number|n[uú]mero|old|otp|pin|pix|\
+    privada|private|recovery|refresh|repetir|repita|security|session|signing|sms|ssh|sua|user|usuario|\
+    verification|wifi";
 /// Os usos de "código" e de "code" que não são um segredo. Os outros, na dúvida, contam: "Escreva o
 /// código" pode vir antes de "que enviamos".
 const DEPOIS_DE_CODIGO: &str = "fonte|postal|civil|penal|tributario|fiscal|aberto|limpo|promocional|\
@@ -60,6 +72,11 @@ struct Regras {
     chegou: Regex,
     codigo_de_acesso: Regex,
     codigo_comum: Regex,
+    /// O que, num rótulo de campo, também pode ser de um segredo.
+    de_campo: Regex,
+    comuns_do_campo: Regex,
+    /// "SMSCode" e "Code1".
+    sigla_ou_numero: Regex,
     /// As palavras que abrem uma carteira ou uma conta.
     frase: Regex,
     /// Palavras comuns, que só contam com um indício de que o segredo está no pedido.
@@ -102,6 +119,11 @@ static REGRAS: LazyLock<Regras> = LazyLock::new(|| {
         codigo_comum: regex(format!(
             r"\b(?:(?:codigos?|cod\.?) (?:{DEPOIS_DE_CODIGO})|(?:{ANTES_DE_CODIGO}) de codigos?|(?:{ANTES_DE_CODE}) codes?|codes? (?:{DEPOIS_DE_CODE}))\b|^(?:copiar codigo|copy code)$|\b(?:(?:execut|revis|test)\w*(?: d?[oe])? codigos?|(?:review|run|test)\w*(?: the)? codes?)(?:$| (?:abaixo|below)\b)"
         )),
+        de_campo: regex(format!(
+            r"\b(?:{JUNTO})*(?:{DE_CAMPO})(?:{JUNTO}|{DE_CAMPO})*\b|{DENTRO}|\bcart\.|\bcc ?n(?:[oº]|[uú]m\w*|b?r|ro)\b"
+        )),
+        comuns_do_campo: regex(format!(r"\b(?:{COMUNS_COM_ELAS})")),
+        sigla_ou_numero: regex(r"(\p{Lu})(\p{Lu}\p{Ll})|(\p{L})(\d)".into()),
         frase: regex(
             r"\b(?:mnem[oô]nic(?:s|[ao]s?)?|(?:frases?|palavras?)(?: chave)? (?:(?:d[ae]|para) (?:acesso|recuperacao|seguranca|backup)|secretas?|semente)|semente de recuperacao|(?:seed|recovery|secret|backup) ?(?:phrases?|words)|(?:12|24|doze) palavras|(?:12|24) word|(?:recovery|backup) seed)\b"
                 .into(),
@@ -221,6 +243,19 @@ pub fn fala_de_segredo(texto: &str) -> bool {
             REGRAS.codigo.is_match(&resto)
                 && palavras.any(|uma| !uma.is_empty() && !REGRAS.codigo.is_match(uma))
         })
+}
+
+/// Se é o rótulo de um campo que pode guardar um segredo. Num campo, "Código", "Chave" e "Cartão"
+/// sozinhos também contam, e "Palavra-chave", que em Portugal é uma senha. "Cc" é a cópia de um
+/// e-mail.
+pub fn rotula_segredo(texto: &str) -> bool {
+    let separado = REGRAS.sigla_ou_numero.replace_all(texto, "$1$3 $2$4");
+    let de_campo = |linha: &str| {
+        let resto = REGRAS.comuns_do_campo.replace_all(linha, " ");
+        REGRAS.de_campo.is_match(&resto)
+    };
+    let conta = |texto: &str| fala_de_segredo(texto) || alguma_linha(texto, de_campo);
+    conta(texto) || conta(&separado)
 }
 
 /// Se o texto fala de uma frase de recuperação. Cada palavra dela é comum, e nenhuma regra acha
