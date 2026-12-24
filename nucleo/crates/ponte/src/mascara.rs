@@ -35,10 +35,11 @@ fn esta_em(um: &str, lista: &str) -> bool {
     lista.split('|').any(|outro| outro == um)
 }
 
-/// Em bytes, para os nomes e, à parte, para o conteúdo. É conferido antes de qualquer busca.
+/// Em bytes, para os nomes e, à parte, para o conteúdo. É conferido antes da busca por segredos.
+/// Também é o máximo de conteúdo de campos que se procura no resto da tela.
 const TETO: usize = 64 * 1024;
-/// Em bytes. Um campo com mais do que isto guarda um texto, e não uma senha que um botão repita.
-const MAIOR_SENHA: usize = 1024;
+/// Quantas palavras seguidas a procura do conteúdo de um campo compara.
+const SEGUIDAS: usize = 32;
 
 const COFRE: &str = "Parei porque este app guarda senhas, e eu não leio a janela dele. Faça esta \
     parte você.";
@@ -57,8 +58,8 @@ const GRANDE: &str = "Esta janela tem texto demais, então só li os nomes de bo
 pub(crate) struct Mascara {
     resumo: RandomState,
     numeros: HashMap<u64, usize>,
-    /// O app e o título de cada janela que já falou de segredo nesta tarefa.
-    ligadas: HashSet<(String, String)>,
+    /// O app, a identidade dele e o título de cada janela que já falou de segredo nesta tarefa.
+    ligadas: HashSet<(String, String, String)>,
 }
 
 impl Mascara {
@@ -90,15 +91,6 @@ impl Mascara {
         if COFRES.split('|').any(|cofre| quem.contains(cofre)) {
             return Err(COFRE);
         }
-
-        let campos = lida
-            .elementos
-            .iter()
-            .flat_map(|um| [&um.nome].into_iter().chain(&um.detalhe));
-        let textos = lida.mensagens.iter().map(|uma| &uma.texto);
-        let lidos: Vec<_> = campos.chain(textos).chain([&lida.texto]).collect();
-        let somem = somem.iter().filter(|um| mostra(lidos.iter().copied(), um));
-        let somem: Vec<_> = somem.cloned().collect();
 
         // O título de uma mensagem aberta é o assunto dela, e aí a janela toda conta junto.
         let titulo_fala = fala_de_segredo(&lida.janela);
@@ -134,6 +126,8 @@ impl Mascara {
             return Err(DEMAIS);
         }
         let grande = conteudo > TETO;
+        let lidas = frases(&elementos, &textos.join("\n"));
+        let na_janela = self.na_janela(lidas, somem, grande);
 
         let mut falam = vec![false; textos.len()];
         falam[0] = titulo_fala;
@@ -159,26 +153,31 @@ impl Mascara {
         if com_frase[0] {
             return Err(FRASE);
         }
-        let quem = if identidade.is_empty() {
-            app
-        } else {
-            identidade
-        };
-        let janela = (quem, lida.janela.clone());
-        falam[0] |= self.ligadas.contains(&janela);
+        // Como na caixa `plano`, se falta uma das identidades, decide o nome do app.
+        falam[0] |= self.ligadas.iter().any(|(nome, outra, janela)| {
+            let falta_uma = outra.is_empty() || identidade.is_empty();
+            let mesmo_app = if falta_uma {
+                *nome == app
+            } else {
+                *outra == identidade
+            };
+            mesmo_app && *janela == lida.janela
+        });
         if falam[0] {
-            self.ligadas.insert(janela);
+            self.ligadas.insert((app, identidade, lida.janela.clone()));
         }
         let ligada = |um: &Elemento| {
             let mut dele = partes_de(um).iter();
             dele.find(|parte| grande || falam[**parte]).copied()
         };
 
-        let campos = elementos
-            .iter()
-            .filter(|um| com_conteudo(um) && ligada(um).is_some());
+        let campos = elementos.iter();
+        let campos = campos.filter(|um| com_conteudo(um) && ligada(um).is_some());
+        let mut campos: Vec<_> = campos.collect();
+        // Os de senha primeiro: os outros podem encher o espaço.
+        campos.sort_by_key(|um| !de_segredo(um));
         let mut do_campo = DosCampos::default();
-        campos.for_each(|um| do_campo.guardar(um));
+        campos.iter().for_each(|um| do_campo.guardar(um));
         let mut escondeu = vec![false; textos.len()];
         for um in &mut elementos {
             let parte = ligada(um);
@@ -218,14 +217,8 @@ impl Mascara {
             _ if escondeu[0] => Some(JANELA),
             _ => escondeu.contains(&true).then_some(MENSAGEM),
         };
-        for um in somem {
-            let campos = elementos
-                .iter()
-                .flat_map(|um| [&um.nome].into_iter().chain(&um.detalhe));
-            if !mostra(campos.chain(&textos), &um) {
-                textos.push(um);
-            }
-        }
+        let a_vista = frases(&elementos, &textos.join("\n"));
+        textos.extend(na_janela.into_iter().filter(|um| !mostra(&a_vista, um)));
         textos.retain(|texto| !texto.is_empty());
         let tela = plano::Tela {
             app: lida.app,
@@ -235,6 +228,25 @@ impl Mascara {
             texto: textos.join("\n"),
         };
         Ok((tela, aviso))
+    }
+
+    /// Dos textos que o plano espera ver sumir, os que ainda estão na janela. O plano pode citar uma
+    /// marca, então vale também a tela como ela iria sem a regra. Na dúvida, o texto continua lá.
+    fn na_janela(&mut self, mut lidas: Vec<String>, somem: &[String], grande: bool) -> Vec<String> {
+        if !grande && somem.iter().any(|um| tem_marca(um)) {
+            let nada = DosCampos::default();
+            let sem_regra = lidas.iter().map(|frase| {
+                let linhas = frase.split_inclusive('\n');
+                linhas
+                    .map(|linha| self.visivel(linha, false, &nada))
+                    .collect()
+            });
+            let sem_regra: Vec<String> = sem_regra.collect();
+            lidas.extend(sem_regra);
+        }
+        let somem = somem.iter();
+        let ficam = somem.filter(|um| grande && tem_marca(um) || mostra(&lidas, um));
+        ficam.cloned().collect()
     }
 
     /// O nome ou o texto que vai, sem os formatos conhecidos nem o que saiu de um campo. Com a
@@ -262,11 +274,9 @@ impl Mascara {
         trechos.sort_by_key(|onde| onde.start);
         trechos.dedup_by(|outro, um| {
             let juntos = outro.start < um.end;
-            um.end = if juntos {
-                um.end.max(outro.end)
-            } else {
-                um.end
-            };
+            if juntos {
+                um.end = um.end.max(outro.end);
+            }
             juntos
         });
         trocar(texto, &trechos, |segredo| self.marca(segredo))
@@ -307,25 +317,36 @@ fn diz_o_segredo(texto: &str) -> bool {
     depois.contains(char::is_alphanumeric) && fala_de_segredo(&texto)
 }
 
-/// O que procurar no resto da tela, pela primeira palavra: o conteúdo de cada campo escondido e, se
-/// o rótulo fala de segredo, cada palavra dele. Assim, a busca anda uma vez em cada texto, seja
-/// qual for o tamanho dos campos.
+fn de_segredo(campo: &Elemento) -> bool {
+    campo.detalhe.as_deref().is_some_and(fala_de_segredo)
+}
+
+/// O que procurar no resto da tela: o conteúdo de cada campo escondido e, se o rótulo fala de
+/// segredo, cada palavra dele. A busca junta no máximo [`SEGUIDAS`] palavras a partir de cada uma,
+/// sejam quantos forem os campos.
 #[derive(Default)]
-struct DosCampos(HashMap<String, HashSet<Vec<String>>>);
+struct DosCampos {
+    /// Com um espaço depois de cada palavra.
+    valores: HashSet<String>,
+    maior: usize,
+    guardado: usize,
+}
 
 impl DosCampos {
     fn guardar(&mut self, campo: &Elemento) {
-        let nome = campo.nome.to_lowercase();
-        if nome.len() > MAIOR_SENHA {
+        self.guardado += campo.nome.len();
+        if self.guardado > TETO {
             return;
         }
-        let todas: Vec<_> = palavras(&nome).map(|onde| nome[onde].to_owned()).collect();
-        let fala = campo.detalhe.as_deref().is_some_and(fala_de_segredo);
-        let sozinhas = todas.iter().filter(|_| fala).map(|uma| vec![uma.clone()]);
-        for valor in sozinhas.chain([todas.clone()]) {
+        let baixo = campo.nome.to_lowercase();
+        let todas: Vec<_> = palavras(&baixo).map(|onde| &baixo[onde]).collect();
+        let sozinhas = todas.chunks(1).filter(|_| de_segredo(campo));
+        // Um conteúdo comprido entra em pedaços que se cobrem, para nenhuma ponta ficar curta.
+        for valor in sozinhas.chain(todas.windows(SEGUIDAS.min(todas.len()).max(1))) {
             // Até duas letras, apagaria nomes à toa.
             if valor.iter().map(|uma| uma.chars().count()).sum::<usize>() > 2 {
-                self.0.entry(valor[0].clone()).or_default().insert(valor);
+                self.maior = self.maior.max(valor.len());
+                self.valores.insert(valor.join(" ") + " ");
             }
         }
     }
@@ -333,16 +354,15 @@ impl DosCampos {
     /// Onde o texto repete um deles, sem ser parte de outra palavra. A caixa não conta.
     fn repetidos(&self, texto: &str) -> Vec<Range<usize>> {
         let todas: Vec<_> = palavras(texto).collect();
-        let baixas: Vec<_> = todas
-            .iter()
-            .map(|onde| texto[onde.clone()].to_lowercase())
-            .collect();
         let mut achados = Vec::new();
-        for (qual, primeira) in baixas.iter().enumerate().filter(|_| !self.0.is_empty()) {
-            let iguais = self.0.get(primeira).into_iter().flatten();
-            let iguais = iguais.filter(|valor| baixas[qual..].starts_with(valor));
-            if let Some(tamanho) = iguais.map(Vec::len).max() {
-                achados.push(todas[qual].start..todas[qual + tamanho - 1].end);
+        for (qual, primeira) in todas.iter().enumerate() {
+            let mut junto = String::new();
+            for onde in todas[qual..].iter().take(self.maior) {
+                junto += &texto[onde.clone()].to_lowercase();
+                junto.push(' ');
+                if self.valores.contains(&junto) {
+                    achados.push(primeira.start..onde.end);
+                }
             }
         }
         achados
@@ -359,15 +379,26 @@ fn palavras(texto: &str) -> impl Iterator<Item = Range<usize>> {
     })
 }
 
-/// Se a tela mostra o texto, palavra por palavra, em qualquer lugar.
-fn mostra<'a>(mut textos: impl Iterator<Item = &'a String>, alvo: &str) -> bool {
-    let junto = |texto: &str| {
-        let texto = texto.to_lowercase();
-        let palavras: Vec<_> = palavras(&texto).map(|onde| &texto[onde]).collect();
-        format!(" {} ", palavras.join(" "))
+/// As palavras, com um espaço em volta de cada uma, como a caixa `plano` as compara.
+fn junto(texto: &str) -> String {
+    let texto = texto.to_lowercase();
+    let palavras: Vec<_> = palavras(&texto).map(|onde| &texto[onde]).collect();
+    format!(" {} ", palavras.join(" "))
+}
+
+/// Cada item da tela, com as palavras na ordem em que a caixa `plano` as lê, e o texto dela.
+fn frases(elementos: &[Elemento], texto: &str) -> Vec<String> {
+    let de_um = |um: &Elemento| {
+        let detalhe = um.detalhe.as_deref().unwrap_or_default();
+        format!("{} | {} | {detalhe}", um.papel, um.nome)
     };
+    let itens = elementos.iter().map(de_um);
+    itens.chain([texto.into()]).collect()
+}
+
+fn mostra(frases: &[String], alvo: &str) -> bool {
     let alvo = junto(alvo);
-    textos.any(|texto| junto(texto).contains(&alvo))
+    frases.iter().any(|frase| junto(frase).contains(&alvo))
 }
 
 /// As palavras com algarismo ou símbolo, fora a pontuação das pontas, o hífen, a barra e o

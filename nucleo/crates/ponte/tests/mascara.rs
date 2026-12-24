@@ -312,13 +312,55 @@ async fn o_que_saiu_de_um_campo_sai_dos_nomes_e_do_titulo() {
         nomes(&previa(com("Conta", &itens, "")).await)[3],
         "Ver [oculto 4] no mapa"
     );
-    // Um texto comprido num campo desses também: as palavras dele são comuns.
-    let documento = format!("Clique em Salvar. {}", "Texto comum. ".repeat(100));
+    // Num conteúdo comprido, cada palavra sai se o rótulo fala de segredo. Se não fala, sai o que o
+    // nome repete em ordem, também do meio e do fim, a partir de 32 palavras.
+    let palavra =
+        |n: usize| ["rosa", "lago", "mesa", "azul", "casa"][n % 5].to_owned() + &"i".repeat(n / 5);
+    let longo = |de: usize, ate: usize| (de..ate).map(palavra).collect::<Vec<_>>().join(" ");
+    let documento = longo(0, 80);
+    let copia = |de: usize, ate: usize| format!("Copiar {}", longo(de, ate));
+    for (rotulo, nome, sai) in [
+        ("Senhas", copia(79, 80), true),
+        ("Notas", copia(0, 80), true),
+        ("Notas", copia(20, 52), true),
+        ("Notas", copia(48, 80), true),
+        ("Notas", copia(48, 79), false),
+        ("Notas", copia(79, 80), false),
+    ] {
+        let itens = [
+            ("campo", rotulo, documento.as_str()),
+            ("botão", "", nome.as_str()),
+            ("campo", "Senha", ""),
+        ];
+        let vista = previa(com("Conta", &itens, "")).await;
+        let visto = nomes(&vista)[1];
+        let marca = visto.starts_with("Copiar [oculto ") && visto.len() < 20;
+        assert!(if sai { marca } else { visto == nome }, "{rotulo}: {visto}");
+    }
+    // Os campos de senha são procurados mesmo depois de outros encherem o espaço.
+    let cheio = "flor ".repeat(14_000);
     let itens = [
-        ("campo", "Token", documento.as_str()),
-        ("botão", "", "Salvar"),
+        ("campo", "Notas", cheio.as_str()),
+        ("campo", "Senha", FLOR),
+        ("botão", "", "Copiar margarida"),
     ];
-    assert_eq!(nomes(&previa(com("Conta", &itens, "")).await)[1], "Salvar");
+    let vista = previa(com("Conta", &itens, "")).await;
+    assert_eq!(nomes(&vista)[2], "Copiar [oculto 2]");
+    // Entre os que não são de senha, a soma vai até 64 KB.
+    for (bytes, sai) in [
+        (64 * 1024 - FLOR.len(), true),
+        (64 * 1024 - FLOR.len() + 1, false),
+    ] {
+        let cheio = "x".repeat(bytes);
+        let itens = [
+            ("campo", "Notas", cheio.as_str()),
+            ("campo", "Nome", FLOR),
+            ("botão", "", "Copiar margarida"),
+            ("botão", "", "Senha"),
+        ];
+        let vista = previa(com("Conta", &itens, "")).await;
+        assert_eq!(nomes(&vista)[2] != "Copiar margarida", sai, "{bytes}");
+    }
     // Um conteúdo de até duas letras apagaria nomes à toa.
     let itens = [("campo", "Senha", "de"), ("botão", "", "Termos de uso")];
     assert_eq!(
@@ -336,22 +378,29 @@ async fn a_regra_continua_ligada_naquela_janela() {
     ler(com_senha).await;
     assert_eq!(ler(com("Entrar", &[], FLOR)).await, "[oculto 1]");
     assert_eq!(ler(com("Início", &[], FLOR)).await, FLOR);
-    let mut outro_app = com("Entrar", &[], FLOR);
-    outro_app.identidade = Some("com.exemplo.outro".into());
-    assert_eq!(ler(outro_app.clone()).await, FLOR);
-    // Sem a identidade, vale o nome do app.
-    outro_app.identidade = None;
-    assert_eq!(ler(outro_app).await, FLOR);
-    let mut sem_nada = com("Início", &[("botão", "", "Mudar senha")], "");
-    sem_nada.identidade = None;
-    ler(sem_nada.clone()).await;
-    sem_nada = Tela {
-        app: "Agenda".into(),
-        elementos: vec![],
-        texto: FLOR.into(),
-        ..sem_nada
+    let de = |app: &str, identidade: Option<&str>, janela: &str| Tela {
+        app: app.into(),
+        identidade: identidade.map(Into::into),
+        ..com(janela, &[], FLOR)
     };
-    assert_eq!(ler(sem_nada).await, FLOR);
+    // Com as duas identidades, elas decidem. Se falta uma, decide o nome do app.
+    for (app, identidade, vai) in [
+        ("Notas", Some("com.exemplo.outro"), true),
+        ("Outro nome", Some("com.exemplo.notas"), false),
+        ("Notas", None, false),
+        ("NOTAS", Some(" "), false),
+        ("Agenda", None, true),
+    ] {
+        let texto = ler(de(app, identidade, "Entrar")).await;
+        assert_eq!(texto == FLOR, vai, "{app} {identidade:?}: {texto}");
+    }
+    // A identidade que só chega depois.
+    let mut sem = com("Início", &[("botão", "", "Mudar senha")], "");
+    sem.identidade = None;
+    ler(sem).await;
+    let texto = ler(de("Notas", Some("com.exemplo.notas"), "Início")).await;
+    assert_ne!(texto, FLOR);
+    assert_eq!(ler(de("Agenda", None, "Início")).await, FLOR);
     // Em outra tarefa, começa de novo.
     assert_eq!(previa(com("Entrar", &[], FLOR)).await.texto, FLOR);
 }
@@ -656,6 +705,22 @@ async fn um_campo_de_senha_enorme_nao_prende_o_programa() {
         );
         assert!(vista.elementos[0].nome.starts_with("[oculto "));
     }
+    // Milhares de campos com o mesmo começo, que um nome repete até o teto dos nomes.
+    for campos in [600, 3_000, 6_000] {
+        let valores: Vec<_> = (0..campos)
+            .map(|n| "aa ".repeat(1 + n % 270) + &palavra(n))
+            .collect();
+        let mut itens: Vec<_> = valores
+            .iter()
+            .map(|um| ("campo", "Nome", um.as_str()))
+            .collect();
+        let nome = "aa ".repeat((60_000 - campos * 9) / 3);
+        itens.extend([("campo", "Senha", ""), ("botão", "", nome.as_str())]);
+        let inicio = Instant::now();
+        previa(com("Conta", &itens, "")).await;
+        let levou = inicio.elapsed();
+        assert!(levou < Duration::from_secs(5), "{campos}: {levou:?}");
+    }
 }
 
 /// O primeiro passo espera que `some` suma. A janela muda, e a segunda leitura diz se ele valeu.
@@ -684,6 +749,7 @@ async fn provou(some: &str, antes: Tela, depois: Tela) -> bool {
 #[tokio::test]
 async fn o_que_a_regra_escondeu_nao_vale_como_sumido() {
     let nota = "Nota da Ana";
+    let pedido = "Pedido [oculto 1]";
     let botoes = [("botão", "", "Arquivar"), ("botão", "", "Fechar")];
     let com_item = |item: (&'static str, &'static str, &'static str), senha: bool| {
         let mut itens = [botoes[0], botoes[1], item].to_vec();
@@ -723,9 +789,55 @@ async fn o_que_a_regra_escondeu_nao_vale_como_sumido() {
             com_item(("link", "de Ana", "Nota"), false),
             com_item(("link", "de Ana", "Nota"), true),
         ),
+        // A caixa `plano` lê o papel, o nome e o detalhe juntos.
+        (
+            nota,
+            com_item(("link", "da Ana", "Nota"), false),
+            com_item(("linha", "da Ana", "Nota"), true),
+        ),
+        (
+            "linha Proposta",
+            com_item(("linha", "", "Proposta"), false),
+            com_item(("linha", "", "Proposta"), true),
+        ),
+        // O modelo viu o número como uma marca.
+        (
+            pedido,
+            com("Notas", &botoes, "Pedido 482913"),
+            com("Notas", &botoes, "Pedido 482913\nSenha: rosa"),
+        ),
+        (
+            pedido,
+            com("Notas", &botoes, "Pedido 482913"),
+            com("Notas", &botoes, &format!("Pedido 482913\n{grande}")),
+        ),
+        (
+            pedido,
+            correio("Pedido 482913"),
+            correio("Pedido 482913\nsenha"),
+        ),
+        (
+            pedido,
+            com_item(("linha", "", "Pedido 482913"), false),
+            com_item(("linha", "", "Pedido 482913"), true),
+        ),
+        (
+            pedido,
+            com_item(("link", "", "Pedido #482913"), false),
+            com_item(("link", "", "Pedido #482913"), true),
+        ),
+        (
+            "de [oculto 1]",
+            com_item(("link", "de 482913", "Nota"), false),
+            com_item(("link", "de 482913", "Nota"), true),
+        ),
     ] {
         assert!(!provou(some, antes, depois).await, "{some}");
     }
+    // Sumiu mesmo, com a marca ou sem ela.
+    let com_pedido = com("Notas", &botoes, "Pedido 482913");
+    let sem_pedido = com("Notas", &botoes, "Pedido 777777\nDigite sua senha");
+    assert!(provou(pedido, com_pedido, sem_pedido).await);
     // Outra palavra que começa igual não é o texto do plano.
     let anabela = com("Notas", &botoes, "Anabela\nDigite sua senha");
     assert!(provou("Ana", com("Notas", &botoes, "Ana"), anabela).await);
