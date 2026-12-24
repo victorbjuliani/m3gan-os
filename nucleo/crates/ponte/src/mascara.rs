@@ -175,14 +175,23 @@ impl Mascara {
             dele.find(|parte| grande || falam[**parte]).copied()
         };
 
-        let campos = elementos.iter();
-        let campos = campos
-            .filter(|um| com_conteudo(um) && ligada(um).is_some() || !com_nome(um) && rotulado(um));
+        let campos = elementos.iter().filter_map(|um| {
+            // Os de senha primeiro, e depois os outros que podem ser: o resto pode encher o espaço.
+            let ordem = match () {
+                _ if com_nome(um) => return None,
+                _ if um.detalhe.as_deref().is_some_and(fala_de_segredo) => 0,
+                _ if rotulado(um) => 1,
+                _ => 2,
+            };
+            let entra = ordem < 2 || com_conteudo(um) && ligada(um).is_some();
+            entra.then_some((ordem, um))
+        });
         let mut campos: Vec<_> = campos.collect();
-        // Os de senha primeiro: os outros podem encher o espaço.
-        campos.sort_by_key(|um| !rotulado(um));
+        campos.sort_by_key(|(ordem, _)| *ordem);
         let mut do_campo = DosCampos::default();
-        campos.iter().for_each(|um| do_campo.guardar(um));
+        for (ordem, um) in campos {
+            do_campo.guardar(&um.nome, ordem < 2);
+        }
         let mut escondeu = vec![false; textos.len()];
         for um in &mut elementos {
             let parte = ligada(um);
@@ -191,7 +200,7 @@ impl Mascara {
             let (com_nome, rotulo) = (com_nome(um), com_conteudo(um));
             // O conteúdo dele não vai em janela nenhuma. Um botão "Copiar código" continua achável.
             let segredo = !com_nome && rotulado(um);
-            self.ja_escondeu |= segredo;
+            self.ja_escondeu |= segredo && !um.nome.trim().is_empty();
             let mut ver = |campo: &mut String, vai: bool, segredo: bool| {
                 *campo = match parte {
                     Some(parte) if !vai => {
@@ -332,14 +341,15 @@ struct DosCampos {
 }
 
 impl DosCampos {
-    fn guardar(&mut self, campo: &Elemento) {
-        if self.guardado + campo.nome.len() > TETO {
+    /// `cada_palavra` diz se uma palavra sozinha do conteúdo já pode ser o segredo.
+    fn guardar(&mut self, conteudo: &str, cada_palavra: bool) {
+        if self.guardado + conteudo.len() > TETO {
             return;
         }
-        self.guardado += campo.nome.len();
-        let baixo = campo.nome.to_lowercase();
+        self.guardado += conteudo.len();
+        let baixo = conteudo.to_lowercase();
         let todas: Vec<_> = palavras(&baixo).map(|onde| &baixo[onde]).collect();
-        let sozinhas = todas.chunks(1).filter(|_| rotulado(campo));
+        let sozinhas = todas.chunks(1).filter(|_| cada_palavra);
         // Um conteúdo comprido entra em pedaços que se cobrem, para nenhuma ponta ficar curta.
         for valor in sozinhas.chain(todas.windows(SEGUIDAS.min(todas.len()).max(1))) {
             // Até duas letras, apagaria nomes à toa.

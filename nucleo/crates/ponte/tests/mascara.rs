@@ -150,7 +150,9 @@ async fn campo_com_rotulo_de_codigo_ou_cartao_nunca_mostra_o_conteudo() {
         "Cards",
         "Keys",
         "Chaves",
-        "Palavra-chave do cartão",
+        "Palavra-chave",
+        "SMSCode",
+        "Dados\nCartão",
     ] {
         for papel in ["campo", "lista", "linha"] {
             let itens = [
@@ -172,16 +174,8 @@ async fn campo_com_rotulo_de_codigo_ou_cartao_nunca_mostra_o_conteudo() {
     let itens = [("código", "", FLOR), ("botão", "", "Copiar margarida")];
     let previa_do_papel = previa(com("Conta", &itens, "")).await;
     assert_eq!(nomes(&previa_do_papel), ["[oculto1]", "Copiar [oculto1]"]);
-    for rotulo in [
-        "Palavra-chave",
-        "Palavras-chave",
-        "Cardápio",
-        "Codinome",
-        "Teclado",
-        "Keynote",
-        "Postcode",
-        "Postcard",
-    ] {
+    // As outras palavras têm teste na caixa `interacoes`.
+    for rotulo in ["Cardápio", "Cc"] {
         let itens = [("campo", rotulo, FLOR), ("botão", "", "Copiar margarida")];
         let previa = previa(com("Conta", &itens, "")).await;
         assert_eq!(nomes(&previa), [FLOR, "Copiar margarida"], "{rotulo}");
@@ -387,6 +381,14 @@ async fn o_que_saiu_de_um_campo_sai_dos_nomes_e_do_titulo() {
         let marca = visto.starts_with("Copiar [oculto") && visto.len() < 20;
         assert!(if sai { marca } else { visto == nome }, "{rotulo}: {visto}");
     }
+    // Uma linha não é um campo: o que ela diz some só dela.
+    let itens = [
+        ("campo", "Senha", ""),
+        ("linha", "", "Ana"),
+        ("botão", "", "Escrever para Ana"),
+    ];
+    let vista = previa(com("Conta", &itens, "")).await;
+    assert_eq!(nomes(&vista)[1..], ["[oculto1]", "Escrever para Ana"]);
     // Os campos de senha são procurados mesmo depois de outros encherem o espaço.
     let cheio = "x".repeat(64 * 1024);
     let itens = [
@@ -396,6 +398,16 @@ async fn o_que_saiu_de_um_campo_sai_dos_nomes_e_do_titulo() {
     ];
     let vista = previa(com("Conta", &itens, "")).await;
     assert_eq!(nomes(&vista)[2], "Copiar [oculto2]");
+    // Dos rotulados, os que falam de segredo vêm antes, e os de código ou cartão, antes do resto.
+    for (cheio_de, rotulo) in [("Código", "Senha"), ("Cartão", "PIN"), ("Notas", "Código")] {
+        let itens = [
+            ("campo", cheio_de, cheio.as_str()),
+            ("campo", rotulo, FLOR),
+            ("botão", "", "Copiar margarida"),
+        ];
+        let vista = previa(com("Conta", &itens, "")).await;
+        assert_eq!(nomes(&vista)[2], "Copiar [oculto2]", "{cheio_de}, {rotulo}");
+    }
     // A soma vai até 64 KB. O campo que não cabe não gasta o espaço dos seguintes.
     let cabe = 64 * 1024 - FLOR.len();
     for (rotulo, tamanhos, sai) in [
@@ -769,6 +781,16 @@ async fn um_campo_de_senha_enorme_nao_prende_o_programa() {
         );
         assert!(vista.elementos[0].nome.starts_with("[oculto"));
     }
+    // Um rótulo comprido, com um conteúdo de muitas palavras.
+    let conteudo = "aa ".repeat(20_000);
+    for rotulo in ["Código do produto ", "Chave ", "Token "] {
+        let rotulo = rotulo.to_owned() + &"nome do campo ".repeat(2_000);
+        let itens = [("campo", rotulo.as_str(), conteudo.as_str())];
+        let inicio = Instant::now();
+        previa(com("Conta", &itens, "")).await;
+        let levou = inicio.elapsed();
+        assert!(levou < Duration::from_secs(5), "{levou:?}");
+    }
     // Milhares de campos com o mesmo começo, que um nome repete até o teto dos nomes.
     for campos in [600, 3_000, 6_000] {
         let valores: Vec<_> = (0..campos)
@@ -1086,6 +1108,15 @@ async fn o_que_a_regra_escondeu_nao_vale_como_sumido() {
         let (qual, esperado, veio) = caso.unwrap();
         assert_eq!(veio, esperado, "{qual}");
     }
+    // Um campo rotulado e vazio não escondeu nada, e não há dúvida.
+    let vazio = |texto: &str| {
+        com(
+            "Notas",
+            &[botoes[0], botoes[1], ("campo", "Cartão", " ")],
+            texto,
+        )
+    };
+    assert!(provou(pedido, vazio("Pedido 482913"), vazio("Pronto")).await);
     // "Oculto" sem um número colado é uma palavra comum.
     for comum in ["Item oculto", "Oculto 2 de 5"] {
         let [antes, depois] = [comum, "Digite sua senha"].map(|texto| com("Notas", &botoes, texto));
