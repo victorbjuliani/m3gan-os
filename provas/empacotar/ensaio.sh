@@ -1,16 +1,19 @@
 #!/bin/bash
 # Testa o assinar.sh num Mac, com um certificado descartável e cópias alteradas do app.
-# Uso: ensaio.sh <app compilado> [protegido]
+# Uso: ensaio.sh <app compilado> [declarações]
 set -euo pipefail
 original=$(cd "$1" && pwd)
-protegido=${2:-}
+declaracoes=
+[ -z "${2:-}" ] || declaracoes=$(cd "$(dirname "$2")" && pwd)/$(basename "$2")
 assinar=$(cd "$(dirname "$0")" && pwd)/assinar.sh
+conferir=$(dirname "$assinar")/conferir.sh
 programa=$(basename "$original" .app)
 nome=$programa.app
 identificador=$(plutil -extract CFBundleIdentifier raw "$original/Contents/Info.plist")
 pasta=$(mktemp -d)
 trap 'rm -rf "$pasta"' EXIT
 cd "$pasta"
+[ -z "$declaracoes" ] || cp "$declaracoes" declaracoes
 
 for quem in dono outro; do
   /usr/bin/openssl req -x509 -newkey rsa:2048 -nodes -days 2 \
@@ -26,7 +29,7 @@ copiar() {
 empacotar() { ditto -c -k --norsrc --keepParent "caso/$nome" pacote.zip; }
 assinar() {
   CHAVE_DE_ASSINATURA=$(cat "${chave:-dono}.key") "$assinar" pacote.zip \
-    "${sha256:-$(shasum -a 256 pacote.zip | cut -d ' ' -f 1)}" "$programa" "$identificador" dono.pem saida.zip "$protegido"
+    "${sha256:-$(shasum -a 256 pacote.zip | cut -d ' ' -f 1)}" "$programa" "$identificador" dono.pem saida.zip ${declaracoes:+declaracoes}
 }
 recusar() {
   if assinar >log 2>&1; then
@@ -47,8 +50,7 @@ for versao in 1.0 2.0; do
   ditto -x -k saida.zip "assinado-$versao"
   test -x "assinado-$versao/$nome/Contents/MacOS/$programa"
   codesign --verify --strict "assinado-$versao/$nome"
-  marcas=$(codesign -dv "assinado-$versao/$nome" 2>&1 | sed -n 's/.*flags=[^(]*(\(.*\)) .*/\1/p')
-  [ "$marcas" = "$([ "$protegido" ] && echo library-validation,runtime || echo none)" ] || { echo "FALHOU: a assinatura saiu com $marcas" && exit 1; }
+  "$conferir" "assinado-$versao/$nome" "$([ -z "$declaracoes" ] || plutil -convert json -o - declaracoes)"
   atual=$(codesign -d -r- "assinado-$versao/$nome" 2>/dev/null)
   [ "${requisito:=$atual}" = "$atual" ] || { echo "FALHOU: a versão $versao mudou de identidade" && exit 1; }
 done

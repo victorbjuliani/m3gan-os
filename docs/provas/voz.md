@@ -20,7 +20,7 @@ A assinatura do app é um certificado próprio do projeto, que a Apple não conh
 2. Abra o menu Apple > Ajustes do Sistema > Privacidade e Segurança e role até Segurança.
 3. Clique em **Abrir Mesmo Assim** e confirme com a senha do Mac. O botão aparece por cerca de uma hora depois da tentativa de abrir.
 
-Libere só o arquivo baixado da página do passo 1. A Apple explica essa liberação em [Abrir apps com segurança no Mac](https://support.apple.com/pt-br/102445).
+Libere só o arquivo baixado da página do passo 1. Os pacotes das execuções [51426736294](https://github.com/victorbjuliani/m3gan-os/actions/runs/51426736294) e [51543677417](https://github.com/victorbjuliani/m3gan-os/actions/runs/51543677417) não protegiam o microfone de outros programas e foram apagados. Se você baixou um deles, não use. A Apple explica essa liberação em [Abrir apps com segurança no Mac](https://support.apple.com/pt-br/102445).
 
 ## 3. Fazer o teste
 
@@ -58,6 +58,8 @@ O português baixado pelo macOS fica no sistema, porque outros apps também o us
 |---|---|
 | O app compila, e o mesmo código abre num Mac Intel da CI | PASS em Intel |
 | O pacote é só para chip Apple e tem a assinatura do projeto | PASS na CI, a cada pacote |
+| Outro programa não consegue pôr código dentro do app para usar o microfone dele | PASS em Intel |
+| Os comandos do passo 5 tiram as permissões, as preferências e o app | PASS em Intel |
 | O pacote abre num Mac com chip Apple, depois da liberação | NOT_RUN |
 | Microfone, instalação do idioma e transcrição | NOT_RUN |
 | A permissão do microfone continua valendo numa versão nova do app | NOT_RUN |

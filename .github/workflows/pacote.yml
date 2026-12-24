@@ -4,7 +4,7 @@ name: Pacote dos apps de teste
 # só saem por disparo manual na main. A chave fica no ambiente assinatura, que só aceita a main.
 on:
   pull_request:
-    paths: [provas/voz/**, provas/controle/**, provas/empacotar/**, docs/provas/contagem.md, .github/workflows/pacote.yml]
+    paths: [provas/voz/**, provas/controle/**, provas/empacotar/**, docs/provas/*.md, .github/workflows/pacote.yml]
   workflow_dispatch:
 
 permissions:
@@ -15,6 +15,8 @@ concurrency:
 
 env:
   IDENTIFICADOR: io.github.victorbjuliani.m3gan-os
+  # Tudo o que o app de voz pode declarar. O de contagem não declara nada.
+  MICROFONE: '{"com.apple.security.device.audio-input":true}'
 
 jobs:
   compilar:
@@ -29,8 +31,8 @@ jobs:
         with:
           persist-credentials: false
       - run: python3 ferramentas/conferir_vendor.py
-      - run: provas/voz/montar-app.sh
-      - run: provas/empacotar/contagem/montar.sh arm64
+      - run: provas/voz/montar-app.sh && provas/empacotar/conferir.sh provas/voz/.build/ProvaVoz.app "$MICROFONE"
+      - run: provas/empacotar/contagem/montar.sh arm64 && provas/empacotar/conferir.sh provas/controle/.build/arm64/ContarJanela.app
       - id: pacotes
         run: |
           empacotar() {
@@ -39,22 +41,17 @@ jobs:
           }
           empacotar voz provas/voz/.build/ProvaVoz.app
           empacotar contagem provas/controle/.build/arm64/ContarJanela.app
-      - run: provas/empacotar/ensaio.sh provas/voz/.build/ProvaVoz.app
-      - run: provas/empacotar/ensaio.sh provas/controle/.build/arm64/ContarJanela.app protegido
+      - run: provas/empacotar/ensaio.sh provas/voz/.build/ProvaVoz.app provas/voz/microfone.entitlements
+      - run: provas/empacotar/ensaio.sh provas/controle/.build/arm64/ContarJanela.app
       # Os pacotes são só para chip Apple e não abrem neste Mac. O mesmo código, em Intel, abre.
-      - name: O app de voz abre e continua aberto
-        working-directory: provas/voz
+      - name: O app de voz abre, fica protegido e sai do Mac
         run: |
+          cd provas/voz
           swift build -c release --arch x86_64 --product ProvaVoz
           ditto .build/ProvaVoz.app .build/intel/ProvaVoz.app
           cp "$(swift build -c release --arch x86_64 --show-bin-path)/ProvaVoz" .build/intel/ProvaVoz.app/Contents/MacOS/
-          codesign --force --sign - .build/intel/ProvaVoz.app
-          open .build/intel/ProvaVoz.app
-          sleep 5
-          aberto=$(pgrep -x ProvaVoz)
-          sleep 15
-          test "$(pgrep -x ProvaVoz)" = "$aberto"
-          pkill -x ProvaVoz
+          codesign --force --options runtime,library --entitlements microfone.entitlements --sign - .build/intel/ProvaVoz.app
+          python3 ../empacotar/voz/ensaio.py .build/intel/ProvaVoz.app
       - name: O passo a passo da contagem funciona
         run: |
           swift build --package-path provas/controle --product JanelaDeTeste
@@ -93,8 +90,8 @@ jobs:
           CONTAGEM: ${{ needs.compilar.outputs.contagem }}
         run: |
           assinar() { provas/empacotar/assinar.sh "sem-assinatura-$1.zip" "$2" "$3" "$IDENTIFICADOR.prova-$1" provas/empacotar/certificado.pem "prova-$1.zip" "${4:-}"; }
-          assinar voz "$VOZ" ProvaVoz
-          assinar contagem "$CONTAGEM" ContarJanela protegido
+          assinar voz "$VOZ" ProvaVoz provas/voz/microfone.entitlements
+          assinar contagem "$CONTAGEM" ContarJanela
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           path: prova-voz.zip
@@ -120,9 +117,9 @@ jobs:
             test -x "publicado/$2.app/Contents/MacOS/$2"
             test "$(lipo -archs "publicado/$2.app/Contents/MacOS/$2")" = arm64
             codesign --verify --strict -R="identifier \"$IDENTIFICADOR.$1\" and certificate leaf = H\"$digital\"" "publicado/$2.app"
+            provas/empacotar/conferir.sh "publicado/$2.app" "$3"
             echo "| \`$1.zip\` | $(stat -f %z "publicado/$1.zip") | $(du -sk "publicado/$2.app" | cut -f 1) | \`$(shasum -a 256 "publicado/$1.zip" | cut -d ' ' -f 1)\` |" >> "$GITHUB_STEP_SUMMARY"
           }
           printf '%s\n' "Apps de teste do commit \`$GITHUB_SHA\`. Baixe em Artifacts, no fim desta página." "" "| Pacote | Bytes | App em KB | SHA-256 |" "|---|---|---|---|" >> "$GITHUB_STEP_SUMMARY"
-          conferir prova-voz ProvaVoz
-          conferir prova-contagem ContarJanela
-          codesign -dv publicado/ContarJanela.app 2>&1 | grep -F '(library-validation,runtime)'
+          conferir prova-voz ProvaVoz "$MICROFONE"
+          conferir prova-contagem ContarJanela ''
