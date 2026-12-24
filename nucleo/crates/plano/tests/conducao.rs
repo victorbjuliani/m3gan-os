@@ -717,8 +717,8 @@ fn o_relogio_que_andou_no_maximo_o_tempo_e_a_mesma_tela() {
         provou(&escolhida(antes), None, antes, depois, passou)
     };
     for (antes, depois, passou, outra) in [
-        ("0:31", "0:33", 1, false),
-        ("0:31", "0:34", 1, true),
+        ("0:31", "0:35", 1, false),
+        ("0:31", "0:36", 1, true),
         ("12:59:59", "1:00:01", 1, false),
         ("12:59:59", "1:00:02", 1, true),
         ("12:59", "1:01", 60, false),
@@ -1575,4 +1575,34 @@ async fn duracoes_repetidas_nao_escondem_o_relogio() {
         rumo = cena.ler(&tela, 1000, Resposta::Nenhuma).await;
     }
     assert_eq!(rumo, "agir: clicar no 1");
+}
+
+/// Uma linha só, com começo e fim: a hora nova do começo já era a do fim. A lista andou.
+#[tokio::test]
+async fn uma_linha_com_comeco_e_fim_tambem_anda() {
+    let mut cena = cena(&vec![clicar(1); 4]);
+    for horas in ["10:01 às 10:02", "10:02 às 10:03", "10:03 às 10:04"] {
+        let tela = tela("Agenda", &["Reservar", &format!("Vaga | {horas}")], "");
+        let rumo = cena.ler(&tela, 1000, Resposta::Nenhuma).await;
+        assert_eq!(rumo, "olhar", "{horas}");
+    }
+}
+
+/// Um podcast em 2x anda dois segundos por segundo, e o clique não fez nada.
+#[tokio::test]
+async fn o_relogio_acelerado_tambem_nao_prova_nada() {
+    let mut cena = cena(&[clicar(1), fim()]);
+    let em = |t: u64| toca("Pausar", &format!("Tempo | 1:{:02}", 7 + t / 500));
+    cena.ler(&em(0), 0, Resposta::Nenhuma).await;
+    let mut rumo = cena.ler(&em(100), 100, Resposta::Nenhuma).await;
+    assert_eq!(rumo, "agir: clicar no 1");
+    for n in 1..30 {
+        rumo = cena.ler(&em(100 + n * 300), 300, Resposta::Nenhuma).await;
+        if rumo != "esperar" {
+            break;
+        }
+    }
+    assert_eq!(rumo, "conferir false");
+    let historia = cena.conducao.historia();
+    assert_eq!(historia, ["clicar no 1, mas não vi o resultado"]);
 }

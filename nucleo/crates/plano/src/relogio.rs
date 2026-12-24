@@ -24,10 +24,11 @@ struct Andou {
     passo: u64,
 }
 
-/// Se o texto só mudou por um relógio que andou no máximo `segundos`, e pode ter parado.
+/// Se o texto só mudou por um relógio que andou no máximo `segundos`, e pode ter parado. Um áudio
+/// acelerado anda até o dobro.
 pub(crate) fn relogio_andou_ate(texto: &str, visto: &str, segundos: u64) -> bool {
     so_a_hora(texto, visto, |andou| {
-        andou.cronometro <= segundos + 1 || andou.do_dia <= segundos + andou.passo
+        andou.cronometro <= 2 * (segundos + 1) || andou.do_dia <= segundos + andou.passo
     })
 }
 
