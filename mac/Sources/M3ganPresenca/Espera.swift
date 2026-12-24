@@ -66,7 +66,8 @@ public struct RostoNaEspera: Equatable, Sendable {
         abaixado = false
     }
 
-    /// A cada movimento do ponteiro.
+    /// A cada movimento do ponteiro. As posições têm a origem no canto de cima, à esquerda, com o
+    /// y crescendo para baixo. No macOS, o y do ponteiro cresce para cima: quem chama o converte.
     /// - Parameters:
     ///   - ponteiro: `nil` quando ele sai do monitor dela.
     ///   - rosto: o centro do rosto no lugar de cima, sem o abaixar, para a conta não mudar
@@ -83,7 +84,7 @@ public struct RostoNaEspera: Equatable, Sendable {
         abaixado = (dx * dx + dy * dy).squareRoot() < limite
     }
 
-    /// Quanto somar ao y do centro do rosto.
+    /// Quanto somar ao y do centro do rosto, que cresce para baixo.
     public func desce(_ tamanho: CGFloat) -> CGFloat {
         abaixado ? Self.descida * tamanho : 0
     }

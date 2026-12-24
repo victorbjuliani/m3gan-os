@@ -41,9 +41,14 @@ struct EtiquetaNaEsperaTests {
     func segura() {
         var etiqueta = EtiquetaNaEspera()
         etiqueta.mudou(para: .esperando, agora: 100)
+        // Segurar antes da hora não troca os 6 segundos pela nova tentativa.
+        etiqueta.conferir(agora: 103, segura: true)
+        #expect(!etiqueta.recolhida && etiqueta.proxima == 106)
         etiqueta.conferir(agora: 106, segura: true)
         #expect(!etiqueta.recolhida && etiqueta.proxima == 108.5)
-        // Antes da nova hora, nada muda, mesmo com a etiqueta solta.
+        // Antes da nova hora, nada muda, com a etiqueta segura ou solta.
+        etiqueta.conferir(agora: 107, segura: true)
+        #expect(!etiqueta.recolhida && etiqueta.proxima == 108.5)
         etiqueta.conferir(agora: 108.4, segura: false)
         #expect(!etiqueta.recolhida && etiqueta.proxima == 108.5)
         etiqueta.conferir(agora: 108.5, segura: true)
