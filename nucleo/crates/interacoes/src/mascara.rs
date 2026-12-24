@@ -25,18 +25,20 @@ const COMUNS: &str = "a|e|o|de|ele|esse|que|te|ve";
 /// O que vem antes de "keys", depois de "chave" e, com as ligações, depois de "código". Os números,
 /// como em "código de 6 dígitos", entram pelas ligações.
 const CHAVES_EM_INGLES: &str = "private|access|security|encryption|master|recovery|ssh";
-const CHAVES: &str = "recuperacao|criptografia|mestras?|ssh";
-const LIGACOES: &str = "de|do|para|p/|que|por|via|com|foi|te|seu|voce|app|aplicativo|num\\w+|\\d+";
+const CHAVES: &str = "recuperacao|criptografia|criptograficas?|mestras?|ssh";
+const LIGACOES: &str = "de|do|para|p/|que|por|via|foi|sera|te|seu|app|aplicativo|num\\w+|\\d+";
 const CODIGOS: &str = "acesso|seguranca|verificacao|confirmacao|autenticacao|autenticador|\
     autorizacao|validacao|liberacao|ativacao|entrada|login|uso [uú]nico|recuperacao|backup|\
-    reserva|(?:[uú]nico|temporario|secreto|enviado|recebido)s?|enviamos|mandamos|recebeu|sms|digitos|\
-    (?:por|via) e ?mail";
+    reserva|(?:[uú]nico|temporario|secreto|enviado|recebido)s?|enviamos|mandamos|\
+    voce (?:recebeu|vai receber)|sms|digitos|(?:por|via) (?:e ?mail|whatsapp|mensagem)|\
+    para (?:acessar|confirmar|verificar|validar|ativar|liberar|autenticar|autorizar|recuperar) \
+    (?:seu|sua|o acesso|a compra|o pagamento)";
 /// O que vem antes de "code" e o que, perto de "em duas etapas", fala de entrar numa conta.
 const CODIGOS_EM_INGLES: &str = "access|security|verification|verify|confirmation|authentication|\
     authenticator|authorization|auth|login|sign in|one time|backup|recovery|activation|unlock|pass|\
-    temporary|reset|sms|(?:\\d+|four|six|eight) digit";
-const ENTRAR: &str = "verificacao|confirmacao|autenticacao|login|acesso";
-const ENTRAR_EM_INGLES: &str = "verification|authentication|login|sign in";
+    temporary|reset|sms|\\w+ digit";
+const ENTRAR: &str = "verificacao|confirmacao|autenticacao|validacao|login|acesso";
+const ENTRAR_EM_INGLES: &str = "verification|authentication|login|sign in|codes?";
 
 struct Regras {
     /// O segredo pode vir antes ou depois destas palavras.
@@ -72,7 +74,7 @@ static REGRAS: LazyLock<Regras> = LazyLock::new(|| {
         )),
         // As duas seguintes leem uma linha por vez, já com espaço no lugar de `_` e de hífen.
         outros_nomes: regex(format!(
-            r"\b(?:contrase(?:nh?|ñ)as?|pass ?phrases?|pass ?keys?|passwd|pwd|credentials?|secrets?|otps|(?:cvv|cvc)2|puk|api ?keys|(?:{CHAVES_EM_INGLES}) keys?|chaves? (?:de )?(?:{CHAVES})|2fa|mfa|(?:2|two|multi) ?factor|(?:two|2|multi) step (?:{ENTRAR_EM_INGLES})|(?:{ENTRAR}) (?:em|de|com) (?:2|dois|duas) (?:fatores|passos|etapas)|segundo fator|second factor|(?:codigos?|cod\.?)(?: (?:{LIGACOES}|{UNIDADES}))* ?(?:{CODIGOS})|seu codigo eh|your code is|(?:vamos enviar|(?:envi|mand)(?:amos|aram|aremos))(?: \w+){{0,2}} codigos?|(?:{CODIGOS_EM_INGLES}) codes?|codes? (?:we |just |was )*(?:sent|texted|emailed)|we(?:['’]ve)? (?:just )?(?:sent|texted|emailed)(?: \w+){{0,3}} codes?)\b|\bp\.i\.n\b"
+            r"\b(?:contrase(?:nh?|ñ)as?|pass ?phrases?|pass ?keys?|passwd|pwd|credentials?|secrets?|otps|(?:cvv|cvc)2|puk|api ?keys|(?:{CHAVES_EM_INGLES}) keys?|chaves? (?:de )?(?:{CHAVES})|2fa|mfa|(?:2|two|multi) ?factor|(?:two|2|multi) step (?:{ENTRAR_EM_INGLES})|(?:(?:{ENTRAR})(?: de seguranca)?(?: (?:em|de|com|por|via))?|codigos? de) (?:2|dois|duas) (?:fatores|passos|etapas)|segundo fator|second factor|(?:codigos?|cod\.?)(?: (?:{LIGACOES}|{UNIDADES}))*(?: com (?:\d+|{UNIDADES}))? ?(?:{CODIGOS})|seu codigo eh|your code is|(?:vamos (?:te )?(?:enviar|mandar)|(?:envi|mand)(?:amos|aram|aremos)|voce recebera)(?: (?:um|o|seu|novo|e ?mail|sms|com))* codigos?|(?:{CODIGOS_EM_INGLES}) codes?|codes? (?:(?:we(?:['’]ve)?|just|was|has|have|been) )*(?:sent|texted|emailed)|we(?:['’](?:ve|ll))?(?: (?:just|have|will))* (?:sen[dt]|text(?:ed)?|email(?:ed)?)(?: (?:you|a|the|your|new))* codes?)\b|\bp\.i\.n\b"
         )),
         frase: regex(
             r"\b(?:mnem[oô]nic(?:s|[ao]s?)?|(?:frases?|palavras?)(?: chave)? (?:de (?:recuperacao|seguranca|backup)|secretas?|semente)|semente de recuperacao|(?:seed|recovery|secret|backup) (?:phrases?|words?)|(?:recovery|backup) seed)\b"
