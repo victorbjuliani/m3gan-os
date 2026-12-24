@@ -14,6 +14,15 @@
         }
     }
 
+    /// Conta os cliques que chegam a ela, como um controle que aceita o primeiro clique.
+    final class VistaQueConta: NSView {
+        var cliques = 0
+
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+        override func mouseDown(with event: NSEvent) { cliques += 1 }
+    }
+
     @MainActor
     @Suite("Janela transparente")
     struct JanelaTransparenteTests {
@@ -95,6 +104,40 @@
                 #expect(janela.entregues == [deOutro.type])
                 janela.entregues = []
             }
+        }
+
+        @Test("O clique da pessoa chega à vista da janela de verdade, e o do próprio app não")
+        func chegaNaVista() throws {
+            _ = NSApplication.shared
+            let quadro = CGRect(x: 0, y: 0, width: 600, height: 400)
+            let janela = JanelaTransparente(quadro: quadro)
+            let vista = VistaQueConta(frame: quadro)
+            janela.contentView = vista
+            // Como fica com o ponteiro em cima de um controle.
+            janela.ignoresMouseEvents = false
+            janela.orderFrontRegardless()
+            defer { janela.orderOut(nil) }
+            // O macOS mede o lugar do clique de cima para baixo, e a janela, de baixo para cima.
+            let alto = try #require(NSScreen.screens.first).frame.height
+            let doApp = try #require(
+                CGEvent(
+                    mouseEventSource: nil, mouseType: .leftMouseDown,
+                    mouseCursorPosition: CGPoint(x: 50, y: alto - 50), mouseButton: .left))
+            doApp.setIntegerValueField(.eventSourceUserData, value: EntradaNaJanela.marca)
+            let marcado = try #require(NSEvent(cgEvent: doApp))
+            janela.sendEvent(marcado)
+            #expect(vista.cliques == 0)
+            // Entregue direto ao AppKit, o mesmo evento chega à vista. Quem o segura é a trava.
+            janela.entrega(marcado)
+            #expect(vista.cliques == 1)
+            let daPessoa = try #require(
+                NSEvent.mouseEvent(
+                    with: .leftMouseDown, location: CGPoint(x: 50, y: 50), modifierFlags: [],
+                    timestamp: ProcessInfo.processInfo.systemUptime,
+                    windowNumber: janela.windowNumber, context: nil, eventNumber: 0, clickCount: 1,
+                    pressure: 1))
+            janela.sendEvent(daPessoa)
+            #expect(vista.cliques == 2)
         }
     }
 #endif

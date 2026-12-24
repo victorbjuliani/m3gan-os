@@ -12,7 +12,7 @@ struct SemPermissaoTests {
 
     /// Nomes que não entram, nem em comentário.
     static let proibidos =
-        #"\b(AX[A-Z]\w*|CGEventTap\w*|tapCreate|CGEventPost\w*|post\(tap|CGWindowList\w*"#
+        #"\b(AX[A-Z]\w*|CGEventTap\w*|tapCreate|CGEventPost\w*|post\(tap|postToPid|CGWindowList\w*"#
         + #"|CGDisplayStream\w*|CGDisplayCreateImage\w*|CG(Request|Preflight)\w+Access"#
         + #"|addGlobalMonitorForEvents|IOHID\w*|NSSpeechRecognizer|Audio(Queue|Unit|Object|Device)\w*)"#
 
@@ -73,7 +73,8 @@ struct SemPermissaoTests {
             "CGDisplayStream(display: monitor)", "CGRequestScreenCaptureAccess()",
             "CGPreflightListenEventAccess()", "CGRequestPostEventAccess()",
             "NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { _ in }",
-            "evento.post(tap: .cghidEventTap)", "CGEventPost(lugar, evento)",
+            "evento.post(tap: .cghidEventTap)", "evento.postToPid(1234)",
+            "CGEventPost(lugar, evento)",
             "IOHIDRequestAccess(tipo)", "NSSpeechRecognizer()",
             "AudioQueueNewInput(&formato, nil, nil, nil, nil, 0, &fila)",
             "// AXIsProcessTrusted() fica para depois",

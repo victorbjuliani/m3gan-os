@@ -31,7 +31,11 @@
         static func janelas(_ quadros: CGRect...) -> (Janelas, MonitoresDeTeste) {
             _ = NSApplication.shared
             let monitores = MonitoresDeTeste(quadros)
-            return (Janelas { monitores.lista }, monitores)
+            return (Janelas(teste: true) { monitores.lista }, monitores)
+        }
+
+        static func botoes(_ janela: NSWindow) -> [NSView] {
+            (janela.contentView?.subviews ?? []).filter { $0 is NSButton }
         }
 
         /// Avisa da mudança de monitor como o macOS avisa e espera o aviso chegar.
@@ -90,6 +94,18 @@
             #expect(janelas.paineis.isEmpty)
         }
 
+        @Test("Mostrar de novo depois de esconder volta a acompanhar os monitores")
+        func mostraDeNovo() async throws {
+            let (janelas, monitores) = Self.janelas(Self.um, Self.outro)
+            defer { janelas.esconde() }
+            janelas.mostra()
+            janelas.esconde()
+            janelas.mostra()
+            monitores.lista.removeLast()
+            try await Self.avisa { janelas.paineis.count == 1 }
+            #expect(janelas.paineis.map(\.frame) == [Self.um])
+        }
+
         @Test("Refazer e esconder tiram as janelas antigas da tela")
         func antigasSaem() {
             let (janelas, _) = Self.janelas(Self.um, Self.outro)
@@ -107,6 +123,44 @@
             #expect(janelas.paineis.isEmpty)
         }
 
+        @Test("Fora do modo de teste, as janelas abrem vazias, sem controle e sem relógio")
+        func semTeste() {
+            _ = NSApplication.shared
+            let janelas = Janelas(teste: false) { [(tela: Self.um, visivel: Self.um)] }
+            defer { janelas.esconde() }
+            janelas.mostra()
+            #expect(janelas.paineis.map(\.frame) == [Self.um])
+            #expect(janelas.paineis.allSatisfy { $0.isVisible && $0.ignoresMouseEvents })
+            #expect(janelas.paineis.allSatisfy { ($0.contentView?.subviews ?? []).isEmpty })
+            #expect(janelas.controles.isEmpty)
+            #expect(janelas.relogio == nil)
+        }
+
+        @Test(
+            "Sem lista de fora, usa os monitores do macOS, e o modo de teste vem da linha de comando"
+        )
+        func monitoresDoMac() throws {
+            _ = NSApplication.shared
+            let telas = NSScreen.screens
+            let alto = try #require(telas.first).frame.height
+            let casos = [
+                (Janelas(), 0), (Janelas(argumentos: ["M3gan"]), 0),
+                (Janelas(argumentos: ["M3gan", "--teste"]), 1),
+            ]
+            for (janelas, botoes) in casos {
+                defer { janelas.esconde() }
+                janelas.mostra()
+                #expect(janelas.paineis.map(\.frame) == telas.map(\.frame))
+                #expect(
+                    janelas.areas
+                        == telas.map {
+                            AreaDoMonitor(tela: $0.frame, visivel: $0.visibleFrame, principal: alto)
+                        })
+                #expect(janelas.paineis.allSatisfy { Self.botoes($0).count == botoes })
+                #expect(janelas.controles.count == botoes * telas.count)
+            }
+        }
+
         @Test("Cada janela mostra um botão de teste, e ele é o controle que recebe o clique")
         func botaoDeTeste() throws {
             let (janelas, _) = Self.janelas(Self.um, Self.outro)
@@ -121,7 +175,7 @@
                     CGRect(x: 880, y: 244, width: 120, height: 32),
                 ])
             for (janela, controle) in zip(janelas.paineis, janelas.controles) {
-                let botoes = (janela.contentView?.subviews ?? []).filter { $0 is NSButton }
+                let botoes = Self.botoes(janela)
                 let botao = try #require(botoes.first)
                 #expect(botoes.count == 1)
                 let naTela = janela.convertToScreen(botao.frame)
@@ -219,7 +273,7 @@
         func areas() {
             // Principal com barra de menus de 25 pontos e Dock de 70 embaixo. O segundo fica à
             // esquerda, é mais alto, começa 180 pontos abaixo e só tem a barra de menus.
-            let janelas = Janelas {
+            let janelas = Janelas(teste: false) {
                 [
                     (
                         tela: CGRect(x: 0, y: 0, width: 1440, height: 900),

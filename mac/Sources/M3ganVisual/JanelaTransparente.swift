@@ -33,8 +33,10 @@
         override var canBecomeKey: Bool { false }
         override var canBecomeMain: Bool { false }
 
-        /// Clique e tecla que o próprio app enviou não chegam a nenhum controle: a assistente
-        /// não responde ao próprio pedido.
+        /// Descarta o clique e a tecla do próprio app que chegam por aqui, para a assistente não
+        /// responder ao próprio pedido. A trava cobre só este caminho. Fica fora o que chega por
+        /// outro, como o evento que um controle apertado lê sozinho e a ação de Acessibilidade.
+        /// O botão de confirmação tem de cobrir isso.
         override func sendEvent(_ evento: NSEvent) {
             if Self.doProprioApp(evento.cgEvent) { return }
             entrega(evento)

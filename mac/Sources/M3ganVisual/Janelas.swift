@@ -16,6 +16,8 @@
         typealias Monitor = (tela: CGRect, visivel: CGRect)
 
         private let monitores: @MainActor () -> [Monitor]
+        /// Fora do modo de teste, as janelas ficam vazias e nunca aceitam o mouse.
+        private let teste: Bool
         private(set) var paineis: [JanelaTransparente] = []
         private(set) var relogio: Timer?
         private var aviso: NSObjectProtocol?
@@ -26,13 +28,17 @@
             didSet { acompanha() }
         }
 
-        public convenience init() {
-            self.init { NSScreen.screens.map { (tela: $0.frame, visivel: $0.visibleFrame) } }
+        /// O modo de teste liga com `--teste` na linha de comando do app.
+        public convenience init(argumentos: [String] = ProcessInfo.processInfo.arguments) {
+            self.init(teste: argumentos.contains("--teste")) {
+                NSScreen.screens.map { (tela: $0.frame, visivel: $0.visibleFrame) }
+            }
         }
 
         /// Os monitores vêm de fora para o teste trocar a lista sem trocar de máquina. O
         /// principal é o primeiro, como em `NSScreen.screens`.
-        init(monitores: @escaping @MainActor () -> [Monitor]) {
+        init(teste: Bool, monitores: @escaping @MainActor () -> [Monitor]) {
+            self.teste = teste
             self.monitores = monitores
         }
 
@@ -71,10 +77,11 @@
             let monitores = monitores()
             paineis = monitores.map { monitor in
                 let janela = JanelaTransparente(quadro: monitor.tela)
-                janela.contentView = Self.conteudoDeTeste(em: monitor.tela.size)
+                if teste { janela.contentView = Self.conteudoDeTeste(em: monitor.tela.size) }
                 janela.orderFrontRegardless()
                 return janela
             }
+            guard teste else { return }
             controles = monitores.map {
                 let botao = Self.botaoDeTeste(em: $0.tela)
                 return CGRect(
@@ -122,9 +129,9 @@
             CGRect(x: tela.maxX - 220, y: tela.minY + 84, width: 120, height: 32)
         }
 
-        /// O que cada janela mostra por enquanto, só para conferir o clique: um retângulo
-        /// amarelo com um botão sem texto, que fica marcado quando recebe o clique. O rosto, a
-        /// etiqueta e a moldura vêm nas issues seguintes e tomam o lugar disto.
+        /// O que cada janela mostra no modo de teste, só para conferir o clique: um retângulo
+        /// amarelo com um botão sem texto e sem ação, que fica marcado quando recebe o clique.
+        /// O rosto, a etiqueta e a moldura vêm nas issues seguintes.
         private static func conteudoDeTeste(em tamanho: CGSize) -> NSView {
             let inteiro = CGRect(origin: .zero, size: tamanho)
             let fundo = NSView(frame: inteiro)

@@ -1,4 +1,4 @@
-// O app. Por enquanto, só abre uma janela transparente em cada monitor.
+// O app. Por enquanto, só abre uma janela transparente em cada monitor, vazia sem `--teste`.
 #if canImport(AppKit)
     import AppKit
     import M3ganVisual
