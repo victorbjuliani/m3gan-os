@@ -6,6 +6,26 @@ use crate::{Elemento, Passo, Tela};
 /// entregue, e a espera segura o passo. Por isso, a resposta precisa ser rápida.
 pub trait Decisor: Send + Sync {
     fn avaliar(&self, proposta: &Proposta) -> Result<Risco, SemAvaliacao>;
+
+    /// O mesmo, para uma decisão a cada tela, em que o modelo lê mais texto de fora. `comeco` é a
+    /// identidade do app em que a pessoa falou, e `aberto`, o app que a ação abre, se o macOS o
+    /// conhece. Quem não responde a isto não libera nenhuma ação.
+    fn na_conducao(
+        &self,
+        _proposta: &Proposta,
+        _comeco: Option<&str>,
+        _aberto: Option<&AppAberto>,
+    ) -> Result<Risco, SemAvaliacao> {
+        Err(SemAvaliacao)
+    }
+}
+
+/// O app que o macOS abriria para o que uma ação cita.
+#[derive(Clone, PartialEq, Eq)]
+pub struct AppAberto {
+    pub identidade: String,
+    /// Os nomes dele em cada idioma, como "Calendário" e "Calendar".
+    pub nomes: Vec<String>,
 }
 
 /// O passo com o alvo já achado na tela.
