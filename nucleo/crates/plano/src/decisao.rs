@@ -218,11 +218,11 @@ pub fn provou(
                 return false;
             };
             match campo(*posicao, antes, depois) {
-                // Um pedaço que já estava lá não prova que o texto entrou.
-                Campo::Valor(valor) if valor == lido(havia) => com_mascara(texto, valor),
-                Campo::Valor(valor) if texto.is_empty() => valor.trim().is_empty(),
                 // "5" dentro de "(5)" ou de "15" é outro número.
                 Campo::Valor(valor) if so_numero(texto) => com_mascara(texto, valor),
+                // Um pedaço que já estava lá não prova que o texto entrou.
+                Campo::Valor(valor) if valor == lido(havia) => valor.trim() == texto,
+                Campo::Valor(valor) if texto.is_empty() => valor.trim().is_empty(),
                 Campo::Valor(valor) => valor.contains(texto),
                 Campo::Duvida => false,
                 Campo::Sumiu => mudou,

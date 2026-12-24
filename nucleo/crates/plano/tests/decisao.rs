@@ -464,6 +464,9 @@ fn escrever_se_prova_pelo_valor_lido_de_volta() {
         ("Ana", " Ana ", true),
         ("5", "-5", false),
         ("C", "C++", false),
+        ("PATH", "$PATH", false),
+        ("Ana", "R$ Ana", false),
+        ("A1", "$A1", false),
     ] {
         let igual = com(Some(valor));
         assert_eq!(
