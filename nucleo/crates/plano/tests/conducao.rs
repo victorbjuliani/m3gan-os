@@ -8,8 +8,8 @@ use std::time::Duration;
 use comum::{Modelo, Planos, modelo, plano, sem_escolha, tela};
 use modelo::{Falha, Raciocinio};
 use plano::{
-    Conducao, Condutor, ConfiguracaoDaConducao, Decisor, Duvida, Proposta, Resposta, Risco, Rumo,
-    SemAvaliacao, Tela,
+    AppAberto, Conducao, Condutor, ConfiguracaoDaConducao, Decisor, Duvida, Proposta, Resposta,
+    Risco, Rumo, SemAvaliacao, Tela,
 };
 use serde_json::Value;
 
@@ -28,17 +28,20 @@ impl Decisor for Regras {
         &self,
         proposta: &Proposta,
         comeco: Option<&str>,
-        aberto: Option<&str>,
+        aberto: Option<&AppAberto>,
     ) -> Result<Risco, SemAvaliacao> {
         assert_eq!(proposta.pedido, PEDIDO);
-        let visto = (comeco.map(Into::into), aberto.map(Into::into));
+        let aberto = aberto.map(|app| format!("{} {:?}", app.identidade, app.nomes));
+        let visto = (comeco.map(Into::into), aberto);
         self.0.lock().unwrap().push(visto);
         let intencao = &proposta.passo.intencao;
         let nome = proposta.elemento.map(|elemento| elemento.nome.as_str());
         Ok(match (intencao.as_str(), nome) {
             ("abrir Terminal", _) => Risco::Recusar("mexer no Terminal".into()),
             ("sem resposta", _) => return Err(SemAvaliacao),
-            (_, Some("Enviar" | "Senha")) => Risco::Confirmar("isto envia algo".into()),
+            ("enviar", _) | (_, Some("Enviar" | "Senha")) => {
+                Risco::Confirmar("isto envia algo".into())
+            }
             _ => Risco::Livre,
         })
     }
@@ -112,7 +115,10 @@ fn contar(rumo: Result<Rumo, Falha>) -> String {
                 texto.map_or(String::new(), |texto| format!(" [{nome}: {texto}]"))
             };
             let porque = parte("risco", risco)
-                + &parte("já feita", ja_feita)
+                + &parte(
+                    "já feita",
+                    ja_feita.map(|j| j.intencao + " > " + &j.mostrou),
+                )
                 + &parte("sem efeito", sem_efeito);
             format!("confirmar: {}{porque}", escolhida.intencao)
         }
@@ -290,7 +296,7 @@ async fn a_tela_que_muda_sempre_para_a_tarefa() {
     }
     let rumo = cena.ler(&telas[3], 100, Resposta::Nenhuma).await;
     assert!(
-        rumo.starts_with("parar: Parei porque a tela mudou de novo"),
+        rumo.starts_with("parar: Parei porque a tela não para de mudar"),
         "{rumo}"
     );
     assert_eq!(cena.pedidos(), 3);
@@ -332,6 +338,88 @@ async fn o_sim_vale_uma_vez_para_a_pergunta_e_a_tela_que_a_pessoa_viu() {
     assert_eq!(cena.sim(&mensagem("")).await, "agir: clicar no 2");
 }
 
+/// O item é o mesmo, e o que a pessoa aprovou já não é: o destinatário mudou, ou a lista andou.
+#[tokio::test]
+async fn o_sim_vale_so_com_a_tela_inteira_igual() {
+    let itens = |nomes: &[&str], texto: &str| tela("Entrada", nomes, texto);
+    for (antes, depois) in [
+        (
+            itens(&["Para | Marina", "Enviar"], ""),
+            itens(&["Para | João", "Enviar"], ""),
+        ),
+        (
+            itens(&["Voltar", "Enviar"], "Conversa com Marina"),
+            itens(&["Voltar", "Enviar"], "Conversa com João"),
+        ),
+        (
+            itens(&["Proposta", "Enviar", "Fatura", "Enviar"], ""),
+            itens(
+                &["Boleto", "Enviar", "Proposta", "Enviar", "Fatura", "Enviar"],
+                "",
+            ),
+        ),
+    ] {
+        let pergunta = "confirmar: clicar no 2 [risco: isto envia algo]";
+        let mut cena = cena(&[clicar(2), clicar(2)]);
+        assert_eq!(cena.seguir(&antes).await, pergunta);
+        assert_eq!(cena.sim(&depois).await, "olhar");
+        assert_eq!(cena.seguir(&depois).await, pergunta);
+
+        // Entre a decisão e a pergunta, a intenção também já é velha.
+        let mut cena = self::cena(&[clicar(2), fim()]);
+        assert_eq!(cena.ler(&antes, 0, Resposta::Nenhuma).await, "olhar");
+        assert_eq!(
+            cena.ler(&depois, 100, Resposta::Nenhuma).await,
+            "conferir true"
+        );
+    }
+    // O motivo da pergunta sumiu, e o sim continua velho: a primeira ação fez efeito depois.
+    let mut cena = cena(&[clicar(1), clicar(2), fim()]);
+    let a = itens(&["Abrir", "Ler"], "");
+    cena.seguir(&a).await;
+    let pergunta = "confirmar: clicar no 2 [sem efeito: clicar no 1]";
+    assert_eq!(cena.seguir(&a).await, pergunta);
+    let reagiu = itens(&["Abrir", "Ler", "Nova"], "");
+    assert_eq!(cena.sim(&reagiu).await, "conferir false");
+    // O relógio que anda não gasta o sim.
+    let mut cena = self::cena(&[clicar(2)]);
+    cena.seguir(&entrada("14:32:05")).await;
+    let sim = cena.ler(&entrada("14:32:35"), 30_000, Resposta::Sim).await;
+    assert_eq!(sim, "agir: clicar no 2");
+    // Uma tela que muda a cada pergunta para a tarefa.
+    let mut cena = self::cena(&vec![clicar(2); 4]);
+    for n in 0..3 {
+        let nova = entrada(&n.to_string());
+        assert_eq!(cena.ler(&nova, 0, Resposta::Nenhuma).await, "olhar");
+    }
+    let rumo = cena.ler(&entrada("3"), 0, Resposta::Nenhuma).await;
+    assert!(rumo.starts_with("parar: Parei porque a tela"), "{rumo}");
+}
+
+/// Quando a lista anda, o item daquele lugar pode ser outro com o mesmo nome.
+#[tokio::test]
+async fn um_item_repetido_nao_vale_se_a_lista_mudou() {
+    let antes = tela("Entrada", &["Abrir", "Fatura", "Abrir"], "");
+    for (depois, rumo) in [
+        (
+            tela("Entrada", &["Abrir", "Boleto", "Abrir", "Fatura"], ""),
+            "conferir true",
+        ),
+        (
+            tela("Entrada", &["Abrir", "Fatura", "Abrir"], "1 nova"),
+            "agir: clicar no 1",
+        ),
+        (
+            tela("Entrada", &["Abrir", "Fatura", "Abrir | 2"], ""),
+            "agir: clicar no 1",
+        ),
+    ] {
+        let mut cena = cena(&[clicar(1), fim()]);
+        cena.ler(&antes, 0, Resposta::Nenhuma).await;
+        assert_eq!(cena.ler(&depois, 100, Resposta::Nenhuma).await, rumo);
+    }
+}
+
 /// Um aviso fez "Enviar" parecer feito, ou o envio deu certo: nos dois casos, decidir enviar de
 /// novo diz à pessoa que já foi feito e o que a tela mostrou.
 #[tokio::test]
@@ -352,8 +440,9 @@ async fn a_acao_que_ja_recebeu_o_sim_volta_a_perguntar_com_o_que_houve() {
         let a = entrada("");
         cena.seguir(&a).await;
         assert_eq!(cena.sim(&a).await, "agir: clicar no 2");
-        let pergunta =
-            format!("confirmar: clicar no 2 [risco: isto envia algo] [já feita: {mostrou}]");
+        let pergunta = format!(
+            "confirmar: clicar no 2 [risco: isto envia algo] [já feita: clicar no 2 > {mostrou}]"
+        );
         assert_eq!(cena.seguir(&depois).await, pergunta);
         assert_eq!(cena.sim(&depois).await, "agir: clicar no 2");
         // Outra ação não herda o aviso.
@@ -396,8 +485,64 @@ async fn a_acao_ja_feita_e_achada_pela_identidade_do_app() {
         let a = em("Mail", id, "");
         cena.seguir(&a).await;
         cena.sim(&a).await;
-        let pergunta = "confirmar: clicar no 2 [risco: isto envia algo] [já feita: Sem rede]";
+        let pergunta =
+            "confirmar: clicar no 2 [risco: isto envia algo] [já feita: clicar no 2 > Sem rede]";
         assert_eq!(cena.seguir(&depois).await, pergunta);
+    }
+}
+
+/// A mesma tecla de outro jeito, o app sem identidade na primeira vez e o mesmo app aberto de
+/// outro lugar são a mesma ação.
+#[tokio::test]
+async fn a_acao_ja_feita_e_achada_escrita_de_outro_jeito() {
+    let teclas = |teclas: &str| acao("enviar", &format!(r#"{{"apertar": {teclas}}}"#));
+    let abrir = |nome: &str| acao("enviar", &format!(r#"{{"abrir": "{nome}"}}"#));
+    let sem = entrada("");
+    let com = |texto: &str| Tela {
+        identidade: Some("com.apple.mail".into()),
+        ..entrada(texto)
+    };
+    let notas = Tela {
+        app: "Notas".into(),
+        ..entrada("")
+    };
+    let pedidas = r#"["cmd", "return"]"#;
+    for (primeira, segunda, depois, achou) in [
+        (
+            teclas(pedidas),
+            teclas(r#"["return", "cmd"]"#),
+            com("1"),
+            true,
+        ),
+        (
+            teclas(pedidas),
+            teclas(r#"["Cmd", "Return"]"#),
+            com("1"),
+            true,
+        ),
+        (
+            teclas(pedidas),
+            teclas(r#"["command", "enter"]"#),
+            com("1"),
+            true,
+        ),
+        (
+            teclas(r#"["ctrl", "d"]"#),
+            teclas(r#"["control", "d"]"#),
+            com("1"),
+            true,
+        ),
+        (teclas(pedidas), teclas(r#"["cmd", "d"]"#), com("1"), false),
+        (teclas(pedidas), teclas(pedidas), notas.clone(), false),
+        (abrir("Notas"), abrir(" notas"), notas.clone(), true),
+        (abrir("Notas"), abrir("Mail"), notas, false),
+    ] {
+        let mut cena = cena(&[primeira, segunda.clone()]);
+        cena.seguir(&sem).await;
+        assert_eq!(cena.sim(&sem).await, "agir: enviar");
+        let pergunta = cena.seguir(&depois).await;
+        assert!(pergunta.starts_with("confirmar: enviar"), "{pergunta}");
+        assert_eq!(pergunta.contains("já feita: enviar"), achou, "{segunda}");
     }
 }
 
@@ -410,7 +555,10 @@ async fn a_pergunta_repetida_mostra_o_que_houve_na_ultima_vez() {
     cena.seguir(&telas[1]).await;
     cena.sim(&telas[1]).await;
     let pergunta = cena.seguir(&telas[2]).await;
-    assert!(pergunta.ends_with("[já feita: Caixa cheia]"), "{pergunta}");
+    assert!(
+        pergunta.ends_with("[já feita: clicar no 2 > Caixa cheia]"),
+        "{pergunta}"
+    );
 }
 
 /// Se o motivo mudou depois da pergunta, a pessoa disse sim a outra coisa.
@@ -425,7 +573,7 @@ async fn o_sim_nao_vale_para_um_motivo_que_a_pessoa_nao_leu() {
             &self,
             _: &Proposta,
             _: Option<&str>,
-            _: Option<&str>,
+            _: Option<&AppAberto>,
         ) -> Result<Risco, SemAvaliacao> {
             let mut vez = self.0.lock().unwrap();
             *vez += 1;
@@ -454,7 +602,7 @@ async fn a_pergunta_repetida_nao_mostra_o_que_foi_escrito() {
     cena.seguir(&a).await;
     cena.sim(&a).await;
     let depois = tela("Entrada", &["Abrir", "Enviar", "Senha | margarida"], "");
-    let pergunta = "confirmar: preencher [risco: isto envia algo] [já feita: ]";
+    let pergunta = "confirmar: preencher [risco: isto envia algo] [já feita: preencher > ]";
     assert_eq!(cena.seguir(&depois).await, pergunta);
 }
 
@@ -466,7 +614,7 @@ async fn a_acao_com_o_sim_que_nao_mudou_a_tela_encerra_a_tarefa() {
     cena.seguir(&a).await;
     cena.sim(&a).await;
     let parou =
-        "parar: Fiz isto e não vi a tela mudar: clicar no 2. Confira antes de pedir de novo.";
+        "parar: Fiz isto e não vi o resultado: clicar no 2. Confira antes de pedir de novo.";
     assert_eq!(cena.seguir(&a).await, parou);
     // Nem outra tela nem outro sim fazem a tarefa voltar.
     assert_eq!(cena.sim(&mensagem("")).await, parou);
@@ -474,6 +622,57 @@ async fn a_acao_com_o_sim_que_nao_mudou_a_tela_encerra_a_tarefa() {
     assert_eq!((outra.as_str(), cena.pedidos()), (parou, 1));
     let historia = cena.conducao.historia();
     assert_eq!(historia, ["clicar no 2, mas não vi o resultado"]);
+}
+
+/// Uma janela que ficou vazia até o prazo pode estar travada. Ela não mostra o resultado.
+#[tokio::test]
+async fn a_tela_vazia_no_fim_do_prazo_nao_mostra_o_resultado() {
+    let (a, vazia) = (entrada(""), tela("Entrada", &[], ""));
+    let mut cena = cena(&[clicar(2)]);
+    cena.seguir(&a).await;
+    cena.sim(&a).await;
+    assert!(
+        cena.seguir(&vazia)
+            .await
+            .starts_with("parar: Fiz isto e não vi")
+    );
+
+    let mut cena = self::cena(&[clicar(1), rolar()]);
+    cena.seguir(&a).await;
+    let pergunta = "confirmar: descer [sem efeito: clicar no 1]";
+    assert_eq!(cena.seguir(&vazia).await, pergunta);
+    let historia = cena.conducao.historia();
+    assert_eq!(historia, ["clicar no 1, mas não vi o resultado"]);
+}
+
+/// O campo formatou o telefone, ou escondeu a senha. A tela mudou, e nada disso é dito errado.
+#[tokio::test]
+async fn um_campo_que_muda_o_texto_nao_conta_como_tela_parada() {
+    let escrever = |item: u32| {
+        let escrever = format!(r#"{{"escrever": {{"item": {item}, "texto": "11987"}}}}"#);
+        acao("preencher", &escrever)
+    };
+    let a = entrada("");
+    let depois = tela("Entrada", &["Abrir | 11 987", "Enviar", "Senha | •••"], "");
+    for (item, com_sim) in [(1, false), (3, true)] {
+        let mut cena = cena(&[escrever(item), rolar(), "x".into()]);
+        cena.seguir(&a).await;
+        if com_sim {
+            assert_eq!(cena.sim(&a).await, "agir: preencher");
+        }
+        assert_eq!(cena.seguir(&depois).await, "agir: descer");
+        let feito = "preencher (a tela mudou, mas não mostrou o resultado)";
+        assert_eq!(cena.feitos(), (vec![feito.into()], true));
+        let historia = cena.conducao.historia();
+        assert_eq!(historia, ["preencher, mas não vi o resultado"]);
+    }
+    // Duas seguidas param a tarefa.
+    let mut cena = cena(&[escrever(1), escrever(1)]);
+    cena.seguir(&a).await;
+    assert_eq!(cena.seguir(&depois).await, "agir: preencher");
+    let outra = tela("Entrada", &["Abrir | 1 1987", "Enviar", "Senha"], "");
+    let parou = cena.seguir(&outra).await;
+    assert!(parou.starts_with("parar: "), "{parou}");
 }
 
 /// Pausar a música com o botão e, sem ver mudança, com o espaço, faria ela voltar a tocar.
@@ -521,7 +720,17 @@ async fn a_reacao_que_chega_depois_do_prazo_tira_a_duvida() {
 
 #[tokio::test]
 async fn a_mesma_acao_sem_efeito_nao_e_feita_de_novo() {
-    let mut cena = cena(&[rolar(), rolar()]);
+    let itens = tela("Entrada", &["Abrir", "Ler", "Abrir"], "");
+    let espaco = acao("apertar espaço", r#"{"apertar": ["space"]}"#);
+    // Outra tecla e outro item de mesmo nome são outras ações.
+    for (uma, outra) in [(rolar(), espaco), (clicar(1), clicar(3))] {
+        let mut cena = self::cena(&[uma, outra]);
+        cena.seguir(&itens).await;
+        let pergunta = cena.seguir(&itens).await;
+        assert!(pergunta.contains("[sem efeito: "), "{pergunta}");
+    }
+    // A intenção escrita de outro jeito não faz dela outra ação.
+    let mut cena = cena(&[rolar(), acao("descer mais", r#"{"rolar": 3}"#)]);
     let a = entrada("");
     assert_eq!(cena.seguir(&a).await, "agir: descer");
     let parou = "parar: Tentei de dois jeitos e não consegui avançar. Parei neste passo: descer.";
@@ -597,6 +806,16 @@ async fn o_teto_de_acoes_so_segue_com_o_sim_da_pessoa() {
     assert_eq!(cena.pedidos(), 2);
     assert_eq!(cena.ler(&telas[0], 100, Resposta::Continuar).await, "olhar");
     assert_eq!(cena.seguir(&telas[0]).await, "agir: clicar no 1");
+
+    // Continuar também esquece a falta de avanço de antes.
+    let respostas = [clicar(1), "x".into(), clicar(3)].map(|linha| plano(&[linha]));
+    let mut cena = cena_de(respostas.into(), 1);
+    let ler = tela("Entrada", &["Abrir", "Ler", "Fechar"], "");
+    cena.seguir(&ler).await;
+    assert!(cena.seguir(&ler).await.starts_with("parar: Já fiz 1 passo"));
+    cena.ler(&ler, 100, Resposta::Continuar).await;
+    let pergunta = "confirmar: clicar no 3 [sem efeito: clicar no 1]";
+    assert_eq!(cena.seguir(&ler).await, pergunta);
 }
 
 #[tokio::test]
@@ -654,8 +873,11 @@ async fn abrir_leva_as_identidades_ao_decisor_e_a_prova() {
     assert_eq!(cena.conducao.citado(), None);
     cena.ler(&mail, 0, Resposta::Nenhuma).await;
     assert_eq!(cena.conducao.citado(), Some("Calendar"));
-    cena.conducao
-        .identificar(" calendar", Some("com.apple.iCal".into()));
+    let app = AppAberto {
+        identidade: "com.apple.iCal".into(),
+        nomes: vec!["Calendário".into()],
+    };
+    cena.conducao.identificar(" calendar", Some(app));
     assert_eq!(cena.seguir(&mail).await, "agir: abrir a agenda");
     assert_eq!(cena.conducao.citado(), None);
     // O app pode demorar mais que um clique para abrir, e um aviso não prova que ele abriu.
@@ -669,11 +891,27 @@ async fn abrir_leva_as_identidades_ao_decisor_e_a_prova() {
     // O começo continua a ser o Mail, também quando a leitura vem sem identidade.
     assert_eq!(cena.seguir(&agenda).await, "agir: abrir a agenda");
     let comeco = Some("com.apple.mail".to_owned());
-    let aberto = Some("com.apple.iCal".to_owned());
+    let aberto = Some(r#"com.apple.iCal ["Calendário"]"#.to_owned());
     let vistos = cena.regras.0.lock().unwrap().clone();
     assert_eq!(vistos, [(comeco.clone(), aberto.clone()), (comeco, aberto)]);
     cena.conducao.identificar("Calendar", None);
     assert_eq!(cena.seguir(&no("Calendário", None)).await, "conferir false");
+}
+
+/// Uma leitura que perdeu a identidade do app continua a ser do mesmo app.
+#[tokio::test]
+async fn a_leitura_sem_identidade_lembra_a_anterior() {
+    let abrir = acao("abrir a agenda", r#"{"abrir": "Calendar"}"#);
+    let mut cena = cena(&[abrir, fim()]);
+    let app = AppAberto {
+        identidade: "com.apple.iCal".into(),
+        nomes: vec![],
+    };
+    cena.conducao.identificar("Calendar", Some(app));
+    cena.seguir(&no("Mail", None)).await;
+    let com = no("Calendário", Some("com.apple.iCal"));
+    assert_eq!(cena.ler(&com, 100, Resposta::Nenhuma).await, "esperar");
+    assert_eq!(cena.seguir(&no("Calendário", None)).await, "conferir true");
 }
 
 #[tokio::test]

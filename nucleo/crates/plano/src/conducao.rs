@@ -16,7 +16,8 @@ use crate::espera::{Leituras, Prazos, Reacao};
 use crate::tela::sem_caixa;
 use crate::tetos::Teto;
 use crate::{
-    Acao, Decisor, Efeito, Elemento, Motivo, Passo, Proposta, Resposta, Risco, SemAvaliacao, Tela,
+    Acao, AppAberto, Decisor, Efeito, Elemento, Motivo, Passo, Proposta, Resposta, Risco,
+    SemAvaliacao, Tela,
 };
 
 /// Respostas que não servem e ações sem efeito, seguidas, até parar.
@@ -99,11 +100,19 @@ pub enum Rumo {
 pub struct Duvida {
     /// O texto das regras de risco.
     pub risco: Option<String>,
-    /// A pessoa já disse sim a esta ação, e ela foi feita. Traz o que a tela mostrou depois, ou
-    /// um texto vazio se nada de novo apareceu.
-    pub ja_feita: Option<String>,
+    /// A pessoa já disse sim a esta ação, e ela foi feita.
+    pub ja_feita: Option<JaFeita>,
     /// A ação anterior, que não mudou a tela. Esta pode ser a mesma coisa por outro caminho.
     pub sem_efeito: Option<String>,
+}
+
+/// Uma ação que já recebeu o sim. Ela é reconhecida pelo nome do item, e o item pode ser outro de
+/// mesmo nome: por isso a pergunta precisa mostrar a intenção daquela vez.
+#[derive(Clone, PartialEq, Eq)]
+pub struct JaFeita {
+    pub intencao: String,
+    /// O que a tela mostrou depois. Vazio se nada de novo apareceu.
+    pub mostrou: String,
 }
 
 enum Espera {
@@ -129,8 +138,8 @@ pub struct Conducao {
     ultima: Tela,
     /// A identidade do app que estava na frente quando a pessoa falou.
     comeco: Option<Option<String>>,
-    /// A identidade de cada app ou endereço que as ações citam.
-    citados: BTreeMap<String, String>,
+    /// O app que o macOS abriria para cada nome ou endereço que as ações citam.
+    citados: BTreeMap<String, AppAberto>,
     espera: Espera,
     /// A decisão que ainda não virou ação.
     decidida: Option<Decidida>,
@@ -138,8 +147,8 @@ pub struct Conducao {
     feitos: Vec<String>,
     /// As ações feitas, para a pessoa.
     historia: Vec<String>,
-    /// As ações que receberam o sim, com o app em que foram feitas e o que apareceu depois.
-    com_sim: Vec<(String, Acao, String)>,
+    /// As ações que receberam o sim, com a chave e a tela em que foram feitas.
+    com_sim: Vec<(String, Tela, JaFeita)>,
     /// A última ação, se ela não mudou a tela.
     sem_efeito: Option<Decidida>,
     parado: u8,
@@ -191,9 +200,9 @@ impl Conducao {
     }
 
     /// Diz de quem é o app que o macOS abriria para `citado`. Sem saber, vale só o nome igual.
-    pub fn identificar(&mut self, citado: &str, identidade: Option<String>) {
-        match identidade {
-            Some(identidade) => self.citados.insert(sem_caixa(citado), identidade),
+    pub fn identificar(&mut self, citado: &str, app: Option<AppAberto>) {
+        match app {
+            Some(app) => self.citados.insert(sem_caixa(citado), app),
             None => self.citados.remove(&sem_caixa(citado)),
         };
     }
@@ -255,7 +264,7 @@ impl Conducao {
                 return Ok(Rumo::Parar(Motivo::SemAvanco(ultima)));
             }
             if self.mudancas >= MUDANCAS {
-                return Ok(Rumo::Parar(Motivo::TelaInstavel));
+                return Ok(Rumo::Parar(Motivo::TelaMudando));
             }
             if self.passos >= self.condutor.passos {
                 self.espera = Espera::Continuar;
@@ -287,7 +296,9 @@ impl Conducao {
                     }
                 }
             };
-            if !decidida.vale(tela, agora) {
+            // O sim é para a tela que a pessoa viu, e não só para o item.
+            let inteira = decidida.na_mesma_tela(tela, agora);
+            if !inteira && (confirmada.is_some() || !decidida.vale(tela)) {
                 self.mudancas += 1;
                 continue;
             }
@@ -299,14 +310,19 @@ impl Conducao {
             self.sem_efeito = self.sem_efeito.take_if(parada);
             // Sem efeito uma vez, a mesma ação na mesma tela não vai ter outro.
             let ultima = self.sem_efeito.as_ref().map(|ultima| &ultima.escolhida);
-            if ultima == Some(&escolhida) {
+            if ultima.is_some_and(|ultima| {
+                (&ultima.acao, &ultima.alvo) == (&escolhida.acao, &escolhida.alvo)
+            }) {
                 self.parado += 1;
                 let Escolhida { intencao, .. } = escolhida;
                 let porque = "não repetido, porque não mudou a tela";
                 self.feitos.push(format!("({porque}: {intencao})"));
                 continue;
             }
-            return Ok(self.avaliar(escolhida, tela, agora, confirmada));
+            match self.avaliar(escolhida, tela, agora, confirmada.take(), inteira) {
+                Some(rumo) => return Ok(rumo),
+                None => self.mudancas += 1,
+            }
         }
     }
 
@@ -330,11 +346,11 @@ impl Conducao {
         Ok(Decisao::ler(&resposta, tela))
     }
 
-    fn identidade(&self, escolhida: &Escolhida) -> Option<&str> {
+    fn aberto(&self, escolhida: &Escolhida) -> Option<&AppAberto> {
         let Acao::Abrir(citado) = &escolhida.acao else {
             return None;
         };
-        self.citados.get(&sem_caixa(citado)).map(String::as_str)
+        self.citados.get(&sem_caixa(citado))
     }
 
     /// Lê a reação do app à ação `feita`. Falso se ele ainda está reagindo.
@@ -356,10 +372,11 @@ impl Conducao {
             leituras.alongar(self.condutor.prazos.abrir);
         }
         let passou = agora.saturating_sub(*hora);
-        let provou = provou(escolhida, self.identidade(escolhida), vista, tela, passou);
-        // Uma janela sem elementos ainda pode estar se montando. Quem decide é o prazo.
+        let identidade = self.aberto(escolhida).map(|app| app.identidade.as_str());
+        // Uma janela sem elementos ainda pode estar se montando, e não prova nada.
         let cheia = !tela.elementos.is_empty();
-        let reacao = leituras.ler(tela, agora, provou && cheia, false);
+        let provou = cheia && provou(escolhida, identidade, vista, tela, passou);
+        let reacao = leituras.ler(tela, agora, provou, false);
         if matches!(reacao, Reacao::LerDeNovo) {
             return false;
         }
@@ -371,8 +388,11 @@ impl Conducao {
                 Acao::Escrever { .. } => String::new(),
                 _ => novidade(vista, tela),
             };
-            let feita = (onde(vista), escolhida.acao.clone(), mostrou);
-            self.com_sim.push(feita);
+            let feita = JaFeita {
+                intencao: intencao.clone(),
+                mostrou,
+            };
+            self.com_sim.push((chave(escolhida), vista.clone(), feita));
         }
         if provou {
             self.feitos.push(intencao.clone());
@@ -380,11 +400,17 @@ impl Conducao {
             (self.parado, self.mudancas, self.sem_efeito) = (0, 0, None);
             return true;
         }
-        self.feitos.push(format!("{intencao} (a tela não mudou)"));
         let sem_ver = format!("{intencao}, mas não vi o resultado");
         self.historia.push(sem_ver);
-        self.encerrada = com_sim.then_some(intencao);
         self.parado += 1;
+        // Um campo pode mudar o jeito do que foi escrito, como num telefone. Algo aconteceu.
+        if cheia && !feita.na_mesma_tela(tela, agora) {
+            let mudou = "a tela mudou, mas não mostrou o resultado";
+            self.feitos.push(format!("{intencao} ({mudou})"));
+            return true;
+        }
+        self.feitos.push(format!("{intencao} (a tela não mudou)"));
+        self.encerrada = com_sim.then_some(intencao);
         self.sem_efeito = Some(Decidida {
             escolhida: escolhida.clone(),
             vista: tela.clone(),
@@ -393,14 +419,16 @@ impl Conducao {
         true
     }
 
-    /// O único lugar que entrega uma ação, sempre depois do decisor.
+    /// O único lugar que entrega uma ação, sempre depois do decisor. Vazio se ela pede o sim e a
+    /// tela não é mais a `inteira` em que foi decidida: a pessoa leria uma intenção velha.
     fn avaliar(
         &mut self,
         escolhida: Escolhida,
         tela: &Tela,
         agora: Duration,
         confirmada: Option<Duvida>,
-    ) -> Rumo {
+        inteira: bool,
+    ) -> Option<Rumo> {
         let passo = Passo {
             intencao: escolhida.intencao.clone(),
             acao: escolhida.acao.clone(),
@@ -414,23 +442,29 @@ impl Conducao {
             tela,
         };
         let comeco = self.comeco.as_ref().and_then(Option::as_deref);
-        let (decisor, aberto) = (&self.condutor.decisor, self.identidade(&escolhida));
+        let (decisor, aberto) = (&self.condutor.decisor, self.aberto(&escolhida));
         let risco = match decisor.na_conducao(&proposta, comeco, aberto) {
-            Err(SemAvaliacao) => return Rumo::Parar(Motivo::SemAvaliacao),
-            Ok(Risco::Recusar(motivo)) => return Rumo::Parar(Motivo::Recusado(motivo)),
+            Err(SemAvaliacao) => return Some(Rumo::Parar(Motivo::SemAvaliacao)),
+            Ok(Risco::Recusar(motivo)) => return Some(Rumo::Parar(Motivo::Recusado(motivo))),
             Ok(Risco::Confirmar(motivo)) => Some(motivo),
             Ok(Risco::Livre) => None,
         };
-        let app = onde(tela);
+        let (esta, abre) = (chave(&escolhida), matches!(escolhida.acao, Acao::Abrir(_)));
         let mut antes = self.com_sim.iter().rev();
-        let ja_feita = antes.find(|(onde, acao, _)| *onde == app && *acao == escolhida.acao);
+        let ja_feita = antes.find(|(chave, onde, _)| {
+            // Abrir é o mesmo em qualquer app.
+            *chave == esta && (abre || tela.mesmo_app(onde))
+        });
         let ultima = self.sem_efeito.as_ref();
         let duvida = Duvida {
             risco,
-            ja_feita: ja_feita.map(|(_, _, mostrou)| mostrou.clone()),
+            ja_feita: ja_feita.map(|(_, _, feita)| feita.clone()),
             sem_efeito: ultima.map(|ultima| ultima.escolhida.intencao.clone()),
         };
         let pede = duvida != Duvida::default();
+        if pede && !inteira {
+            return None;
+        }
         let agir = escolhida.clone();
         let decidida = Decidida {
             escolhida,
@@ -440,7 +474,7 @@ impl Conducao {
         // O sim vale para a pergunta que a pessoa leu, e só uma vez.
         if pede && confirmada.as_ref() != Some(&duvida) {
             self.espera = Espera::Sim(decidida, duvida.clone());
-            return Rumo::Confirmar(agir, duvida);
+            return Some(Rumo::Confirmar(agir, duvida));
         }
         self.passos += 1;
         let prazos = self.condutor.prazos;
@@ -449,26 +483,38 @@ impl Conducao {
             _ => prazos.acao,
         });
         self.espera = Espera::Efeito(decidida, pede, leituras);
-        Rumo::Agir(agir)
+        Some(Rumo::Agir(agir))
     }
 }
 
 impl Decidida {
-    /// Se a decisão ainda serve para a tela de agora. O item precisa estar onde estava. Apertar
-    /// uma tecla cai no que estiver em foco, e por isso pede a tela inteira igual.
-    fn vale(&self, tela: &Tela, agora: Duration) -> bool {
+    /// Se a tela é a mesma por inteiro. O relógio que anda não conta.
+    fn na_mesma_tela(&self, tela: &Tela, agora: Duration) -> bool {
         let passou = agora.saturating_sub(self.hora);
-        let igual = match (&self.escolhida.acao, &self.escolhida.alvo) {
-            (Acao::Apertar(_), _) => tela.e_a_mesma(&self.vista, passou),
-            (_, Some((posicao, alvo))) => tela.elementos.get(*posicao) == Some(alvo),
-            _ => true,
+        tela.mesma_janela(&self.vista) && tela.e_a_mesma(&self.vista, passou)
+    }
+
+    /// Se a decisão ainda serve para uma tela que mudou um pouco. O item precisa estar onde
+    /// estava e ser o único assim. Uma tecla cai no que estiver em foco, e por isso não serve.
+    fn vale(&self, tela: &Tela) -> bool {
+        let (acao, mudou) = (&self.escolhida.acao, tela.elementos != self.vista.elementos);
+        let serve = match &self.escolhida.alvo {
+            Some((posicao, alvo)) => {
+                let iguais = tela.elementos.iter();
+                let iguais = iguais.filter(|item| item.descricao() == alvo.descricao());
+                tela.elementos.get(*posicao) == Some(alvo) && !(mudou && iguais.count() > 1)
+            }
+            None => !matches!(acao, Acao::Apertar(_)),
         };
-        igual && tela.mesma_janela(&self.vista)
+        serve && tela.mesma_janela(&self.vista)
     }
 }
 
-fn onde(tela: &Tela) -> String {
-    sem_caixa(tela.identidade.as_deref().unwrap_or(&tela.app))
+/// O que faz duas ações serem a mesma. O app é conferido à parte.
+fn chave(escolhida: &Escolhida) -> String {
+    escolhida
+        .acao
+        .chave(escolhida.acao.alvo().unwrap_or_default())
 }
 
 /// O que a tela de depois mostra que a de antes não mostrava: o título novo, o texto de um item

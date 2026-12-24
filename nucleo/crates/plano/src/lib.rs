@@ -15,11 +15,11 @@ mod tarefa;
 mod tela;
 mod tetos;
 
-pub use conducao::{Conducao, Condutor, ConfiguracaoDaConducao, Duvida, Rumo};
+pub use conducao::{Conducao, Condutor, ConfiguracaoDaConducao, Duvida, JaFeita, Rumo};
 pub use decisao::{Decisao, Escolhida, pedir_decisao, provou};
 pub use espera::Prazos;
 pub use passo::{Acao, Efeito, Passo};
-pub use risco::{Decisor, Proposta, Risco, SemAvaliacao};
+pub use risco::{AppAberto, Decisor, Proposta, Risco, SemAvaliacao};
 pub use tarefa::{Configuracao, Motivo, Planejador, Resposta, Tarefa, Volta};
 pub use tela::{Elemento, Tela};
 pub use tetos::{Teto, Tetos};

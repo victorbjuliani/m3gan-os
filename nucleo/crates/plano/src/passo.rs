@@ -50,6 +50,28 @@ impl Acao {
             Self::Abrir(_) | Self::Apertar(_) | Self::Rolar(_) => None,
         }
     }
+
+    /// O que faz duas ações serem a mesma, com o alvo de nome `alvo`: não entram a caixa, a ordem
+    /// das teclas nem o outro nome de uma tecla.
+    pub(crate) fn chave(&self, alvo: &str) -> String {
+        match self {
+            Self::Abrir(nome) => format!("abrir {}", sem_caixa(nome)),
+            Self::Clicar(_) => format!("clicar {}", sem_caixa(alvo)),
+            Self::Escrever { texto, .. } => format!("escrever {}: {texto}", sem_caixa(alvo)),
+            Self::Apertar(teclas) => {
+                let tecla = |tecla: &String| match sem_caixa(tecla).as_str() {
+                    "return" => "enter".into(),
+                    "command" => "cmd".into(),
+                    "control" => "ctrl".into(),
+                    tecla => tecla.to_owned(),
+                };
+                let mut teclas: Vec<String> = teclas.iter().map(tecla).collect();
+                teclas.sort();
+                format!("apertar {}", teclas.join(" "))
+            }
+            Self::Rolar(linhas) => format!("rolar {}", linhas.signum()),
+        }
+    }
 }
 
 impl Passo {
@@ -72,17 +94,7 @@ impl Passo {
     /// O que identifica o passo que falhou em `lugar`: não entram a intenção, a caixa do alvo
     /// nem a ordem das teclas. `achado` é o elemento em que ele foi feito.
     pub(crate) fn falha(&self, lugar: &Tela, achado: Option<&Elemento>) -> Falha {
-        let com = |alvo: &str| match &self.acao {
-            Acao::Abrir(nome) => format!("abrir {}", sem_caixa(nome)),
-            Acao::Clicar(_) => format!("clicar {}", sem_caixa(alvo)),
-            Acao::Escrever { texto, .. } => format!("escrever {}: {texto}", sem_caixa(alvo)),
-            Acao::Apertar(teclas) => {
-                let mut teclas: Vec<_> = teclas.iter().map(|tecla| sem_caixa(tecla)).collect();
-                teclas.sort();
-                format!("apertar {}", teclas.join(" "))
-            }
-            Acao::Rolar(linhas) => format!("rolar {}", linhas.signum()),
-        };
+        let com = |alvo: &str| self.acao.chave(alvo);
         let abre = matches!(self.acao, Acao::Abrir(_));
         Falha {
             app: (!abre).then(|| (lugar.app.clone(), lugar.identidade.clone())),
