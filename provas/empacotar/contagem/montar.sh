@@ -9,5 +9,5 @@ rm -rf "$app"
 mkdir -p "$app/Contents/MacOS"
 cp "$aqui/Info.plist" "$app/Contents/"
 cp "$(swift build -c release --arch "$1" --show-bin-path)/ContarJanela" "$app/Contents/MacOS/"
-codesign --force --options runtime --sign - "$app" >&2
+codesign --force --options runtime,library --sign - "$app" >&2
 echo "$PWD/$app"

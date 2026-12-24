@@ -40,7 +40,7 @@ jobs:
           empacotar voz provas/voz/.build/ProvaVoz.app
           empacotar contagem provas/controle/.build/arm64/ContarJanela.app
       - run: provas/empacotar/ensaio.sh provas/voz/.build/ProvaVoz.app
-      - run: provas/empacotar/ensaio.sh provas/controle/.build/arm64/ContarJanela.app runtime
+      - run: provas/empacotar/ensaio.sh provas/controle/.build/arm64/ContarJanela.app protegido
       # Os pacotes são só para chip Apple e não abrem neste Mac. O mesmo código, em Intel, abre.
       - name: O app de voz abre e continua aberto
         working-directory: provas/voz
@@ -94,7 +94,7 @@ jobs:
         run: |
           assinar() { provas/empacotar/assinar.sh "sem-assinatura-$1.zip" "$2" "$3" "$IDENTIFICADOR.prova-$1" provas/empacotar/certificado.pem "prova-$1.zip" "${4:-}"; }
           assinar voz "$VOZ" ProvaVoz
-          assinar contagem "$CONTAGEM" ContarJanela runtime
+          assinar contagem "$CONTAGEM" ContarJanela protegido
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           path: prova-voz.zip
@@ -125,4 +125,4 @@ jobs:
           printf '%s\n' "Apps de teste do commit \`$GITHUB_SHA\`. Baixe em Artifacts, no fim desta página." "" "| Pacote | Bytes | App em KB | SHA-256 |" "|---|---|---|---|" >> "$GITHUB_STEP_SUMMARY"
           conferir prova-voz ProvaVoz
           conferir prova-contagem ContarJanela
-          codesign -dv publicado/ContarJanela.app 2>&1 | grep -F '(runtime)'
+          codesign -dv publicado/ContarJanela.app 2>&1 | grep -F '(library-validation,runtime)'

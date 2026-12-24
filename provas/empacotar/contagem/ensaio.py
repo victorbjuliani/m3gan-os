@@ -66,7 +66,11 @@ def contar(funcao, app, parar_quando=None, pode_acabar_antes=False):
 
 
 def codigo_entra(app, pasta):
-    """Tenta pôr uma biblioteca dentro do app, como faria outro programa atrás da permissão dele."""
+    """Tenta pôr uma biblioteca dentro do app, como faria outro programa atrás da permissão dele.
+
+    O Mac da CI roda sem a proteção de integridade do sistema. Nele, só a parte `library` da assinatura
+    barra a tentativa. Num Mac comum, a parte `runtime` barra também.
+    """
     marca = pasta / "entrei"
     marca.unlink(missing_ok=True)
     fonte = pasta / "intruso.c"

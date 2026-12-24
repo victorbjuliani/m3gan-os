@@ -1,9 +1,9 @@
 #!/bin/bash
 # Testa o assinar.sh num Mac, com um certificado descartável e cópias alteradas do app.
-# Uso: ensaio.sh <app compilado> [runtime]
+# Uso: ensaio.sh <app compilado> [protegido]
 set -euo pipefail
 original=$(cd "$1" && pwd)
-opcao=${2:-}
+protegido=${2:-}
 assinar=$(cd "$(dirname "$0")" && pwd)/assinar.sh
 programa=$(basename "$original" .app)
 nome=$programa.app
@@ -26,7 +26,7 @@ copiar() {
 empacotar() { ditto -c -k --norsrc --keepParent "caso/$nome" pacote.zip; }
 assinar() {
   CHAVE_DE_ASSINATURA=$(cat "${chave:-dono}.key") "$assinar" pacote.zip \
-    "${sha256:-$(shasum -a 256 pacote.zip | cut -d ' ' -f 1)}" "$programa" "$identificador" dono.pem saida.zip "$opcao"
+    "${sha256:-$(shasum -a 256 pacote.zip | cut -d ' ' -f 1)}" "$programa" "$identificador" dono.pem saida.zip "$protegido"
 }
 recusar() {
   if assinar >log 2>&1; then
@@ -48,7 +48,7 @@ for versao in 1.0 2.0; do
   test -x "assinado-$versao/$nome/Contents/MacOS/$programa"
   codesign --verify --strict "assinado-$versao/$nome"
   marcas=$(codesign -dv "assinado-$versao/$nome" 2>&1 | sed -n 's/.*flags=[^(]*(\(.*\)) .*/\1/p')
-  [ "$marcas" = "${opcao:-none}" ] || { echo "FALHOU: a assinatura saiu com $marcas" && exit 1; }
+  [ "$marcas" = "$([ "$protegido" ] && echo library-validation,runtime || echo none)" ] || { echo "FALHOU: a assinatura saiu com $marcas" && exit 1; }
   atual=$(codesign -d -r- "assinado-$versao/$nome" 2>/dev/null)
   [ "${requisito:=$atual}" = "$atual" ] || { echo "FALHOU: a versão $versao mudou de identidade" && exit 1; }
 done
