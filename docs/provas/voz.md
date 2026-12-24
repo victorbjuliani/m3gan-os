@@ -9,7 +9,7 @@ O áudio é transcrito no próprio Mac e não é gravado. O arquivo que você sa
 ## 1. Baixar
 
 1. Entre na sua conta do GitHub e abra a [lista de pacotes](https://github.com/victorbjuliani/m3gan-os/actions/workflows/pacote.yml?query=event%3Aworkflow_dispatch+branch%3Amain+is%3Asuccess).
-2. Clique na execução mais recente. No fim da página, em **Artifacts**, baixe `prova-de-voz.zip`. O arquivo fica disponível por 90 dias.
+2. Clique na execução mais recente. No fim da página, em **Artifacts**, baixe `prova-voz.zip`. O arquivo fica disponível por 90 dias.
 3. Se o navegador não abrir o zip sozinho, clique duas vezes nele. Arraste o `ProvaVoz` para a pasta Aplicativos.
 
 ## 2. Liberar a abertura
@@ -48,7 +48,7 @@ rm -rf ~/Library/Saved\ Application\ State/"$app".savedState ~/Library/Caches/"$
 rm -rf /Applications/ProvaVoz.app
 ```
 
-A segunda linha tira todas as permissões do app. As seguintes apagam as preferências, os arquivos temporários e o app. Se o `defaults` disser que o domínio não existe, não havia nada para apagar. Falta só mover o `prova-de-voz.zip` para o Lixo.
+A segunda linha tira todas as permissões do app. As seguintes apagam as preferências, os arquivos temporários e o app. Se o `defaults` disser que o domínio não existe, não havia nada para apagar. Falta só mover o `prova-voz.zip` para o Lixo.
 
 O português baixado pelo macOS fica no sistema, porque outros apps também o usam.
 
