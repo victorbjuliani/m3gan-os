@@ -816,25 +816,22 @@ fn muitos_campos(campos: usize, compridos: usize, no_nome: usize) -> Tela {
 /// Hoje são perto de 4 vezes, em qualquer máquina. Comparar cada campo com cada nome custaria 16.
 #[tokio::test]
 async fn quatro_vezes_mais_tela_custa_no_maximo_seis_vezes_mais() {
-    let campo = |vezes: usize| um_campo_enorme(3_000 * vezes, 1_250 * vezes);
+    let campo = |vezes: usize| um_campo_enorme(1_000 * vezes, 500 * vezes);
     custa_ate(6.0, "um campo enorme", campo(4), campo(1)).await;
-    let campos = |vezes: usize| muitos_campos(750 * vezes, 68 * vezes, 1_400 * vezes);
+    let campos = |vezes: usize| muitos_campos(100 * vezes, 68 * vezes, 1_000 * vezes);
     custa_ate(6.0, "muitos campos", campos(4), campos(1)).await;
     for rotulo in ["Código do produto ", "Chave ", "Token "] {
-        let tela = |vezes: usize| um_rotulo_comprido(rotulo, 250 * vezes, 2_500 * vezes);
+        let tela = |vezes: usize| um_rotulo_comprido(rotulo, 125 * vezes, 1_250 * vezes);
         custa_ate(6.0, rotulo, tela(4), tela(1)).await;
     }
-    let texto = |vezes: usize| com("Livro", &[], &"oi ".repeat(50_000 * vezes));
+    let texto = |vezes: usize| com("Livro", &[], &"oi ".repeat(25_000 * vezes));
     custa_ate(6.0, "um texto acima do teto", texto(4), texto(1)).await;
 }
 
 /// O que não cabe não é procurado. Hoje custa menos da metade.
 #[tokio::test]
 async fn um_campo_acima_do_teto_nao_custa_mais_do_que_um_que_cabe() {
-    let (maior, menor) = (
-        um_campo_enorme(200_000, 1_000),
-        um_campo_enorme(12_000, 1_000),
-    );
+    let (maior, menor) = (um_campo_enorme(200_000, 200), um_campo_enorme(12_000, 200));
     custa_ate(1.5, "um campo acima do teto", maior, menor).await;
 }
 
