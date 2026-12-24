@@ -35,7 +35,7 @@ Não ligue o Terminal, mesmo que o app cite o nome dele num aviso. A permissão 
 
    ```sh
    contar() {
-     trap 'pkill -INT -x ContarJanela' INT
+     trap 'for i in {1..6}; do pkill -INT -x ContarJanela; sleep 0.5; done' INT
      open -W -n --stdout "$(tty)" --stderr "$(tty)" /Applications/ContarJanela.app --args "$1"
      trap - INT
    }
@@ -50,7 +50,9 @@ Não ligue o Terminal, mesmo que o app cite o nome dele num aviso. A permissão 
 
 3. Repita com cada app que você usa no dia a dia. Anote a ordem, porque o arquivo não diz de qual app são os números.
 
-Cada contagem leva uns 5 segundos, ou até 20 se a janela ainda estiver mudando. Ctrl+C no Terminal para a leitura, e nada é gravado.
+Cada contagem leva uns 5 segundos, ou até 20 se a janela ainda estiver mudando. Ctrl+C no Terminal para a leitura em até 3 segundos, e nada é gravado.
+
+Se aparecer "Este app não está aberto" com ele aberto, use a identidade do app no lugar do nome. Este comando a mostra: `osascript -e 'id of app "Microsoft Outlook"'`.
 
 Em apps como o Claude, feitos com Electron, o programa liga um ajuste de acessibilidade para conseguir ler a janela e o desliga no fim. Se ele cair no meio, rode `contar` outra vez: a abertura seguinte desliga o ajuste. O Chrome e esses apps também ligam sozinhos um modo básico de acessibilidade quando alguém lê a janela, e ficam assim até você os fechar.
 
@@ -79,6 +81,8 @@ A primeira linha tira a permissão, a segunda apaga os números e a terceira apa
 | Sem a permissão, o app avisa e não lê nada | PASS em Intel |
 | Aberto como neste passo a passo, ele lê uma janela de teste e grava só os números | PASS em Intel |
 | Ctrl+C no meio da leitura para o app, desliga o ajuste e não grava | PASS em Intel |
-| Ctrl+C com o outro app travado também para a leitura | PASS em Intel |
-| A permissão continua valendo numa versão nova do app | PASS em Intel |
+| Ctrl+C logo depois do comando, ou com o outro app travado, também para | PASS em Intel |
+| Outro programa não consegue pôr código dentro do app para usar a permissão dele | PASS em Intel |
+| Os comandos do passo 6 tiram a permissão, os números e o app | PASS em Intel |
+| A permissão continua valendo numa versão nova do app | PASS em Intel, num ensaio anterior |
 | Os mesmos itens num Mac com chip Apple, e a liberação do passo 2 | NOT_RUN |

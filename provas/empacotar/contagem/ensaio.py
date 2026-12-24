@@ -65,6 +65,18 @@ def contar(funcao, app, parar_quando=None, pode_acabar_antes=False):
     return texto
 
 
+def codigo_entra(app, pasta):
+    """Tenta pôr uma biblioteca dentro do app, como faria outro programa atrás da permissão dele."""
+    marca = pasta / "entrei"
+    marca.unlink(missing_ok=True)
+    fonte = pasta / "intruso.c"
+    fonte.write_text(f'#include <stdio.h>\n__attribute__((constructor)) void f(void) {{ fclose(fopen("{marca}", "w")); }}')
+    rodar("clang", "-dynamiclib", "-o", pasta / "intruso.dylib", fonte)
+    ambiente = {**os.environ, "DYLD_INSERT_LIBRARIES": str(pasta / "intruso.dylib")}
+    subprocess.run([app / "Contents/MacOS/ContarJanela", "nenhum"], env=ambiente, capture_output=True)
+    return marca.exists()
+
+
 def aberto():
     return subprocess.run(["pgrep", "-x", "ContarJanela"], capture_output=True).returncode == 0
 
@@ -74,12 +86,21 @@ def gravados():
 
 
 def main(app, janela):
+    assert os.environ.get("CI"), "este ensaio mexe nas permissões do Mac e apaga contagens: só na CI"
     guia = (RAIZ / "docs/provas/contagem.md").read_text(encoding="utf-8")
+    remover = re.search(r"^## 6\. Remover.*?```sh\n(.*?)```", guia, re.S | re.M).group(1)
     funcao = re.search(r"^ *contar\(\) \{.*?^ *\}$", guia, re.S | re.M).group()
     pasta = Path(tempfile.mkdtemp())
     shutil.rmtree(DADOS, ignore_errors=True)
     shutil.rmtree(APP, ignore_errors=True)
     rodar("ditto", app, APP)
+
+    sem_protecao = pasta / "ContarJanela.app"
+    rodar("ditto", app, sem_protecao)
+    rodar("codesign", "--force", "--sign", "-", sem_protecao)
+    assert codigo_entra(sem_protecao, pasta), "a tentativa não funciona nem sem proteção"
+    assert not codigo_entra(APP, pasta), "outro programa pôs código dentro do app"
+    print("ok: outro programa não põe código dentro do app")
 
     # A pasta do Electron faz a leitura ligar o ajuste e esperar 2 segundos.
     conteudo = pasta / "Janela.app/Contents"
@@ -113,6 +134,11 @@ def main(app, janela):
         assert diz.read_text() == "pronta\n" + "ligado\ndesligado\n" * 2, diz.read_text()
         print("ok: Ctrl+C para a leitura, desliga o ajuste e não grava")
 
+        contar(funcao, "com.exemplo.janela", lambda: subprocess.run(["pgrep", "-x", "open"], capture_output=True).returncode == 0)
+        time.sleep(5)
+        assert not aberto() and gravados() == ["contagem-1.json"], gravados()
+        print("ok: Ctrl+C antes de o app abrir também para")
+
         aberta.send_signal(signal.SIGSTOP)
         inicio = time.monotonic()
         contar(funcao, "com.exemplo.janela", lambda: aberto() and time.monotonic() > inicio + 1, True)
@@ -125,6 +151,11 @@ def main(app, janela):
         mudancas = diz.read_text().split()[1:]
         assert mudancas == ["ligado", "desligado"] * (len(mudancas) // 2), mudancas
         print("ok: quando o app volta, a contagem seguinte funciona e nenhum ajuste fica ligado")
+
+        rodar("zsh", "-f", "-e", "-c", remover)
+        sobrou = rodar("sudo", "sqlite3", PERMISSOES, "SELECT count(*) FROM access WHERE client LIKE '%prova-contagem'")
+        assert not APP.exists() and not DADOS.exists() and sobrou.strip() == "0", sobrou
+        print("ok: o passo 6 tira a permissão, os números e o app")
     finally:
         aberta.kill()
 

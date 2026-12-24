@@ -1,6 +1,7 @@
 #!/bin/bash
 # Confere o app que a compilação entregou, assina e empacota de novo. Não executa nada do pacote.
-# Uso: assinar.sh <pacote.zip> <sha256> <nome do app> <identificador> <certificado.pem> <saida.zip>
+# Uso: assinar.sh <pacote.zip> <sha256> <nome do app> <identificador> <certificado.pem> <saida.zip> [runtime]
+# Com runtime, o macOS não deixa outro programa pôr código dentro do app e usar as permissões dele.
 # A chave privada do certificado, em PEM, vem na variável CHAVE_DE_ASSINATURA.
 set -euo pipefail
 pacote=$1 sha256=$2 app=$3.app identificador=$4 saida=$6
@@ -45,6 +46,6 @@ security import "$pasta/identidade.p12" -k "$chaveiro" -P "$senha" -T /usr/bin/c
 security set-key-partition-list -S apple-tool:,apple: -s -k "$senha" "$chaveiro" >/dev/null
 # O codesign só procura a chave nos chaveiros da lista. Apagar este no fim o tira dela.
 security list-keychains -d user | xargs security list-keychains -d user -s "$chaveiro"
-codesign --force --keychain "$chaveiro" --sign "$digital" "$app"
+codesign --force ${7:+--options "$7"} --keychain "$chaveiro" --sign "$digital" "$app"
 cd "$raiz"
 ditto -c -k --norsrc --keepParent "$pasta/pacote/$app" "$saida"
