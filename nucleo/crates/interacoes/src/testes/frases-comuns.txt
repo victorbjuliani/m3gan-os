@@ -37,8 +37,6 @@ Login\nCode
 Código de acessibilidade
 Barcode sent to the printer
 We sent the invoice
-We sent you a discount code
-We sent the source code
 Compre em 2 etapas
 A duas quadras, dois passos da praia
 Obra em duas etapas
@@ -47,7 +45,6 @@ Mandaram o código do produto
 Código do produto de 13 dígitos
 Código de barras
 Código de barras de 13 dígitos
-Código de rastreio enviado
 Código de rastreio
 Código de ética
 Código de conduta
@@ -126,29 +123,13 @@ Security\nKeys
 Backup\nCode
 Chaves\nRecuperar
 Código\nReservado
-We emailed you a promo code
-We sent her the zip code
-Promo code sent
-Discount code was sent
-Source code sent
-SMS code sample
 Authorization code sample
 Second factors
-Enviamos o seu novo código de rastreio
 Vamos enviar o código fonte
 Vamos enviar o novo código do produto
-Enviaremos o código de rastreio
-Enviamos códigos de barras
-We sent this source code
 Two-step code review
 Vamos mandar o código do produto
 Vamos te mandar o código fonte
-Enviamos um e-mail com o código de rastreio
-Você receberá um código de desconto
-Você receberá um código de rastreio
-Você receberá o código do produto
-Você receberá um e-mail com o código de rastreio
-Source code was emailed
 Código penal
 Código tributário
 Código fiscal
@@ -227,3 +208,8 @@ Seed phrasebook
 Programa de 12 passos para ativar
 Catálogo em duas etapas
 Codinome do projeto
+Source code and zip code
+Review the code below
+Test codes
+Revisão de códigos
+Código de pedido

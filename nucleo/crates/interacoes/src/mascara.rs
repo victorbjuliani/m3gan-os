@@ -1,5 +1,6 @@
 //! Tira senha, código e número de cartão do texto. Na dúvida, tira a mais.
 
+use std::borrow::Cow;
 use std::ops::Range;
 use std::sync::LazyLock;
 
@@ -30,15 +31,20 @@ const CHAVES: &str = "assinatura|autenticacao|backup|criptogra\\w+|desbloqueio|e
 /// O começo das palavras que, na mesma linha de "duas etapas", falam de entrar numa conta.
 const ENTRAR: &str = "acess|aprov|ativ|autentic|configur|confirm|entra|prote|segur|valid|\
     approv|auth|enabl|log|secur|sign|turn|verif";
+/// Os códigos que, pelo nome, são um segredo, depois e antes da palavra.
+const CODIGO_DE: &str = "acesso|ativacao|autenticacao|autorizacao|backups?|confirmacao|emergencia|\
+    entrada|liberacao|login|recuperacao|reserva|seguranca|uso [uú]nico|validacao|verificacao";
+const CODE_DE: &str = "access|activation|auth|authentication|authorization|backup|confirmation|digit|\
+    log ?in|one time|pass|recovery|reset|security|sign in|temporary|unlock|verification|verify";
 /// Os usos de "código" e de "code" que não são um segredo. Os outros, na dúvida, contam: "Escreva o
 /// código" pode vir antes de "que enviamos".
 const DEPOIS_DE_CODIGO: &str = "fonte|postal|civil|penal|tributario|fiscal|aberto|limpo|promocional|\
     de (?:acessibilidade|area|barras|conduta|cupom|desconto|erro|ehtica|rastreio)|\
-    (?:d[aeo]s? )?(?:api|clientes?|fornecedor(?:es)?|ite(?:m|ns)|materia(?:l|is)|pais|pedidos?|produtos?|projeto)";
-const ANTES_DE_CODIGO: &str = "(?:bloco|editor|exemplo|linhas?|qualidade|trecho) de|\
-    (?:execut|revis|test)\\w*(?: d?[oe])?";
+    (?:d[aeo]s? )?(?:api|clientes?|fornecedor(?:es)?|ite(?:m|ns)|materia(?:l|is)|pais|produtos?|projeto)|\
+    (?:de|dos?) pedidos?";
+const ANTES_DE_CODIGO: &str = "bloco|editor|exemplo|linhas?|qualidade|trecho";
 const ANTES_DE_CODE: &str = "source|zip|postal|area|country|error|exit|status|promo|discount|\
-    coupon|product|item|vs|visual studio|claude|(?:review|run|test)\\w*(?: the)?";
+    coupon|product|item|vs|visual studio|claude";
 const DEPOIS_DE_CODE: &str = "of conduct|review|blocks?|editor|quality|samples?|snippets?";
 
 struct Regras {
@@ -50,6 +56,9 @@ struct Regras {
     entrar: Regex,
     colado: Regex,
     codigo: Regex,
+    /// Um código que alguém mandou, seja qual for o nome dele.
+    chegou: Regex,
+    codigo_de_acesso: Regex,
     codigo_comum: Regex,
     /// As palavras que abrem uma carteira ou uma conta.
     frase: Regex,
@@ -86,8 +95,12 @@ static REGRAS: LazyLock<Regras> = LazyLock::new(|| {
         entrar: regex(format!(r"\b(?:{ENTRAR})")),
         colado: regex(r"(\p{Ll})(\p{Lu})".into()),
         codigo: regex(r"\b(?:codigos?|cod|codes?)\b".into()),
+        chegou: regex(r"\b(?:(?:re)?envi(?:ad|amos|aremos)|receb[ei]|chegou|sms|sent|receiv|texted|emailed)".into()),
+        codigo_de_acesso: regex(format!(
+            r"\b(?:(?:{CODE_DE}) codes?|(?:codigos?|cod\.?) (?:(?:(?:de|p/|para|do seu) )?(?:{CODIGO_DE})|(?:de|com) (?:\d+|{UNIDADES}) digitos|(?:secreto|temporario)s?|de (?:2|duas) etapas|para \w+ (?:[ao] )?(?:(?:minha|sua|seu) )?(?:acesso|conta|identidade|login)))\b"
+        )),
         codigo_comum: regex(format!(
-            r"\b(?:(?:codigos?|cod\.?) (?:{DEPOIS_DE_CODIGO})|(?:{ANTES_DE_CODIGO}) codigos?|(?:{ANTES_DE_CODE}) codes?|codes? (?:{DEPOIS_DE_CODE}))\b|^(?:copiar codigo|copy code)$"
+            r"\b(?:(?:codigos?|cod\.?) (?:{DEPOIS_DE_CODIGO})|(?:{ANTES_DE_CODIGO}) de codigos?|(?:{ANTES_DE_CODE}) codes?|codes? (?:{DEPOIS_DE_CODE}))\b|^(?:copiar codigo|copy code)$|\b(?:(?:execut|revis|test)\w*(?: d?[oe])? codigos?|(?:review|run|test)\w*(?: the)? codes?)(?:$| (?:abaixo|below)\b)"
         )),
         frase: regex(
             r"\b(?:mnem[oô]nic(?:s|[ao]s?)?|(?:frases?|palavras?)(?: chave)? (?:(?:d[ae]|para) (?:acesso|recuperacao|seguranca|backup)|secretas?|semente)|semente de recuperacao|(?:seed|recovery|secret|backup) ?(?:phrases?|words)|(?:12|24|doze) palavras|(?:12|24) word|(?:recovery|backup) seed)\b"
@@ -188,7 +201,13 @@ pub fn cita_segredo(texto: &str) -> bool {
                 .passos
                 .find(linha)
                 .is_some_and(|achado| achado.len() == linha.len() || REGRAS.entrar.is_match(linha))
+            || REGRAS.codigo.is_match(linha) && REGRAS.chegou.is_match(linha)
+            || REGRAS.codigo_de_acesso.is_match(&sem_usos_comuns(linha))
     })
+}
+
+fn sem_usos_comuns(linha: &str) -> Cow<'_, str> {
+    REGRAS.codigo_comum.replace_all(linha, " ")
 }
 
 /// Se uma tela pode falar de um segredo: o que [`cita_segredo`] acha e qualquer frase com "código"
@@ -197,7 +216,7 @@ pub fn cita_segredo(texto: &str) -> bool {
 pub fn fala_de_segredo(texto: &str) -> bool {
     cita_segredo(texto)
         || alguma_linha(texto, |linha| {
-            let resto = REGRAS.codigo_comum.replace_all(linha, " ");
+            let resto = sem_usos_comuns(linha);
             let mut palavras = resto.split(|letra: char| !letra.is_alphanumeric());
             REGRAS.codigo.is_match(&resto)
                 && palavras.any(|uma| !uma.is_empty() && !REGRAS.codigo.is_match(uma))

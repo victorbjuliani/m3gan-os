@@ -1019,3 +1019,44 @@ Verify in two steps
 Abra o autenticador
 Autenticação multi-fator
 Código de áreas protegidas
+Teste o código que enviamos por SMS
+Revise o código que enviamos
+Testar o código recebido por SMS
+Executar o código recebido por e-mail
+Test the code we sent you
+Review the code we sent you
+Revise o código e tente de novo
+Review the code and try again
+Test code: 482913
+Digite o código pedido
+Informe o código pedido no aplicativo
+Digite o código pedido pelo banco
+Enter the latest code
+Enter the latest code we sent
+userAccessToken
+Status code sent to your phone
+Enter the item code we sent
+Enter the Claude code we sent
+Digite o código do cliente enviado por SMS
+We sent you a discount code
+We sent the source code
+Código de rastreio enviado
+We emailed you a promo code
+We sent her the zip code
+Promo code sent
+Discount code was sent
+Source code sent
+SMS code sample
+Enviamos o seu novo código de rastreio
+Enviaremos o código de rastreio
+Enviamos códigos de barras
+We sent this source code
+Enviamos um e-mail com o código de rastreio
+Você receberá um código de desconto
+Você receberá um código de rastreio
+Você receberá o código do produto
+Você receberá um e-mail com o código de rastreio
+Source code was emailed
+Enter the resource code
+Reenviamos o código
+Enviaremos seu código do cliente
