@@ -1079,13 +1079,37 @@ fn o_custo_do_pior_texto_cresce_no_maximo_com_o_quadrado_do_tamanho() {
     );
 }
 
+/// Quadruplicar o nome custa hoje perto de 4 vezes mais. Com o quadrado do tamanho seriam 16.
 #[test]
 fn um_nome_enorme_nao_trava_a_avaliacao() {
+    let (regras, na) = (Regras::default(), tela("Mail", ""));
+    let passo = Passo {
+        intencao: "ver a mensagem".into(),
+        acao: Acao::Clicar("Item".into()),
+        efeito: Efeito::Aparece("Pronto".into()),
+    };
+    let menor = |palavras: usize| {
+        let alvo = botao(&"palavra ".repeat(palavras));
+        let proposta = Proposta {
+            pedido: PEDIDO,
+            passo: &passo,
+            elemento: Some(&alvo),
+            tela: &na,
+        };
+        let tempos = (0..5).map(|_| {
+            let inicio = Instant::now();
+            assert!(matches!(regras.avaliar(&proposta), Ok(Risco::Livre)));
+            inicio.elapsed()
+        });
+        tempos.min().unwrap()
+    };
     let inicio = Instant::now();
-    assert_eq!(clicar(&"palavra ".repeat(2_000)), "livre");
-    assert!(
-        inicio.elapsed() < Duration::from_secs(2),
-        "{:?}",
-        inicio.elapsed()
-    );
+    loop {
+        let vezes = menor(1_000).as_secs_f64() / menor(250).as_secs_f64();
+        println!("{vezes:.1} vezes, com teto de 6");
+        if vezes < 6.0 {
+            break;
+        }
+        assert!(inicio.elapsed() < PACIENCIA, "passou de 6 vezes");
+    }
 }
