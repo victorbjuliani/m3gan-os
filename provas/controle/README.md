@@ -88,4 +88,14 @@ mac/ponte.sh
 docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD":/w -w /w/provas/controle/Simulacao swift:6.1-noble swift test
 ```
 
-No Mac, `swift test --package-path provas/controle` roda também a leitura de uma janela de teste, e precisa da permissão de Acessibilidade. As janelas, os apps, os teclados e os monitores dos testes são inventados, e nenhum teste usa a rede.
+No Mac, `swift test --package-path provas/controle` roda também a leitura de uma janela de teste, e precisa da permissão de Acessibilidade. Os da simulação, depois dele:
+
+```sh
+mac/ponte.sh
+swift build --package-path provas/controle --product JanelaDeTeste
+swift test --package-path provas/controle/Simulacao
+```
+
+**Estes mandam Esc e outras teclas para o app da frente.** Rode sem nada aberto que você não queira tocar, e não use o Mac até acabarem.
+
+As janelas, os apps, os teclados e os monitores dos testes são inventados, e nenhum teste usa a rede.

@@ -27,6 +27,19 @@ struct PecasTests {
         #expect(!"\(tela)".contains("margarida"))
     }
 
+    @Test("De uma leitura incompleta, só os nomes dos botões vão ao modelo")
+    func incompleta() async throws {
+        let provedor = try ProvedorDeProva(preparo: .responder, plano: [])
+        let tarefa = try provedor.cerebro(configuracao: .deTeste()).novaTarefa(pedido: "cuida da mensagem")
+        for incompleta in [false, true] {
+            let itens = [ItemLido.texto("margarida"), botao("Entrar"), .controle("campo", "ana", detalhe: "Apelido")]
+            let lida = JanelaLida(app: correio, titulo: "Conta", itens: itens, monitores: [], incompleta: incompleta)
+            let previa = try await tarefa.previa(tela: TelaMontada(lida).tela)
+            #expect(previa.elementos[0].nome == "Entrar")
+            #expect("\(previa)".contains("margarida") != incompleta && "\(previa)".contains("\"ana\"") != incompleta)
+        }
+    }
+
     @Test("Dois Esc seguidos param, e um só ou com outra tecla no meio não")
     func doisToques() {
         // Cada toque: se é Esc, se é repetição e quando foi.

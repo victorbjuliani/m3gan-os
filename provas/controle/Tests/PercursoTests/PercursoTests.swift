@@ -111,6 +111,29 @@ struct PercursoTests {
         }
     }
 
+    @Test("Um campo de senha conta mesmo quando o app não diz onde ele está ou o tempo acaba ali")
+    func senhaSemLugar() throws {
+        let mudo = NoDeMentira("AXTextField", subpapel: protegido)
+        mudo.mudo = ["lugar"]
+        let lento = NoDeMentira("AXTextField", subpapel: protegido)
+        lento.aoPedir = { if $0 == "subpapel" { Thread.sleep(forTimeInterval: 0.3) } }
+        for campo in [mudo, lento] {
+            let lido = try Percurso.ler(janela([texto("Bem-vinda", 10, 10), campo]), teto: Teto(tempo: .milliseconds(200)))
+            #expect(lido.itens.map(\.tipo) == [.texto, .senha])
+            #expect(lido.itens.last?.lugar == nil)
+        }
+    }
+
+    @Test("A leitura cortada e a que ficou sem uma resposta são incompletas")
+    func incompleto() throws {
+        let mudo = texto("Cidade", 10, 40)
+        mudo.mudo = ["conteudo"]
+        let itens = [texto("Bem-vinda", 10, 10), texto("Apelido", 10, 70)]
+        #expect(try !Percurso.ler(janela(itens)).incompleto)
+        #expect(try Percurso.ler(janela(itens), teto: Teto(itens: 1)).incompleto)
+        #expect(try Percurso.ler(janela(itens + [mudo])).incompleto)
+    }
+
     @Test("Nada é pedido a um campo de senha nem ao que está dentro dele")
     func senha() throws {
         let flor = "margarida"
@@ -177,6 +200,18 @@ struct PercursoTests {
         ])
         #expect(itens.map(\.nome) == ["Notícia", "Abrir", "Fim"])
         #expect(itens.map(\.tipo) == [.controle(papel: "link"), .controle(papel: "botão"), .texto])
+    }
+
+    @Test("Cancelada na última contagem, a espera não diz que a janela está pronta")
+    func pararCancelada() async throws {
+        var vezes = 0
+        await #expect(throws: CancellationError.self) {
+            _ = try await Percurso.esperarParar(minimo: .zero, passo: .milliseconds(1)) {
+                vezes += 1
+                if vezes == 2 { withUnsafeCurrentTask { $0?.cancel() } }
+                return 5
+            }
+        }
     }
 
     @Test("Espera a janela parar de mudar, com um mínimo e um limite")

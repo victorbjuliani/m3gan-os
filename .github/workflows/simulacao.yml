@@ -40,7 +40,7 @@ jobs:
   mac:
     name: Simulação no Mac
     runs-on: macos-26-intel
-    timeout-minutes: 30
+    timeout-minutes: 35
     defaults:
       run:
         shell: bash

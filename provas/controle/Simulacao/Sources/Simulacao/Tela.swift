@@ -14,7 +14,9 @@ struct TelaMontada {
     let tela: Tela
     private let mostrados: [UInt32: ElementoMostrado]
 
-    /// De um campo de senha, só vai que ele existe. Isso liga a regra da senha na ponte.
+    /// De um campo de senha, só vai que ele existe. Isso liga a regra da senha na ponte. O que
+    /// faltou numa leitura incompleta pode ser um deles, e a palavra "senha" no texto também a liga.
+    /// Com a regra ligada, o texto inteiro não sai do Mac.
     init(_ lida: JanelaLida) {
         var (elementos, textos, mostrados) = ([Elemento](), [String](), [UInt32: ElementoMostrado]())
         for item in lida.itens {
@@ -35,6 +37,7 @@ struct TelaMontada {
                     posicao: Posicao(de: item.lugar, em: lida.monitores))
             }
         }
+        if lida.incompleta { textos.append("senha") }
         tela = Tela(
             app: lida.app.nome, identidade: lida.app.identidade, janela: lida.titulo,
             elementos: elementos, texto: textos.joined(separator: "\n"))

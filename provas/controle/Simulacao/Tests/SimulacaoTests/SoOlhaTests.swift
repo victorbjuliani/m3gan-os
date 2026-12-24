@@ -11,15 +11,21 @@ struct SoOlhaTests {
         // Eventos e Acessibilidade.
         #"\bCGEvent"#, #"\bCGPost"#, #"\bCGWarp"#, #"\bIOHID"#, #"AXUIElementPerformAction"#,
         #"AXUIElementSet"#, #"AXUIElementPost"#, #"\.perform\b"#, #"\.set\("#, #"\.post\("#,
+        #"\bAESend"#, #"\bsendEvent\b"#, #"\bNSPerformService\b"#, #"\bNSPasteboard\b"#,
+        // O teclado da pessoa, e o ajuste de outro app sem a anotação que o desfaz.
+        #"\bTIS(Select|Set|Enable|Disable|Register)"#, #"\bmudar\b"#,
+        // Rede, voz e captura de tela.
+        #"\bURLSession"#, #"\bURLRequest\b"#, #"\bNW[A-Z]\w+"#, #"\bCFSocket"#, #"\bCFStream"#, #"\bsocket\("#,
+        #"\bAV[A-Z]\w+"#, #"\bSF[A-Z]\w+"#, #"\bSC[A-Z]\w+"#, #"CreateImage"#, #"contentsOf: (url|URL\()"#, #""https?:"#,
         // As partes do Freefall que agem ou falam com o cérebro dele.
         #"\bEventPoster\b"#, #"\bExecutor\b"#, #"\bInjectedInput\b"#, #"\bClientSession\b"#, #"\bBrain\w+"#,
         #"\bOwnWindows\b"#,
         // Abrir, fechar, esconder e trazer para a frente.
         #"\bopen\w*\("#, #"\bLSOpen"#, #"\.activate\b"#, #"\bterminate\b"#, #"\bforceTerminate\b"#, #"\.hide\b"#,
-        #"\.unhide\b"#,
+        #"\.unhide\b"#, #"\bhideOther"#, #"\blaunch[A-Z]\w*\("#, #"\bselectFile\b"#, #"\bactivateFileViewer"#,
         // Rodar outra coisa ou chegar a uma função pelo nome.
         #"\bProcess\b"#, #"AppleScript"#, #"\bOSA\w+"#, #"osascript"#, #"\bposix_spawn"#, #"\bexecv"#, #"\bpopen\b"#,
-        #"\bsystem\("#, #"\bdlopen\b"#, #"\bdlsym\b"#, #"NSClassFromString"#, #"NSSelectorFromString"#, #"#selector"#,
+        #"\bsystem\("#, #"\bkill\w*\("#, #"\bdlopen\b"#, #"\bdlsym\b"#, #"NSClassFromString"#, #"NSSelectorFromString"#, #"#selector"#,
         #"\bunsafeBitCast\b"#, #"@_silgen_name"#,
     ]
     /// Módulo novo entra aqui por decisão.
@@ -60,6 +66,13 @@ struct SoOlhaTests {
         "A procura acha cada jeito de agir",
         arguments: [
             "try Process.run(u, [])",
+            "NSWorkspace.shared.launchApplication(citado)", "kill(1, SIGTERM)", "killpg(1, SIGTERM)", "TISSelectInputSource(fonte)",
+            "TISEnableInputSource(fonte)", "AcessibilidadeDoMac().mudar(pid, ligada: true)", "NSWorkspace.shared.hideOtherApplications()",
+            "AESendMessage(&a, nil, b, c)", "NSApp.sendEvent(evento)", #"NSPerformService("Buscar", nil)"#, "NSPasteboard.general",
+            "NSWorkspace.shared.selectFile(a, inFileViewerRootedAtPath: b)", "NSWorkspace.shared.activateFileViewerSelecting([url])",
+            "URLSession.shared", "URLRequest(url: u)", "NWConnection(to: a, using: .tcp)", "CFSocketCreate()", "CFStreamCreatePairWithSocket()",
+            "socket(2, 1, 0)", "AVAudioEngine()", "SFSpeechRecognizer()", "SCStream()", "CGWindowListCreateImage(a, b, c, d)",
+            "try Data(contentsOf: url)", #"let u = "https://exemplo.com""#,
             "let acao = try liberado.tirar()", "try liberado.tirarSe(cancelada: false)", "CGEvent(source: nil)",
             "evento.post(tap: .cghidEventTap)", "CGPostMouseEvent(ponto, true, 1, true)", "CGWarpMouseCursorPosition(p)",
             "IOHIDPostEvent(a, b, c, d, e, f, g)", "AXUIElementPerformAction(item, acao)",

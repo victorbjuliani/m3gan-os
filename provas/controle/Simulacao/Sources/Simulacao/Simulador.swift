@@ -5,6 +5,8 @@ import M3ganNucleo
 public protocol LeitorDaSimulacao: LeitorDoMac {
     /// O app que o macOS abriria para o nome ou endereço, sem abrir. `nil` se não há certeza.
     func quemAbre(_ citado: String) async -> AppDoMac?
+    /// Desfaz o que a leitura mudou em outro app. Devolve se não sobrou nada.
+    @discardableResult func soltar() async -> Bool
 }
 
 /// O passo atual, com o que a pessoa precisa para conferir ou fazer ela mesma.
@@ -66,7 +68,7 @@ public final class Simulador {
 
     private let cerebro: Cerebro
     private let leitor: any LeitorDaSimulacao
-    private let teclado: any Teclado
+    private let teclado: () -> any Teclado
     private let bloqueio: Bloqueio
     private let intervalo: Duration
     private let memoriaMB: () -> Int
@@ -76,13 +78,15 @@ public final class Simulador {
     private var app = AppDoMac(nome: "", identidade: nil)
     private var tarefa: TarefaEmAndamento?
     private var trabalho: Task<Void, Never>?
+    private var soltura: Task<Bool, Never>?
     private var pergunta: UInt64?
     private var comeco = ContinuousClock.now
     private var vezDaPessoa: ContinuousClock.Instant?
 
-    /// `memoriaMB` diz o pico de memória do app até agora.
+    /// O teclado é visto de novo a cada atalho. `memoriaMB` diz o pico de memória do app até agora.
     public init(
-        cerebro: Cerebro, leitor: any LeitorDaSimulacao, teclado: any Teclado, bloqueio: Bloqueio = Bloqueio(),
+        cerebro: Cerebro, leitor: any LeitorDaSimulacao, teclado: @escaping @autoclosure () -> any Teclado,
+        bloqueio: Bloqueio = Bloqueio(),
         intervalo: Duration = .milliseconds(300), memoriaMB: @escaping () -> Int
     ) {
         (self.cerebro, self.leitor, self.teclado) = (cerebro, leitor, teclado)
@@ -97,7 +101,7 @@ public final class Simulador {
         do {
             switch try reconhecerFalaAAssistente(falaFinal: comando, appAtivo: app.nome) {
             case .comando(.apertar(let teclas)):
-                acabar(.comandoSimples, .atalho(TeclasMostradas(teclas, em: teclado)))
+                acabar(.comandoSimples, .atalho(TeclasMostradas(teclas, em: teclado())))
             case .comando(let simples): acabar(.comandoSimples, .comandoSimples(simples))
             case .precisaDoModelo:
                 tarefa = try cerebro.novaTarefa(pedido: comando)
@@ -160,8 +164,9 @@ public final class Simulador {
 
     private func seguir(_ escolha: Escolha? = nil) {
         fecharAVez()
+        aviso = nil
         guard !bloqueio.impede(app) else { return acabar(.falhou, .appBloqueado(app)) }
-        guard aceitos.contains(where: app.eOMesmo) else { return passarAVez(.avisoDeEnvio(app)) }
+        guard aceitou(app) else { return passarAVez(.avisoDeEnvio(app)) }
         let resposta = escolha.flatMap { escolha in
             pergunta.map { RespostaDaPessoa(pergunta: $0, escolha: escolha) }
         }
@@ -174,9 +179,18 @@ public final class Simulador {
         estado = .pensando
     }
 
+    /// O ok vale para uma identidade. Só o nome não basta, porque outro app pode ter o mesmo.
+    private func aceitou(_ app: AppDoMac) -> Bool {
+        aceitos.contains { $0.eOMesmo(que: app) && ($0.identidade == nil) == (app.identidade == nil) }
+    }
+
     /// Antes de mudar o `estado`: quem escuta a mudança pode parar, e isso cancela este trabalho.
+    /// O fim anterior acaba de soltar o app antes de uma leitura nova.
     private func trabalhar(_ fazer: @escaping @MainActor () async -> Void) {
-        trabalho = Task { await fazer() }
+        trabalho = Task { [soltura] in
+            _ = await soltura?.value
+            await fazer()
+        }
     }
 
     /// Lê e pergunta até chegar a vez da pessoa ou o fim. Antes de cada leitura e depois de cada
@@ -196,10 +210,16 @@ public final class Simulador {
                 let motivo = "O app da frente agora é \(lida.app.nome). Volte para \(app.nome) e tente de novo."
                 return acabar(.falhou, .falhou(motivo: motivo))
             }
+            // Se o app veio só com o nome, só agora se sabe quem ele é.
+            guard aceitou(lida.app) else {
+                app = lida.app
+                return passarAVez(.avisoDeEnvio(app))
+            }
             let montada = TelaMontada(lida)
             let andamento = try await tarefa.proximo(tela: montada.tela, resposta: resposta)
             resposta = nil
             guardar(andamento)
+            if lida.incompleta { aviso = "Não consegui ler esta janela até o fim, então não enviei o texto dela." }
             switch andamento.agora {
             case .olharDeNovo: continue
             case .esperar:
@@ -262,6 +282,7 @@ public final class Simulador {
         // Tentar de novo é a vez dela.
         if case .falhou = novo { vezDaPessoa = .now }
         medir()
+        soltura = Task { [leitor] in await leitor.soltar() }
         estado = novo
     }
 

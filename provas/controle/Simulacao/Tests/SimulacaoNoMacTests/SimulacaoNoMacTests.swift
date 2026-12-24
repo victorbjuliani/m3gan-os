@@ -10,7 +10,7 @@ import Testing
 @testable import SimulacaoNoMac
 
 /// Um programa que o `swift build` já compilou, com o que ele diz em cada linha.
-final class Programa {
+final class Programa: @unchecked Sendable {
     let processo = Process()
     private let saida = Pipe()
 
@@ -31,6 +31,9 @@ final class Programa {
             linha += letra
         }
     }
+
+    /// Sem ocupar a thread da tela, onde o simulador trabalha.
+    func proximaLinha() async -> String { await Task.detached { self.linha() }.value }
 
     /// Se ele não diz nada por um segundo.
     func calado() -> Bool {
@@ -99,9 +102,11 @@ final class JanelaAberta {
 struct SimulacaoNoMacTests {
     private let pasta = FileManager.default.temporaryDirectory.appendingPathComponent("pasta-\(UUID().uuidString)")
 
-    private func apertar(_ tecla: CGKeyCode) {
+    /// No app da frente, como a pessoa, ou direto em um programa.
+    private func apertar(_ tecla: CGKeyCode, em programa: Programa? = nil) {
         for desce in [true, false] {
-            CGEvent(keyboardEventSource: nil, virtualKey: tecla, keyDown: desce)?.post(tap: .cghidEventTap)
+            let evento = CGEvent(keyboardEventSource: nil, virtualKey: tecla, keyDown: desce)
+            if let programa { evento?.postToPid(programa.processo.processIdentifier) } else { evento?.post(tap: .cghidEventTap) }
         }
     }
 
@@ -118,6 +123,18 @@ struct SimulacaoNoMacTests {
             #expect(escuta.calado() != para, "\(teclas)")
         }
         #expect(escuta.linha() == "parou" && escuta.calado())
+    }
+
+    @Test("Dois Esc na janela do próprio app também param")
+    func escNoProprioApp() async throws {
+        let escuta = try Programa(produto("EscutaDeTeste", em: "../../"))
+        defer { escuta.fechar() }
+        #expect(escuta.linha() == "pronta")
+        for _ in 0..<2 {
+            apertar(53, em: escuta)
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        #expect(escuta.linha() == "parou")
     }
 
     @Test("Sem a permissão, não há escuta")
@@ -171,7 +188,8 @@ struct SimulacaoNoMacTests {
         let leitor = try LeitorDaJanela(pasta: pasta, bloqueio: Bloqueio())
         let safari = await leitor.quemAbre("Safari")
         #expect(safari?.identidade == "com.apple.Safari")
-        #expect(await leitor.quemAbre("https://example.com")?.identidade != nil)
+        let navegador = await leitor.quemAbre("https://example.com")
+        #expect(navegador?.identidade != nil && navegador?.nome.contains("example") == false, "\(String(describing: navegador))")
         #expect(await leitor.quemAbre("Programa que não existe") == nil)
         #expect(NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.Safari").isEmpty)
     }
@@ -226,9 +244,66 @@ struct SimulacaoNoMacTests {
         #expect(mostrado.achado?.nome == "Continuar" && mostrado.achado?.posicao != nil)
         #expect(sessao.simulador.aviso?.contains("não li o texto") == true)
         #expect(janela.programa.linha() == "ligado")
-        try await sessao.encerrar()
+        // Parar já desfaz o ajuste, e o comando seguinte o liga de novo.
+        sessao.simulador.parar()
+        #expect(await janela.programa.proximaLinha() == "desligado")
+        sessao.simulador.comecar("cuida desta janela", em: janela.app)
+        #expect(await janela.programa.proximaLinha() == "ligado")
+        #expect(await sessao.encerrar())
         #expect(janela.programa.linha() == "desligado")
         #expect(sessao.simulador.estado == .parou(motivo: nil) && sessao.esc == nil, "O Esc ainda é escutado")
+        sessao.simulador.comecar("cuida desta janela", em: janela.app)
+        while sessao.simulador.estado == .pensando { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(sessao.simulador.estado == .falhou(motivo: FaltaParaSimular.encerrada.description))
+    }
+
+    @Test("Num app feito com Electron, espera a janela acabar de se montar")
+    func montagem() async throws {
+        let janela = try JanelaAberta(electron: true)
+        defer { janela.fechar() }
+        let leitor = try LeitorDaJanela(pasta: pasta, bloqueio: Bloqueio())
+        #expect(try await leitor.janela(de: janela.app).itens.contains { $0.nome == "Chegou depois" })
+        #expect(await leitor.soltar())
+    }
+
+    @Test("Uma leitura cancelada durante a busca do app não liga o ajuste")
+    func cancelada() async throws {
+        let janela = try JanelaAberta(electron: true)
+        defer { janela.fechar() }
+        let leitor = try LeitorDaJanela(pasta: pasta, bloqueio: Bloqueio())
+        let leitura = Task { try await leitor.janela(de: janela.app) }
+        leitura.cancel()
+        await #expect(throws: CancellationError.self) { _ = try await leitura.value }
+        janela.programa.fechar()
+        #expect(janela.programa.linha() == "", "O ajuste foi ligado depois da parada")
+    }
+
+    @Test("Sem a permissão, sem o teclado ou sem a escuta do Esc, a sessão não começa")
+    func naoComeca() async throws {
+        func abrir(permitido: Bool = true, teclado: TecladoDoMac? = TecladoDoMac(), esc: Bool = true) async throws {
+            _ = try await Sessao.abrir(
+                chave: "sk-inventada", bloqueio: Bloqueio(), pasta: pasta, permitido: permitido, teclado: teclado,
+                escutar: { esc ? EscDuasVezes(parar: $0) : nil })
+        }
+        try await abrir()
+        await #expect(throws: FaltaParaSimular.permissao) { try await abrir(permitido: false) }
+        await #expect(throws: FaltaParaSimular.teclado) { try await abrir(teclado: nil) }
+        await #expect(throws: FaltaParaSimular.esc) { try await abrir(esc: false) }
+    }
+
+    @Test("Soltar a sessão sem encerrar também para")
+    func semEncerrar() async throws {
+        let provedor = try ProvedorDeProva(preparo: .responder, plano: [])
+        let modelo = "claude-haiku-5-5"
+        let cerebro = try provedor.cerebro(
+            configuracao: ConfiguracaoDoCerebro(
+                modeloDoPlano: modelo, modeloDaEscolha: modelo, limites: [modelo: 0.9], modeloDaConferencia: modelo,
+                limiteDaConferencia: nil))
+        var sessao: Sessao? = try Sessao(cerebro, bloqueio: Bloqueio(), pasta: pasta)
+        let simulador = try #require(sessao?.simulador)
+        simulador.comecar("cuida desta janela", em: AppDoMac(nome: "Inventado", identidade: "com.exemplo.inventado"))
+        sessao = nil
+        #expect(simulador.estado == .parou(motivo: nil))
     }
 
     @Test("Sem a chave, diz o que falta")
