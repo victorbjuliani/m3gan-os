@@ -116,9 +116,9 @@ jobs:
             test "$(lipo -archs "publicado/$2.app/Contents/MacOS/$2")" = arm64
             codesign --verify --strict -R="identifier \"$IDENTIFICADOR.$1\" and certificate leaf = H\"$digital\"" "publicado/$2.app"
             codesign -dv "publicado/$2.app" 2>&1 | grep -F '(library-validation,runtime)'
-            codesign -d --entitlements declarou.plist --xml "publicado/$2.app"
-            if [ -s declarou.plist ]; then plutil -convert json declarou.plist; fi
-            test "$(cat declarou.plist)" = "$3"
+            declarou=$(codesign -d --entitlements - --xml "publicado/$2.app" 2>/dev/null)
+            if [ -n "$declarou" ]; then declarou=$(plutil -convert json -o - - <<<"$declarou"); fi
+            test "$declarou" = "$3"
             echo "| \`$1.zip\` | $(stat -f %z "publicado/$1.zip") | $(du -sk "publicado/$2.app" | cut -f 1) | \`$(shasum -a 256 "publicado/$1.zip" | cut -d ' ' -f 1)\` |" >> "$GITHUB_STEP_SUMMARY"
           }
           printf '%s\n' "Apps de teste do commit \`$GITHUB_SHA\`. Baixe em Artifacts, no fim desta página." "" "| Pacote | Bytes | App em KB | SHA-256 |" "|---|---|---|---|" >> "$GITHUB_STEP_SUMMARY"
