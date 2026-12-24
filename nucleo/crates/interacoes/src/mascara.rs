@@ -22,29 +22,35 @@ const LETRAS: &str = "[b-df-np-z]|be|ce|efe|ge|aga|jota|ka|eme|ene|pe|erre|dabli
 /// Letra que também é palavra comum. Só conta no meio dos outros.
 const COMUNS: &str = "a|e|o|de|ele|esse|que|te|ve";
 
-/// O que vem antes de "keys", depois de "chave" e, com as ligações, depois de "código". Os números,
-/// como em "código de 6 dígitos", entram pelas ligações.
-const CHAVES_EM_INGLES: &str = "private|access|security|encryption|master|recovery|ssh";
-const CHAVES: &str = "recuperacao|criptografia|criptograficas?|mestras?|ssh";
-const LIGACOES: &str = "de|do|para|p/|que|por|via|foi|sera|te|seu|app|aplicativo|num\\w+|\\d+";
-const CODIGOS: &str = "acesso|seguranca|verificacao|confirmacao|autenticacao|autenticador|\
-    autorizacao|validacao|liberacao|ativacao|entrada|login|uso [uú]nico|recuperacao|backup|\
-    reserva|(?:[uú]nico|temporario|secreto|enviado|recebido)s?|enviamos|mandamos|\
-    voce (?:recebeu|vai receber)|sms|digitos|(?:por|via) (?:e ?mail|whatsapp|mensagem)|\
-    para (?:acessar|confirmar|verificar|validar|ativar|liberar|autenticar|autorizar|recuperar) \
-    (?:seu|sua|o acesso|a compra|o pagamento)";
-/// O que vem antes de "code" e o que, perto de "em duas etapas", fala de entrar numa conta.
-const CODIGOS_EM_INGLES: &str = "access|security|verification|verify|confirmation|authentication|\
-    authenticator|authorization|auth|login|sign in|one time|backup|recovery|activation|unlock|pass|\
-    temporary|reset|sms|\\w+ digit";
-const ENTRAR: &str = "verificacao|confirmacao|autenticacao|validacao|login|acesso";
-const ENTRAR_EM_INGLES: &str = "verification|authentication|login|sign in|codes?";
+/// O que vem antes de "key" e depois de "chave" quando se fala de um segredo.
+const CHAVES_EM_INGLES: &str = "access|auth|authentication|backup|decryption|encryption|master|\
+    private|recovery|security|signing|ssh|unlock";
+const CHAVES: &str = "assinatura|autenticacao|backup|criptogra\\w+|desbloqueio|encriptacao|filevault|\
+    login|mestr[ae]s?|recuperacao|reserva|ssh";
+/// O começo das palavras que, na mesma linha de "duas etapas", falam de entrar numa conta.
+const ENTRAR: &str = "acess|aprov|ativ|autentic|configur|confirm|entra|prote|segur|valid|\
+    approv|auth|enabl|log|secur|sign|turn|verif";
+/// Os usos de "código" e de "code" que não são um segredo. Os outros, na dúvida, contam: "Escreva o
+/// código" pode vir antes de "que enviamos".
+const DEPOIS_DE_CODIGO: &str = "fonte|postal|civil|penal|tributario|fiscal|aberto|limpo|promocional|\
+    de (?:acessibilidade|area|barras|conduta|cupom|desconto|erro|ehtica|rastreio)|\
+    (?:d[aeo]s? )?(?:api|clientes?|fornecedor(?:es)?|ite(?:m|ns)|materia(?:l|is)|pais|pedidos?|produtos?|projeto)";
+const ANTES_DE_CODIGO: &str = "(?:bloco|editor|exemplo|linhas?|qualidade|trecho) de|\
+    (?:execut|revis|test)\\w*(?: d?[oe])?";
+const ANTES_DE_CODE: &str = "source|zip|postal|area|country|error|exit|status|promo|discount|\
+    coupon|product|item|vs|visual studio|claude|(?:review|run|test)\\w*(?: the)?";
+const DEPOIS_DE_CODE: &str = "of conduct|review|blocks?|editor|quality|samples?|snippets?";
 
 struct Regras {
     /// O segredo pode vir antes ou depois destas palavras.
     segredo: Regex,
     /// Outros nomes de segredo, para saber se uma tela fala de um.
     outros_nomes: Regex,
+    passos: Regex,
+    entrar: Regex,
+    colado: Regex,
+    codigo: Regex,
+    codigo_comum: Regex,
     /// As palavras que abrem uma carteira ou uma conta.
     frase: Regex,
     /// Palavras comuns, que só contam com um indício de que o segredo está no pedido.
@@ -72,12 +78,19 @@ static REGRAS: LazyLock<Regras> = LazyLock::new(|| {
         segredo: regex(format!(
             r"\b(?:(?:contras)?senha\w*|palavras?[- ]passe|\w*password\w*|passcodes?|pins?\d*|cvvs?|cvcs?|tokens?|otp|api[ -]?key|segredos?|palavras? secretas?|frases? de recuperacao|credencia(?:l|is)|(?:chaves? (?:d[aeo] )?(?:{chave_de})|codigos? (?:d[aeo] )?(?:{codigo_de}))\w*)\b"
         )),
-        // As duas seguintes leem uma linha por vez, já com espaço no lugar de `_` e de hífen.
+        // Estas, até `frase`, leem uma linha por vez, já com espaço no lugar de `_` e de hífen.
         outros_nomes: regex(format!(
-            r"\b(?:contrase(?:nh?|ñ)as?|pass ?phrases?|pass ?keys?|passwd|pwd|credentials?|secrets?|otps|(?:cvv|cvc)2|puk|api ?keys|(?:{CHAVES_EM_INGLES}) keys?|chaves? (?:de )?(?:{CHAVES})|2fa|mfa|(?:2|two|multi) ?factor|(?:two|2|multi) step (?:{ENTRAR_EM_INGLES})|(?:(?:{ENTRAR})(?: de seguranca)?(?: (?:em|de|com|por|via))?|codigos? de) (?:2|dois|duas) (?:fatores|passos|etapas)|segundo fator|second factor|(?:codigos?|cod\.?)(?: (?:{LIGACOES}|{UNIDADES}))*(?: com (?:\d+|{UNIDADES}))? ?(?:{CODIGOS})|seu codigo eh|your code is|(?:vamos (?:te )?(?:enviar|mandar)|(?:envi|mand)(?:amos|aram|aremos)|voce recebera)(?: (?:um|o|seu|novo|e ?mail|sms|com))* codigos?|(?:{CODIGOS_EM_INGLES}) codes?|codes? (?:(?:we(?:['’]ve)?|just|was|has|have|been) )*(?:sent|texted|emailed)|we(?:['’](?:ve|ll))?(?: (?:just|have|will))* (?:sen[dt]|text(?:ed)?|email(?:ed)?)(?: (?:you|a|the|your|new))* codes?)\b|\bp\.i\.n\b"
+            r"\b(?:contrase(?:nh?|ñ)as?|pass ?phrases?|pass ?keys?|passwd|pwd|credentials?|secrets?|otps|(?:cvv|cvc)2|puk\d?|csc|cvn|api ?keys|(?:{CHAVES_EM_INGLES}) keys?|chaves? (?:(?:d[aeo]|para) )?(?:{CHAVES})|2fa|mfa|(?:2|two|dual|multi) ?factor|(?:2|dois) fatores|multi ?fator|authenticator|autenticador|os (?:\d+|{UNIDADES}) digitos|segundo fator|second factor)\b|\bp\.i\.n\b"
+        )),
+        passos: regex(r"\b(?:(?:em )?(?:2|dois|duas|dos) (?:pasos|passos|etapas)|(?:2|two|multi) ?step)".into()),
+        entrar: regex(format!(r"\b(?:{ENTRAR})")),
+        colado: regex(r"(\p{Ll})(\p{Lu})".into()),
+        codigo: regex(r"\b(?:codigos?|cod|codes?)\b".into()),
+        codigo_comum: regex(format!(
+            r"\b(?:(?:codigos?|cod\.?) (?:{DEPOIS_DE_CODIGO})|(?:{ANTES_DE_CODIGO}) codigos?|(?:{ANTES_DE_CODE}) codes?|codes? (?:{DEPOIS_DE_CODE}))\b|^(?:copiar codigo|copy code)$"
         )),
         frase: regex(
-            r"\b(?:mnem[oô]nic(?:s|[ao]s?)?|(?:frases?|palavras?)(?: chave)? (?:de (?:recuperacao|seguranca|backup)|secretas?|semente)|semente de recuperacao|(?:seed|recovery|secret|backup) (?:phrases?|words?)|(?:recovery|backup) seed)\b"
+            r"\b(?:mnem[oô]nic(?:s|[ao]s?)?|(?:frases?|palavras?)(?: chave)? (?:(?:d[ae]|para) (?:acesso|recuperacao|seguranca|backup)|secretas?|semente)|semente de recuperacao|(?:seed|recovery|secret|backup) ?(?:phrases?|words)|(?:12|24|doze) palavras|(?:12|24) word|(?:recovery|backup) seed)\b"
                 .into(),
         ),
         suspeita: regex(r"\b(?:codigos?|chaves?)\b".into()),
@@ -165,24 +178,44 @@ pub fn trocar(
     saida + &texto[copiado..]
 }
 
-/// Se o texto fala de senha, PIN, chave de API ou código de acesso, com ou sem o segredo. "Código",
-/// "chave" e "cartão" sozinhos são comuns demais, mesmo com outra palavra da lista na linha de baixo.
+/// Se o texto cita senha, PIN, chave de API ou outro nome de segredo, com ou sem o segredo.
+/// "Chave" e "cartão" sozinhos são comuns demais.
+pub fn cita_segredo(texto: &str) -> bool {
+    alguma_linha(texto, |linha| {
+        REGRAS.segredo.is_match(linha)
+            || REGRAS.outros_nomes.is_match(linha)
+            || REGRAS
+                .passos
+                .find(linha)
+                .is_some_and(|achado| achado.len() == linha.len() || REGRAS.entrar.is_match(linha))
+    })
+}
+
+/// Se uma tela pode falar de um segredo: o que [`cita_segredo`] acha e qualquer frase com "código"
+/// ou "code" que não seja um uso comum. Na dúvida, fala. Uma linha só com a palavra é o título de
+/// uma coluna ou de uma aba, e não conta.
 pub fn fala_de_segredo(texto: &str) -> bool {
-    alguma_linha(texto, &[&REGRAS.segredo, &REGRAS.outros_nomes])
+    cita_segredo(texto)
+        || alguma_linha(texto, |linha| {
+            let resto = REGRAS.codigo_comum.replace_all(linha, " ");
+            let mut palavras = resto.split(|letra: char| !letra.is_alphanumeric());
+            REGRAS.codigo.is_match(&resto)
+                && palavras.any(|uma| !uma.is_empty() && !REGRAS.codigo.is_match(uma))
+        })
 }
 
 /// Se o texto fala de uma frase de recuperação. Cada palavra dela é comum, e nenhuma regra acha
 /// onde ela termina.
 pub fn fala_de_frase(texto: &str) -> bool {
-    alguma_linha(texto, &[&REGRAS.frase])
+    alguma_linha(texto, |linha| REGRAS.frase.is_match(linha))
 }
 
-/// O segundo hífen é o que não quebra linha, comum em página de ajuda.
-fn alguma_linha(texto: &str, regras: &[&Regex]) -> bool {
-    texto.lines().any(|linha| {
-        let linha = simplificar(linha).replace(['_', '-', '\u{2011}'], " ");
-        regras.iter().any(|regra| regra.is_match(&linha))
-    })
+/// O segundo hífen é o que não quebra linha, comum em página de ajuda. Um nome colado, como
+/// "clientSecret", também é lido com um espaço no meio.
+fn alguma_linha(texto: &str, regra: impl Fn(&str) -> bool) -> bool {
+    let regra = |linha: &str| regra(&simplificar(linha).replace(['_', '-', '\u{2011}'], " "));
+    let mut linhas = texto.lines();
+    linhas.any(|linha| regra(linha) || regra(&REGRAS.colado.replace_all(linha, "$1 $2")))
 }
 
 /// Minúsculas com um espaço só entre palavras, sem os acentos que o vocabulário usa. Aceita
