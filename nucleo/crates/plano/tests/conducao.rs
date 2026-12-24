@@ -403,6 +403,8 @@ async fn o_item_vale_so_com_a_lista_em_que_foi_escolhido() {
     let antes = itens(&["Abrir", "Fatura", "Abrir"]);
     let mut papel = antes.clone();
     papel.elementos[1].papel = "link".into();
+    let mut numero = antes.clone();
+    numero.elementos[1].numero = 9;
     for (antes, depois, rumo) in [
         (
             &antes,
@@ -417,6 +419,7 @@ async fn o_item_vale_so_com_a_lista_em_que_foi_escolhido() {
             "conferir true",
         ),
         (&antes, papel, "conferir true"),
+        (&antes, numero, "conferir true"),
         // Chegou outra mensagem, e cada linha tem a hora da anterior.
         (
             &itens(&["Responder | 10:01", "Responder | 10:02"]),
@@ -435,14 +438,42 @@ async fn o_item_vale_so_com_a_lista_em_que_foi_escolhido() {
     }
 }
 
-/// Rolar não depende da lista. O sim para rolar, sim: a pessoa respondeu sobre a tela parada.
+/// Escrever para a Marina não pode virar escrever para o João. O campo escolhido é o mesmo.
 #[tokio::test]
-async fn rolar_vale_com_a_lista_mudada_se_ninguem_perguntou() {
+async fn escrever_tambem_vale_so_com_a_lista_em_que_o_campo_foi_escolhido() {
+    let escrever = acao("escrever", r#"{"escrever": {"item": 2, "texto": "oi"}}"#);
+    let para = |nome: &str| tela("Entrada", &[&format!("Para | {nome}"), "Mensagem"], "");
+    for (nome, rumo) in [("Marina", "agir: escrever"), ("João", "conferir true")] {
+        let mut cena = cena(&[escrever.clone(), fim()]);
+        cena.ler(&para("Marina"), 0, Resposta::Nenhuma).await;
+        let depois = cena.ler(&para(nome), 100, Resposta::Nenhuma).await;
+        assert_eq!(depois, rumo);
+    }
+}
+
+/// Um aviso no texto não mostra que a ação funcionou depois do prazo.
+#[tokio::test]
+async fn um_aviso_que_chega_depois_nao_tira_a_duvida() {
+    let mut cena = cena(&[clicar(1), rolar(), rolar()]);
+    let a = entrada("");
+    cena.seguir(&a).await;
+    let pergunta = "confirmar: descer [sem efeito: clicar no 1]";
+    assert_eq!(cena.seguir(&a).await, pergunta);
+    let aviso = entrada("Bateria fraca");
+    assert_eq!(cena.sim(&aviso).await, "olhar");
+    assert_eq!(cena.seguir(&aviso).await, pergunta);
+}
+
+/// Rolar e abrir não dependem da lista. O sim para rolar, sim: a pessoa respondeu sobre a tela parada.
+#[tokio::test]
+async fn rolar_e_abrir_valem_com_a_lista_mudada_se_ninguem_perguntou() {
     let (a, outra) = (entrada(""), tela("Entrada", &["Abrir", "Nova"], ""));
-    let mut cena = cena(&[rolar(), fim()]);
-    cena.ler(&a, 0, Resposta::Nenhuma).await;
-    let rumo = cena.ler(&outra, 100, Resposta::Nenhuma).await;
-    assert_eq!(rumo, "agir: descer");
+    for acao in [rolar(), acao("descer", r#"{"abrir": "Notas"}"#)] {
+        let mut cena = cena(&[acao, fim()]);
+        cena.ler(&a, 0, Resposta::Nenhuma).await;
+        let rumo = cena.ler(&outra, 100, Resposta::Nenhuma).await;
+        assert_eq!(rumo, "agir: descer");
+    }
 
     let mut cena = self::cena(&[clicar(1), rolar(), fim()]);
     cena.seguir(&a).await;
@@ -895,10 +926,20 @@ async fn o_teto_de_acoes_so_segue_com_o_sim_da_pessoa() {
     assert_eq!(cena.ler(&telas[0], 100, Resposta::Continuar).await, "olhar");
     assert_eq!(cena.seguir(&telas[0]).await, "agir: clicar no 1");
 
+    // Depois de continuar, a mesma ação sem efeito não sai, e o modelo lê por quê.
+    let ler = tela("Entrada", &["Abrir", "Ler", "Fechar"], "");
+    let respostas = [clicar(1), clicar(1), fim()].map(|linha| plano(&[linha]));
+    let mut cena = cena_de(respostas.into(), 1);
+    cena.seguir(&ler).await;
+    assert!(cena.seguir(&ler).await.starts_with("parar: Já fiz 1 passo"));
+    cena.ler(&ler, 100, Resposta::Continuar).await;
+    assert_eq!(cena.seguir(&ler).await, "conferir false");
+    let porque = "(não repetido, porque não mudou a tela: clicar no 1)";
+    assert_eq!(cena.feitos().0[1], porque);
+
     // Continuar também esquece a falta de avanço de antes.
     let respostas = [clicar(1), "x".into(), clicar(3)].map(|linha| plano(&[linha]));
     let mut cena = cena_de(respostas.into(), 1);
-    let ler = tela("Entrada", &["Abrir", "Ler", "Fechar"], "");
     cena.seguir(&ler).await;
     assert!(cena.seguir(&ler).await.starts_with("parar: Já fiz 1 passo"));
     cena.ler(&ler, 100, Resposta::Continuar).await;
