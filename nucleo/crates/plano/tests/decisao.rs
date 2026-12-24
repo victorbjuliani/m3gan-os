@@ -386,6 +386,8 @@ fn um_endereco_ou_arquivo_precisa_mudar_a_tela_no_app_certo() {
         "ata.docx",
         "Relatório final.pdf",
         "a b.7z",
+        "a b.markdown",
+        "Ata v1.2 final.pdf",
     ] {
         assert!(abriu(citado, id, &inicio, &pagina), "{citado}");
         assert!(!abriu(citado, id, &inicio, &inicio), "{citado}");
@@ -408,7 +410,7 @@ fn um_endereco_ou_arquivo_precisa_mudar_a_tela_no_app_certo() {
         "Tudo bem.",
         "Meu app.a",
         "Pasta .git",
-        "Guia da casa.antigo",
+        "Guia da casa.reformada",
     ] {
         assert!(!abriu(nome, None, &inicio, &pagina), "{nome}");
         assert!(abriu(nome, id, &inicio, &inicio), "{nome}");
@@ -457,6 +459,7 @@ fn escrever_se_prova_pelo_valor_lido_de_volta() {
     // O que já estava no campo só prova se é o texto inteiro.
     for (texto, valor, esperado) in [
         ("Ana", "Ana", true),
+        ("Ana", " Ana ", true),
         ("5", "-5", false),
         ("C", "C++", false),
     ] {

@@ -234,7 +234,7 @@ pub fn provou(
 fn endereco(citado: &str) -> bool {
     let citado = citado.trim();
     let arquivo = citado.rsplit_once('.').is_some_and(|(nome, tipo)| {
-        let letras = tipo.chars().all(char::is_alphanumeric) && (2..=5).contains(&tipo.len());
+        let letras = tipo.chars().all(char::is_alphanumeric) && (2..=8).contains(&tipo.len());
         letras && !nome.ends_with(char::is_whitespace) && tipo.contains(char::is_alphabetic)
     });
     let inteiro = !citado.contains(char::is_whitespace) && citado.contains(['.', '/']);
