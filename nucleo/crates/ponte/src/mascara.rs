@@ -11,7 +11,9 @@ use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasher, RandomState};
 use std::ops::Range;
 
-use interacoes::{cita_segredo, fala_de_frase, fala_de_segredo, formatos, segredos, trocar};
+use interacoes::{
+    cita_segredo, fala_de_frase, fala_de_segredo, formatos, rotula_segredo, segredos, trocar,
+};
 use plano::{Decisor, Elemento, Proposta, Risco, SemAvaliacao};
 use risco::Regras;
 
@@ -174,10 +176,11 @@ impl Mascara {
         };
 
         let campos = elementos.iter();
-        let campos = campos.filter(|um| com_conteudo(um) && ligada(um).is_some());
+        let campos = campos
+            .filter(|um| com_conteudo(um) && ligada(um).is_some() || !com_nome(um) && rotulado(um));
         let mut campos: Vec<_> = campos.collect();
         // Os de senha primeiro: os outros podem encher o espaço.
-        campos.sort_by_key(|um| !de_segredo(um));
+        campos.sort_by_key(|um| !rotulado(um));
         let mut do_campo = DosCampos::default();
         campos.iter().for_each(|um| do_campo.guardar(um));
         let mut escondeu = vec![false; textos.len()];
@@ -186,19 +189,23 @@ impl Mascara {
             // O assunto e o começo de uma mensagem podem ser o nome de um link.
             let da_mensagem = parte > Some(0) && um.papel != "botão";
             let (com_nome, rotulo) = (com_nome(um), com_conteudo(um));
-            let mut ver = |campo: &mut String, vai: bool| {
+            // O conteúdo dele não vai em janela nenhuma. Um botão "Copiar código" continua achável.
+            let segredo = !com_nome && rotulado(um);
+            self.ja_escondeu |= segredo;
+            let mut ver = |campo: &mut String, vai: bool, segredo: bool| {
                 *campo = match parte {
                     Some(parte) if !vai => {
                         escondeu[parte] |= !campo.trim().is_empty();
                         self.tudo(campo)
                     }
+                    None if segredo => self.tudo(campo),
                     _ => self.visivel(campo, parte.is_some(), &do_campo),
                 }
             };
-            ver(&mut um.nome, com_nome && !da_mensagem);
-            ver(&mut um.papel, com_nome || rotulo);
+            ver(&mut um.nome, com_nome && !da_mensagem, segredo);
+            ver(&mut um.papel, com_nome || rotulo, false);
             if let Some(detalhe) = &mut um.detalhe {
-                ver(detalhe, rotulo);
+                ver(detalhe, rotulo, false);
             }
         }
         for (parte, texto) in textos.iter_mut().enumerate() {
@@ -294,6 +301,10 @@ fn com_nome(um: &Elemento) -> bool {
     esta_em(&um.papel, COM_NOME)
 }
 
+fn rotulado(um: &Elemento) -> bool {
+    rotula_segredo(&um.papel) || um.detalhe.as_deref().is_some_and(rotula_segredo)
+}
+
 fn com_conteudo(um: &Elemento) -> bool {
     esta_em(&um.papel, COM_CONTEUDO)
 }
@@ -307,10 +318,6 @@ fn diz_o_segredo(texto: &str) -> bool {
         .replace('=', ":");
     let depois = separado.split_once(':').map_or("", |(_, depois)| depois);
     depois.contains(char::is_alphanumeric) && fala_de_segredo(&texto)
-}
-
-fn de_segredo(campo: &Elemento) -> bool {
-    campo.detalhe.as_deref().is_some_and(fala_de_segredo)
 }
 
 /// O que procurar no resto da tela: o conteúdo de cada campo escondido e, se o rótulo fala de
@@ -332,7 +339,7 @@ impl DosCampos {
         self.guardado += campo.nome.len();
         let baixo = campo.nome.to_lowercase();
         let todas: Vec<_> = palavras(&baixo).map(|onde| &baixo[onde]).collect();
-        let sozinhas = todas.chunks(1).filter(|_| de_segredo(campo));
+        let sozinhas = todas.chunks(1).filter(|_| rotulado(campo));
         // Um conteúdo comprido entra em pedaços que se cobrem, para nenhuma ponta ficar curta.
         for valor in sozinhas.chain(todas.windows(SEGUIDAS.min(todas.len()).max(1))) {
             // Até duas letras, apagaria nomes à toa.

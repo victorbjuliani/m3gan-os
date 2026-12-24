@@ -15,6 +15,6 @@ mod testes;
 pub use canal::{CanalDaPessoa, CanalDeFora, Erro};
 pub use dados::*;
 pub use mascara::{
-    LIMITE, MARCA, cita_segredo, fala_de_frase, fala_de_segredo, formatos, mascarar, segredos,
-    trocar,
+    LIMITE, MARCA, cita_segredo, fala_de_frase, fala_de_segredo, formatos, mascarar,
+    rotula_segredo, segredos, trocar,
 };

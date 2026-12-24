@@ -126,16 +126,65 @@ async fn codigo_chave_e_cartao_sozinhos_nao_ligam_a_regra() {
         "Code",
         "Compartilhar",
     ] {
-        let previa = previa(com(
-            comum,
-            &[("campo", comum, FLOR)],
-            &format!("{FLOR} aqui"),
-        ))
-        .await;
-        assert_eq!(nomes(&previa), [FLOR], "{comum}");
+        let itens = [("botão", "", comum), ("campo", "Nome", FLOR)];
+        let previa = previa(com(comum, &itens, &format!("{FLOR} aqui"))).await;
+        assert_eq!(nomes(&previa), [comum, FLOR]);
         assert_eq!(previa.texto, format!("{FLOR} aqui"));
-        assert_eq!(previa.elementos[0].detalhe.as_deref(), Some(comum));
         assert_eq!(previa.aviso, None);
+    }
+}
+
+#[tokio::test]
+async fn campo_com_rotulo_de_codigo_ou_cartao_nunca_mostra_o_conteudo() {
+    for rotulo in [
+        "Código",
+        "Cód.",
+        "Chave",
+        "Número do cartão",
+        "Cartões",
+        "Code",
+        "Codes",
+        "Key",
+        "Card number",
+        "CARD_NUMBER",
+        "Cards",
+        "Keys",
+        "Chaves",
+        "Palavra-chave do cartão",
+    ] {
+        for papel in ["campo", "lista", "linha"] {
+            let itens = [
+                (papel, rotulo, "margarida (nova)"),
+                ("botão", "", "Copiar margarida"),
+                ("botão", rotulo, "Reenviar"),
+                ("campo", "Cidade", "Lisboa"),
+            ];
+            let previa = previa(com("Conta", &itens, "Oi, margarida\nTudo bem?")).await;
+            let esperado = ["[oculto1]", "Copiar [oculto2]", "Reenviar", "Lisboa"];
+            assert_eq!(nomes(&previa), esperado, "{rotulo}");
+            assert_eq!(previa.texto, "Oi, [oculto2]\nTudo bem?");
+            assert_eq!(previa.elementos[0].papel, papel);
+            assert_eq!(previa.elementos[0].detalhe.as_deref(), Some(rotulo));
+            assert_eq!(previa.elementos[2].detalhe.as_deref(), Some(rotulo));
+            assert_eq!(previa.aviso, None);
+        }
+    }
+    let itens = [("código", "", FLOR), ("botão", "", "Copiar margarida")];
+    let previa_do_papel = previa(com("Conta", &itens, "")).await;
+    assert_eq!(nomes(&previa_do_papel), ["[oculto1]", "Copiar [oculto1]"]);
+    for rotulo in [
+        "Palavra-chave",
+        "Palavras-chave",
+        "Cardápio",
+        "Codinome",
+        "Teclado",
+        "Keynote",
+        "Postcode",
+        "Postcard",
+    ] {
+        let itens = [("campo", rotulo, FLOR), ("botão", "", "Copiar margarida")];
+        let previa = previa(com("Conta", &itens, "")).await;
+        assert_eq!(nomes(&previa), [FLOR, "Copiar margarida"], "{rotulo}");
     }
 }
 
@@ -984,6 +1033,30 @@ async fn o_que_a_regra_escondeu_nao_vale_como_sumido() {
             "Pedido [oculto]",
             com("Notas", &botoes, "Pedido 482913\nDigite sua senha"),
             com("Notas", &botoes, "Pedido 482913\nDigite sua senha"),
+        ),
+        // O campo com rótulo de código esvaziou, e o botão que repetia o conteúdo dele continua lá.
+        (
+            "Copiar [oculto2]",
+            com(
+                "Notas",
+                &[
+                    botoes[0],
+                    botoes[1],
+                    ("campo", "Código", "(rosa)"),
+                    ("botão", "", "Copiar rosa"),
+                ],
+                "",
+            ),
+            com(
+                "Notas",
+                &[
+                    botoes[0],
+                    botoes[1],
+                    ("campo", "Código", ""),
+                    ("botão", "", "Copiar rosa"),
+                ],
+                "",
+            ),
         ),
         // Sem os colchetes, e com a regra que só valia antes, porque o texto era grande demais.
         (

@@ -60,6 +60,8 @@ struct Regras {
     chegou: Regex,
     codigo_de_acesso: Regex,
     codigo_comum: Regex,
+    /// O que, num rótulo de campo, também pode ser de um segredo.
+    de_campo: Regex,
     /// As palavras que abrem uma carteira ou uma conta.
     frase: Regex,
     /// Palavras comuns, que só contam com um indício de que o segredo está no pedido.
@@ -102,6 +104,7 @@ static REGRAS: LazyLock<Regras> = LazyLock::new(|| {
         codigo_comum: regex(format!(
             r"\b(?:(?:codigos?|cod\.?) (?:{DEPOIS_DE_CODIGO})|(?:{ANTES_DE_CODIGO}) de codigos?|(?:{ANTES_DE_CODE}) codes?|codes? (?:{DEPOIS_DE_CODE}))\b|^(?:copiar codigo|copy code)$|\b(?:(?:execut|revis|test)\w*(?: d?[oe])? codigos?|(?:review|run|test)\w*(?: the)? codes?)(?:$| (?:abaixo|below)\b)"
         )),
+        de_campo: regex(r"\b(?:chaves?|keys?|cards?)\b".into()),
         frase: regex(
             r"\b(?:mnem[oô]nic(?:s|[ao]s?)?|(?:frases?|palavras?)(?: chave)? (?:(?:d[ae]|para) (?:acesso|recuperacao|seguranca|backup)|secretas?|semente)|semente de recuperacao|(?:seed|recovery|secret|backup) ?(?:phrases?|words)|(?:12|24|doze) palavras|(?:12|24) word|(?:recovery|backup) seed)\b"
                 .into(),
@@ -220,6 +223,20 @@ pub fn fala_de_segredo(texto: &str) -> bool {
             let mut palavras = resto.split(|letra: char| !letra.is_alphanumeric());
             REGRAS.codigo.is_match(&resto)
                 && palavras.any(|uma| !uma.is_empty() && !REGRAS.codigo.is_match(uma))
+        })
+}
+
+/// Se é o rótulo de um campo que pode guardar um segredo. Num campo, "Código", "Chave" e "Cartão"
+/// sozinhos também contam. "Palavra-chave" é uma busca.
+pub fn rotula_segredo(texto: &str) -> bool {
+    let regras = &*REGRAS;
+    let de_campo = [&regras.codigo, &regras.cartao, &regras.de_campo];
+    fala_de_segredo(texto)
+        || alguma_linha(texto, |linha| {
+            let linha = linha
+                .replace("palavra chave", "")
+                .replace("palavras chave", "");
+            de_campo.iter().any(|regra| regra.is_match(&linha))
         })
 }
 
