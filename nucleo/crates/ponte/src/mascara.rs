@@ -77,13 +77,13 @@ impl Mascara {
     /// O que vai ao modelo e o que dizer à pessoa sobre o que não foi lido. Se nada pode ir, a
     /// falha diz por quê.
     ///
-    /// `somem` são os textos que o plano espera ver sumir. Se um deles ainda está na janela e foi
+    /// `somem` traz, para cada passo do plano, o texto que ele espera ver sumir. Se um deles ainda está na janela e foi
     /// escondido aqui, ele continua no texto que vai: sem isso, o passo valeria como feito. Quem o
     /// escreveu foi o modelo, então nada de novo sai do Mac.
     pub fn tela(
         &mut self,
         lida: Tela,
-        somem: &[String],
+        somem: &[Option<String>],
     ) -> Result<(plano::Tela, Option<&'static str>), &'static str> {
         fora_da_tela();
         let app = lida.app.to_lowercase();
@@ -220,10 +220,14 @@ impl Mascara {
         };
         let a_vista = frases(&elementos, &textos.join("\n"));
         // Com a regra ligada numa leitura e desligada na outra, o mesmo texto ganha outra marca. Na
-        // dúvida, o que o plano cita com uma marca continua na janela.
+        // dúvida, o que o passo atual cita com uma marca continua na janela. O dos seguintes não
+        // entra na dúvida: ele faria valer um passo que espera algo aparecer.
         self.ja_escondeu |= grande || falam.contains(&true);
-        let duvida = |um: &String| self.ja_escondeu && junto(um).contains(" oculto ");
-        let ficam = somem.iter().filter(|um| duvida(um) || mostra(&lidas, um));
+        let ficam = somem.iter().enumerate().filter_map(|(passo, um)| {
+            let duvida = passo == 0 && self.ja_escondeu;
+            let um = um.as_ref()?;
+            (duvida && cita_marca(um) || mostra(&lidas, um)).then_some(um)
+        });
         textos.extend(ficam.filter(|um| !mostra(&a_vista, um)).cloned());
         textos.retain(|texto| !texto.is_empty());
         let tela = plano::Tela {
@@ -399,6 +403,13 @@ fn com_jeito_de_senha(texto: &str) -> Vec<Range<usize>> {
     let onde = |uma: &str| uma.as_ptr() as usize - texto.as_ptr() as usize;
     let onde = palavras.map(|uma| onde(uma)..onde(uma) + uma.len());
     onde.collect()
+}
+
+/// Com os colchetes ou sem eles, como a caixa `plano` compara.
+fn cita_marca(texto: &str) -> bool {
+    let texto = junto(texto);
+    let mut partes = texto.split(" oculto ");
+    partes.any(|depois| depois.starts_with(char::is_numeric))
 }
 
 pub(crate) fn tem_marca(texto: &str) -> bool {

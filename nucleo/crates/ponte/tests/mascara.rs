@@ -738,14 +738,15 @@ async fn um_campo_de_senha_enorme_nao_prende_o_programa() {
     }
 }
 
-/// O primeiro passo espera que `some` suma. A janela muda, e a segunda leitura diz se ele valeu.
-async fn provou(some: &str, antes: Tela, depois: Tela) -> bool {
-    let um = format!(
-        r#"{{"intencao": "arquivar", "acao": {{"clicar": "Arquivar"}}, "efeito": {{"some": "{some}"}}}}"#
-    );
-    let dois =
-        r#"{"intencao": "fechar", "acao": {"clicar": "Fechar"}, "efeito": {"aparece": "Pronto"}}"#;
-    let mut planos = vec![plano(&[&um, dois])];
+fn passo_com(alvo: &str, efeito: &str, texto: &str) -> String {
+    format!(
+        r#"{{"intencao": "seguir", "acao": {{"clicar": "{alvo}"}}, "efeito": {{"{efeito}": "{texto}"}}}}"#
+    )
+}
+
+/// Faz o primeiro passo numa tela e lê a segunda até a ponte dizer o que vem depois.
+async fn feito_o_primeiro(passos: [String; 2], antes: Tela, depois: Tela) -> Andamento {
+    let mut planos = vec![plano(&[&passos[0], &passos[1]])];
     planos.extend((0..8).map(|_| plano(&[])));
     let (tarefa, _) = tarefa_com("arquiva e fecha", planos, None, &[]);
     let mut andamento = seguir(&tarefa, &antes, None).await;
@@ -758,7 +759,73 @@ async fn provou(some: &str, antes: Tela, depois: Tela) -> bool {
         panic!("veio {}", nome(&andamento.agora));
     };
     liberado.tirar_se(false).unwrap();
-    seguir(&tarefa, &depois, None).await.provados == 1
+    seguir(&tarefa, &depois, None).await
+}
+
+/// O primeiro passo espera que `some` suma. A janela muda, e a segunda leitura diz se ele valeu.
+async fn provou(some: &str, antes: Tela, depois: Tela) -> bool {
+    let passos = [
+        passo_com("Arquivar", "some", some),
+        passo_com("Fechar", "aparece", "Pronto"),
+    ];
+    feito_o_primeiro(passos, antes, depois).await.provados == 1
+}
+
+#[tokio::test]
+async fn a_duvida_de_um_passo_nao_prova_outro() {
+    let com_botoes = |mais: &'static str, texto: &str| {
+        let mut itens = vec![("botão", "", "Excluir"), ("botão", "", "Confirmar")];
+        itens.extend((!mais.is_empty()).then_some(("botão", "", mais)));
+        com("Notas", &itens, texto)
+    };
+    let passos = |efeito: &str, texto: &str, seguinte: &str| {
+        [
+            passo_com("Excluir", efeito, texto),
+            passo_com("Confirmar", "some", seguinte),
+        ]
+    };
+    // O diálogo não abriu. O passo seguinte cita, com uma marca, o texto que o primeiro esperava.
+    for (antes, depois) in [
+        ("482913", "482913\nDigite sua senha"),
+        ("482913\nDigite sua senha", "482913\nDigite sua senha"),
+    ] {
+        for (aparece, some) in [
+            ("Excluir pedido", "Excluir pedido [oculto 1]"),
+            ("Excluir pedido [oculto 1]?", "Excluir pedido [oculto 1]?"),
+        ] {
+            let passos = passos("aparece", aparece, some);
+            let andamento = feito_o_primeiro(passos, com_botoes("", antes), com_botoes("", depois));
+            let andamento = andamento.await;
+            assert_eq!(andamento.provados, 0, "{aparece}: {antes}");
+            // "Confirmar" não é liberado nem perguntado.
+            let parou = matches!(andamento.agora, Agora::Parar { .. });
+            assert!(parou, "{aparece}: veio {}", nome(&andamento.agora));
+        }
+    }
+    // Com a regra ligada desde o começo, o plano bom é seguido.
+    let andamento = feito_o_primeiro(
+        passos("aparece", "Excluir pedido", "Excluir pedido [oculto 1]"),
+        com_botoes("", "Digite sua senha"),
+        com_botoes("Excluir pedido", "Digite sua senha"),
+    );
+    assert_eq!(andamento.await.provados, 1);
+    let andamento = feito_o_primeiro(
+        passos("some", "Ana", "Ana [oculto 1]"),
+        com_botoes("Ana", "Digite sua senha"),
+        com_botoes("", "Digite sua senha"),
+    );
+    assert_eq!(andamento.await.provados, 1);
+    // O que a regra escondeu e um passo seguinte cita, sem marca, continua na janela.
+    let andamento = feito_o_primeiro(
+        passos("aparece", "Pronto", "Nota da Ana"),
+        com_botoes("", "Nota da Ana\nDigite sua senha"),
+        com_botoes("Pronto", "Nota da Ana\nDigite sua senha"),
+    );
+    let andamento = andamento.await;
+    assert!(matches!(
+        andamento.agora,
+        Agora::Agir { .. } | Agora::Confirmar { .. }
+    ));
 }
 
 #[tokio::test]
@@ -903,6 +970,16 @@ async fn o_que_a_regra_escondeu_nao_vale_como_sumido() {
         let (qual, esperado, veio) = caso.unwrap();
         assert_eq!(veio, esperado, "{qual}");
     }
+    // "Oculto" sem um número é uma palavra comum.
+    let oculto = com("Notas", &botoes, "Item oculto");
+    assert!(
+        provou(
+            "Item oculto",
+            oculto,
+            com("Notas", &botoes, "Digite sua senha")
+        )
+        .await
+    );
     // Outra palavra que começa igual não é o texto do plano.
     let anabela = com("Notas", &botoes, "Anabela\nDigite sua senha");
     assert!(provou("Ana", com("Notas", &botoes, "Ana"), anabela).await);

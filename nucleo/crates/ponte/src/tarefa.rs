@@ -420,13 +420,10 @@ impl Dentro {
             self.tarefa = Tarefa::nova(planejador, self.pedido.clone());
         }
         self.parou.map_or(Ok(()), Err)?;
-        let somem = self
-            .tarefa
-            .passos()
-            .filter_map(|passo| match &passo.efeito {
-                Efeito::Some(texto) => Some(texto.clone()),
-                Efeito::Janela(_) | Efeito::Aparece(_) => None,
-            });
+        let somem = self.tarefa.passos().map(|passo| match &passo.efeito {
+            Efeito::Some(texto) => Some(texto.clone()),
+            Efeito::Janela(_) | Efeito::Aparece(_) => None,
+        });
         self.mascara.tela(tela, &somem.collect::<Vec<_>>())
     }
 
