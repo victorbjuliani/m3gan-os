@@ -1,0 +1,241 @@
+import AppKit
+import Carbon
+import Foundation
+import Leitura
+import LeituraNoMac
+import M3ganNucleo
+import Testing
+
+@testable import Simulacao
+@testable import SimulacaoNoMac
+
+/// Um programa que o `swift build` já compilou, com o que ele diz em cada linha.
+final class Programa {
+    let processo = Process()
+    private let saida = Pipe()
+
+    init(_ programa: URL) throws {
+        processo.executableURL = programa
+        processo.standardOutput = saida
+        try processo.run()
+    }
+
+    /// Sem nada por 20 segundos, desiste: uma leitura presa não para com o prazo do teste.
+    func linha() -> String {
+        var linha = Data()
+        var espera = pollfd(fd: saida.fileHandleForReading.fileDescriptor, events: Int16(POLLIN), revents: 0)
+        while true {
+            guard poll(&espera, 1, 20_000) > 0 else { return "nada em 20 segundos" }
+            let letra = saida.fileHandleForReading.readData(ofLength: 1)
+            if letra.isEmpty || letra == Data("\n".utf8) { return String(decoding: linha, as: UTF8.self) }
+            linha += letra
+        }
+    }
+
+    /// Se ele não diz nada por um segundo.
+    func calado() -> Bool {
+        var espera = pollfd(fd: saida.fileHandleForReading.fileDescriptor, events: Int16(POLLIN), revents: 0)
+        return poll(&espera, 1, 1_000) == 0
+    }
+
+    /// Sem o `waitUntilExit`, que já travou a suíte da leitura depois de um `await`.
+    func fechar() {
+        processo.terminate()
+        for _ in 0..<100 where processo.isRunning { usleep(50_000) }
+        if processo.isRunning { kill(processo.processIdentifier, SIGKILL) }
+    }
+}
+
+/// O pacote de cima só tem as janelas de teste compiladas depois do `swift build` dele.
+func produto(_ nome: String, em pacote: String) -> URL {
+    URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+        .appendingPathComponent("\(pacote).build/debug/\(nome)").standardizedFileURL
+}
+
+/// Um app com identidade, aberto a partir da janela inventada da leitura.
+final class JanelaAberta {
+    let app: AppDoMac
+    let programa: Programa
+    private let pasta = FileManager.default.temporaryDirectory.appendingPathComponent("sim-\(UUID().uuidString)")
+
+    init(electron: Bool = false) throws {
+        let identidade = "com.exemplo.simulada-\(UUID().uuidString.prefix(8))"
+        let conteudo = pasta.appendingPathComponent("Simulada.app/Contents")
+        let arquivo = conteudo.appendingPathComponent("MacOS/Simulada")
+        let arquivos = FileManager.default
+        try arquivos.createDirectory(at: arquivo.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if electron {
+            try arquivos.createDirectory(
+                at: conteudo.appendingPathComponent("Frameworks/Electron Framework.framework"),
+                withIntermediateDirectories: true)
+        }
+        try arquivos.copyItem(at: produto("JanelaDeTeste", em: "../../../"), to: arquivo)
+        let dados: [String: Any] = [
+            "CFBundleIdentifier": identidade, "CFBundleName": "Simulada", "CFBundleExecutable": "Simulada",
+            "CFBundlePackageType": "APPL",
+        ]
+        try PropertyListSerialization.data(fromPropertyList: dados, format: .xml, options: 0)
+            .write(to: conteudo.appendingPathComponent("Info.plist"))
+        app = AppDoMac(nome: "Simulada", identidade: identidade)
+        programa = try Programa(arquivo)
+        #expect(programa.linha() == "pronta")
+        // O macOS pode levar um instante para dizer que o app está aberto.
+        var aberta = false
+        for _ in 0..<200 where !aberta {
+            aberta = !LeitorPorAcessibilidade.abertos(app).isEmpty
+            if !aberta { usleep(50_000) }
+        }
+        #expect(aberta)
+    }
+
+    func fechar() {
+        programa.fechar()
+        try? FileManager.default.removeItem(at: pasta)
+    }
+}
+
+@Suite("Simulação no Mac", .serialized, .timeLimit(.minutes(2)))
+@MainActor
+struct SimulacaoNoMacTests {
+    private let pasta = FileManager.default.temporaryDirectory.appendingPathComponent("pasta-\(UUID().uuidString)")
+
+    private func apertar(_ tecla: CGKeyCode) {
+        for desce in [true, false] {
+            CGEvent(keyboardEventSource: nil, virtualKey: tecla, keyDown: desce)?.post(tap: .cghidEventTap)
+        }
+    }
+
+    @Test("Dois Esc em outro app param a simulação, e um Esc com outra tecla no meio não")
+    func esc() async throws {
+        let escuta = try Programa(produto("EscutaDeTeste", em: "../../"))
+        defer { escuta.fechar() }
+        #expect(escuta.linha() == "pronta")
+        for (teclas, para) in [([53, 124, 53, 124], false), ([53, 53], true)] as [([CGKeyCode], Bool)] {
+            for tecla in teclas {
+                apertar(tecla)
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            #expect(escuta.calado() != para, "\(teclas)")
+        }
+        #expect(escuta.linha() == "parou" && escuta.calado())
+    }
+
+    @Test("Sem a permissão, não há escuta")
+    func semPermissao() {
+        #expect(EscDuasVezes(permitido: false) {} == nil)
+        #expect(FaltaParaSimular.permissao.description.contains("Privacidade e Segurança"))
+    }
+
+    @Test("Cada teclado diz como sair com uma tecla")
+    func teclado() throws {
+        for (layout, colchete) in [
+            ("com.apple.keylayout.US", Combinacao(tecla: "[")),
+            ("com.apple.keylayout.German", Combinacao(tecla: "5", option: true)),
+        ] {
+            let filtro = [kTISPropertyInputSourceID as String: layout] as CFDictionary
+            let fontes = TISCreateInputSourceList(filtro, true).takeRetainedValue() as? [TISInputSource]
+            let fonte = try #require(fontes?.first)
+            let teclado = try #require(TecladoDoMac(fonte))
+            #expect(teclado.combinacao(para: "[") == colchete, "\(layout)")
+            #expect(teclado.combinacao(para: "T") == Combinacao(tecla: "T") && !teclado.nome.isEmpty)
+            #expect(teclado.combinacao(para: "漢") == nil)
+        }
+        // No teclado francês, os algarismos pedem Shift. O bloco numérico não conta.
+        let frances = try #require(try teclados("com.apple.keylayout.French").first)
+        #expect(frances.combinacao(para: "1") == Combinacao(tecla: "&", shift: true))
+        #expect(TecladoDoMac() != nil)
+    }
+
+    private func teclados(_ layout: String? = nil) throws -> [TecladoDoMac] {
+        let tipo = [kTISPropertyInputSourceType as String: kTISTypeKeyboardLayout as Any]
+        let filtro = layout.map { [kTISPropertyInputSourceID as String: $0 as Any] } ?? tipo
+        let fontes = TISCreateInputSourceList(filtro as CFDictionary, true).takeRetainedValue() as? [TISInputSource]
+        return (fontes ?? []).compactMap { TecladoDoMac($0) }
+    }
+
+    @Test("Em nenhum teclado do macOS a tecla que já escreve o caractere pede Shift ou Option")
+    func maisSimples() throws {
+        let todos = try teclados()
+        #expect(todos.count > 50)
+        for teclado in todos {
+            for tecla in "abcdefghijklmnopqrstuvwxyz0123456789-=[];',./`" {
+                guard let achada = teclado.combinacao(para: String(tecla)), achada.shift || achada.option else { continue }
+                // A tecla que a combinação cita, sozinha, escreve outra coisa.
+                #expect(achada.tecla != String(tecla).uppercased(), "\(teclado.nome) \(tecla)")
+            }
+        }
+    }
+
+    @Test("Diz quem o macOS abriria, sem abrir")
+    func quemAbre() async throws {
+        let leitor = try LeitorDaJanela(pasta: pasta, bloqueio: Bloqueio())
+        let safari = await leitor.quemAbre("Safari")
+        #expect(safari?.identidade == "com.apple.Safari")
+        #expect(await leitor.quemAbre("https://example.com")?.identidade != nil)
+        #expect(await leitor.quemAbre("Programa que não existe") == nil)
+        #expect(NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.Safari").isEmpty)
+    }
+
+    @Test("Um app bloqueado não é lido, mesmo quando só o macOS sabe qual é ele")
+    func bloqueado() async throws {
+        let janela = try JanelaAberta(electron: true)
+        defer { janela.fechar() }
+        let daPessoa = AppDoMac(nome: "Outro nome", identidade: janela.app.identidade)
+        let leitor = try LeitorDaJanela(pasta: pasta, bloqueio: Bloqueio(daPessoa: [daPessoa]))
+        let lida = try await leitor.janela(de: AppDoMac(nome: "Simulada", identidade: nil))
+        #expect(lida.app.identidade == janela.app.identidade && lida.itens.isEmpty && lida.titulo.isEmpty)
+        janela.programa.fechar()
+        #expect(janela.programa.linha() == "", "O ajuste foi ligado num app bloqueado")
+    }
+
+    @Test("Um app comum é lido sem ajuste")
+    func comum() async throws {
+        let janela = try JanelaAberta()
+        defer { janela.fechar() }
+        let lida = try await LeitorDaJanela(pasta: pasta, bloqueio: Bloqueio()).janela(de: janela.app)
+        #expect(lida.itens.contains { $0.nome == "Continuar" } && lida.titulo == "Entrar na conta")
+        janela.programa.fechar()
+        #expect(janela.programa.linha() == "", "O ajuste foi ligado sem precisar")
+    }
+
+    @Test("Do comando ao passo numa janela de verdade, com o ajuste desfeito ao encerrar")
+    func sessao() async throws {
+        let janela = try JanelaAberta(electron: true)
+        defer { janela.fechar() }
+        let modelo = "claude-haiku-5-5"
+        let passo = #"{"intencao": "seguir", "acao": {"clicar": "Continuar"}, "efeito": {"some": "Continuar"}}"#
+        let provedor = try ProvedorDeProva(preparo: .responder, plano: [passo])
+        let cerebro = try provedor.cerebro(
+            configuracao: ConfiguracaoDoCerebro(
+                modeloDoPlano: modelo, modeloDaEscolha: modelo, limites: [modelo: 0.9], modeloDaConferencia: modelo,
+                limiteDaConferencia: nil))
+        let sessao = try Sessao(cerebro, bloqueio: Bloqueio(), pasta: pasta)
+        sessao.simulador.comecar("cuida desta janela", em: janela.app)
+        #expect(sessao.simulador.estado == .avisoDeEnvio(janela.app))
+        sessao.simulador.aceitarEnvio()
+        while [.pensando, .esperandoOApp].contains(sessao.simulador.estado) {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        let mostrado: PassoMostrado
+        switch sessao.simulador.estado {
+        case .passo(let passo), .confirmar(let passo): mostrado = passo
+        default:
+            Issue.record("\(sessao.simulador.estado)")
+            return
+        }
+        #expect(mostrado.achado?.nome == "Continuar" && mostrado.achado?.posicao != nil)
+        #expect(sessao.simulador.aviso?.contains("não li o texto") == true)
+        #expect(janela.programa.linha() == "ligado")
+        try await sessao.encerrar()
+        #expect(janela.programa.linha() == "desligado")
+        #expect(sessao.simulador.estado == .parou(motivo: nil) && sessao.esc == nil, "O Esc ainda é escutado")
+    }
+
+    @Test("Sem a chave, diz o que falta")
+    func semChave() async throws {
+        await #expect(throws: FaltaParaSimular.chave) {
+            _ = try await Sessao.abrir(chave: " \n", bloqueio: Bloqueio(), pasta: pasta)
+        }
+        #expect(FaltaParaSimular.chave.description.contains("só na memória"))
+    }
+}

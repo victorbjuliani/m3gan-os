@@ -24,7 +24,7 @@ public struct Bloqueio: Sendable {
     ]
 
     /// O nome também bloqueia: um cofre com a identidade trocada continua fora.
-    func impede(_ app: AppDoMac) -> Bool {
+    public func impede(_ app: AppDoMac) -> Bool {
         let nome = app.nome.lowercased()
         let identidade = app.identidade?.lowercased() ?? ""
         return Self.cofres.contains { identidade.hasPrefix($0) }

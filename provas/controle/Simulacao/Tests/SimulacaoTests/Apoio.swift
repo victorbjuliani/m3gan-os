@@ -21,7 +21,7 @@ let arquivar = passo("arquivar", #"{"clicar": "Arquivar"}"#, #"{"aparece": "Arqu
 let enviar = passo("enviar", #"{"clicar": "Enviar"}"#, #"{"aparece": "Enviada"}"#)
 
 /// Um Mac de mentira. Conta cada leitura e guarda de quem foi.
-actor MacDeMentira: LeitorInventado {
+actor MacDeMentira: LeitorDaSimulacao {
     private var itens: [ItemLido]
     /// O que as próximas leituras mostram, antes de voltar a `itens`.
     private var antes: [[ItemLido]] = []

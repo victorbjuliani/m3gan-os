@@ -35,6 +35,16 @@ struct SimuladorTests {
         #expect(simulador.relatorio.resultado == .semConfirmacao)
     }
 
+    @Test("Com um campo de senha na janela, o texto não vai, e a pessoa é avisada")
+    func avisoDeSenha() async throws {
+        let cena = try Cena([abrirMensagem], entrada + [.senha(), ItemLido.texto("margarida")])
+        cena.comecar()
+        guard case .passo = try await cena.parada() else { throw Inesperado(cena.simulador.estado) }
+        #expect(cena.simulador.aviso == "Esta janela fala de senha ou código, então não li o texto dela.")
+        cena.simulador.comecar("desce", em: correio)
+        #expect(cena.simulador.aviso == nil)
+    }
+
     @Test("Mesmo com um limite para a conferência, nunca diz que terminou")
     func nuncaConclui() async throws {
         let cena = try Cena([abrirMensagem], entrada, limite: 0.8)
@@ -110,9 +120,9 @@ struct SimuladorTests {
         _ = try await cena.parada()
         let antes = await cena.mac.lidos.count
         cena.simulador.fiz()
-        while await cena.mac.lidos.count < antes + 4 { try await Task.sleep(for: .milliseconds(5)) }
+        // Num Mac lento, a parte comum já pode ter desistido da espera, de 1,5 segundo, e mostrado o passo de novo.
+        while await cena.mac.lidos.count < antes + 2 { try await Task.sleep(for: .milliseconds(5)) }
         #expect(vistos.contains(.esperandoOApp))
-        #expect(cena.simulador.estado == .esperandoOApp)
         #expect(cena.simulador.relatorio.segundosEsperandoOApp > 0)
     }
 

@@ -8,7 +8,7 @@ App de medição da [issue 24](https://github.com/victorbjuliani/m3gan-os/issues
 - `Sources/ContarJanela`: o programa que lê uma janela e grava só números.
 - `Simulacao/`: um pacote à parte, com a simulação do plano. Ela mostra o que seria feito, e quem faz os passos é a pessoa.
 
-A regra da senha ([issue 101](https://github.com/victorbjuliani/m3gan-os/issues/101)) ainda não entrou. Até lá, a simulação só aceita janelas inventadas nos testes, e nada liga uma tela de verdade a um modelo.
+Em `Simulacao/`, `SimulacaoNoMac` liga a leitura ao simulador: escuta o Esc, lê o teclado em uso e diz que app o macOS abriria. Nada a chama ainda fora dos testes, e antes do primeiro envio a pessoa vai ver o que sai do Mac ([issue 126](https://github.com/victorbjuliani/m3gan-os/issues/126)).
 
 O conteúdo de um campo de senha não tem lugar nesses tipos: o item diz só que o campo existe e onde está.
 
@@ -65,7 +65,13 @@ Para contar de 10 a 12 apps, separe uns 40 minutos. O tempo por app é estimativ
 
 Não é preciso fechar conversa nem documento: o programa não guarda texto. Durante a contagem, não mexa no app, para a janela não mudar no meio.
 
-Para remover tudo, rode o programa mais uma vez e confira que `ajustes.json` não está na pasta. Depois, apague a pasta e desligue a permissão do Terminal, que vale para tudo o que ele rodar.
+Para remover tudo, rode o programa mais uma vez e confira que `ajustes.json` não está na pasta:
+
+```sh
+ls ~/Library/"Application Support/M3gan OS Contagem"
+```
+
+Depois, apague a pasta e desligue a permissão do Terminal, que vale para tudo o que ele rodar.
 
 ## Testes
 

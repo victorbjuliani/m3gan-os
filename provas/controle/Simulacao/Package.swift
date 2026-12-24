@@ -17,3 +17,17 @@ let package = Package(
         .testTarget(name: "SimulacaoTests", dependencies: ["Simulacao"]),
     ]
 )
+
+#if os(macOS)
+    package.products += [.library(name: "SimulacaoNoMac", targets: ["SimulacaoNoMac"])]
+    package.targets += [
+        .target(
+            name: "SimulacaoNoMac",
+            dependencies: [
+                "Simulacao", .product(name: "LeituraNoMac", package: "ProvaControle"),
+                .product(name: "M3ganApps", package: "mac"),
+            ]),
+        .executableTarget(name: "EscutaDeTeste", dependencies: ["SimulacaoNoMac"], path: "Tests/EscutaDeTeste"),
+        .testTarget(name: "SimulacaoNoMacTests", dependencies: ["SimulacaoNoMac", "EscutaDeTeste"]),
+    ]
+#endif

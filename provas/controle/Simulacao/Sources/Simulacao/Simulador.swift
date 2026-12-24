@@ -1,9 +1,8 @@
 import Leitura
 import M3ganNucleo
 
-/// Quem lê uma janela inventada, para teste. Enquanto a máscara de segredos não entra, o
-/// simulador só aceita esta, e um leitor do Mac de verdade não a cumpre.
-public protocol LeitorInventado: LeitorDoMac {
+/// Quem lê a janela do app escolhido para a simulação.
+public protocol LeitorDaSimulacao: LeitorDoMac {
     /// O app que o macOS abriria para o nome ou endereço, sem abrir. `nil` se não há certeza.
     func quemAbre(_ citado: String) async -> AppDoMac?
 }
@@ -55,6 +54,8 @@ public final class Simulador {
     /// O plano inteiro. Os `feitos` primeiros já passaram.
     public private(set) var plano: [PassoDoPlano] = []
     public private(set) var feitos = 0
+    /// Diz que o texto da janela não foi lido, e por quê. Vale para a última leitura.
+    public private(set) var aviso: String?
     /// Leia de novo depois de `parar()`: o uso do pedido cancelado chega um pouco depois.
     public var relatorio: Relatorio {
         var agora = medido
@@ -64,14 +65,14 @@ public final class Simulador {
     public var aoMudar: ((Momento) -> Void)?
 
     private let cerebro: Cerebro
-    private let leitor: any LeitorInventado
+    private let leitor: any LeitorDaSimulacao
     private let teclado: any Teclado
     private let bloqueio: Bloqueio
     private let intervalo: Duration
     private let memoriaMB: () -> Int
 
     private var medido = Relatorio()
-    private var aceitos: Set<AppDoMac> = []
+    private var aceitos: [AppDoMac] = []
     private var app = AppDoMac(nome: "", identidade: nil)
     private var tarefa: TarefaEmAndamento?
     private var trabalho: Task<Void, Never>?
@@ -81,7 +82,7 @@ public final class Simulador {
 
     /// `memoriaMB` diz o pico de memória do app até agora.
     public init(
-        cerebro: Cerebro, leitor: any LeitorInventado, teclado: any Teclado, bloqueio: Bloqueio = Bloqueio(),
+        cerebro: Cerebro, leitor: any LeitorDaSimulacao, teclado: any Teclado, bloqueio: Bloqueio = Bloqueio(),
         intervalo: Duration = .milliseconds(300), memoriaMB: @escaping () -> Int
     ) {
         (self.cerebro, self.leitor, self.teclado) = (cerebro, leitor, teclado)
@@ -91,7 +92,7 @@ public final class Simulador {
     /// `comando` é o que a pessoa escreveu ou escolheu, e nunca um texto lido na tela.
     public func comecar(_ comando: String, em app: AppDoMac) {
         trabalho?.cancel()
-        (plano, feitos, medido) = ([], 0, Relatorio())
+        (plano, feitos, aviso, medido) = ([], 0, nil, Relatorio())
         (self.app, tarefa, comeco, vezDaPessoa) = (app, nil, .now, nil)
         do {
             switch try reconhecerFalaAAssistente(falaFinal: comando, appAtivo: app.nome) {
@@ -109,7 +110,7 @@ public final class Simulador {
     /// chame `parar()`: uma leitura em andamento o segura.
     public func aceitarEnvio() {
         guard case .avisoDeEnvio(let app) = estado else { return }
-        aceitos.insert(app)
+        aceitos.append(app)
         seguir()
     }
 
@@ -160,7 +161,7 @@ public final class Simulador {
     private func seguir(_ escolha: Escolha? = nil) {
         fecharAVez()
         guard !bloqueio.impede(app) else { return acabar(.falhou, .appBloqueado(app)) }
-        guard aceitos.contains(app) else { return passarAVez(.avisoDeEnvio(app)) }
+        guard aceitos.contains(where: app.eOMesmo) else { return passarAVez(.avisoDeEnvio(app)) }
         let resposta = escolha.flatMap { escolha in
             pergunta.map { RespostaDaPessoa(pergunta: $0, escolha: escolha) }
         }
@@ -191,7 +192,7 @@ public final class Simulador {
             medido.segundosLendo += Self.desde(antes)
             // O leitor pode ter achado outro app na frente.
             guard !bloqueio.impede(lida.app) else { return acabar(.falhou, .appBloqueado(lida.app)) }
-            guard lida.app == app else {
+            guard lida.app.eOMesmo(que: app) else {
                 let motivo = "O app da frente agora é \(lida.app.nome). Volte para \(app.nome) e tente de novo."
                 return acabar(.falhou, .falhou(motivo: motivo))
             }
@@ -245,7 +246,7 @@ public final class Simulador {
     /// A ponte só devolve os passos que faltam. Os que já passaram ficam no começo, e um plano
     /// novo entra depois deles. Sem nenhum, o plano acabou ou foi largado.
     private func guardar(_ andamento: Andamento) {
-        feitos = Int(andamento.provados)
+        (feitos, aviso) = (Int(andamento.provados), andamento.aviso)
         if !andamento.faltam.isEmpty { plano = plano.prefix(feitos) + andamento.faltam }
     }
 
@@ -276,5 +277,13 @@ public final class Simulador {
 
     private static func desde(_ antes: ContinuousClock.Instant) -> Double {
         (ContinuousClock.now - antes) / .seconds(1)
+    }
+}
+
+extension AppDoMac {
+    /// O nome pode mudar com o idioma ou com quem o citou. Ele só vale se faltar uma identidade.
+    func eOMesmo(que outro: Self) -> Bool {
+        guard let identidade, let dele = outro.identidade else { return nome.lowercased() == outro.nome.lowercased() }
+        return identidade.lowercased() == dele.lowercased()
     }
 }

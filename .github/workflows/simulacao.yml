@@ -36,3 +36,28 @@ jobs:
         run: |
           tail -n 5 "$RUNNER_TEMP/testes.log"
           grep -E '✔ Test run with [1-9][0-9]* tests' "$RUNNER_TEMP/testes.log"
+
+  mac:
+    name: Simulação no Mac
+    runs-on: macos-26-intel
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+        working-directory: nucleo
+      - run: mac/ponte.sh
+        timeout-minutes: 12
+      # A janela inventada que os testes leem.
+      - run: swift build --package-path provas/controle --product JanelaDeTeste
+        timeout-minutes: 6
+      - run: swift test --package-path provas/controle/Simulacao 2>&1 | tee "$RUNNER_TEMP/testes.log"
+        timeout-minutes: 12
+      - name: Conferir que a suíte chegou ao fim
+        run: |
+          tail -n 5 "$RUNNER_TEMP/testes.log"
+          grep -E '✔ Test run with [1-9][0-9]* tests' "$RUNNER_TEMP/testes.log"

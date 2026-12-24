@@ -14,12 +14,17 @@ struct TelaMontada {
     let tela: Tela
     private let mostrados: [UInt32: ElementoMostrado]
 
-    /// Campo de senha e o que está nele ficam de fora dos dois.
+    /// De um campo de senha, só vai que ele existe. Isso liga a regra da senha na ponte.
     init(_ lida: JanelaLida) {
         var (elementos, textos, mostrados) = ([Elemento](), [String](), [UInt32: ElementoMostrado]())
         for item in lida.itens {
             switch item.tipo {
-            case .senha: continue
+            case .senha:
+                let numero = UInt32(elementos.count + 1)
+                elementos.append(Elemento(numero: numero, papel: "campo", nome: "", detalhe: "Campo de senha"))
+                mostrados[numero] = ElementoMostrado(
+                    papel: "campo", nome: "", detalhe: "Campo de senha",
+                    posicao: Posicao(de: item.lugar, em: lida.monitores))
             case .texto: textos.append(item.nome)
             case .controle(let papel):
                 let numero = UInt32(elementos.count + 1)
