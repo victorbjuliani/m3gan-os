@@ -8,6 +8,12 @@ on:
   push:
     branches: [main]
     paths: *partes
+  workflow_dispatch:
+    inputs:
+      mac:
+        description: Runner de Mac
+        type: choice
+        options: [macos-26-intel, macos-26]
 
 permissions:
   contents: read
@@ -33,3 +39,39 @@ jobs:
         run: |
           tail -n 5 "$RUNNER_TEMP/testes.log"
           grep -E '✔ Test run with [1-9][0-9]* tests?' "$RUNNER_TEMP/testes.log"
+
+  mac:
+    name: Prova de controle no Mac
+    # Só runners padrão e gratuitos. O arm64 é escolhido à mão enquanto a fila
+    # estiver sem capacidade: https://github.com/orgs/community/discussions/211885
+    runs-on: ${{ inputs.mac == 'macos-26' && 'macos-26' || 'macos-26-intel' }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+        working-directory: provas/controle
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: swift test 2>&1 | tee "$RUNNER_TEMP/testes.log"
+        timeout-minutes: 12
+      - name: Conferir que a suíte chegou ao fim
+        run: |
+          tail -n 5 "$RUNNER_TEMP/testes.log"
+          grep -E '✔ Test run with [1-9][0-9]* tests' "$RUNNER_TEMP/testes.log"
+      - name: Compilar a contagem para arm64 e conferir o binário
+        timeout-minutes: 6
+        run: |
+          swift build -c release --arch arm64 --product ContarJanela
+          programa="$(swift build -c release --arch arm64 --show-bin-path)/ContarJanela"
+          arquitetura=$(lipo -archs "$programa")
+          echo "Arquitetura: $arquitetura"
+          test "$arquitetura" = arm64
+          otool -L "$programa" | tee "$RUNNER_TEMP/bibliotecas.txt"
+          nm -u "$programa" > "$RUNNER_TEMP/simbolos.txt"
+          # Rede, voz e captura de tela não podem aparecer.
+          if grep -iE 'CFNetwork|/Network\.|AVF|AVCapture|CoreAudio|AudioToolbox|Speech|ScreenCaptureKit|WebKit' "$RUNNER_TEMP/bibliotecas.txt"; then exit 1; fi
+          if grep -E 'URLSession|URLRequest|_nw_|CFSocket|CFStream|_socket$|_connect$|_getaddrinfo|AudioUnit|AVCapture|AVAudio|SFSpeech|SCStream|SCScreenshot|CreateImage|CGEvent' "$RUNNER_TEMP/simbolos.txt"; then exit 1; fi
+          # A procura funciona: o que o programa usa de verdade está lá.
+          grep -q AXUIElementCopyAttributeValue "$RUNNER_TEMP/simbolos.txt"

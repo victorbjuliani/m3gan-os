@@ -2,9 +2,56 @@
 
 App de medição da [issue 24](https://github.com/victorbjuliani/m3gan-os/issues/24): lê a janela de um app, planeja um comando e mostra onde a assistente clicaria. Ele não clica, não digita e não abre nada.
 
-Por enquanto há só os tipos da leitura, em `Sources/Leitura`. Quem lê uma janela de verdade é a [issue 103](https://github.com/victorbjuliani/m3gan-os/issues/103), e a simulação do plano, a [issue 102](https://github.com/victorbjuliani/m3gan-os/issues/102).
+- `Sources/Leitura`: os tipos da leitura.
+- `Sources/Percurso`: percorre a janela na ordem da tela, dá a cada campo o rótulo dele e faz as contagens. Não usa framework da Apple.
+- `Sources/LeituraNoMac`: lê a janela da frente de um app pela API de Acessibilidade.
+- `Sources/ContarJanela`: o programa que lê uma janela e grava só números.
+
+A simulação do plano é a [issue 102](https://github.com/victorbjuliani/m3gan-os/issues/102).
 
 O conteúdo de um campo de senha não tem lugar nesses tipos: o item diz só que o campo existe e onde está.
+
+## Contar uma janela no Mac
+
+O programa lê a janela da frente de um app e grava só números. Não usa a internet, não clica e não digita. Precisa de um Mac com macOS 26 e das ferramentas de linha de comando da Apple (`xcode-select --install`).
+
+1. No Terminal, baixe o repositório e entre nele. A primeira compilação leva alguns minutos.
+
+   ```sh
+   git clone https://github.com/victorbjuliani/m3gan-os.git
+   cd m3gan-os
+   swift build --package-path provas/controle -c release --product ContarJanela
+   ```
+
+2. Abra o app que vai ser contado e deixe a janela dele aberta. Diga o nome que aparece no Dock, com aspas:
+
+   ```sh
+   provas/controle/.build/release/ContarJanela "Microsoft Outlook"
+   ```
+
+   Se ele disser que o app não está aberto, use a identidade no lugar do nome, copiada como este comando mostra, porque as maiúsculas contam: `osascript -e 'id of app "Microsoft Outlook"'`.
+
+3. Na primeira vez, ele pede a permissão de Acessibilidade para o Terminal, em Ajustes do Sistema, Privacidade e Segurança, Acessibilidade. Se o Terminal não estiver na lista, use o botão "+" e escolha-o na pasta Utilitários. Depois, rode de novo.
+4. Cada contagem leva uns 5 segundos e termina com o nome do arquivo, como `contagem-1.json`. Anote de qual app ele é: o arquivo não diz, de propósito.
+
+Os arquivos ficam em `~/Library/Application Support/M3gan OS Contagem`. Neles não há texto, título, nome do app nem captura, e nada sai do Mac.
+
+| Campo | O que quer dizer |
+| --- | --- |
+| `itensPorPapel` | Quantos botões, campos, links, textos e outros itens a janela tem |
+| `camposSemRotulo`, `itensSemNome` | Itens que só a posição identifica |
+| `itensDeNomeRepetido` | Itens com o mesmo tipo e o mesmo nome de outro |
+| `controlesAlemDoCorte` | Quantos ficariam fora de uma lista de 150 |
+| `itensForaDosMonitores`, `monitores` | Itens que não aparecem em nenhum monitor, e quantos monitores há |
+| `segundos`, `picoDeMemoriaMB` | O tempo de dez leituras seguidas e a memória usada |
+| `parada` | Só aparece se a leitura parou antes do fim: por `tempo`, 3 segundos, ou por quantidade de `itens` ou `nos` |
+| `semResposta` | Pedaços da janela que o app não respondeu a tempo |
+| `parouDeMudar` | `false` se a janela ainda mudava depois de 15 segundos |
+| `ajuste` | `semResposta` quer dizer que o app não confirmou o ajuste de acessibilidade, e a contagem pode sair quase vazia |
+
+Ctrl+C para na hora e não grava. Apps feitos com Electron só mostram a janela com um ajuste de acessibilidade. O programa o liga, anota em `ajustes.json` e o desfaz ao sair. Se ele cair, a próxima vez que rodar desfaz. O Chrome e os apps feitos com Electron também ligam um modo básico de acessibilidade quando alguém pergunta o que é a janela, e ficam assim até ser fechados.
+
+Para remover tudo, rode o programa mais uma vez e confira que `ajustes.json` não está na pasta. Depois, apague a pasta e desligue a permissão do Terminal, que vale para tudo o que ele rodar.
 
 ## Testes
 
@@ -14,4 +61,4 @@ Na raiz do repositório, no Linux:
 docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD":/w -w /w/provas/controle swift:6.1-noble swift test
 ```
 
-As janelas e os monitores dos testes são inventados.
+No Mac, `swift test --package-path provas/controle` roda também a leitura de uma janela de teste, e precisa da permissão de Acessibilidade. As janelas e os monitores dos testes são inventados.
