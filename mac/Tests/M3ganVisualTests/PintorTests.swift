@@ -1,0 +1,356 @@
+#if canImport(AppKit)
+    import AppKit
+    import M3ganPresenca
+    import Metal
+    import Testing
+
+    @testable import M3ganVisual
+
+    /// Um pedaço do desenho, em pixels, a partir do canto de cima à esquerda.
+    struct Recorte: Sendable {
+        let x: Int, y: Int, largura: Int, altura: Int
+
+        /// A boca e o olho da esquerda da tela, num rosto de frente com 768 pixels de lado.
+        static let boca = Recorte(x: 288, y: 468, largura: 192, altura: 96)
+        static let olho = Recorte(x: 232, y: 326, largura: 144, altura: 96)
+        /// Um pedaço do fundo da boca no mesmo rosto, com o queixo caído. Fica ao lado dos dentes,
+        /// na linha por onde um friso da calota passaria se descesse até ali.
+        static let fundoDaBoca = Recorte(x: 344, y: 516, largura: 9, altura: 15)
+    }
+
+    /// O desenho lido de volta. A leitura fica só no teste: o `Pintor` não lê pixel.
+    @MainActor
+    struct Foto {
+        let largura: Int, altura: Int
+        /// Azul, verde, vermelho e alfa de cada pixel, com a cor já multiplicada pelo alfa, da
+        /// linha de cima para a de baixo.
+        let bytes: [UInt8]
+
+        /// Desenha os números numa textura do tamanho que eles dizem e lê o recorte pedido, ou o
+        /// desenho inteiro.
+        init(_ pintor: Pintor, _ numeros: [Float], recorte: Recorte? = nil) throws {
+            let inteiro = Recorte(
+                x: 0, y: 0, largura: Int(numeros[NumeroDoRosto.resX.rawValue]),
+                altura: Int(numeros[NumeroDoRosto.resY.rawValue]))
+            let parte = recorte ?? inteiro
+            largura = parte.largura
+            altura = parte.altura
+            let descricao = MTLTextureDescriptor.texture2DDescriptor(
+                pixelFormat: Pintor.formato, width: inteiro.largura, height: inteiro.altura,
+                mipmapped: false)
+            descricao.usage = .renderTarget
+            descricao.storageMode = .private
+            let aparelho = pintor.aparelho
+            let textura = try #require(aparelho.makeTexture(descriptor: descricao))
+            try #require(pintor.desenha(numeros, em: textura)).waitUntilCompleted()
+            let tamanho = largura * altura * 4
+            let copia = try #require(
+                aparelho.makeBuffer(length: tamanho, options: .storageModeShared))
+            let comandos = try #require(aparelho.makeCommandQueue()?.makeCommandBuffer())
+            let leitor = try #require(comandos.makeBlitCommandEncoder())
+            leitor.copy(
+                from: textura, sourceSlice: 0, sourceLevel: 0,
+                sourceOrigin: MTLOrigin(x: parte.x, y: parte.y, z: 0),
+                sourceSize: MTLSize(width: largura, height: altura, depth: 1), to: copia,
+                destinationOffset: 0, destinationBytesPerRow: largura * 4,
+                destinationBytesPerImage: tamanho)
+            leitor.endEncoding()
+            comandos.commit()
+            comandos.waitUntilCompleted()
+            bytes = Array(
+                UnsafeBufferPointer(
+                    start: copia.contents().assumingMemoryBound(to: UInt8.self), count: tamanho))
+        }
+
+        /// A grade de 16 por 16 de `FormaDoPrototipo`: em cada célula, a média do alfa e a média
+        /// da cor, arredondadas.
+        var assinatura: [UInt8] {
+            let grade = 16
+            var saida: [UInt8] = []
+            for linha in 0..<grade {
+                let linhas = (linha * altura / grade)..<((linha + 1) * altura / grade)
+                for coluna in 0..<grade {
+                    let colunas = (coluna * largura / grade)..<((coluna + 1) * largura / grade)
+                    var alfa = 0
+                    var cor = 0
+                    for y in linhas {
+                        for x in colunas {
+                            let i = (y * largura + x) * 4
+                            cor += Int(bytes[i]) + Int(bytes[i + 1]) + Int(bytes[i + 2])
+                            alfa += Int(bytes[i + 3])
+                        }
+                    }
+                    let pixels = linhas.count * colunas.count
+                    saida.append(UInt8((alfa + pixels / 2) / pixels))
+                    saida.append(UInt8((cor + pixels * 3 / 2) / (pixels * 3)))
+                }
+            }
+            return saida
+        }
+
+        /// Vermelho, verde, azul e alfa de um ponto. `x` e `y` são os do shader: o zero no meio
+        /// do desenho, o y para cima e 1 na borda de cima.
+        func ponto(_ x: Double, _ y: Double) -> [Int] {
+            let coluna = Int(x * Double(altura) / 2 + Double(largura) / 2)
+            let linha = Int(Double(altura) / 2 - y * Double(altura) / 2)
+            let i = (linha * largura + coluna) * 4
+            return [bytes[i + 2], bytes[i + 1], bytes[i], bytes[i + 3]].map { Int($0) }
+        }
+    }
+
+    @MainActor
+    @Suite(
+        "Desenho do rosto",
+        .enabled(if: MTLCreateSystemDefaultDevice() != nil, "Esta máquina não tem Metal"))
+    struct PintorTests {
+        /// Quanto a assinatura do Metal pode fugir da do protótipo, em cada média. Entre uma placa
+        /// e outra, só muda um ou outro pixel de borda.
+        static let folga = 4
+
+        /// Um rosto de frente, de olhos abertos e boca fechada, com o que o teste quer mexer. Os
+        /// números do material ficam em zero, porque o material liso não os usa.
+        static func numeros(
+            _ largura: Int, _ altura: Int, lid: [Float] = [1, 1], smile: Float = 0, jaw: Float = 0,
+            mouth: Float = 0
+        ) -> [Float] {
+            var numeros = [Float](repeating: 0, count: NumeroDoRosto.allCases.count)
+            let valores: [(NumeroDoRosto, Float)] = [
+                (.resX, Float(largura)), (.resY, Float(altura)), (.lidE, lid[0]), (.lidD, lid[1]),
+                (.smile, smile), (.jaw, jaw), (.mouth, mouth),
+            ]
+            for (numero, valor) in valores { numeros[numero.rawValue] = valor }
+            return numeros
+        }
+
+        static func hexa(_ bytes: [UInt8]) -> String {
+            bytes.map { ($0 < 16 ? "0" : "") + String($0, radix: 16) }.joined()
+        }
+
+        /// Confere a assinatura do desenho com a do protótipo. Na falha, mostra a que saiu.
+        static func confere(_ foto: Foto, _ esperada: String?, _ nome: String) throws {
+            let esperada = try #require(esperada, "\(nome) não tem assinatura")
+            let certa = stride(from: 0, to: esperada.count, by: 2).map { i -> UInt8 in
+                let inicio = esperada.index(esperada.startIndex, offsetBy: i)
+                return UInt8(esperada[inicio..<esperada.index(inicio, offsetBy: 2)], radix: 16) ?? 0
+            }
+            let saiu = foto.assinatura
+            try #require(certa.count == saiu.count, "\(nome): \(certa.count) e \(saiu.count)")
+            let diferencas = zip(certa, saiu).map { abs(Int($0) - Int($1)) }
+            let maior = diferencas.max() ?? 0
+            print("Forma de \(nome): maior diferença para o protótipo \(maior), folga \(folga)")
+            #expect(
+                maior <= folga,
+                "\(nome): célula \((diferencas.firstIndex(of: maior) ?? 0) / 2). Saiu \(hexa(saiu))"
+            )
+        }
+
+        @Test(
+            "Cada estado desenha a forma do protótipo aprovado, na pose parada",
+            arguments: Expressao.allCases)
+        func estado(_ expressao: Expressao) throws {
+            let numeros = Pose(expressao, semMovimento: true).numeros(tamanho: SIMD2(256, 256))
+            try Self.confere(
+                try Foto(try Pintor(), numeros), FormaDoPrototipo.inteiro["\(expressao)"],
+                "\(expressao)")
+        }
+
+        @Test("Num desenho mais largo do que alto, o rosto não estica nem sai do meio")
+        func largo() throws {
+            try Self.confere(
+                try Foto(try Pintor(), Self.numeros(320, 256)), FormaDoPrototipo.inteiro["largo"],
+                "largo")
+        }
+
+        /// Um rosto de frente visto de perto: o que muda nele e o recorte conferido.
+        struct DePerto: Sendable, CustomTestStringConvertible {
+            let nome: String, janela: String
+            var smile: Float = 0
+            var jaw: Float = 0
+            var mouth: Float = 0
+            var testDescription: String { "\(nome)/\(janela)" }
+        }
+
+        @Test(
+            "De perto, a boca e o olho têm a forma do protótipo: dentes, queixo caído e boca aberta",
+            arguments: [
+                DePerto(nome: "frente", janela: "olho"), DePerto(nome: "frente", janela: "boca"),
+                DePerto(nome: "sorriso", janela: "boca", smile: 1),
+                DePerto(nome: "queixoCaido", janela: "boca", jaw: 0.1),
+                DePerto(nome: "bocaAberta", janela: "boca", mouth: 1),
+            ])
+        func dePerto(_ caso: DePerto) throws {
+            let numeros = Self.numeros(
+                768, 768, smile: caso.smile, jaw: caso.jaw, mouth: caso.mouth)
+            let recorte = caso.janela == "olho" ? Recorte.olho : Recorte.boca
+            try Self.confere(
+                try Foto(try Pintor(), numeros, recorte: recorte),
+                FormaDoPrototipo.dePerto[caso.testDescription], caso.testDescription)
+        }
+
+        @Test(
+            "Com o queixo caído, o fundo da boca é liso: o friso da calota fica no alto da cabeça")
+        func fundoDaBoca() throws {
+            let foto = try Foto(
+                try Pintor(), Self.numeros(768, 768, jaw: 0.1), recorte: .fundoDaBoca)
+            // Não compara com o protótipo: no recorte a cor quase não muda, e um friso ali
+            // deixaria uma linha escura.
+            for canal in 0..<3 {
+                let valores = stride(from: canal, to: foto.bytes.count, by: 4).map {
+                    foto.bytes[$0]
+                }
+                let menor = try #require(valores.min())
+                let maior = try #require(valores.max())
+                print("Fundo da boca, canal \(canal): a cor vai de \(menor) a \(maior)")
+                #expect(maior - menor <= 12, "canal \(canal): de \(menor) a \(maior)")
+            }
+        }
+
+        /// Dois pontos têm a mesma cor quando nenhum canal foge mais de 12.
+        static func igual(_ cor: [Int], _ esperada: [Int]) -> Bool {
+            zip(cor, esperada).allSatisfy { abs($0 - $1) <= 12 }
+        }
+
+        @Test("De frente, cada parte do rosto fica no lugar e tem a cor lisa dela")
+        func partes() throws {
+            let foto = try Foto(try Pintor(), Self.numeros(256, 256))
+            let mascara = [227, 221, 204, 255]
+            let olho = [86, 86, 90, 255]
+            let cinza = [153, 151, 149, 255]
+            #expect(Self.igual(foto.ponto(0, 0.30), mascara), "testa: \(foto.ponto(0, 0.30))")
+            #expect(Self.igual(foto.ponto(-0.205, 0.027), olho), "\(foto.ponto(-0.205, 0.027))")
+            #expect(Self.igual(foto.ponto(0.205, 0.027), olho), "\(foto.ponto(0.205, 0.027))")
+            #expect(Self.igual(foto.ponto(0, 0.60), cinza), "calota: \(foto.ponto(0, 0.60))")
+            #expect(Self.igual(foto.ponto(-0.49, 0.02), cinza), "\(foto.ponto(-0.49, 0.02))")
+            #expect(Self.igual(foto.ponto(0.49, 0.02), cinza), "\(foto.ponto(0.49, 0.02))")
+            // O pescoço é escuro e some aos poucos na borda de baixo.
+            #expect(Self.igual(foto.ponto(0, -0.76), [84, 84, 84, 250]), "\(foto.ponto(0, -0.76))")
+            #expect(Self.igual(foto.ponto(0, -0.80), [64, 64, 64, 220]), "\(foto.ponto(0, -0.80))")
+            // Fora do rosto, o desenho é transparente, para o app de baixo aparecer.
+            #expect(foto.ponto(0, 0.97) == [0, 0, 0, 0])
+            #expect(foto.ponto(-0.95, 0.95) == [0, 0, 0, 0])
+        }
+
+        @Test(
+            "A pálpebra da esquerda da tela obedece ao primeiro número, e a da direita, ao segundo")
+        func palpebras() throws {
+            let pintor = try Pintor()
+            let mascara = [221, 215, 198, 255]
+            let olho = [86, 86, 90, 255]
+            let esquerdo = try Foto(pintor, Self.numeros(256, 256, lid: [1, 0]))
+            #expect(Self.igual(esquerdo.ponto(-0.205, 0.027), olho))
+            #expect(Self.igual(esquerdo.ponto(0.205, 0.027), mascara))
+            let direito = try Foto(pintor, Self.numeros(256, 256, lid: [0, 1]))
+            #expect(Self.igual(direito.ponto(-0.205, 0.027), mascara))
+            #expect(Self.igual(direito.ponto(0.205, 0.027), olho))
+        }
+
+        /// Uma textura pequena, que ninguém lê, só para o desenho ter onde cair.
+        static func textura(_ pintor: Pintor) throws -> MTLTexture {
+            let descricao = MTLTextureDescriptor.texture2DDescriptor(
+                pixelFormat: Pintor.formato, width: 8, height: 8, mipmapped: false)
+            descricao.usage = .renderTarget
+            descricao.storageMode = .private
+            return try #require(pintor.aparelho.makeTexture(descriptor: descricao))
+        }
+
+        @Test("Com números de menos ou de mais, não desenha")
+        func numerosErrados() throws {
+            let pintor = try Pintor()
+            let textura = try Self.textura(pintor)
+            let certos = Self.numeros(8, 8)
+            #expect(pintor.desenha(Array(certos.dropLast()), em: textura) == nil)
+            #expect(pintor.desenha(certos + [0], em: textura) == nil)
+            #expect(pintor.desenhos == 0)
+            #expect(pintor.desenha(certos, em: textura) != nil)
+            #expect(pintor.desenhos == 1)
+            // Sem tela para mostrar, o desenho fica só na textura.
+            #expect(pintor.mostrados == 0)
+        }
+
+        /// O erro de criar o desenho com este texto, ou `nil` quando dá certo.
+        static func erro(com texto: String) -> ErroDoRosto? {
+            do throws(ErroDoRosto) {
+                _ = try Pintor(texto: texto)
+                return nil
+            } catch {
+                return error
+            }
+        }
+
+        @Test("Um erro de escrita no shader vira erro com a linha, sem fechar o app")
+        func erroDeEscrita() throws {
+            let linhas = ShaderDoRosto.texto.components(separatedBy: "\n")
+            let lugar = try #require(linhas.firstIndex { $0.contains("float resX, resY;") })
+            var quebradas = linhas
+            quebradas[lugar] = quebradas[lugar].replacingOccurrences(
+                of: "resX, resY", with: "resX resY")
+            guard case .shader(let mensagem)? = Self.erro(com: quebradas.joined(separator: "\n"))
+            else {
+                Issue.record("O texto quebrado não deu erro de shader")
+                return
+            }
+            print("Erro de shader que o teste provocou: \(mensagem)")
+            #expect(mensagem.contains("program_source:\(lugar + 1):"), "\(mensagem)")
+        }
+
+        @Test(
+            "Um texto sem uma das duas funções vira erro de shader",
+            arguments: ["vertex Canto cantos(", "fragment float4 rosto("])
+        func semFuncao(_ declaracao: String) {
+            let texto = ShaderDoRosto.texto.replacingOccurrences(
+                of: declaracao, with: declaracao.replacingOccurrences(of: "(", with: "2("))
+            #expect(texto != ShaderDoRosto.texto)
+            #expect(Self.erro(com: texto) == .shader("O texto não tem as funções cantos e rosto."))
+        }
+
+        @Test("O medidor desenha 300 quadros e só devolve os tempos")
+        func medicao() throws {
+            let pintor = try Pintor()
+            let textura = try Self.textura(pintor)
+            var mediana = 0.0
+            for (vez, lado) in [250, 500].enumerated() {
+                let estatistica = try #require(pintor.mede(lado: lado))
+                mediana = estatistica.mediana
+                #expect(estatistica.quadros == Medidor.poses.count)
+                #expect(estatistica.quadros == 300)
+                #expect(estatistica.mediana > 0)
+                #expect(estatistica.pior >= estatistica.mediana)
+                // Um desenho antes, que prepara a placa e fica fora da conta, e os 300 medidos.
+                #expect(pintor.desenhos == 301 * (vez + 1))
+                print(
+                    "Medição do desenho em \(pintor.aparelho.name), \(lado) pixels de lado:",
+                    estatistica.relatorio)
+            }
+            // A medição não vai para a tela.
+            #expect(pintor.mostrados == 0)
+            // A medição espera a placa terminar cada quadro. Por isso, quando ela volta, o desenho
+            // seguinte, de 8 pixels de lado, não encontra fila: termina em até 16 medianas do
+            // quadro de 500 pixels. Um soluço da máquina também atrasa um desenho, então valem
+            // três tentativas, cada uma depois de uma medição.
+            var tempos: [String] = []
+            var livre = false
+            for vez in 0..<3 where !livre {
+                if vez > 0 { mediana = try #require(pintor.mede(lado: 500)).mediana }
+                let inicio = ProcessInfo.processInfo.systemUptime
+                try #require(pintor.desenha(Self.numeros(8, 8), em: textura)).waitUntilCompleted()
+                let seguinte = (ProcessInfo.processInfo.systemUptime - inicio) * 1000
+                tempos.append("\(seguinte) ms depois de mediana de \(mediana) ms")
+                livre = seguinte < mediana * 16
+            }
+            let relato = tempos.joined(separator: "; ")
+            print("Desenho seguinte à medição:", relato)
+            #expect(livre, "\(relato)")
+        }
+    }
+
+    @MainActor
+    @Test("Sem placa de vídeo que o Metal use, o desenho não é criado e o erro diz por quê")
+    func semMetal() {
+        do throws(ErroDoRosto) {
+            _ = try Pintor(aparelho: nil)
+            Issue.record("Criou o desenho sem aparelho")
+        } catch {
+            #expect(error == .semMetal)
+        }
+    }
+#endif

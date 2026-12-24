@@ -64,7 +64,7 @@ struct UltimoDesenhoTests {
         ultimo.desenhou(desenhado)
         var outro = desenhado
         try #require(outro.indices.contains(i))
-        outro[i] += 0.5
+        outro[i] = outro[i].nextUp
         #expect(ultimo.pede(outro))
     }
 

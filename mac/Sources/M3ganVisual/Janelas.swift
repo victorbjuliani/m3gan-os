@@ -18,6 +18,11 @@
         private let monitores: @MainActor () -> [Monitor]
         /// Fora do modo de teste, as janelas ficam vazias e nunca aceitam o mouse.
         private let teste: Bool
+        /// Quem cria o desenho do rosto. Vem de fora para o teste trocar.
+        private let fabrica: @MainActor () throws(ErroDoRosto) -> Pintor
+        private var pintor: Pintor?
+        /// Por que o rosto não aparece no modo de teste, quando não aparece. O app segue sem ele.
+        private(set) var erroDoRosto: ErroDoRosto?
         private(set) var paineis: [JanelaTransparente] = []
         private(set) var relogio: Timer?
         private var aviso: NSObjectProtocol?
@@ -37,8 +42,15 @@
 
         /// Os monitores vêm de fora para o teste trocar a lista sem trocar de máquina. O
         /// principal é o primeiro, como em `NSScreen.screens`.
-        init(teste: Bool, monitores: @escaping @MainActor () -> [Monitor]) {
+        init(
+            teste: Bool,
+            rosto: @escaping @MainActor () throws(ErroDoRosto) -> Pintor = {
+                () throws(ErroDoRosto) in try Pintor()
+            },
+            monitores: @escaping @MainActor () -> [Monitor]
+        ) {
             self.teste = teste
+            fabrica = rosto
             self.monitores = monitores
         }
 
@@ -75,9 +87,23 @@
             fecha()
             let principal = principal
             let monitores = monitores()
-            paineis = monitores.map { monitor in
+            // O shader é compilado uma vez só, na primeira vez em que o rosto vai aparecer.
+            if teste, pintor == nil, erroDoRosto == nil {
+                do throws(ErroDoRosto) { pintor = try fabrica() } catch { erroDoRosto = error }
+            }
+            paineis = monitores.enumerated().map { indice, monitor in
                 let janela = JanelaTransparente(quadro: monitor.tela)
-                if teste { janela.contentView = Self.conteudoDeTeste(em: monitor.tela.size) }
+                if teste {
+                    let conteudo = Self.conteudoDeTeste(em: monitor.tela.size)
+                    // O rosto de teste fica só no monitor principal.
+                    if indice == 0, let pintor {
+                        conteudo.addSubview(
+                            VistaDoRosto(
+                                frame: Self.rostoDeTeste(em: conteudo.frame), pintor: pintor,
+                                pose: Pose(.esperando, semMovimento: true)))
+                    }
+                    janela.contentView = conteudo
+                }
                 janela.orderFrontRegardless()
                 return janela
             }
@@ -129,9 +155,15 @@
             CGRect(x: tela.maxX - 220, y: tela.minY + 84, width: 120, height: 32)
         }
 
+        /// O lugar do rosto de teste: 250 pontos de lado, acima do retângulo do botão. É
+        /// provisório. O lugar de verdade vem da conta do lugar, na #136.
+        static func rostoDeTeste(em tela: CGRect) -> CGRect {
+            CGRect(x: tela.maxX - 290, y: tela.minY + 176, width: 250, height: 250)
+        }
+
         /// O que cada janela mostra no modo de teste, só para conferir o clique: um retângulo
         /// amarelo com um botão sem texto e sem ação, que fica marcado quando recebe o clique.
-        /// O rosto, a etiqueta e a moldura vêm nas issues seguintes.
+        /// A etiqueta e a moldura vêm nas issues seguintes.
         private static func conteudoDeTeste(em tamanho: CGSize) -> NSView {
             let inteiro = CGRect(origin: .zero, size: tamanho)
             let fundo = NSView(frame: inteiro)
