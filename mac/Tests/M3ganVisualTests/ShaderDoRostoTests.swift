@@ -46,6 +46,17 @@ struct ShaderDoRostoTests {
         }
     }
 
+    /// Quantas texturas o código cria e quantas linhas dele deixam uma textura só na placa, onde
+    /// ninguém a lê de volta. A linha vale inteira: num comentário ou dentro de um `if`, não conta.
+    static func texturas(em codigo: String) throws -> (criadas: Int, soNaPlaca: Int) {
+        func conta(_ padrao: String) throws -> Int {
+            try NSRegularExpression(pattern: padrao, options: .anchorsMatchLines)
+                .numberOfMatches(in: codigo, range: NSRange(codigo.startIndex..., in: codigo))
+        }
+        let criadas = max(try conta("MTLTextureDescriptor"), try conta(#"makeTexture\("#))
+        return (criadas, try conta(#"^\s*\w+\.storageMode\s*=\s*\.private\s*$"#))
+    }
+
     @Test(
         "O código das janelas, do desenho e do executável não lê o desenho de volta nem grava imagem"
     )
@@ -53,6 +64,7 @@ struct ShaderDoRostoTests {
         let fontes = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .appendingPathComponent("../../Sources").standardizedFileURL
         var lidos: [String] = []
+        var criadas = 0
         for alvo in ["M3ganVisual", "M3gan"] {
             let pasta = fontes.appendingPathComponent(alvo)
             let arquivos = try FileManager.default.contentsOfDirectory(atPath: pasta.path)
@@ -61,12 +73,42 @@ struct ShaderDoRostoTests {
                 let codigo = try String(
                     contentsOf: pasta.appendingPathComponent(arquivo), encoding: .utf8)
                 #expect(try Self.leituras(em: codigo) == [], "\(alvo)/\(arquivo)")
+                // Cada textura criada tem a linha que a deixa só na placa.
+                let texturas = try Self.texturas(em: codigo)
+                #expect(texturas.soNaPlaca == texturas.criadas, "\(alvo)/\(arquivo)")
+                criadas += texturas.criadas
                 lidos.append(arquivo)
             }
         }
         for arquivo in ["Pintor.swift", "VistaDoRosto.swift", "Janelas.swift", "main.swift"] {
             #expect(lidos.contains(arquivo), "\(arquivo) ficou fora da procura")
         }
+        // A textura da medição entrou na conta.
+        #expect(criadas == 1)
+    }
+
+    @Test("A conta das texturas acusa a que não fica só na placa")
+    func texturaSoNaPlaca() throws {
+        let cria = """
+            let descricao = MTLTextureDescriptor.texture2DDescriptor(
+                pixelFormat: formato, width: lado, height: lado, mipmapped: false)
+            descricao.usage = .renderTarget
+            """
+        let usa =
+            "\nguard let textura = aparelho.makeTexture(descriptor: descricao) else { return }"
+        #expect(try Self.texturas(em: cria + "\ndescricao.storageMode = .private" + usa) == (1, 1))
+        // Sem a linha, a textura fica no modo padrão, que o processador lê.
+        #expect(try Self.texturas(em: cria + usa) == (1, 0))
+        // Num comentário, dentro de um `if` ou com outro modo, a linha não conta.
+        for linha in [
+            "// descricao.storageMode = .private", "if rapido { descricao.storageMode = .private }",
+            "descricao.storageMode = .privateOuOutro", "descricao.storageMode = .shared",
+        ] {
+            #expect(try Self.texturas(em: cria + "\n" + linha + usa) == (1, 0), "\(linha)")
+        }
+        // Duas texturas pedem duas linhas, mesmo com a descrição feita em outro lugar.
+        #expect(try Self.texturas(em: usa + usa + "\ndescricao.storageMode = .private") == (2, 1))
+        #expect(try Self.texturas(em: "let numeros = [Float](repeating: 0, count: 4)") == (0, 0))
     }
 
     @Test(
