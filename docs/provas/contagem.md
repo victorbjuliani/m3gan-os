@@ -27,7 +27,7 @@ Libere só o arquivo baixado da página do passo 1. A Apple explica essa libera�
 1. Em Ajustes do Sistema > Privacidade e Segurança, abra **Acessibilidade**.
 2. Clique em **+**, escolha o `ContarJanela` em Aplicativos e deixe a chave dele ligada.
 
-Não ligue o Terminal. A permissão do Terminal valeria para tudo o que rodasse nele.
+Não ligue o Terminal, mesmo que o app cite o nome dele num aviso. A permissão do Terminal valeria para tudo o que rodasse nele.
 
 ## 4. Contar
 

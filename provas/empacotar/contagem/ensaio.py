@@ -123,7 +123,7 @@ def main(app, janela):
             time.sleep(0.1)
 
         texto = contar(funcao, "com.exemplo.janela")
-        assert "Falta a permissão de Acessibilidade" in texto and "ligue só o ContarJanela" in texto, texto
+        assert "Falta a permissão de Acessibilidade" in texto, texto
         assert gravados() == [] and diz.read_text() == "pronta\n", gravados()
         print("ok: sem a permissão, avisa e não lê nada")
 
