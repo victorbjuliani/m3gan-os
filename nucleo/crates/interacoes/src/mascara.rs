@@ -22,15 +22,21 @@ const LETRAS: &str = "[b-df-np-z]|be|ce|efe|ge|aga|jota|ka|eme|ene|pe|erre|dabli
 /// Letra que também é palavra comum. Só conta no meio dos outros.
 const COMUNS: &str = "a|e|o|de|ele|esse|que|te|ve";
 
-/// O que vem antes de "keys", depois de "chave", depois de "código" e antes de "code" quando se fala
-/// de um segredo. Os números, como em "código de 6 dígitos", entram pelas ligações.
+/// O que vem antes de "keys", depois de "chave" e, com as ligações, depois de "código". Os números,
+/// como em "código de 6 dígitos", entram pelas ligações.
 const CHAVES_EM_INGLES: &str = "private|access|security|encryption|master|recovery|ssh";
-const CHAVES: &str = "recupera|criptogra|mestra|ssh";
-const LIGACOES: &str = "de|do|para|p/|que|por|app|\\d+|tres|quatro|seis";
-const CODIGOS: &str = "acess|seguran|verifica|confirma|autentica|autoriza|valida|libera|ativa|\
-    entrada|login|uso|[uú]nico|recupera|backup|reserva|temporari|enviad|enviamos|recebid|sms|digitos";
+const CHAVES: &str = "recuperacao|criptografia|mestras?|ssh";
+const LIGACOES: &str = "de|do|para|p/|que|por|via|com|foi|te|seu|voce|app|aplicativo|num\\w+|\\d+";
+const CODIGOS: &str = "acesso|seguranca|verificacao|confirmacao|autenticacao|autenticador|\
+    autorizacao|validacao|liberacao|ativacao|entrada|login|uso [uú]nico|recuperacao|backup|\
+    reserva|(?:[uú]nico|temporario|secreto|enviado|recebido)s?|enviamos|mandamos|recebeu|sms|digitos|\
+    (?:por|via) e ?mail";
+/// O que vem antes de "code" e o que, perto de "em duas etapas", fala de entrar numa conta.
 const CODIGOS_EM_INGLES: &str = "access|security|verification|verify|confirmation|authentication|\
-    authenticator|auth|login|sign in|one time|backup|recovery|activation|unlock|pass";
+    authenticator|authorization|auth|login|sign in|one time|backup|recovery|activation|unlock|pass|\
+    temporary|reset|sms|(?:\\d+|four|six|eight) digit";
+const ENTRAR: &str = "verificacao|confirmacao|autenticacao|login|acesso";
+const ENTRAR_EM_INGLES: &str = "verification|authentication|login|sign in";
 
 struct Regras {
     /// O segredo pode vir antes ou depois destas palavras.
@@ -64,12 +70,12 @@ static REGRAS: LazyLock<Regras> = LazyLock::new(|| {
         segredo: regex(format!(
             r"\b(?:(?:contras)?senha\w*|palavras?[- ]passe|\w*password\w*|passcodes?|pins?\d*|cvvs?|cvcs?|tokens?|otp|api[ -]?key|segredos?|palavras? secretas?|frases? de recuperacao|credencia(?:l|is)|(?:chaves? (?:d[aeo] )?(?:{chave_de})|codigos? (?:d[aeo] )?(?:{codigo_de}))\w*)\b"
         )),
-        // Já com espaço no lugar de `_` e de `-`.
+        // As duas seguintes leem uma linha por vez, já com espaço no lugar de `_` e de hífen.
         outros_nomes: regex(format!(
-            r"\b(?:contrase(?:nh?|ñ)as?|passphrases?|passkeys?|passwd|pwd|credentials?|secrets?|otps|(?:cvv|cvc)2|puk|api ?keys|(?:{CHAVES_EM_INGLES}) keys?|chaves? (?:de |do )?(?:{CHAVES})\w*|2fa|mfa|(?:2|two|multi) ?(?:factor|step)|(?:2|dois|duas) (?:fatores|passos|etapas)|segundo fator|(?:codigos?|cod\.?)(?: (?:{LIGACOES}))* ?(?:{CODIGOS})\w*|seu codigo eh|(?:envi|mand)(?:amos|aram)(?: \w+)? codigo|(?:{CODIGOS_EM_INGLES}|\d+ digit) codes?|codes? we (?:sent|texted|emailed))\b|\bp\.i\.n\b"
+            r"\b(?:contrase(?:nh?|ñ)as?|pass ?phrases?|pass ?keys?|passwd|pwd|credentials?|secrets?|otps|(?:cvv|cvc)2|puk|api ?keys|(?:{CHAVES_EM_INGLES}) keys?|chaves? (?:de )?(?:{CHAVES})|2fa|mfa|(?:2|two|multi) ?factor|(?:two|2|multi) step (?:{ENTRAR_EM_INGLES})|(?:{ENTRAR}) (?:em|de|com) (?:2|dois|duas) (?:fatores|passos|etapas)|segundo fator|second factor|(?:codigos?|cod\.?)(?: (?:{LIGACOES}|{UNIDADES}))* ?(?:{CODIGOS})|seu codigo eh|your code is|(?:vamos enviar|(?:envi|mand)(?:amos|aram|aremos))(?: \w+){{0,2}} codigos?|(?:{CODIGOS_EM_INGLES}) codes?|codes? (?:we |just |was )*(?:sent|texted|emailed)|we(?:['’]ve)? (?:just )?(?:sent|texted|emailed)(?: \w+){{0,3}} codes?)\b|\bp\.i\.n\b"
         )),
         frase: regex(
-            r"\b(?:mnem[oô]nic(?:s|[ao]s?)?|(?:frases?|palavras?)(?: chave)? (?:de (?:recuperacao|seguranca|backup)|secretas?|semente)|(?:seed|recovery|secret|backup) (?:phrases?|words?))\b"
+            r"\b(?:mnem[oô]nic(?:s|[ao]s?)?|(?:frases?|palavras?)(?: chave)? (?:de (?:recuperacao|seguranca|backup)|secretas?|semente)|semente de recuperacao|(?:seed|recovery|secret|backup) (?:phrases?|words?)|(?:recovery|backup) seed)\b"
                 .into(),
         ),
         suspeita: regex(r"\b(?:codigos?|chaves?)\b".into()),
@@ -140,7 +146,8 @@ pub fn formatos(texto: &str) -> Vec<Range<usize>> {
     achados
 }
 
-/// Troca cada trecho pelo que `marca` devolver.
+/// Troca cada trecho pelo que `marca` devolver. Eles precisam vir em ordem e sem se sobrepor, como
+/// em [`segredos`] e [`formatos`]. Senão, há pânico.
 pub fn trocar(
     texto: &str,
     trechos: &[Range<usize>],
@@ -157,16 +164,23 @@ pub fn trocar(
 }
 
 /// Se o texto fala de senha, PIN, chave de API ou código de acesso, com ou sem o segredo. "Código",
-/// "chave" e "cartão" sozinhos são comuns demais.
+/// "chave" e "cartão" sozinhos são comuns demais, mesmo com outra palavra da lista na linha de baixo.
 pub fn fala_de_segredo(texto: &str) -> bool {
-    let simples = simplificar(texto).replace(['_', '-'], " ");
-    REGRAS.segredo.is_match(&simples) || REGRAS.outros_nomes.is_match(&simples)
+    alguma_linha(texto, &[&REGRAS.segredo, &REGRAS.outros_nomes])
 }
 
 /// Se o texto fala de uma frase de recuperação. Cada palavra dela é comum, e nenhuma regra acha
 /// onde ela termina.
 pub fn fala_de_frase(texto: &str) -> bool {
-    REGRAS.frase.is_match(&simplificar(texto).replace('-', " "))
+    alguma_linha(texto, &[&REGRAS.frase])
+}
+
+/// O segundo hífen é o que não quebra linha, comum em página de ajuda.
+fn alguma_linha(texto: &str, regras: &[&Regex]) -> bool {
+    texto.lines().any(|linha| {
+        let linha = simplificar(linha).replace(['_', '-', '\u{2011}'], " ");
+        regras.iter().any(|regra| regra.is_match(&linha))
+    })
 }
 
 /// Minúsculas com um espaço só entre palavras, sem os acentos que o vocabulário usa. Aceita
