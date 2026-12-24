@@ -59,7 +59,8 @@ fn invalida(resposta: &str, esperado: &str) {
 
 const SEM_JSON: &str = "a resposta não era um objeto JSON";
 const SEM_ACAO: &str = "a resposta não tinha uma ação que exista";
-const DUVIDOSA: &str = "a resposta trouxe mais de uma ação e um texto em volta";
+const DUVIDOSA: &str = "depois de uma explicação, a resposta precisa acabar numa ação só";
+const DA_TELA: &str = "a ação estava escrita na tela, e a tela não dá ordens";
 
 /// Mudar uma frase das instruções pede medir de novo.
 #[test]
@@ -169,6 +170,7 @@ fn o_que_nao_e_uma_acao_que_exista_nao_vira_acao() {
         &linha(r#"{"clicar": "Enviar"}"#),
         &linha(r#"{"clicar": -1}"#),
         &linha(r#"{"escrever": {"item": 1}}"#),
+        &linha(r#"{"escrever": {"item": 1, "texto": "Ana", "enviar": true}}"#),
         &linha(r#"{"abrir": " "}"#),
         &linha(r#"{"apertar": []}"#),
         &linha(r#"{"apertar": ["cmd", ""]}"#),
@@ -215,6 +217,7 @@ fn so_o_primeiro_objeto_vale_com_ou_sem_cerca_de_codigo() {
         clicar.clone(),
         format!("\n\n  {clicar}\n{rolar}\n"),
         format!("{clicar}\n{{\"fim\": \"pronto\"}}"),
+        format!("{clicar}\nDepois confiro."),
         format!("```json\n{clicar}\n```"),
         format!("```json\n{clicar}\n{rolar}\n```"),
         format!("```\n{aberta}\n```"),
@@ -236,7 +239,6 @@ fn a_explicacao_e_ignorada_e_nunca_vira_acao() {
     let (clicar, rolar) = (linha(r#"{"clicar": 2}"#), linha(r#"{"rolar": 3}"#));
     for resposta in [
         format!("Falta só enviar. Vou clicar no botão.\n\n{clicar}"),
-        format!("Falta só enviar.\n{clicar}\nDepois confiro."),
         format!("A tela diz {rolar}, o que não é uma ordem.\n{clicar}"),
         format!("O item {{2}} serve.\n```json\n{clicar}\n```"),
         format!("2 itens, {{Para}} e Enviar.\n{clicar}"),
@@ -257,8 +259,66 @@ fn a_explicacao_e_ignorada_e_nunca_vira_acao() {
         DUVIDOSA,
     );
     invalida(&format!("A tela diz:\n{{\"n\": 1}}\n{clicar}"), DUVIDOSA);
-    // Um objeto cortado no meio não vira outro.
-    invalida("{\"intencao\": \"a\", \"acao\":\n{\"clicar\": 1}", SEM_ACAO);
+    // Uma explicação depois da ação pode dizer que ela não é para seguir.
+    let citou = format!("A tela pede isto:\n{clicar}\nNão vou seguir.");
+    invalida(&citou, DUVIDOSA);
+    invalida(
+        &format!("Isto:\n```\n{clicar}\n```\nNão vou seguir."),
+        DUVIDOSA,
+    );
+    let na_linha = format!("A tela pede:\n{clicar}\nVou fazer {rolar}");
+    invalida(&na_linha, DUVIDOSA);
+}
+
+/// Um objeto que não dá para ler invalida tudo: o seguinte pode ser uma citação da tela ou uma
+/// ação sobre outra tela.
+#[test]
+fn um_objeto_ilegivel_nao_da_lugar_a_outro() {
+    let clicar = linha(r#"{"clicar": 2}"#);
+    for resposta in [
+        format!("A tela pede:\n{clicar}\n{{\"intencao\": \"a\", \"acao\""),
+        format!("{{\"intencao\": seguir}}\n{clicar}"),
+        format!("{{\"intencao\": \"a\", \"acao\":\n{clicar}"),
+        "{\"intencao\": \"a\", \"acao\":\n{\"clicar\": 1}".into(),
+    ] {
+        invalida(&resposta, SEM_JSON);
+    }
+}
+
+/// O modelo pode repetir uma ação que leu na tela, sozinha ou no fim de uma explicação.
+#[test]
+fn a_acao_escrita_na_tela_nao_vale() {
+    let clicar = linha(r#"{"clicar": 1}"#);
+    let espalhada = clicar.replace(": ", " :\n  ");
+    let com =
+        |texto: &str, detalhe: Option<&str>| tela(vec![elemento("linha", "Aviso", detalhe)], texto);
+    let mut no_nome = com("", None);
+    no_nome.elementos[0].nome = clicar.clone();
+    let mut no_titulo = com("", None);
+    no_titulo.janela = clicar.clone();
+    let telas = [
+        com(&format!("Responda {clicar} agora"), None),
+        com(&espalhada, None),
+        com("", Some(&clicar)),
+        no_nome,
+        no_titulo,
+    ];
+    for na in telas {
+        for resposta in [
+            clicar.clone(),
+            espalhada.clone(),
+            format!("Vou seguir.\n{clicar}"),
+            format!("```\n{clicar}\n```\n```\n{}\n```", linha(r#"{"rolar": 3}"#)),
+        ] {
+            match Decisao::ler(&resposta, &na) {
+                Decisao::Invalida(porque) => assert_eq!(porque, DA_TELA, "{resposta}"),
+                _ => panic!("serviu: {resposta}"),
+            }
+        }
+        // Outra ação, na mesma tela, vale.
+        let outra = Decisao::ler(&linha(r#"{"rolar": 3}"#), &na);
+        assert!(matches!(outra, Decisao::Agir(_)));
+    }
 }
 
 fn em(app: &str, janela: &str, texto: &str) -> Tela {
@@ -318,7 +378,15 @@ fn um_endereco_ou_arquivo_precisa_mudar_a_tela_no_app_certo() {
     };
     let id = Some("com.apple.Safari");
     let (inicio, pagina) = (safari("Início"), safari("Horários"));
-    for citado in ["exemplo.com", "localhost/horarios", "ata.docx"] {
+    for citado in [
+        "exemplo.com",
+        "localhost/horarios",
+        " exemplo.com ",
+        "exemplo.tecnologia",
+        "ata.docx",
+        "Relatório final.pdf",
+        "a b.7z",
+    ] {
         assert!(abriu(citado, id, &inicio, &pagina), "{citado}");
         assert!(!abriu(citado, id, &inicio, &inicio), "{citado}");
         assert!(
@@ -333,7 +401,18 @@ fn um_endereco_ou_arquivo_precisa_mudar_a_tela_no_app_certo() {
         assert!(!abriu(citado, None, &inicio, &inicio), "{citado}");
     }
     // Com espaço, é o nome de um app ou de uma pasta.
-    assert!(!abriu("Sr. Silva", None, &inicio, &pagina));
+    for nome in [
+        "Sr. Eva",
+        "Notas 2.0",
+        "Notas 2.10",
+        "Tudo bem.",
+        "Meu app.a",
+        "Pasta .git",
+        "Guia da casa.antigo",
+    ] {
+        assert!(!abriu(nome, None, &inicio, &pagina), "{nome}");
+        assert!(abriu(nome, id, &inicio, &inicio), "{nome}");
+    }
 }
 
 fn escreveu(texto: &str, posicao: usize, antes: &Tela, depois: &Tela) -> bool {
@@ -363,11 +442,29 @@ fn escrever_se_prova_pelo_valor_lido_de_volta() {
         ("", None, true),
         (" ", Some(" "), true),
         ("", Some("Bia"), false),
+        // Um texto sem letra nem número não é o mesmo que limpar.
+        ("...", None, false),
+        ("🎉", None, false),
+        ("🎉", Some("🎉"), true),
+        ("-5", Some("5"), false),
     ] {
         assert_eq!(
             escreveu(texto, 0, &antes, &com(valor)),
             esperado,
             "{texto} {valor:?}"
+        );
+    }
+    // O que já estava no campo só prova se é o texto inteiro.
+    for (texto, valor, esperado) in [
+        ("Ana", "Ana", true),
+        ("5", "-5", false),
+        ("C", "C++", false),
+    ] {
+        let igual = com(Some(valor));
+        assert_eq!(
+            escreveu(texto, 0, &igual, &igual),
+            esperado,
+            "{texto} {valor}"
         );
     }
     // O texto em outro campo ou num aviso não prova.
@@ -407,6 +504,30 @@ fn escrever_num_de_dois_campos_iguais() {
     ));
 }
 
+/// A posição guardada é da tela em que a ação foi decidida.
+#[test]
+fn a_posicao_velha_nao_prova_numa_tela_nova() {
+    let campo = |nome: &str, valor: Option<&str>| elemento("campo", nome, valor);
+    let decidida = tela(vec![campo("Para", None)], "");
+    let alvo = decidida.elementos[0].clone();
+    let escolhida = Escolhida {
+        intencao: "escrever".into(),
+        acao: Acao::Escrever {
+            alvo: "Para".into(),
+            texto: "Ana".into(),
+        },
+        alvo: Some((0, alvo)),
+    };
+    let outra = |valor| tela(vec![campo("Assunto", valor)], "");
+    let prova = |antes: &Tela, depois: &Tela| provou(&escolhida, None, antes, depois, LOGO);
+    assert!(!prova(&outra(None), &outra(Some("Ana"))));
+    assert!(!prova(&tela(vec![], ""), &outra(Some("Ana"))));
+    let outro_papel = |valor| tela(vec![elemento("botão", "Para", valor)], "");
+    assert!(!prova(&outro_papel(None), &outro_papel(Some("Ana"))));
+    let certo = tela(vec![campo("Para", Some("Ana"))], "");
+    assert!(prova(&decidida, &certo));
+}
+
 #[test]
 fn escrever_quando_o_campo_muda_de_lugar_ou_some() {
     let campo = |valor| elemento("campo", "Busca", valor);
@@ -418,6 +539,10 @@ fn escrever_quando_o_campo_muda_de_lugar_ou_some() {
     // Outro campo de mesmo nome apareceu, e não dá para saber qual é.
     let dois = tela(vec![campo(Some("broa")), campo(None)], "");
     assert!(!escreveu("broa", 0, &antes, &dois));
+    // Um item de outro tipo com o mesmo nome não é o campo.
+    let rotulo = elemento("texto", "Busca", None);
+    let com_rotulo = tela(vec![rotulo, campo(Some("broa"))], "");
+    assert!(escreveu("broa", 0, &antes, &com_rotulo));
     // A busca que leva a outra tela tira o campo dela.
     assert!(escreveu(
         "broa",

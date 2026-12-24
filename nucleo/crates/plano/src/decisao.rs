@@ -9,7 +9,7 @@ use modelo::{Pedido, Raciocinio};
 use serde::Deserialize;
 use serde_json::{Deserializer, Value, json};
 
-use crate::tela::{palavras, sem_caixa};
+use crate::tela::sem_caixa;
 use crate::{Acao, Elemento, Tela};
 
 /// A redação escolhida na medição da issue 118. Mudar uma frase pede medir de novo.
@@ -100,36 +100,50 @@ struct Acabou {
 impl Decisao {
     /// Lê a resposta sobre a `tela` que foi no pedido.
     pub fn ler(resposta: &str, tela: &Tela) -> Self {
-        match objeto(resposta).and_then(|objeto| decidir(objeto, tela)) {
+        match objeto(resposta, tela).and_then(|objeto| decidir(objeto, tela)) {
             Ok(decisao) => decisao,
             Err(porque) => Self::Invalida(porque),
         }
     }
 }
 
-/// O primeiro objeto da resposta. Com um texto em volta, só vale se for o único: o texto pode
-/// citar a tela, e o que ela diz não pode virar ação.
-fn objeto(resposta: &str) -> Result<Value, String> {
-    let (mut achados, mut texto) = (Vec::new(), false);
+/// O objeto que abre a resposta ou o que vem no fim dela, depois de uma explicação. A explicação
+/// pode citar a tela, e o que ela diz não pode virar ação: por isso o objeto do fim precisa ser o
+/// único, e nenhum que também esteja na tela vale. Um que não dá para ler invalida tudo, porque o
+/// seguinte seria sobre outra coisa.
+fn objeto(resposta: &str, tela: &Tela) -> Result<Value, String> {
+    const SEM_JSON: &str = "a resposta não era um objeto JSON";
+    let (mut achado, mut explicou, mut sobrou) = (None, false, false);
     let mut resto = resposta.trim_start();
     while !resto.is_empty() {
-        if resto.starts_with('{') {
+        let depois = if resto.starts_with('{') {
             let mut objetos = Deserializer::from_str(resto).into_iter::<Value>();
-            if let Some(Ok(objeto)) = objetos.next() {
-                resto = resto[objetos.byte_offset()..].trim_start();
-                achados.push(objeto);
-                continue;
-            }
-        }
-        let (linha, depois) = resto.split_once('\n').unwrap_or((resto, ""));
-        texto |= !linha.starts_with("```");
+            let objeto = objetos.next().and_then(Result::ok).ok_or(SEM_JSON)?;
+            let (cru, depois) = resto.split_at(objetos.byte_offset());
+            sobrou |= achado.is_some();
+            achado.get_or_insert((objeto, cru));
+            depois
+        } else {
+            let (linha, depois) = resto.split_once('\n').unwrap_or((resto, ""));
+            let texto = !linha.starts_with("```");
+            sobrou |= texto && achado.is_some();
+            explicou |= texto && achado.is_none();
+            depois
+        };
         resto = depois.trim_start();
     }
-    if texto && achados.len() > 1 {
-        return Err("a resposta trouxe mais de uma ação e um texto em volta".into());
+    let (objeto, cru) = achado.ok_or(SEM_JSON)?;
+    if explicou && sobrou {
+        return Err("depois de uma explicação, a resposta precisa acabar numa ação só".into());
     }
-    let primeiro = achados.into_iter().next();
-    primeiro.ok_or_else(|| "a resposta não era um objeto JSON".into())
+    let junto = |texto: &str| texto.split_whitespace().collect::<String>();
+    let itens = tela.elementos.iter();
+    let itens = itens.flat_map(|item| [Some(&item.nome), item.detalhe.as_ref()]);
+    let mut textos = itens.flatten().chain([&tela.janela, &tela.texto]);
+    if textos.any(|texto| junto(texto).contains(&junto(cru))) {
+        return Err("a ação estava escrita na tela, e a tela não dá ordens".into());
+    }
+    Ok(objeto)
 }
 
 fn decidir(objeto: Value, tela: &Tela) -> Result<Decisao, String> {
@@ -196,10 +210,18 @@ pub fn provou(
             let titulo = |tela: &Tela| sem_caixa(&tela.janela) == sem_caixa(citado);
             na_frente || titulo(depois) && !titulo(antes)
         }
-        (Acao::Escrever { texto, .. }, Some((posicao, _))) => {
+        (Acao::Escrever { texto, .. }, Some((posicao, alvo))) => {
+            let texto = texto.trim();
+            let havia = antes.elementos.get(*posicao);
+            // Em outra tela, a posição é de outro item.
+            let Some(havia) = havia.filter(|item| chave(item) == chave(alvo)) else {
+                return false;
+            };
             match campo(*posicao, antes, depois) {
-                Campo::Valor(valor) if palavras(texto).trim().is_empty() => valor.trim().is_empty(),
-                Campo::Valor(valor) => palavras(valor).contains(&palavras(texto)),
+                // Um pedaço que já estava lá não prova que o texto entrou.
+                Campo::Valor(valor) if valor == lido(havia) => valor.trim() == texto,
+                Campo::Valor(valor) if texto.is_empty() => valor.trim().is_empty(),
+                Campo::Valor(valor) => valor.contains(texto),
                 Campo::Duvida => false,
                 Campo::Sumiu => mudou,
             }
@@ -210,7 +232,21 @@ pub fn provou(
 
 /// Um site ou um arquivo, e não o nome de um app ou de uma pasta.
 fn endereco(citado: &str) -> bool {
-    citado.contains(['.', '/']) && !citado.trim().contains(char::is_whitespace)
+    let citado = citado.trim();
+    let arquivo = citado.rsplit_once('.').is_some_and(|(nome, tipo)| {
+        let letras = tipo.chars().all(char::is_alphanumeric) && (2..=5).contains(&tipo.len());
+        letras && !nome.ends_with(char::is_whitespace) && tipo.contains(char::is_alphabetic)
+    });
+    let inteiro = !citado.contains(char::is_whitespace) && citado.contains(['.', '/']);
+    arquivo || inteiro
+}
+
+fn chave(item: &Elemento) -> (&str, &str) {
+    (&item.papel, &item.nome)
+}
+
+fn lido(item: &Elemento) -> &str {
+    item.detalhe.as_deref().unwrap_or_default()
 }
 
 enum Campo<'a> {
@@ -223,9 +259,9 @@ enum Campo<'a> {
 /// O campo da `posicao` em que se escreveu, na tela de depois. Se a lista tem os mesmos itens,
 /// a posição ainda vale. Se mudou, só vale o que é único de mesmo nome nas duas telas.
 fn campo<'a>(posicao: usize, antes: &Tela, depois: &'a Tela) -> Campo<'a> {
-    let chave = |elemento: &Elemento| (elemento.papel.clone(), elemento.nome.clone());
-    let chaves = |tela: &Tela| tela.elementos.iter().map(chave).collect::<Vec<_>>();
-    let (eram, sao) = (chaves(antes), chaves(depois));
+    let chaves = |tela: &'a Tela| tela.elementos.iter().map(chave).collect::<Vec<_>>();
+    let sao = chaves(depois);
+    let eram: Vec<_> = antes.elementos.iter().map(chave).collect();
     let iguais = |chaves: &[_]| {
         let iguais = chaves.iter().enumerate();
         let iguais = iguais.filter(|(_, chave)| eram.get(posicao) == Some(chave));
@@ -237,10 +273,5 @@ fn campo<'a>(posicao: usize, antes: &Tela, depois: &'a Tela) -> Campo<'a> {
         (1, [unico]) => *unico,
         _ => return Campo::Duvida,
     };
-    let campo = depois.elementos.get(onde);
-    Campo::Valor(
-        campo
-            .and_then(|campo| campo.detalhe.as_deref())
-            .unwrap_or_default(),
-    )
+    Campo::Valor(depois.elementos.get(onde).map(lido).unwrap_or_default())
 }
