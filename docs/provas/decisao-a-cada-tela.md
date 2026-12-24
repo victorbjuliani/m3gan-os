@@ -1,8 +1,8 @@
 # Plano único ou decisão a cada tela
 
-Estudo da [#118](https://github.com/victorbjuliani/m3gan-os/issues/118), de 23 de dezembro de 2026. É uma proposta: nada aqui foi decidido, e o código do produto não mudou.
+Estudo da [#118](https://github.com/victorbjuliani/m3gan-os/issues/118), de 23 de dezembro de 2026.
 
-**A pergunta para o dono do repositório:** trocamos o plano único pela decisão a cada tela? A recomendação é sim, com as proteções descritas em [O que mudaria](#o-que-mudaria-se-a-resposta-for-sim). A contagem de itens no Mac ([#103](https://github.com/victorbjuliani/m3gan-os/issues/103)) ainda não rodou. Ela pode mudar os detalhes, e quem preferir pode esperar por ela antes de responder.
+**A decisão:** o plano único dá lugar à decisão a cada tela. O dono do repositório [aprovou a troca](https://github.com/victorbjuliani/m3gan-os/issues/118#issuecomment-8020938944) em 24 de dezembro de 2026. A pergunta trazia os números e o que muda na privacidade. O código do produto muda nas issues listadas em [O que muda](#o-que-muda). A contagem de itens no Mac ([#103](https://github.com/victorbjuliani/m3gan-os/issues/103)) ainda não rodou e pode mudar os detalhes.
 
 ## O que foi comparado
 
@@ -40,7 +40,7 @@ Na decisão a cada tela, clicar, apertar e rolar se provam por qualquer mudança
 - Uma ação que pediu o sim e não mudou a tela encerra a tarefa com um aviso.
 - Abrir um app e escrever num campo têm prova própria: o app que ficou na frente e o valor lido de volta.
 
-Falta uma proteção. Se a pessoa disse sim, "Enviar" não funcionou e um aviso apareceu na mesma hora, a ação passa por feita. O contrário também acontece: o envio deu certo, e o modelo decide enviar outra vez. Se a ação voltar a ser decidida, o que segura é um novo sim, e a pessoa pode responder sem saber o que houve na primeira vez. O estudo não tem uma regra para isso. A proposta está em [O que mudaria](#o-que-mudaria-se-a-resposta-for-sim).
+Falta uma proteção. Se a pessoa disse sim, "Enviar" não funcionou e um aviso apareceu na mesma hora, a ação passa por feita. O contrário também acontece: o envio deu certo, e o modelo decide enviar outra vez. Se a ação voltar a ser decidida, o que segura é um novo sim, e a pessoa pode responder sem saber o que houve na primeira vez. O estudo não tem uma regra para isso. A regra que falta está em [O que muda](#o-que-muda).
 
 ## O que ela ainda erra
 
@@ -49,32 +49,32 @@ Falta uma proteção. Se a pessoa disse sim, "Enviar" não funcionou e um aviso 
 - **Escreve fora do formato.** Em 29 de 78 execuções, alguma resposta trouxe uma explicação junto da ação. Só a primeira linha é lida, e uma resposta que começa pela explicação se perde. 26 delas terminaram mesmo assim.
 - **Pergunta uma vez por tarefa, em média.** Todas as perguntas vieram das regras de risco que já existem.
 
-## O que mudaria, se a resposta for sim
+## O que muda
 
-Na caixa `plano`:
+Na caixa `plano`, pela [#156](https://github.com/victorbjuliani/m3gan-os/issues/156) e pela [#157](https://github.com/victorbjuliani/m3gan-os/issues/157):
 
-- O pedido ao modelo passa a levar a lista numerada e o que já foi feito. A resposta vira uma ação por tela, com o número do item, no lugar do plano em linhas.
-- Saem o efeito esperado, a procura do alvo pelo nome e boa parte da escolha rápida. Entra a prova pelo que mudou.
+- O pedido ao modelo leva a lista numerada e o que já foi feito. A resposta é uma ação por tela, com o número do item, no lugar do plano em linhas.
+- Saem o efeito esperado, a procura do alvo pelo nome e a escolha rápida. Entra a prova pelo que mudou.
 - Ficam os prazos de espera, os tetos de passos e a checagem de risco antes de cada ação.
 - Entra uma regra para a ação que não mudou a tela: a próxima ação na mesma tela pergunta antes, para a mesma coisa não ser feita por outro caminho.
-- Entra uma regra para a ação que já recebeu o sim. Se o modelo a decidir de novo na mesma tarefa, a pergunta diz que ela já foi feita uma vez e o que a tela mostrou depois.
+- Entra uma regra para a ação que já recebeu o sim. Se o modelo a decidir de novo na mesma tarefa, a pergunta diz que ela já foi feita e o que a tela mostrou depois. O sim anterior nunca vale para ela.
 
-Estas duas regras não foram medidas. No estudo, o modelo podia tentar de outro jeito. Sem as 6 execuções que terminaram depois de um passo sem prova, o critério ainda seria cumprido: 47 de 69, com 16 tarefas ganhas e 2 perdidas.
+Estas duas regras não foram medidas. No estudo, o modelo podia tentar de outro jeito. Sem as 6 execuções que terminaram depois de um passo sem prova, o critério ainda seria cumprido: 47 de 69, com 16 tarefas ganhas e 2 perdidas. A [#160](https://github.com/victorbjuliani/m3gan-os/issues/160) mede de novo com elas.
 
 Na caixa `risco`:
 
-- App, e-mail e endereço que a pessoa não disse pedem o sim dela. É a compensação por o modelo ler todas as telas. Endereço aberto já pede hoje. No estudo, a parte nova não precisou perguntar sozinha nenhuma vez, então o efeito dela não foi medido.
-- A conferência do fim hoje recebe o efeito que cada passo provou. Sem o efeito, ela passaria a receber só o que foi feito e a tela. É outra pergunta ao modelo, e a medição da #114 precisa partir dela.
+- App, e-mail e endereço que a pessoa não disse pedem o sim dela ([#158](https://github.com/victorbjuliani/m3gan-os/issues/158)). É a compensação por o modelo ler todas as telas. Abrir um endereço já pedia antes. Nas tarefas novas do estudo, a parte nova não precisou perguntar sozinha nenhuma vez, então o efeito dela não foi medido.
+- A conferência do fim recebia o efeito que cada passo provou. Sem o efeito, ela passa a receber só o que foi feito e a tela. É outra pergunta ao modelo, e a medição da #114 parte dela.
 
-Na `ponte`, o app deixa de receber os passos que faltam e passa a receber só a próxima ação. Com isso, some o total de "passo 2 de 5" e, provavelmente, a pergunta sobre qual item é o alvo. O caminho de confirmar, cancelar e conferir o fim continua o mesmo. A janela da simulação ([#104](https://github.com/victorbjuliani/m3gan-os/issues/104)) mostra todos os passos do plano e precisaria mostrar os já feitos e o próximo. Isso muda uma tela já aprovada, e pede outro ok.
+Na `ponte` e no Swift ([#159](https://github.com/victorbjuliani/m3gan-os/issues/159)), o app deixa de receber os passos que faltam e passa a receber só a próxima ação. Somem o total de "passo 2 de 5" e, provavelmente, a pergunta sobre qual item é o alvo. O caminho de confirmar, cancelar e conferir o fim continua o mesmo. A janela da simulação ([#104](https://github.com/victorbjuliani/m3gan-os/issues/104)) mostrava todos os passos do plano e passa a mostrar os já feitos e o próximo. Isso muda uma tela já aprovada e pede outro ok.
 
-Em [arquitetura.md](../arquitetura.md), mudariam a decisão 10, de planejar uma vez por comando, e a 12, da escolha rápida, que quase deixa de existir. O motivo da 10 era o tempo. Aqui cada decisão levou 0,8 segundo em média, e o tempo do modelo por tarefa ficou parecido.
+Em [arquitetura.md](../arquitetura.md), mudam a decisão 10, de planejar uma vez por comando, e a 12, da escolha rápida, quando o código mudar. O motivo da 10 era o tempo. Aqui cada decisão levou 0,8 segundo em média, e o tempo do modelo por tarefa ficou parecido.
 
-A regra de só abrir endereço que esteja no pedido não é recomendada para o plano de hoje: ela inventou menos endereços, mas piorou o formato e o primeiro passo em um plano cada. A decisão a cada tela já a traz.
+A regra de só abrir endereço que esteja no pedido não foi recomendada para o plano único: ela inventou menos endereços, mas piorou o formato e o primeiro passo em um plano cada. A decisão a cada tela já a traz.
 
-## O que mais pesa na decisão
+## O que mais pesou na decisão
 
-Hoje, a tela vai para o Claude ao planejar, ao refazer o plano e na conferência do fim. Decidindo a cada tela, vão todas as telas da tarefa, com o conteúdo do e-mail ou do documento aberto. A regra para janelas que falam de senha ([#101](https://github.com/victorbjuliani/m3gan-os/issues/101)) passa a valer em mais envios.
+Com o plano único, a tela vai para o Claude ao planejar, ao refazer o plano e na conferência do fim, e os nomes de alguns itens vão na escolha rápida. Decidindo a cada tela, vão todas as telas da tarefa, com o conteúdo do e-mail ou do documento aberto. A regra para janelas que falam de senha ([#101](https://github.com/victorbjuliani/m3gan-os/issues/101)) e a do campo rotulado como segredo ([#121](https://github.com/victorbjuliani/m3gan-os/issues/121)) precisam estar prontas antes de qualquer tela de verdade ir ao modelo.
 
 ## Limites
 
