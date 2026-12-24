@@ -13,6 +13,7 @@ use serde::Deserialize;
 
 use crate::decisao::{Decisao, Escolhida, pedir_decisao, provou};
 use crate::espera::{Leituras, Prazos, Reacao};
+use crate::relogio::{cronometro_andou, relogio_andou_ate};
 use crate::tela::sem_caixa;
 use crate::tetos::Teto;
 use crate::{
@@ -22,6 +23,8 @@ use crate::{
 
 /// Respostas que não servem e ações sem efeito, seguidas, até parar.
 const SEM_AVANCO: u8 = 2;
+/// Quantas vezes a hora de um item precisa andar no tempo certo para ele ser um relógio.
+const BATIDAS: u8 = 2;
 /// Quantas vezes seguidas a tela pode mudar entre a decisão, ou o sim, e a ação.
 const MUDANCAS: u8 = 3;
 
@@ -137,6 +140,12 @@ pub struct Conducao {
     condutor: Arc<Condutor>,
     pedido: String,
     ultima: Tela,
+    /// A hora da `ultima` leitura.
+    lida: Duration,
+    /// A leitura em que a conta das batidas começou, com a hora dela.
+    compasso: (Tela, Duration),
+    /// Quantas vezes a hora de cada item andou no tempo certo, pela posição dele.
+    batidas: BTreeMap<usize, u8>,
     /// A identidade do app que estava na frente quando a pessoa falou.
     comeco: Option<Option<String>>,
     /// O app que o macOS abriria para cada nome ou endereço que as ações citam.
@@ -171,6 +180,9 @@ impl Conducao {
             condutor,
             pedido,
             ultima: Tela::default(),
+            lida: Duration::ZERO,
+            compasso: Default::default(),
+            batidas: BTreeMap::new(),
             comeco: None,
             citados: BTreeMap::new(),
             espera: Espera::Nada,
@@ -227,6 +239,7 @@ impl Conducao {
         agora: Duration,
         resposta: Resposta,
     ) -> Result<Rumo, Falha> {
+        self.notar_relogios(tela, agora);
         self.ultima = tela.lembrando(&self.ultima);
         let tela = &self.ultima.clone();
         self.comeco.get_or_insert_with(|| tela.identidade.clone());
@@ -301,15 +314,16 @@ impl Conducao {
             };
             // O sim é para a tela que a pessoa viu, e não só para o item.
             let inteira = decidida.na_mesma_tela(tela, agora);
-            if !inteira && (confirmada.is_some() || !decidida.vale(tela)) {
+            if !inteira && (confirmada.is_some() || !self.vale(&decidida, tela, agora)) {
                 self.mudancas += 1;
                 continue;
             }
             let escolhida = decidida.escolhida;
             // A tela pode ter reagido depois do prazo. Vazia, ela ainda não mostrou nada.
             let parada = |ultima: &mut Decidida| {
-                let (elementos, vista) = (&tela.elementos, &ultima.vista);
-                elementos.is_empty() || tela.mesma_janela(vista) && *elementos == vista.elementos
+                let passou = agora.saturating_sub(ultima.hora);
+                let igual = tela.mesmos_itens(&ultima.vista, passou);
+                tela.elementos.is_empty() || tela.mesma_janela(&ultima.vista) && igual
             };
             self.sem_efeito = self.sem_efeito.take_if(parada);
             // Sem efeito uma vez, a mesma ação na mesma tela não vai ter outro.
@@ -355,6 +369,52 @@ impl Conducao {
             return None;
         };
         self.citados.get(&sem_caixa(citado))
+    }
+
+    /// Conta as batidas de cada cronômetro. Ele precisa andar certo desde a leitura anterior e desde
+    /// o começo da conta: mensagens que chegam em sequência andam depressa ou devagar demais.
+    fn notar_relogios(&mut self, tela: &Tela, agora: Duration) {
+        let desde = |(vista, hora): (&Tela, Duration)| {
+            let andaram = tela.relogios(vista, agora.saturating_sub(hora), cronometro_andou);
+            andaram.filter(|_| tela.mesma_janela(vista) && !tela.lista_andou(vista))
+        };
+        let andaram = desde((&self.ultima, self.lida));
+        let certo = desde((&self.compasso.0, self.compasso.1)).is_some();
+        self.lida = agora;
+        match andaram {
+            Some(quais) if certo => {
+                for qual in quais {
+                    let batidas = self.batidas.entry(qual).or_default();
+                    *batidas = batidas.saturating_add(1);
+                }
+            }
+            _ => {
+                self.batidas.clear();
+                self.compasso = (tela.clone(), agora);
+            }
+        }
+    }
+
+    /// Se a decisão ainda serve para uma tela que mudou um pouco. O item só vale com a lista em que
+    /// foi escolhido, fora um relógio já conhecido. Uma tecla cai no que estiver em foco, e por isso
+    /// pede também o mesmo texto.
+    fn vale(&self, decidida: &Decidida, tela: &Tela, agora: Duration) -> bool {
+        let Decidida {
+            escolhida, vista, ..
+        } = decidida;
+        let passou = agora.saturating_sub(decidida.hora);
+        let conhecido = |qual: &usize| self.batidas.get(qual) >= Some(&BATIDAS);
+        let relogios = tela.relogios(vista, passou, relogio_andou_ate);
+        let lista = relogios.is_some_and(|quais| quais.iter().all(conhecido));
+        let serve = match (&escolhida.acao, &escolhida.alvo) {
+            (Acao::Abrir(_) | Acao::Rolar(_), _) => true,
+            (Acao::Apertar(_), _) => lista && tela.igual_fora_o_relogio(vista, passou),
+            (_, alvo) => {
+                let alvo = alvo.as_ref();
+                lista && alvo.is_some_and(|(n, alvo)| tela.elementos.get(*n) == Some(alvo))
+            }
+        };
+        serve && tela.mesma_janela(vista)
     }
 
     /// Lê a reação do app à ação `feita`. Falso se ele ainda está reagindo.
@@ -410,7 +470,8 @@ impl Conducao {
         self.travou = Some(intencao.clone());
         self.parado += 1;
         // Um campo pode mudar o jeito do que foi escrito, como num telefone. Algo aconteceu.
-        if cheia && !feita.na_mesma_tela(tela, agora) {
+        let igual = tela.mesma_janela(vista) && tela.igual_fora_o_relogio(vista, passou);
+        if cheia && !igual {
             let mudou = "a tela mudou, mas não mostrou o resultado";
             self.feitos.push(format!("{intencao} ({mudou})"));
             return true;
@@ -418,7 +479,11 @@ impl Conducao {
         let como = ["ficou vazia", "não mudou"][usize::from(cheia)];
         self.feitos.push(format!("{intencao} (a tela {como})"));
         self.encerrada = com_sim.then_some(intencao);
-        self.sem_efeito = Some(feita.clone());
+        self.sem_efeito = Some(Decidida {
+            escolhida: escolhida.clone(),
+            vista: if cheia { tela } else { vista }.clone(),
+            hora: agora,
+        });
         true
     }
 
@@ -496,17 +561,6 @@ impl Decidida {
     fn na_mesma_tela(&self, tela: &Tela, agora: Duration) -> bool {
         let passou = agora.saturating_sub(self.hora);
         tela.mesma_janela(&self.vista) && tela.e_a_mesma(&self.vista, passou)
-    }
-
-    /// Se a decisão ainda serve para uma tela em que só o texto mudou. O item só vale com a lista em
-    /// que foi escolhido. Uma tecla cai no que estiver em foco, e por isso pede a tela inteira.
-    fn vale(&self, tela: &Tela) -> bool {
-        let serve = match &self.escolhida.acao {
-            Acao::Abrir(_) | Acao::Rolar(_) => true,
-            Acao::Clicar(_) | Acao::Escrever { .. } => tela.elementos == self.vista.elementos,
-            Acao::Apertar(_) => false,
-        };
-        serve && tela.mesma_janela(&self.vista)
     }
 }
 

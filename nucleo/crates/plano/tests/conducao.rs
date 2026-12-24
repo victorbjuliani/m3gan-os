@@ -8,8 +8,8 @@ use std::time::Duration;
 use comum::{Modelo, Planos, modelo, plano, sem_escolha, tela};
 use modelo::{Falha, Raciocinio};
 use plano::{
-    AppAberto, Conducao, Condutor, ConfiguracaoDaConducao, Decisor, Duvida, Proposta, Resposta,
-    Risco, Rumo, SemAvaliacao, Tela,
+    Acao, AppAberto, Conducao, Condutor, ConfiguracaoDaConducao, Decisor, Duvida, Escolhida,
+    Proposta, Resposta, Risco, Rumo, SemAvaliacao, Tela, provou,
 };
 use serde_json::Value;
 
@@ -449,6 +449,28 @@ async fn escrever_tambem_vale_so_com_a_lista_em_que_o_campo_foi_escolhido() {
         let depois = cena.ler(&para(nome), 100, Resposta::Nenhuma).await;
         assert_eq!(depois, rumo);
     }
+    // Outra janela, um item depois do campo e só o texto da tela.
+    let itens = ["Para | Marina", "Mensagem", "Enviar"];
+    let antes = tela("Entrada", &itens, "");
+    for (depois, rumo) in [
+        (tela("João", &itens, ""), "conferir true"),
+        (
+            tela("Entrada", &["Para | Marina", "Mensagem", "Apagar"], ""),
+            "conferir true",
+        ),
+        (tela("Entrada", &itens, "1 nova"), "agir: escrever"),
+    ] {
+        let mut cena = cena(&[escrever.clone(), fim()]);
+        cena.ler(&antes, 0, Resposta::Nenhuma).await;
+        assert_eq!(cena.ler(&depois, 100, Resposta::Nenhuma).await, rumo);
+    }
+    for resposta in [rolar(), acao("abrir", r#"{"abrir": "Notas"}"#)] {
+        let mut cena = cena(&[resposta, fim()]);
+        cena.ler(&antes, 0, Resposta::Nenhuma).await;
+        let outra = tela("João", &itens, "");
+        let rumo = cena.ler(&outra, 100, Resposta::Nenhuma).await;
+        assert_eq!(rumo, "conferir true");
+    }
 }
 
 /// Um aviso no texto não mostra que a ação funcionou depois do prazo.
@@ -462,6 +484,376 @@ async fn um_aviso_que_chega_depois_nao_tira_a_duvida() {
     let aviso = entrada("Bateria fraca");
     assert_eq!(cena.sim(&aviso).await, "olhar");
     assert_eq!(cena.seguir(&aviso).await, pergunta);
+}
+
+/// Uma música que toca: o tempo dela anda num item.
+fn toca(botao: &str, tempo: &str) -> Tela {
+    tela("Música", &[botao, tempo], "")
+}
+
+/// O relógio de um item que andou não é o resultado do clique, também se ele parou no caminho.
+#[tokio::test]
+async fn o_relogio_num_item_nao_prova_que_a_acao_funcionou() {
+    // Com o tempo correndo, a tela nunca é a da pergunta, e a tarefa para sem fazer mais nada.
+    let parar = "parar: Parei porque a tela não para de mudar. Espere ela parar e peça outra vez.";
+    let pergunta = "confirmar: descer [sem efeito: clicar no 1]";
+    for (parou, fim) in [(false, parar), (true, pergunta)] {
+        let mut cena = cena(&[clicar(1), rolar(), rolar(), rolar()]);
+        let a = toca("Pausar", "Tempo | 1:07");
+        cena.ler(&a, 0, Resposta::Nenhuma).await;
+        let rumo = cena.ler(&a, 100, Resposta::Nenhuma).await;
+        assert_eq!(rumo, "agir: clicar no 1");
+        let mut rumo = "esperar".to_owned();
+        for segundo in 8..40 {
+            let segundo = if parou { 8 } else { segundo };
+            let tela = toca("Pausar", &format!("Tempo | 1:{segundo:02}"));
+            rumo = cena.ler(&tela, 1000, Resposta::Nenhuma).await;
+            if rumo != "esperar" && rumo != "olhar" {
+                break;
+            }
+        }
+        assert_eq!(rumo, fim);
+        let historia = cena.conducao.historia();
+        assert_eq!(historia, ["clicar no 1, mas não vi o resultado"]);
+    }
+}
+
+/// Com o tempo correndo, a pausa sai depois de duas batidas, e o botão novo prova que funcionou.
+#[tokio::test]
+async fn pausar_a_musica_funciona_com_o_tempo_correndo() {
+    let espaco = acao("pausar", r#"{"apertar": ["space"]}"#);
+    for (pausar, tempos, passo) in [
+        (clicar(1), ["1:58", "1:59", "2:00", "2:01"], 1000),
+        (
+            clicar(1),
+            ["0:59:58", "0:59:59", "1:00:00", "1:00:01"],
+            1000,
+        ),
+        (clicar(1), ["-2:01", "-2:00", "-1:59", "-1:58"], 1000),
+        (espaco, ["1:58", "1:59", "2:00", "2:01"], 1000),
+        (
+            clicar(1),
+            ["0:59:50", "0:59:53", "0:59:56", "0:59:59"],
+            3000,
+        ),
+    ] {
+        let mut cena = cena(&[pausar.clone(), pausar.clone(), fim()]);
+        let em = |botao: &str, n: usize| toca(botao, &format!("Tempo | {}", tempos[n]));
+        assert_eq!(
+            cena.ler(&em("Pausar", 0), 0, Resposta::Nenhuma).await,
+            "olhar"
+        );
+        assert_eq!(
+            cena.ler(&em("Pausar", 1), passo, Resposta::Nenhuma).await,
+            "olhar"
+        );
+        let rumo = cena.ler(&em("Pausar", 2), passo, Resposta::Nenhuma).await;
+        assert!(rumo.starts_with("agir: "), "{rumo}");
+        let pausada = em("Tocar", 3);
+        assert_eq!(
+            cena.ler(&pausada, passo, Resposta::Nenhuma).await,
+            "esperar"
+        );
+        assert_eq!(cena.seguir(&pausada).await, "conferir true");
+        assert_eq!(cena.conducao.historia().len(), 1);
+    }
+}
+
+/// A pausa funcionou, e só o tempo parado mostra isso. Apertar espaço faria a música voltar.
+#[tokio::test]
+async fn depois_da_pausa_o_espaco_nao_sai_sem_perguntar() {
+    let espaco = acao("apertar espaço", r#"{"apertar": ["space"]}"#);
+    for (tempos, demora) in [
+        (["1:07", "1:08"], 100),
+        (["1:07", "1:08"], 3000),
+        (["0:01:07", "0:01:08"], 4000),
+    ] {
+        let mut cena = cena(&[clicar(1), espaco.clone(), espaco.clone()]);
+        let em = |n: usize| toca("Tocar ou pausar", &format!("Tempo | {}", tempos[n]));
+        let a = em(0);
+        assert_eq!(cena.seguir(&a).await, "agir: clicar no 1");
+        let parada = em(1);
+        assert_eq!(
+            cena.ler(&parada, demora, Resposta::Nenhuma).await,
+            "esperar"
+        );
+        let pergunta = "confirmar: apertar espaço [sem efeito: clicar no 1]";
+        assert_eq!(cena.seguir(&parada).await, pergunta);
+    }
+}
+
+/// Chegou outra mensagem, e cada linha mostra a hora que era da vizinha. O botão de cada linha é
+/// igual, e o clique cairia em outra pessoa.
+#[tokio::test]
+async fn uma_lista_que_anda_uma_linha_nao_e_um_relogio() {
+    type Linha = fn(usize, &str) -> Vec<String>;
+    let junto: Linha = |_, hora| vec![format!("Responder | {hora}")];
+    let separado: Linha = |_, hora| vec!["Responder".into(), format!("Hora | {hora}")];
+    let no_nome: Linha = |n, hora| vec!["Responder".into(), format!("Mensagem {n} das {hora}")];
+    let no_detalhe: Linha = |n, hora| vec!["Reservar".into(), format!("Vaga | linha {n}, {hora}")];
+    let com_marca: Linha = |n, hora| {
+        let marca = ["", ", nova"][usize::from(n == 0)];
+        vec!["Responder".into(), format!("Hora | {hora}{marca}")]
+    };
+    for horas in [
+        ["10:01", "10:02", "10:03", "10:04", "10:05"],
+        ["10:05", "10:04", "10:03", "10:02", "10:01"],
+        ["14:00", "14:05", "14:10", "14:15", "14:20"],
+        ["14:20", "14:15", "14:10", "14:05", "14:00"],
+        ["1:07", "1:08", "1:09", "1:10", "1:11"],
+    ] {
+        for (tipo, linha) in [junto, separado, no_nome, no_detalhe, com_marca]
+            .into_iter()
+            .enumerate()
+        {
+            for passou in [100, 1000, 2000, 5000, 60_000] {
+                let mut cena = cena(&vec![clicar(1); 4]);
+                for n in 0..3 {
+                    let nomes = horas[n..n + 3].iter().enumerate();
+                    let nomes: Vec<_> = nomes.flat_map(|(n, hora)| linha(n, hora)).collect();
+                    let nomes: Vec<_> = nomes.iter().map(String::as_str).collect();
+                    let rumo = cena
+                        .ler(&tela("Conversa", &nomes, ""), passou, Resposta::Nenhuma)
+                        .await;
+                    assert_eq!(rumo, "olhar", "{horas:?} {tipo} {passou}");
+                }
+            }
+        }
+    }
+}
+
+/// Só a última mensagem mostra a hora. Ela anda depressa ou devagar demais para ser uma música.
+#[tokio::test]
+async fn uma_hora_so_na_tela_precisa_andar_no_tempo_de_uma_musica() {
+    for (horas, passou) in [
+        (["10:01", "10:02", "10:03"], 100),
+        (["10:01", "10:02", "10:03"], 2000),
+        (["10:01", "10:02", "10:03"], 5000),
+        (["10:01", "10:02", "10:03"], 60_000),
+        (["14:00", "14:05", "14:10"], 300_000),
+    ] {
+        let mut cena = cena(&vec![clicar(1); 4]);
+        for hora in horas {
+            let tela = tela("Conversa", &["Responder", &format!("Hora | {hora}")], "");
+            let rumo = cena.ler(&tela, passou, Resposta::Nenhuma).await;
+            assert_eq!(rumo, "olhar", "{horas:?} {passou}");
+        }
+    }
+}
+
+/// O tempo da música chega à duração de uma faixa, que está parada na lista.
+#[tokio::test]
+async fn a_duracao_de_uma_faixa_nao_faz_o_relogio_provar_nada() {
+    let espaco = acao("apertar espaço", r#"{"apertar": ["space"]}"#);
+    let ler = |tempo: &str| {
+        let itens = [
+            "Tocar ou pausar",
+            &format!("Tempo | {tempo}"),
+            "Um | 2:58",
+            "Dois | 3:45",
+        ];
+        tela("Música", &itens, "")
+    };
+    let mut cena = cena(&[clicar(1), espaco.clone(), espaco]);
+    assert_eq!(cena.seguir(&ler("2:57")).await, "agir: clicar no 1");
+    assert_eq!(
+        cena.ler(&ler("2:58"), 1000, Resposta::Nenhuma).await,
+        "esperar"
+    );
+    let pergunta = "confirmar: apertar espaço [sem efeito: clicar no 1]";
+    assert_eq!(cena.seguir(&ler("2:58")).await, pergunta);
+}
+
+/// Conhecer um relógio não vale para outro item com hora.
+#[tokio::test]
+async fn cada_relogio_e_conhecido_sozinho() {
+    let ler = |tempo: &str, hora: &str| {
+        let itens = [
+            "Responder",
+            &format!("Tempo | {tempo}"),
+            &format!("Hora | {hora}"),
+        ];
+        tela("Conversa", &itens, "")
+    };
+    let mut cena = cena(&vec![clicar(1); 4]);
+    for tela in [
+        ler("1:07", "10:01"),
+        ler("1:08", "10:01"),
+        ler("1:09", "10:02"),
+    ] {
+        assert_eq!(cena.ler(&tela, 1000, Resposta::Nenhuma).await, "olhar");
+    }
+}
+
+/// Ler duas vezes no mesmo segundo não desfaz a conta.
+#[tokio::test]
+async fn uma_leitura_igual_nao_zera_as_batidas() {
+    let ler = |tempo: &str| {
+        let itens = ["Pausar", &format!("Tempo | {tempo}"), "Enviar"];
+        tela("Música", &itens, "")
+    };
+    let mut cena = cena(&[clicar(3), clicar(1), clicar(1)]);
+    cena.ler(&ler("1:07"), 0, Resposta::Nenhuma).await;
+    let pergunta = "confirmar: clicar no 3 [risco: isto envia algo]";
+    for (tempo, passou) in [("1:07", 100), ("1:08", 900)] {
+        let rumo = cena.ler(&ler(tempo), passou, Resposta::Nenhuma).await;
+        assert_eq!(rumo, pergunta);
+    }
+    assert_eq!(cena.ler(&ler("1:08"), 300, Resposta::Sim).await, "olhar");
+    let rumo = cena.ler(&ler("1:09"), 700, Resposta::Nenhuma).await;
+    assert_eq!(rumo, "agir: clicar no 1");
+}
+
+/// O relógio e o item são os mesmos, e ele andou até o tempo que passou, com um segundo de folga.
+#[test]
+fn o_relogio_que_andou_no_maximo_o_tempo_e_a_mesma_tela() {
+    let escolhida = |tela: &Tela| Escolhida {
+        intencao: "pausar".into(),
+        acao: Acao::Clicar("1".into()),
+        alvo: Some((0, tela.elementos[0].clone())),
+    };
+    let mudou = |antes: &Tela, depois: &Tela, passou| {
+        let passou = Duration::from_secs(passou);
+        provou(&escolhida(antes), None, antes, depois, passou)
+    };
+    for (antes, depois, passou, outra) in [
+        ("0:31", "0:35", 1, false),
+        ("0:31", "0:36", 1, true),
+        ("12:59:59", "1:00:01", 1, false),
+        ("12:59:59", "1:00:02", 1, true),
+        ("12:59", "1:01", 60, false),
+        // O tempo e a duração no mesmo item, no último segundo.
+        ("1:07 de 1:08", "1:08 de 1:08", 1, false),
+    ] {
+        let em = |tempo: &str| toca("Pausar", &format!("Tempo | {tempo}"));
+        let resposta = mudou(&em(antes), &em(depois), passou);
+        assert_eq!(resposta, outra, "{antes} {depois}");
+    }
+    // Com outro número ou outro papel, o item é outro.
+    let antes = toca("Pausar", "Tempo | 0:31");
+    let mut numero = toca("Pausar", "Tempo | 0:32");
+    let mut papel = numero.clone();
+    assert!(!mudou(&antes, &numero, 1));
+    numero.elementos[1].numero = 9;
+    papel.elementos[1].papel = "texto".into();
+    assert!(mudou(&antes, &numero, 1));
+    assert!(mudou(&antes, &papel, 1));
+}
+
+/// Do meio-dia para a uma, e na meia-noite, o relógio só andou um passo.
+#[tokio::test]
+async fn a_virada_da_hora_tambem_nao_e_o_resultado() {
+    for (antes, depois) in [
+        ("59:59", "1:00:00"),
+        ("1:00:00", "59:59"),
+        ("23:59", "0:00"),
+        ("12:59", "1:00"),
+        ("12:59:59", "1:00:00"),
+    ] {
+        let mut cena = cena(&[clicar(1), rolar()]);
+        cena.seguir(&toca("Pausar", &format!("Tempo | {antes}")))
+            .await;
+        let depois = toca("Pausar", &format!("Tempo | {depois}"));
+        cena.ler(&depois, 1000, Resposta::Nenhuma).await;
+        let pergunta = cena.seguir(&depois).await;
+        assert_eq!(
+            pergunta, "confirmar: descer [sem efeito: clicar no 1]",
+            "{antes}"
+        );
+    }
+}
+
+/// Uma batida só pode ser coincidência. Um item que andou fora do tempo também não é relógio.
+#[tokio::test]
+async fn so_um_relogio_que_bate_no_tempo_certo_e_conhecido() {
+    for (tempos, sai) in [
+        (["1:07", "1:08", "1:09"], true),
+        (["1:07", "1:07", "1:07"], true),
+        (["1:07", "1:20", "1:21"], false),
+        (["1:07", "1:08", "1:20"], false),
+        (["a", "1:08", "1:09"], false),
+    ] {
+        let mut cena = cena(&vec![clicar(1); 4]);
+        let mut rumo = String::new();
+        for tempo in tempos {
+            let tela = toca("Pausar", &format!("Tempo | {tempo}"));
+            rumo = cena.ler(&tela, 1000, Resposta::Nenhuma).await;
+            if rumo != "olhar" {
+                break;
+            }
+        }
+        assert_eq!(rumo == "agir: clicar no 1", sai, "{tempos:?}");
+    }
+}
+
+/// O relógio de uma janela não vale para outra, e um salto no tempo faz a conta recomeçar. Um item
+/// que anda devagar demais também não é um relógio.
+#[tokio::test]
+async fn as_batidas_recomecam_quando_a_tela_e_outra() {
+    let ler =
+        |janela: &str, tempo: &str| tela(janela, &["Pausar", &format!("Tempo | {tempo}")], "");
+    for (telas, passo) in [
+        (
+            [
+                ler("A", "1:07"),
+                ler("A", "1:08"),
+                ler("B", "1:09"),
+                ler("B", "1:10"),
+            ],
+            1000,
+        ),
+        (
+            [
+                ler("A", "1:07"),
+                ler("A", "1:08"),
+                ler("A", "1:20"),
+                ler("A", "1:21"),
+            ],
+            1000,
+        ),
+        (
+            ["0:01:07", "0:01:08", "0:01:09", "0:01:10"].map(|tempo| ler("A", tempo)),
+            5000,
+        ),
+    ] {
+        let mut cena = cena(&vec![clicar(1); 4]);
+        let mut rumo = String::new();
+        for tela in &telas {
+            rumo = cena.ler(tela, passo, Resposta::Nenhuma).await;
+        }
+        assert!(
+            rumo.starts_with("parar: Parei porque a tela não para"),
+            "{rumo}"
+        );
+    }
+}
+
+/// Os mesmos itens em outra janela são outra tela, mesmo sem o resultado.
+#[tokio::test]
+async fn outra_janela_com_os_mesmos_itens_nao_e_a_tela_parada() {
+    let mut cena = cena(&[acao("abrir", r#"{"abrir": "Notas"}"#), rolar()]);
+    cena.seguir(&entrada("")).await;
+    let outra = tela("Outra", &["Abrir", "Enviar", "Senha"], "");
+    assert_eq!(cena.seguir(&outra).await, "agir: descer");
+    let feito = "abrir (a tela mudou, mas não mostrou o resultado)";
+    assert_eq!(cena.feitos().0, [feito]);
+}
+
+/// O item escolhido precisa estar idêntico, e o sim pede a tela inteira igual.
+#[tokio::test]
+async fn o_relogio_nao_solta_o_item_escolhido_nem_o_sim() {
+    for (resposta, botao) in [(clicar(2), "Pausar"), (clicar(1), "Enviar")] {
+        let mut cena = cena(&vec![resposta; 4]);
+        let mut rumo = String::new();
+        for segundo in 7..11 {
+            let tela = toca(botao, &format!("Tempo | 1:{segundo:02}"));
+            rumo = cena.ler(&tela, 1000, Resposta::Nenhuma).await;
+        }
+        assert!(
+            rumo.starts_with("parar: Parei porque a tela não para"),
+            "{rumo}"
+        );
+    }
 }
 
 /// Rolar e abrir não dependem da lista. O sim para rolar, sim: a pessoa respondeu sobre a tela parada.
@@ -1111,4 +1503,106 @@ async fn preparar_repassa_a_falha_da_chave() {
     let condutor = Condutor::ligar(configuracao, &[modelo], Arc::new(|_| {}), regras);
     let preparou = condutor.ok().unwrap().preparar().await;
     assert_eq!(preparou, Err(Falha::ChaveInvalida));
+}
+
+/// O tempo que passou e o que falta trocam de valor no meio da música. Isso não é uma lista que anda.
+#[tokio::test]
+async fn o_tempo_que_falta_nao_faz_o_relogio_provar_nada() {
+    let espaco = acao("apertar espaço", r#"{"apertar": ["space"]}"#);
+    let ler = |passou: &str, falta: &str| {
+        let itens = [
+            "Tocar ou pausar",
+            &format!("Passou | {passou}"),
+            &format!("Falta | -{falta}"),
+        ];
+        tela("Música", &itens, "")
+    };
+    let mut cena = cena(&[clicar(1), espaco.clone(), espaco]);
+    let antes = ler("1:30", "1:31");
+    assert_eq!(cena.seguir(&antes).await, "agir: clicar no 1");
+    let parada = ler("1:31", "1:30");
+    let rumo = cena.ler(&parada, 1000, Resposta::Nenhuma).await;
+    assert_eq!(rumo, "esperar");
+    let pergunta = "confirmar: apertar espaço [sem efeito: clicar no 1]";
+    assert_eq!(cena.seguir(&parada).await, pergunta);
+}
+
+/// Duas mensagens no mesmo minuto: só uma linha muda, e a hora nova é a da vizinha, que ficou igual.
+#[tokio::test]
+async fn uma_lista_com_horas_repetidas_tambem_anda() {
+    for passou in [500, 900, 1000] {
+        let mut cena = cena(&vec![clicar(1); 4]);
+        let mut rumo = String::new();
+        for (uma, outra) in [
+            ("10:01", "10:01"),
+            ("10:01", "10:02"),
+            ("10:02", "10:02"),
+            ("10:02", "10:03"),
+        ] {
+            let horas = [format!("Hora | {uma}"), format!("Hora | {outra}")];
+            let itens = ["Responder", &horas[0], "Responder", &horas[1]];
+            let tela = tela("Conversa", &itens, "");
+            rumo = cena.ler(&tela, passou, Resposta::Nenhuma).await;
+        }
+        assert!(rumo.starts_with("parar: "), "{passou}: {rumo}");
+    }
+}
+
+/// Uma hora certa desde o começo da conta, mas não desde a leitura anterior, não é uma música.
+#[tokio::test]
+async fn cada_batida_e_conferida_com_a_leitura_anterior() {
+    let mut cena = cena(&vec![clicar(1); 4]);
+    for (hora, passou) in [("10:01", 0), ("10:02", 500), ("10:03", 3000)] {
+        let tela = tela("Conversa", &["Responder", &format!("Hora | {hora}")], "");
+        let rumo = cena.ler(&tela, passou, Resposta::Nenhuma).await;
+        assert_eq!(rumo, "olhar", "{hora}");
+    }
+}
+
+/// Duas faixas com a mesma duração ficam paradas, e o relógio continua conhecido.
+#[tokio::test]
+async fn duracoes_repetidas_nao_escondem_o_relogio() {
+    let mut cena = cena(&vec![clicar(1); 4]);
+    let mut rumo = String::new();
+    for tempo in ["1:07", "1:08", "1:09"] {
+        let itens = [
+            "Pausar",
+            &format!("Tempo | {tempo}"),
+            "Um | 3:45",
+            "Dois | 3:45",
+        ];
+        let tela = tela("Música", &itens, "");
+        rumo = cena.ler(&tela, 1000, Resposta::Nenhuma).await;
+    }
+    assert_eq!(rumo, "agir: clicar no 1");
+}
+
+/// Uma linha só, com começo e fim: a hora nova do começo já era a do fim. A lista andou.
+#[tokio::test]
+async fn uma_linha_com_comeco_e_fim_tambem_anda() {
+    let mut cena = cena(&vec![clicar(1); 4]);
+    for horas in ["10:01 às 10:02", "10:02 às 10:03", "10:03 às 10:04"] {
+        let tela = tela("Agenda", &["Reservar", &format!("Vaga | {horas}")], "");
+        let rumo = cena.ler(&tela, 1000, Resposta::Nenhuma).await;
+        assert_eq!(rumo, "olhar", "{horas}");
+    }
+}
+
+/// Um podcast em 2x anda dois segundos por segundo, e o clique não fez nada.
+#[tokio::test]
+async fn o_relogio_acelerado_tambem_nao_prova_nada() {
+    let mut cena = cena(&[clicar(1), fim()]);
+    let em = |t: u64| toca("Pausar", &format!("Tempo | 1:{:02}", 7 + t / 500));
+    cena.ler(&em(0), 0, Resposta::Nenhuma).await;
+    let mut rumo = cena.ler(&em(100), 100, Resposta::Nenhuma).await;
+    assert_eq!(rumo, "agir: clicar no 1");
+    for n in 1..30 {
+        rumo = cena.ler(&em(100 + n * 300), 300, Resposta::Nenhuma).await;
+        if rumo != "esperar" {
+            break;
+        }
+    }
+    assert_eq!(rumo, "conferir false");
+    let historia = cena.conducao.historia();
+    assert_eq!(historia, ["clicar no 1, mas não vi o resultado"]);
 }
