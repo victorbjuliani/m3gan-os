@@ -33,5 +33,10 @@ let package = Package(
         // Pose, cores e contas de lugar, sem tela, para testar também no Linux.
         .target(name: "M3ganPresenca", dependencies: ["M3ganNucleo"]),
         .testTarget(name: "M3ganPresencaTests", dependencies: ["M3ganPresenca"]),
+        // As janelas do app. Só o Mac compila o conteúdo: no Linux, os arquivos ficam vazios.
+        .target(name: "M3ganVisual", dependencies: ["M3ganPresenca"]),
+        .testTarget(name: "M3ganVisualTests", dependencies: ["M3ganVisual", "M3ganPresenca"]),
+        // O app. Por enquanto, só abre as janelas.
+        .executableTarget(name: "M3gan", dependencies: ["M3ganVisual", "M3ganPresenca"]),
     ]
 )
