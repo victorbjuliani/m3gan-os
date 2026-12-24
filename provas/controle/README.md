@@ -47,9 +47,22 @@ Os arquivos ficam em `~/Library/Application Support/M3gan OS Contagem`. Neles n�
 | `parada` | Só aparece se a leitura parou antes do fim: por `tempo`, 3 segundos, ou por quantidade de `itens` ou `nos` |
 | `semResposta` | Pedaços da janela que o app não respondeu a tempo |
 | `parouDeMudar` | `false` se a janela ainda mudava depois de 15 segundos |
-| `ajuste` | `semResposta` quer dizer que o app não confirmou o ajuste de acessibilidade, e a contagem pode sair quase vazia |
+| `ajuste` | `semResposta` quer dizer que o ajuste de acessibilidade não foi confirmado, e a contagem pode sair quase vazia |
 
 Ctrl+C para na hora e não grava. Apps feitos com Electron só mostram a janela com um ajuste de acessibilidade. O programa o liga, anota em `ajustes.json` e o desfaz ao sair. Se ele cair, a próxima vez que rodar desfaz. O Chrome e os apps feitos com Electron também ligam um modo básico de acessibilidade quando alguém pergunta o que é a janela, e ficam assim até ser fechados.
+
+### Roteiro de uma sessão
+
+Para contar de 10 a 12 apps, separe uns 40 minutos. O tempo por app é estimativa: só foi medido com a janela de teste.
+
+| Parte | O que fazer | Tempo |
+| --- | --- | --- |
+| Preparar | Compilar, dar a permissão de Acessibilidade e fazer uma contagem de teste | 5 min, uma vez só |
+| Contar | Para cada app: abrir a janela que você mais usa nele, rodar a contagem e anotar o número do arquivo ao lado do nome do app | 2 min por app |
+| Repetir | Rodar de novo o app que disser que a contagem pode estar incompleta. Se repetir, anote e siga | 1 min cada |
+| Encerrar | Conferir que `ajustes.json` não está na pasta e desligar a permissão | 5 min |
+
+Não é preciso fechar conversa nem documento: o programa não guarda texto. Durante a contagem, não mexa no app, para a janela não mudar no meio.
 
 Para remover tudo, rode o programa mais uma vez e confira que `ajustes.json` não está na pasta. Depois, apague a pasta e desligue a permissão do Terminal, que vale para tudo o que ele rodar.
 

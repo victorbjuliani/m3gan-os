@@ -20,7 +20,7 @@ do {
     let ajustes = try Ajustes(AcessibilidadeDoMac(), arquivo: pasta.appendingPathComponent("ajustes.json"))
     let leitura = Task {
         let aberto = try await AppAberto.achar(porIdentidade, porNome)
-        let ajuste = AcessibilidadeDoMac.precisa(aberto.pid) ? try ajustes.ligar(em: aberto.pid) : .semNecessidade
+        let ajuste = try AcessibilidadeDoMac.ligar(aberto, com: ajustes)
         let leitor = LeitorPorAcessibilidade()
         let parou = try await Percurso.esperarParar {
             // Montando a janela, o app pode ficar um instante sem responder.
@@ -41,8 +41,9 @@ do {
     // Ctrl+C, fechar o Terminal ou encerrar o programa.
     let sinais = [SIGINT, SIGHUP, SIGTERM].map { sinal in
         signal(sinal, SIG_IGN)
-        let parar = DispatchSource.makeSignalSource(signal: sinal, queue: .main)
-        parar.setEventHandler { leitura.cancel() }
+        // Fora da fila principal, que fica ocupada enquanto o ajuste é desfeito.
+        let parar = DispatchSource.makeSignalSource(signal: sinal, queue: .global())
+        parar.setEventHandler { @Sendable in leitura.cancel() }
         parar.resume()
         return parar
     }

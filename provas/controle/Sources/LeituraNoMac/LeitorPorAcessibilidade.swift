@@ -9,12 +9,18 @@ public enum FaltaParaLer: Error, Equatable, CustomStringConvertible {
         switch self {
         case .permissao:
             "Falta a permissão de Acessibilidade. Nos Ajustes do Sistema, em Privacidade e Segurança, Acessibilidade, "
-                + "ligue o app de onde você rodou isto, como o Terminal. Depois, rode de novo. Nada foi lido."
+                + "\(Self.quemLigar(Bundle.main.bundleURL)) Depois, rode de novo. Nada foi lido."
         case .appFechado: "Este app não está aberto. Nada foi lido."
         case .doisAbertos: "Há mais de um app aberto com este nome. Feche um deles. Nada foi lido."
         case .semResposta: "O app não respondeu. Veja se ele está travado e tente de novo. Nada foi lido."
         case .janela: "Este app não tem uma janela aberta que eu possa ler. Nada foi lido."
         }
+    }
+
+    /// Um app pede a permissão para si. Um programa solto usa a do app que o abriu.
+    static func quemLigar(_ programa: URL) -> String {
+        guard programa.pathExtension == "app" else { return "ligue o app de onde você rodou isto, como o Terminal." }
+        return "ligue só o \(programa.deletingPathExtension().lastPathComponent)."
     }
 }
 
@@ -23,6 +29,8 @@ public enum FaltaParaLer: Error, Equatable, CustomStringConvertible {
 public struct AppAberto: Sendable {
     public let pid: Int32
     public let app: AppDoMac
+    /// Onde o app está instalado. `nil` se o macOS não disse.
+    public let pasta: URL?
 
     /// Pela primeira das `formas` que achar algum. Insiste por 1 segundo.
     public static func achar(
@@ -32,7 +40,7 @@ public struct AppAberto: Sendable {
             if let abertos = formas.map(lista).first(where: { !$0.isEmpty }) {
                 guard abertos.count == 1 else { throw FaltaParaLer.doisAbertos }
                 let app = AppDoMac(nome: abertos[0].localizedName ?? "", identidade: abertos[0].bundleIdentifier)
-                return Self(pid: abertos[0].processIdentifier, app: app)
+                return Self(pid: abertos[0].processIdentifier, app: app, pasta: abertos[0].bundleURL)
             }
             try await Task.sleep(for: .milliseconds(200))
         }

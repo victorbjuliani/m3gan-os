@@ -22,7 +22,11 @@ final class App: NSApplication {
         ligado = valor as? Bool ?? false
         dizer(ligado ? "ligado" : "desligado")
         // Como o Electron, que só monta a janela 2 segundos depois do pedido.
-        guard ligado else { return }
+        guard ligado else {
+            // Um app que demora a responder justo quando o ajuste é desfeito.
+            if CommandLine.arguments.contains("lento") { Thread.sleep(forTimeInterval: 0.7) }
+            return
+        }
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
             let atrasado = NSButton(title: "Chegou depois", target: nil, action: nil)
             atrasado.frame = NSRect(x: 260, y: 60, width: 120, height: 30)

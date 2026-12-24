@@ -13,7 +13,7 @@ final class AppDeTeste {
     private let saida = Pipe()
     private let pasta = FileManager.default.temporaryDirectory.appendingPathComponent("janela-\(UUID().uuidString)")
 
-    init(electron: Bool = false, identidade: String? = nil) throws {
+    init(electron: Bool = false, identidade: String? = nil, lento: Bool = false) throws {
         self.identidade = identidade ?? "com.exemplo.janela-\(UUID().uuidString.prefix(8))"
         // Um nome só deste app: outro teste pode estar com a mesma janela aberta.
         let nome = "Janela \(UUID().uuidString.prefix(8))"
@@ -33,6 +33,7 @@ final class AppDeTeste {
         try PropertyListSerialization.data(fromPropertyList: dados, format: .xml, options: 0)
             .write(to: conteudo.appendingPathComponent("Info.plist"))
         processo.executableURL = programa
+        processo.arguments = lento ? ["lento"] : []
         processo.standardOutput = saida
         try processo.run()
         try esperar("pronta")
@@ -133,6 +134,8 @@ struct LeituraNoMacTests {
             try await LeitorPorAcessibilidade(permitido: { false }).janela(de: AppDoMac(nome: "x", identidade: app.identidade))
         }
         #expect(FaltaParaLer.permissao.description.contains("Privacidade e Segurança"))
+        #expect(FaltaParaLer.quemLigar(URL(filePath: "/Applications/ContarJanela.app")) == "ligue só o ContarJanela.")
+        #expect(FaltaParaLer.quemLigar(URL(filePath: "/tmp/.build/debug")).contains("Terminal"))
     }
 
     @Test("O teto para a leitura de um app de verdade")
@@ -173,6 +176,24 @@ struct LeituraNoMacTests {
         #expect(try await comPaciencia { try await LeitorPorAcessibilidade().percorrer(aberto).titulo } == "Entrar na conta")
         app.fechar()
         await #expect(throws: FaltaParaLer.semResposta) { try await LeitorPorAcessibilidade().percorrer(aberto) }
+    }
+
+    @Test("A pasta do app já achado diz se ele precisa do ajuste, e sem ela a contagem pode estar incompleta", arguments: [true, false])
+    func precisaDoAjuste(electron: Bool) async throws {
+        let app = try AppDeTeste(electron: electron)
+        defer { app.fechar() }
+        let aberto = try await AppAberto.achar(AppDoMac(nome: "x", identidade: app.identidade))
+        _ = try await comPaciencia { try await LeitorPorAcessibilidade().percorrer(aberto).titulo }
+        #expect(AcessibilidadeDoMac.precisa(aberto) == electron)
+        // Um processo que o macOS não acha não muda a resposta.
+        #expect(AcessibilidadeDoMac.precisa(AppAberto(pid: -1, app: aberto.app, pasta: aberto.pasta)) == electron)
+        let pasta = FileManager.default.temporaryDirectory.appendingPathComponent("ajustes-\(UUID().uuidString)")
+        let ajustes = try Ajustes(AcessibilidadeDoMac(), arquivo: pasta.appendingPathComponent("ajustes.json"))
+        let semPasta = AppAberto(pid: aberto.pid, app: aberto.app, pasta: nil)
+        #expect(try AcessibilidadeDoMac.ligar(semPasta, com: ajustes) == .semResposta)
+        let ligado = try AcessibilidadeDoMac.ligar(aberto, com: ajustes)
+        #expect(ligado == (electron ? .ligado : .semNecessidade))
+        #expect(try ajustes.desfazer())
     }
 
     @Test("Com dois apps iguais abertos, não escolhe um")
@@ -255,6 +276,19 @@ struct ContarJanelaTests {
         try app.esperar("ligado")
         kill(contagem.processIdentifier, sinal)
         try app.esperar("desligado")
+        try await esperarFim(contagem)
+        #expect(contagem.terminationStatus == 1 && gravados().isEmpty, "\(gravados())")
+    }
+
+    @Test("Ctrl+C enquanto o ajuste é desfeito também não grava")
+    func cancelarNoFim() async throws {
+        let app = try AppDeTeste(electron: true, lento: true)
+        defer { app.fechar() }
+        let contagem = try contar(app.identidade)
+        try app.esperar("ligado")
+        // A leitura já acabou, e o programa espera a resposta do app.
+        try app.esperar("desligado")
+        contagem.interrupt()
         try await esperarFim(contagem)
         #expect(contagem.terminationStatus == 1 && gravados().isEmpty, "\(gravados())")
     }
