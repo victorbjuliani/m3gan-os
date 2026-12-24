@@ -876,6 +876,14 @@ struct LugarNoPedidoTests {
                 }
             }
         }
+        // O formato segue a largura e a altura também no pedido só com o botão. Em 1440 por 560,
+        // a etiqueta inteira deixaria um rosto de 316,7 pt, e ela vem justa, sem recorte. O que a
+        // etiqueta mostra quando o recorte não traz o envio inteiro é assunto da #145.
+        let botao = CGRect(x: 700, y: 300, width: 100, height: 36)
+        let baixa = Lugar(.pedindoConfirmacao, em: area(1440, 560), botao: botao, altura: doPedido)
+        #expect(baixa.formato == .justa && baixa.recorte == nil && perto(baixa.tamanho, 450))
+        let alta = Lugar(.pedindoConfirmacao, em: area(1440, 900), botao: botao, altura: doPedido)
+        #expect(alta.formato == .inteira && alta.recorte == nil && alta.tamanho == 560)
     }
 
     @Test("Numa grade de monitores e alvos, fora do pedido, nada sai do monitor")
@@ -979,6 +987,16 @@ struct LugarNoPedidoComBotaoTests {
                 Lugar(.pedindoConfirmacao, em: a, envio: envio, botao: botao, altura: doPedido)
                     == semBotao, "\(botao)")
         }
+        // Colado na borda por fora, o botão não liga o aviso. Com este envio, a cabeça começa em
+        // x 4, e a folga de 5 pt do botão entraria no monitor por baixo dela.
+        let largo = CGRect(x: 275, y: 400, width: 1100, height: 300)
+        var naBorda = Lugar(.pedindoConfirmacao, em: a, envio: largo, altura: doPedido)
+        #expect(perto(naBorda.cabeca.minX, 4) && perto(naBorda.cabeca.maxY, 382))
+        naBorda.dedo = CGPoint(x: -45, y: 116)
+        let colado = CGRect(x: -90, y: 100, width: 90, height: 32)
+        #expect(
+            Lugar(.pedindoConfirmacao, em: a, envio: largo, botao: colado, altura: doPedido)
+                == naBorda)
     }
 
     @Test("Com o botão longe do envio, ela fica no vão entre os dois e não cobre nenhum")
@@ -1042,6 +1060,59 @@ struct LugarNoPedidoComBotaoTests {
             botao: CGRect(x: 670, y: 100, width: 100, height: 36), altura: doPedido)
         #expect(lugar.etiqueta == CGRect(x: 1012, y: 582, width: 400, height: 300))
         #expect(lugar.envioCoberto && !lugar.botaoCoberto)
+    }
+
+    @Test(
+        "Com um botão largo demais, ela fica onde ficaria só com o envio, e o aviso diz se o cobre")
+    func botaoLargoNaoEscolheOLado() {
+        let a = area(1440, 900)
+        // O envio fica à direita, e sobram 955 pt à esquerda dele.
+        let envio = CGRect(x: 1000, y: 100, width: 400, height: 350)
+        var semBotao = Lugar(.pedindoConfirmacao, em: a, envio: envio, altura: doPedido)
+        #expect(semBotao.etiqueta == CGRect(x: 28, y: 582, width: 400, height: 300))
+        #expect(perto(semBotao.cabeca.maxY, 382) && semBotao.recorte == folga(envio, 5))
+        #expect(!semBotao.envioCoberto)
+        // O botão com folga vai de 257 a 1177 e deixa 223 pt do lado mais folgado, o direito. O
+        // centro dele, em 717, fica à esquerda do meio do monitor. Entre a cabeça e a etiqueta,
+        // ele fica livre.
+        semBotao.dedo = CGPoint(x: 717, y: 522)
+        let entre = CGRect(x: 262, y: 500, width: 910, height: 44)
+        #expect(
+            Lugar(.pedindoConfirmacao, em: a, envio: envio, botao: entre, altura: doPedido)
+                == semBotao)
+        // Atrás da etiqueta, ela não muda de lugar, e o resultado avisa.
+        (semBotao.dedo, semBotao.botaoCoberto) = (CGPoint(x: 717, y: 622), true)
+        let atras = CGRect(x: 262, y: 600, width: 910, height: 44)
+        #expect(
+            Lugar(.pedindoConfirmacao, em: a, envio: envio, botao: atras, altura: doPedido)
+                == semBotao)
+        // Em 900 por 720, o centro do botão de 270 a 630 fica no meio exato do monitor, e o do
+        // botão de 271 a 631, 1 pt à direita. Nos dois casos ela fica à esquerda, do lado oposto
+        // ao envio, com o botão livre entre a cabeça e a etiqueta.
+        let menor = area(900, 720)
+        let outro = CGRect(x: 640, y: 100, width: 240, height: 250)
+        var livre = Lugar(.pedindoConfirmacao, em: menor, envio: outro, altura: comum)
+        #expect(livre.etiqueta == CGRect(x: 28, y: 606, width: 400, height: 96))
+        #expect(livre.recorte == folga(outro, 5) && !livre.envioCoberto)
+        for x in [270, 271] as [CGFloat] {
+            livre.dedo = CGPoint(x: x + 180, y: 462)
+            let botao = CGRect(x: x, y: 440, width: 360, height: 44)
+            #expect(
+                Lugar(.pedindoConfirmacao, em: menor, envio: outro, botao: botao, altura: comum)
+                    == livre, "botão em x \(x)")
+        }
+        // Com o envio também largo demais, o lado continua sendo o do envio. O centro dele, em
+        // 700, fica à esquerda do meio do monitor, e o do botão, em 740, à direita. Ela cobre a
+        // ponta direita do envio, como sem o botão, que fica livre entre a cabeça e a etiqueta.
+        let largo = CGRect(x: 100, y: 150, width: 1200, height: 500)
+        var cobrindo = Lugar(.pedindoConfirmacao, em: a, envio: largo, altura: doPedido)
+        #expect(cobrindo.etiqueta == CGRect(x: 1012, y: 582, width: 400, height: 300))
+        #expect(cobrindo.envioCoberto && cobrindo.recorte?.maxX == 1000)
+        cobrindo.dedo = CGPoint(x: 740, y: 472)
+        let noMeio = CGRect(x: 240, y: 450, width: 1000, height: 44)
+        #expect(
+            Lugar(.pedindoConfirmacao, em: a, envio: largo, botao: noMeio, altura: doPedido)
+                == cobrindo)
     }
 
     @Test("O aviso do botão coberto diz o que ela e a etiqueta cobrem de fato")

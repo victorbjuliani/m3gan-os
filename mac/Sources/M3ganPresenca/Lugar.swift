@@ -73,8 +73,10 @@ extension Lugar {
             ?? Self.canto(expressao, area, doca, alvo, altura)
         if let botao {
             dedo = CGPoint(x: botao.midX, y: botao.midY)
-            let livre = folga(botao, 5)
-            botaoCoberto = cruza(etiqueta, livre) || cruza(cabeca, livre)
+            // O aviso olha o mesmo botão da conta do lugar: só a parte que está no monitor.
+            if let livre = noMonitor(botao, area) {
+                botaoCoberto = cruza(etiqueta, livre) || cruza(cabeca, livre)
+            }
         }
     }
 
@@ -132,10 +134,14 @@ extension Lugar {
     private static func pedido(
         _ a: CGRect, _ envio: CGRect?, _ botao: CGRect?, _ altura: Altura
     ) -> Lugar? {
-        // Só conta o que está no monitor, e a folga de 5 pt não passa da borda dele.
-        let livre = { (r: CGRect) in corta(r, a).flatMap { corta(folga($0, 5), a) } }
-        let recorte = envio.flatMap(livre)
-        let botao = botao.flatMap(livre)
+        let recorte = envio.flatMap { noMonitor($0, a) }
+        var botao = botao.flatMap { noMonitor($0, a) }
+        // Um botão que não deixa lugar nem do lado mais folgado é largo demais para ela fugir
+        // dele.
+        let largo = botao.map { faixa(ate: $0, $0.midX > a.midX, a) < 230 } ?? false
+        // Com envio, esse botão sai da conta: ela fica onde ficaria sem ele, e `botaoCoberto`
+        // avisa se ficou por cima dele.
+        if largo, recorte != nil { botao = nil }
         guard let tudo = recorte.map({ recorte in botao.map(recorte.union) ?? recorte }) ?? botao
         else { return nil }
         var naEsquerda = tudo.midX > a.midX
@@ -157,14 +163,9 @@ extension Lugar {
             }
         }
         // Sem lugar ao lado, ela fica por cima do que vai ser enviado, longe do botão.
-        var semCobrir = botao
-        if let botao {
-            naEsquerda = botao.midX > a.midX
-            // Um botão que não deixa lugar nem do lado mais folgado é largo demais para ela
-            // fugir dele.
-            if faixa(ate: botao, naEsquerda, a) < 230 { semCobrir = nil }
-        }
+        if let botao { naEsquerda = botao.midX > a.midX }
         let borda = CGRect(x: naEsquerda ? a.maxX : a.minX, y: a.minY, width: 0, height: a.height)
+        let semCobrir = largo ? nil : botao
         var lugar = aoLado(de: semCobrir ?? borda, naEsquerda, a, so: .inteira, altura)
         lugar.recorte = recorte
         if let recorte, cruza(lugar.etiqueta, recorte) || cruza(lugar.cabeca, recorte) {
@@ -227,6 +228,12 @@ extension Lugar {
 
 private func folga(_ r: CGRect, _ d: CGFloat) -> CGRect {
     CGRect(x: r.minX - d, y: r.minY - d, width: r.width + 2 * d, height: r.height + 2 * d)
+}
+
+/// A parte de `r` que está no monitor, com a folga de 5 pt, que não passa da borda dele. `nil`
+/// se `r` está fora.
+private func noMonitor(_ r: CGRect, _ a: CGRect) -> CGRect? {
+    corta(r, a).flatMap { corta(folga($0, 5), a) }
 }
 
 /// A parte de `r` dentro de `a`. `nil` se não sobra área: encostar não conta.
