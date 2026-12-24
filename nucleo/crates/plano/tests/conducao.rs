@@ -399,73 +399,39 @@ async fn o_sim_vale_so_com_a_tela_inteira_igual() {
 /// Quando a lista muda, o item daquele lugar pode ser outro, ou ser para outra pessoa.
 #[tokio::test]
 async fn o_item_vale_so_com_a_lista_em_que_foi_escolhido() {
-    let antes = tela("Entrada", &["Abrir", "Fatura", "Abrir", "Toca | 1:07"], "");
-    for (depois, rumo) in [
+    let itens = |nomes: &[&str]| tela("Entrada", nomes, "");
+    let antes = itens(&["Abrir", "Fatura", "Abrir"]);
+    let mut papel = antes.clone();
+    papel.elementos[1].papel = "link".into();
+    for (antes, depois, rumo) in [
         (
-            tela("Entrada", &["Abrir", "Boleto", "Abrir", "Toca | 1:07"], ""),
+            &antes,
+            itens(&["Abrir", "Boleto", "Abrir", "Fatura"]),
             "conferir true",
         ),
         // A lista encolheu.
+        (&antes, itens(&["Abrir"]), "conferir true"),
         (
-            tela("Entrada", &["Abrir", "Toca | 1:07"], ""),
+            &antes,
+            itens(&["Abrir", "Fatura", "Abrir | 2"]),
+            "conferir true",
+        ),
+        (&antes, papel, "conferir true"),
+        // Chegou outra mensagem, e cada linha tem a hora da anterior.
+        (
+            &itens(&["Responder | 10:01", "Responder | 10:02"]),
+            itens(&["Responder | 10:02", "Responder | 10:03"]),
             "conferir true",
         ),
         (
-            tela(
-                "Entrada",
-                &["Abrir", "Fatura", "Abrir", "Toca | 1:07", "Nova"],
-                "",
-            ),
-            "conferir true",
-        ),
-        (
-            tela(
-                "Entrada",
-                &["Abrir", "Fatura", "Abrir", "Toca | 1:07"],
-                "1 nova",
-            ),
+            &antes,
+            tela("Entrada", &["Abrir", "Fatura", "Abrir"], "1 nova"),
             "agir: clicar no 1",
-        ),
-        (
-            tela(
-                "Entrada",
-                &["Abrir", "Fatura", "Abrir | 2", "Toca | 1:07"],
-                "",
-            ),
-            "conferir true",
-        ),
-        // O relógio da música anda sozinho. Outra música, não.
-        (
-            tela("Entrada", &["Abrir", "Fatura", "Abrir", "Toca | 1:37"], ""),
-            "agir: clicar no 1",
-        ),
-        (
-            tela("Entrada", &["Abrir", "Fatura", "Abrir", "Para | 1:07"], ""),
-            "conferir true",
         ),
     ] {
         let mut cena = cena(&[clicar(1), fim()]);
-        cena.ler(&antes, 0, Resposta::Nenhuma).await;
-        assert_eq!(cena.ler(&depois, 30_000, Resposta::Nenhuma).await, rumo);
-    }
-}
-
-#[tokio::test]
-async fn o_papel_o_numero_e_a_hora_de_um_item_tambem_contam() {
-    let antes = tela("Entrada", &["Abrir", "Agora | 14:32:05"], "");
-    let mut papel = antes.clone();
-    papel.elementos[1].papel = "link".into();
-    let mut numero = antes.clone();
-    numero.elementos[1].numero = 9;
-    let andou = tela("Entrada", &["Abrir", "Agora | 14:32:35"], "");
-    for (depois, rumo) in [
-        (papel, "conferir true"),
-        (numero, "conferir true"),
-        (andou, "agir: clicar no 1"),
-    ] {
-        let mut cena = cena(&[clicar(1), fim()]);
-        cena.ler(&antes, 0, Resposta::Nenhuma).await;
-        assert_eq!(cena.ler(&depois, 30_000, Resposta::Nenhuma).await, rumo);
+        cena.ler(antes, 0, Resposta::Nenhuma).await;
+        assert_eq!(cena.ler(&depois, 3000, Resposta::Nenhuma).await, rumo);
     }
 }
 
