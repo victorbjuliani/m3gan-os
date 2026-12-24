@@ -53,6 +53,7 @@ const DEMAIS: &str = "Parei porque esta janela tem botões e campos demais para 
 const JANELA: &str = "Esta janela fala de senha ou código, então não li o texto dela.";
 const MENSAGEM: &str = "Uma mensagem fala de senha ou código, então não li o texto dela.";
 const GRANDE: &str = "Esta janela tem texto demais, então só li os nomes de botões e campos.";
+const INCOMPLETA: &str = "Não consegui ler esta janela até o fim, então não enviei o texto dela.";
 
 /// Cada texto escondido tem um número, que não muda durante a tarefa. Sem ele, duas telas que só
 /// diferem no segredo pareceriam a mesma, e o sim dado a uma valeria para a outra. O original não
@@ -131,6 +132,8 @@ impl Mascara {
             return Err(DEMAIS);
         }
         let grande = conteudo > TETO;
+        // Só vale nesta leitura. A seguinte, inteira, volta a mostrar o texto.
+        let sem_texto = grande || lida.incompleta;
         let lidas = frases(&elementos, &textos.join("\n"));
 
         let mut falam = vec![false; textos.len()];
@@ -172,7 +175,7 @@ impl Mascara {
         }
         let ligada = |um: &Elemento| {
             let mut dele = partes_de(um).iter();
-            dele.find(|parte| grande || falam[**parte]).copied()
+            dele.find(|parte| sem_texto || falam[**parte]).copied()
         };
 
         let campos = elementos.iter().filter_map(|um| {
@@ -218,7 +221,7 @@ impl Mascara {
             }
         }
         for (parte, texto) in textos.iter_mut().enumerate() {
-            *texto = if grande || falam[parte] {
+            *texto = if sem_texto || falam[parte] {
                 escondeu[parte] |= !texto.trim().is_empty();
                 // Um relógio que anda não faz a pessoa confirmar de novo.
                 let palavras = texto.split_whitespace();
@@ -232,6 +235,7 @@ impl Mascara {
         }
         let aviso = match () {
             _ if grande => Some(GRANDE),
+            _ if lida.incompleta => Some(INCOMPLETA),
             _ if escondeu[0] => Some(JANELA),
             _ => escondeu.contains(&true).then_some(MENSAGEM),
         };
@@ -239,18 +243,20 @@ impl Mascara {
         // Com a regra ligada numa leitura e desligada na outra, o mesmo texto ganha outra marca. Na
         // dúvida, o que o passo atual cita com uma marca continua na janela. O dos seguintes não
         // entra na dúvida: ele faria valer um passo que espera algo aparecer.
-        self.ja_escondeu |= grande || falam.contains(&true);
+        self.ja_escondeu |= sem_texto || falam.contains(&true);
         let ficam = somem.iter().enumerate().filter_map(|(passo, um)| {
             let duvida = passo == 0 && self.ja_escondeu;
             let um = um.as_ref()?;
-            (duvida && cita_marca(um) || mostra(&lidas, um)).then_some(um)
+            // Numa leitura cortada, o que falta pode só não ter sido lido.
+            let cortado = passo == 0 && lida.incompleta;
+            (cortado || duvida && cita_marca(um) || mostra(&lidas, um)).then_some(um)
         });
         textos.extend(ficam.filter(|um| !mostra(&a_vista, um)).cloned());
         textos.retain(|texto| !texto.is_empty());
         let tela = plano::Tela {
             app: lida.app,
             identidade: lida.identidade,
-            janela: self.visivel(&lida.janela, grande || falam[0], &do_campo),
+            janela: self.visivel(&lida.janela, sem_texto || falam[0], &do_campo),
             elementos,
             texto: textos.join("\n"),
         };

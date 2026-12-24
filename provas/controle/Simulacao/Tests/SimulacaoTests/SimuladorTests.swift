@@ -58,6 +58,22 @@ struct SimuladorTests {
         #expect(cena.simulador.aviso == nil)
     }
 
+    @Test("O que faltou numa leitura cortada não conta como feito")
+    func passoNaLeituraCortada() async throws {
+        let entrar = passo("abrir", #"{"clicar": "Abrir"}"#, #"{"aparece": "Senha"}"#)
+        let sair = passo("arquivar", #"{"clicar": "Arquivar"}"#, #"{"some": "Senha"}"#)
+        let cena = try Cena([entrar, sair], entrada)
+        cena.comecar()
+        guard case .passo = try await cena.parada() else { throw Inesperado(cena.simulador.estado) }
+        await cena.mac.incompletar(true)
+        cena.simulador.fiz()
+        while await cena.mac.lidos.count < 3 { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(cena.simulador.feitos == 0)
+        await cena.mac.incompletar(false)
+        _ = try await cena.fazer(entrada + [ItemLido.texto("Senha")])
+        #expect(cena.simulador.feitos == 1)
+    }
+
     @Test("O ok de um app não vale para outro de mesmo nome quando falta uma identidade")
     func okPelaIdentidade() async throws {
         let (falso, soNome) = (AppDoMac(nome: "Correio", identidade: "com.falso.correio"), AppDoMac(nome: "Correio", identidade: nil))
@@ -329,19 +345,24 @@ struct PararTests {
         }
         cena.comecar()
         _ = try await cena.parada()
-        // Na vez da pessoa, a janela continua podendo ser lida.
-        try await soltas(0)
-        cena.simulador.parar()
+        // Na vez da pessoa e num comando novo para o mesmo app, a janela continua podendo ser lida.
+        cena.comecar()
+        _ = try await cena.parada()
         try await soltas(1)
+        cena.simulador.comecar("cuida da agenda", em: agenda)
+        #expect(cena.simulador.estado == .avisoDeEnvio(agenda))
+        try await soltas(2)
+        cena.simulador.parar()
+        try await soltas(3)
         await cena.mac.falhar(true)
         cena.simulador.comecar("cuida da mensagem", em: correio)
         _ = try await cena.parada()
-        try await soltas(2)
+        try await soltas(5)
         await cena.mac.falhar(false)
         cena.simulador.tentarDeNovo()
         _ = try await cena.parada()
         #expect(try await cena.fazer([ItemLido.texto("Lida"), botao("Abrir")]) == .semConfirmacao(motivo: nil))
-        try await soltas(3)
+        try await soltas(6)
 
         let lidos = await cena.mac.lidos.count
         await cena.mac.prenderSoltura(true)

@@ -34,6 +34,7 @@ fn com(janela: &str, itens: &[(&str, &str, &str)], texto: &str) -> Tela {
         elementos: (1..).zip(itens).map(elemento).collect(),
         texto: texto.into(),
         mensagens: vec![],
+        incompleta: false,
     }
 }
 
@@ -866,6 +867,90 @@ async fn provou(some: &str, antes: Tela, depois: Tela) -> bool {
         passo_com("Fechar", "aparece", "Pronto"),
     ];
     feito_o_primeiro(passos, antes, depois).await.provados == 1
+}
+
+fn cortada(tela: Tela) -> Tela {
+    Tela {
+        incompleta: true,
+        ..tela
+    }
+}
+
+#[tokio::test]
+async fn uma_leitura_cortada_so_manda_os_nomes_e_a_seguinte_volta_ao_normal() {
+    let itens = [
+        ("botão", "", "Salvar"),
+        ("campo", "Apelido", "lírio"),
+        ("linha", "", "tulipa"),
+    ];
+    let conta = || com("Conta", &itens, FLOR);
+    let tarefa = nova();
+    for _ in 0..2 {
+        let previa = tarefa.clone().previa(cortada(conta())).await.unwrap();
+        assert_eq!(nomes(&previa), ["Salvar", "[oculto1]", "[oculto2]"]);
+        assert_eq!(previa.elementos[1].detalhe.as_deref(), Some("Apelido"));
+        // O papel da linha também não é um que se conhece.
+        assert_eq!(previa.texto, "[oculto4]");
+        let aviso = "Não consegui ler esta janela até o fim, então não enviei o texto dela.";
+        assert_eq!(previa.aviso.as_deref(), Some(aviso));
+        let inteira = tarefa.clone().previa(conta()).await.unwrap();
+        assert_eq!(nomes(&inteira), ["Salvar", "lírio", "tulipa"]);
+        assert_eq!((inteira.texto.as_str(), inteira.aviso), (FLOR, None));
+    }
+    // Com o jeito de uma senha, nem no título.
+    let titulo = previa(cortada(com("Conta rosa#48", &[], ""))).await;
+    assert_eq!(titulo.janela, "Conta [oculto1]");
+}
+
+#[tokio::test]
+async fn o_que_a_leitura_cortada_leu_ainda_liga_a_regra_e_para_a_tarefa() {
+    let senha = [("campo", "Campo de senha", "")];
+    for lida in [
+        com("Conta", &senha, ""),
+        com("Conta", &[], "Digite sua senha"),
+    ] {
+        let tarefa = nova();
+        tarefa.clone().previa(cortada(lida)).await.unwrap();
+        let seguinte = tarefa.previa(com("Conta", &[], FLOR)).await.unwrap();
+        assert!(seguinte.texto.starts_with("[oculto"));
+        assert_eq!(seguinte.aviso.as_deref(), Some(JANELA));
+    }
+    let frase = previa(cortada(com("Conta", &[], "Frase de recuperação"))).await;
+    assert!(
+        frase
+            .aviso
+            .unwrap()
+            .starts_with("Parei porque esta janela fala de uma frase")
+    );
+}
+
+#[tokio::test]
+async fn o_que_faltou_numa_leitura_cortada_nao_prova_um_passo() {
+    let botoes = [("botão", "", "Arquivar"), ("botão", "", "Fechar")];
+    let notas = |texto: &str| com("Notas", &botoes, texto);
+    // O texto que devia sumir pode só não ter sido lido.
+    assert!(provou(FLOR, notas(FLOR), notas("")).await);
+    assert!(!provou(FLOR, notas(FLOR), cortada(notas(""))).await);
+    // O modelo só viu a marca, e o texto volta inteiro.
+    assert!(!provou("[oculto1]", cortada(notas(FLOR)), notas(FLOR)).await);
+    // O seguinte espera que "Senha" suma, e isso não prova que ela apareceu.
+    let passos = [
+        passo_com("Arquivar", "aparece", "Senha"),
+        passo_com("Fechar", "some", "Senha"),
+    ];
+    let andamento = feito_o_primeiro(passos, notas(""), cortada(notas(""))).await;
+    assert_eq!(andamento.provados, 0);
+    // Um botão que apareceu continua valendo.
+    let passos = [
+        passo_com("Arquivar", "aparece", "Desarquivar"),
+        passo_com("Fechar", "some", "Fechar"),
+    ];
+    let depois = [botoes[1], ("botão", "", "Desarquivar")];
+    let depois = cortada(com("Notas", &depois, ""));
+    assert_eq!(
+        feito_o_primeiro(passos, notas(""), depois).await.provados,
+        1
+    );
 }
 
 #[tokio::test]

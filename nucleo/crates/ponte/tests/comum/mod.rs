@@ -252,6 +252,7 @@ pub fn tela(janela: &str, botoes: &[&str], texto: &str) -> Tela {
         elementos: (1..).zip(botoes).map(elemento).collect(),
         texto: texto.into(),
         mensagens: vec![],
+        incompleta: false,
     }
 }
 

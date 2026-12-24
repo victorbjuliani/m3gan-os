@@ -96,6 +96,7 @@ public final class Simulador {
     /// `comando` é o que a pessoa escreveu ou escolheu, e nunca um texto lido na tela.
     public func comecar(_ comando: String, em app: AppDoMac) {
         trabalho?.cancel()
+        if app != self.app { soltar() }
         (plano, feitos, aviso, medido) = ([], 0, nil, Relatorio())
         (self.app, tarefa, comeco, vezDaPessoa) = (app, nil, .now, nil)
         do {
@@ -219,7 +220,6 @@ public final class Simulador {
             let andamento = try await tarefa.proximo(tela: montada.tela, resposta: resposta)
             resposta = nil
             guardar(andamento)
-            if lida.incompleta { aviso = "Não consegui ler esta janela até o fim, então não enviei o texto dela." }
             switch andamento.agora {
             case .olharDeNovo: continue
             case .esperar:
@@ -282,9 +282,11 @@ public final class Simulador {
         // Tentar de novo é a vez dela.
         if case .falhou = novo { vezDaPessoa = .now }
         medir()
-        soltura = Task { [leitor] in await leitor.soltar() }
+        soltar()
         estado = novo
     }
+
+    private func soltar() { soltura = Task { [leitor] in await leitor.soltar() } }
 
     private func fecharAVez() {
         if let vez = vezDaPessoa { medido.segundosEsperandoAPessoa += Self.desde(vez) }
