@@ -23,6 +23,8 @@ public enum FaltaParaLer: Error, Equatable, CustomStringConvertible {
 public struct AppAberto: Sendable {
     public let pid: Int32
     public let app: AppDoMac
+    /// Onde o app está instalado. `nil` se o macOS não disse.
+    public let pasta: URL?
 
     /// Pela primeira das `formas` que achar algum. Insiste por 1 segundo.
     public static func achar(
@@ -32,7 +34,7 @@ public struct AppAberto: Sendable {
             if let abertos = formas.map(lista).first(where: { !$0.isEmpty }) {
                 guard abertos.count == 1 else { throw FaltaParaLer.doisAbertos }
                 let app = AppDoMac(nome: abertos[0].localizedName ?? "", identidade: abertos[0].bundleIdentifier)
-                return Self(pid: abertos[0].processIdentifier, app: app)
+                return Self(pid: abertos[0].processIdentifier, app: app, pasta: abertos[0].bundleURL)
             }
             try await Task.sleep(for: .milliseconds(200))
         }

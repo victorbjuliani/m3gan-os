@@ -9,9 +9,19 @@ public struct AcessibilidadeDoMac: Acessibilidade {
 
     public init() { NoDoMac.prazoCurto() }
 
-    public static func precisa(_ pid: Int32) -> Bool {
-        let app = NSRunningApplication(processIdentifier: pid)?.bundleURL?.path ?? ""
-        return FileManager.default.fileExists(atPath: app + "/Contents/Frameworks/Electron Framework.framework")
+    /// `nil` se não dá para saber.
+    public static func precisa(_ aberto: AppAberto) -> Bool? {
+        let electron = aberto.pasta?.appendingPathComponent("Contents/Frameworks/Electron Framework.framework")
+        return electron.map { FileManager.default.fileExists(atPath: $0.path) }
+    }
+
+    /// Liga o ajuste se o app precisa dele. Sem saber, não mexe, e quem lê diz que pode faltar algo.
+    public static func ligar(_ aberto: AppAberto, com ajustes: Ajustes<Self>) throws -> Ajuste {
+        switch precisa(aberto) {
+        case true?: try ajustes.ligar(em: aberto.pid)
+        case false?: .semNecessidade
+        case nil: .semResposta
+        }
     }
 
     public func processo(_ pid: Int32) -> Processo? {
