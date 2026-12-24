@@ -4,6 +4,7 @@ import PackageDescription
 let package = Package(
     name: "ProvaControle",
     platforms: [.macOS("26.0")],
+    products: [.library(name: "Leitura", targets: ["Leitura"])],
     targets: [
         // Só tipos, sem framework da Apple: compila também no Linux.
         .target(name: "Leitura"),

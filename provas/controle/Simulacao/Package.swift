@@ -1,0 +1,19 @@
+// swift-tools-version: 6.1
+import PackageDescription
+
+// Rode o `mac/ponte.sh` antes: a parte comum vem do pacote do app. Fica num pacote separado para
+// a leitura do Mac não depender da ponte.
+let package = Package(
+    name: "Simulacao",
+    platforms: [.macOS("26.0")],
+    dependencies: [.package(name: "ProvaControle", path: ".."), .package(path: "../../../mac")],
+    targets: [
+        // Sem framework só da Apple: compila também no Linux.
+        .target(
+            name: "Simulacao",
+            dependencies: [
+                .product(name: "Leitura", package: "ProvaControle"), .product(name: "M3ganNucleo", package: "mac"),
+            ]),
+        .testTarget(name: "SimulacaoTests", dependencies: ["Simulacao"]),
+    ]
+)

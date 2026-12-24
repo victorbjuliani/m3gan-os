@@ -6,8 +6,9 @@ App de medição da [issue 24](https://github.com/victorbjuliani/m3gan-os/issues
 - `Sources/Percurso`: percorre a janela na ordem da tela, dá a cada campo o rótulo dele e faz as contagens. Não usa framework da Apple.
 - `Sources/LeituraNoMac`: lê a janela da frente de um app pela API de Acessibilidade.
 - `Sources/ContarJanela`: o programa que lê uma janela e grava só números.
+- `Simulacao/`: um pacote à parte, com a simulação do plano. Ela mostra o que seria feito, e quem faz os passos é a pessoa.
 
-A simulação do plano é a [issue 102](https://github.com/victorbjuliani/m3gan-os/issues/102).
+A regra da senha ([issue 101](https://github.com/victorbjuliani/m3gan-os/issues/101)) ainda não entrou. Até lá, a simulação só aceita janelas inventadas nos testes, e nada liga uma tela de verdade a um modelo.
 
 O conteúdo de um campo de senha não tem lugar nesses tipos: o item diz só que o campo existe e onde está.
 
@@ -74,4 +75,11 @@ Na raiz do repositório, no Linux:
 docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD":/w -w /w/provas/controle swift:6.1-noble swift test
 ```
 
-No Mac, `swift test --package-path provas/controle` roda também a leitura de uma janela de teste, e precisa da permissão de Acessibilidade. As janelas e os monitores dos testes são inventados.
+A simulação usa a parte comum, então o `ponte.sh` roda antes:
+
+```sh
+mac/ponte.sh
+docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD":/w -w /w/provas/controle/Simulacao swift:6.1-noble swift test
+```
+
+No Mac, `swift test --package-path provas/controle` roda também a leitura de uma janela de teste, e precisa da permissão de Acessibilidade. As janelas, os apps, os teclados e os monitores dos testes são inventados, e nenhum teste usa a rede.

@@ -87,6 +87,8 @@ impl From<Passo> for PassoDoPlano {
 pub struct Andamento {
     pub agora: Agora,
     pub faltam: Vec<PassoDoPlano>,
+    /// Quantos passos da tarefa já tiveram o efeito visto na tela.
+    pub provados: u32,
 }
 
 #[derive(uniffi::Enum)]
@@ -99,6 +101,8 @@ pub enum Agora {
     Agir {
         liberado: Arc<PassoLiberado>,
         passo: PassoDoPlano,
+        /// O elemento em que o passo mexe, só para mostrar.
+        alvo: Option<Elemento>,
     },
     /// Mostre o motivo à pessoa. O sim dela ainda não libera o passo.
     Confirmar {
@@ -311,7 +315,12 @@ impl TarefaEmAndamento {
             dentro.no_meio = false;
             let agora = agora?;
             let faltam = dentro.tarefa.passos().cloned().map(Into::into).collect();
-            Ok(Andamento { agora, faltam })
+            let provados = dentro.tarefa.provados().len() as u32;
+            Ok(Andamento {
+                agora,
+                faltam,
+                provados,
+            })
         };
         fora_da_tela(&cancelamento, proximo).await
     }
@@ -357,11 +366,15 @@ impl Dentro {
                 let liberado = Arc::new(PassoLiberado {
                     numero,
                     acao: passo.acao.clone(),
-                    alvo,
+                    alvo: alvo.clone(),
                     controle,
                 });
                 let passo = passo.into();
-                Agora::Agir { liberado, passo }
+                Agora::Agir {
+                    liberado,
+                    passo,
+                    alvo,
+                }
             }
             Volta::Confirmar(passo, alvo, motivo) => Agora::Confirmar {
                 pergunta: self.perguntar(Pergunta::Confirmar),

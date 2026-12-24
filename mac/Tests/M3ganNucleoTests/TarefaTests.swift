@@ -49,7 +49,7 @@ struct TarefaTests {
         #expect(plano.faltam.map(\.intencao) == ["abrir a mensagem"])
         #expect(plano.faltam[0].acao == .clicar("Abrir"))
 
-        guard case .agir(let liberado, let passo) = try await tarefa.proximo(tela: entrada).agora
+        guard case .agir(let liberado, let passo, _) = try await tarefa.proximo(tela: entrada).agora
         else { throw Inesperado() }
         #expect(passo.intencao == "abrir a mensagem")
         let execucao = try liberado.tirar()
@@ -66,7 +66,7 @@ struct TarefaTests {
     func semLimite() async throws {
         let tarefa = try tarefa(provedor(.responder, abrir), limiteDaConferencia: nil)
         _ = try await tarefa.proximo(tela: tela(["Abrir"]))
-        guard case .agir(let liberado, _) = try await tarefa.proximo(tela: tela(["Abrir"])).agora
+        guard case .agir(let liberado, _, _) = try await tarefa.proximo(tela: tela(["Abrir"])).agora
         else { throw Inesperado() }
         _ = try liberado.tirar()
         let fim = try await assentar(tarefa, tela(["Abrir"], texto: "Lida"))
@@ -77,7 +77,7 @@ struct TarefaTests {
     func falhaNoFim() async throws {
         let tarefa = try tarefa(provedor(.recusarChave, abrir))
         _ = try await tarefa.proximo(tela: tela(["Abrir"]))
-        guard case .agir(let liberado, _) = try await tarefa.proximo(tela: tela(["Abrir"])).agora
+        guard case .agir(let liberado, _, _) = try await tarefa.proximo(tela: tela(["Abrir"])).agora
         else { throw Inesperado() }
         _ = try liberado.tirar()
         guard case .semConfirmacao(let motivo) =
@@ -133,7 +133,7 @@ struct TarefaTests {
     func passoCancelado() async throws {
         let tarefa = try tarefa(provedor(.responder, abrir))
         _ = try await tarefa.proximo(tela: tela(["Abrir"]))
-        guard case .agir(let liberado, _) = try await tarefa.proximo(tela: tela(["Abrir"])).agora
+        guard case .agir(let liberado, _, _) = try await tarefa.proximo(tela: tela(["Abrir"])).agora
         else { throw Inesperado() }
         try tarefa.cancelar()
         #expect(throws: ErroCerebro.Cancelado) { try liberado.tirar() }
@@ -144,7 +144,7 @@ struct TarefaTests {
         let tarefa = try tarefa(provedor(.responder, abrir))
         let execucao = Task {
             _ = try await tarefa.proximo(tela: tela(["Abrir"]))
-            guard case .agir(let liberado, _) = try await tarefa.proximo(tela: tela(["Abrir"])).agora
+            guard case .agir(let liberado, _, _) = try await tarefa.proximo(tela: tela(["Abrir"])).agora
             else { throw Inesperado() }
             withUnsafeCurrentTask { $0?.cancel() }
             return try liberado.tirar()
@@ -162,7 +162,7 @@ struct TarefaTests {
         let provedor = try provedor(.responderDepois, abrir)
         let tarefa = try tarefa(provedor)
         _ = try await tarefa.proximo(tela: tela(["Abrir"]))
-        guard case .agir(let liberado, _) = try await tarefa.proximo(tela: tela(["Abrir"])).agora
+        guard case .agir(let liberado, _, _) = try await tarefa.proximo(tela: tela(["Abrir"])).agora
         else { throw Inesperado() }
         _ = try liberado.tirar()
         let lida = tela(["Abrir"], texto: "Lida")
