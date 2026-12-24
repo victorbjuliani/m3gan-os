@@ -27,7 +27,7 @@ Libere só o arquivo baixado da página do passo 1. A Apple explica essa libera�
 1. Em Ajustes do Sistema > Privacidade e Segurança, abra **Acessibilidade**.
 2. Clique em **+**, escolha o `ContarJanela` em Aplicativos e deixe a chave dele ligada.
 
-Não ligue o Terminal, mesmo que o app cite o nome dele num aviso. A permissão do Terminal valeria para tudo o que rodasse nele.
+Não ligue o Terminal. A permissão do Terminal valeria para tudo o que rodasse nele.
 
 ## 4. Contar
 
@@ -64,7 +64,7 @@ Rode `open ~/Library/"Application Support/M3gan OS Contagem"` e anexe os arquivo
 
 ## 6. Remover
 
-Rode `contar` uma última vez, com qualquer app aberto, para desligar um ajuste que tenha sobrado. Depois de mandar os arquivos, cole no Terminal:
+Rode `contar` uma última vez, com qualquer app aberto, para desligar um ajuste que tenha sobrado. Depois de mandar os arquivos, cole no Terminal, antes de apagar o app à mão:
 
 ```sh
 tccutil reset All io.github.victorbjuliani.m3gan-os.prova-contagem

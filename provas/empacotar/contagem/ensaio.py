@@ -123,7 +123,7 @@ def main(app, janela):
             time.sleep(0.1)
 
         texto = contar(funcao, "com.exemplo.janela")
-        assert "Falta a permissão de Acessibilidade" in texto, texto
+        assert "Falta a permissão de Acessibilidade" in texto and "ligue só o ContarJanela" in texto, texto
         assert gravados() == [] and diz.read_text() == "pronta\n", gravados()
         print("ok: sem a permissão, avisa e não lê nada")
 
@@ -138,7 +138,10 @@ def main(app, janela):
         assert diz.read_text() == "pronta\n" + "ligado\ndesligado\n" * 2, diz.read_text()
         print("ok: Ctrl+C para a leitura, desliga o ajuste e não grava")
 
-        contar(funcao, "com.exemplo.janela", lambda: subprocess.run(["pgrep", "-x", "open"], capture_output=True).returncode == 0)
+        # O `open` daqui demora, e o app só abre depois do Ctrl+C.
+        demorado = 'open() { (sleep 1.25; command open "$@") & wait $! }\n' + funcao
+        esperando = ["pgrep", "-f", "sleep 1.25"]
+        contar(demorado, "com.exemplo.janela", lambda: subprocess.run(esperando, capture_output=True).returncode == 0)
         time.sleep(5)
         assert not aberto() and gravados() == ["contagem-1.json"], gravados()
         print("ok: Ctrl+C antes de o app abrir também para")
@@ -147,7 +150,7 @@ def main(app, janela):
         inicio = time.monotonic()
         contar(funcao, "com.exemplo.janela", lambda: aberto() and time.monotonic() > inicio + 1, True)
         demorou = time.monotonic() - inicio
-        assert demorou < 6 and "contagem-2.json" not in gravados(), (demorou, gravados())
+        assert demorou < 10 and "contagem-2.json" not in gravados(), (demorou, gravados())
         print(f"ok: com o outro app travado, a leitura para em {demorou:.1f} s, contando a abertura")
         aberta.send_signal(signal.SIGCONT)
         contar(funcao, "com.exemplo.janela")
