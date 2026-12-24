@@ -60,6 +60,8 @@ pub(crate) struct Mascara {
     numeros: HashMap<u64, usize>,
     /// O app, a identidade dele e o título de cada janela que já falou de segredo nesta tarefa.
     ligadas: HashSet<(String, String, String)>,
+    /// Se a regra já valeu em alguma leitura desta tarefa.
+    ja_escondeu: bool,
 }
 
 impl Mascara {
@@ -127,7 +129,6 @@ impl Mascara {
         }
         let grande = conteudo > TETO;
         let lidas = frases(&elementos, &textos.join("\n"));
-        let na_janela = self.na_janela(lidas, somem, grande);
 
         let mut falam = vec![false; textos.len()];
         falam[0] = titulo_fala;
@@ -218,7 +219,12 @@ impl Mascara {
             _ => escondeu.contains(&true).then_some(MENSAGEM),
         };
         let a_vista = frases(&elementos, &textos.join("\n"));
-        textos.extend(na_janela.into_iter().filter(|um| !mostra(&a_vista, um)));
+        // Com a regra ligada numa leitura e desligada na outra, o mesmo texto ganha outra marca. Na
+        // dúvida, o que o plano cita com uma marca continua na janela.
+        self.ja_escondeu |= grande || falam.contains(&true);
+        let duvida = |um: &String| self.ja_escondeu && junto(um).contains(" oculto ");
+        let ficam = somem.iter().filter(|um| duvida(um) || mostra(&lidas, um));
+        textos.extend(ficam.filter(|um| !mostra(&a_vista, um)).cloned());
         textos.retain(|texto| !texto.is_empty());
         let tela = plano::Tela {
             app: lida.app,
@@ -228,25 +234,6 @@ impl Mascara {
             texto: textos.join("\n"),
         };
         Ok((tela, aviso))
-    }
-
-    /// Dos textos que o plano espera ver sumir, os que ainda estão na janela. O plano pode citar uma
-    /// marca, então vale também a tela como ela iria sem a regra. Na dúvida, o texto continua lá.
-    fn na_janela(&mut self, mut lidas: Vec<String>, somem: &[String], grande: bool) -> Vec<String> {
-        if !grande && somem.iter().any(|um| tem_marca(um)) {
-            let nada = DosCampos::default();
-            let sem_regra = lidas.iter().map(|frase| {
-                let linhas = frase.split_inclusive('\n');
-                linhas
-                    .map(|linha| self.visivel(linha, false, &nada))
-                    .collect()
-            });
-            let sem_regra: Vec<String> = sem_regra.collect();
-            lidas.extend(sem_regra);
-        }
-        let somem = somem.iter();
-        let ficam = somem.filter(|um| grande && tem_marca(um) || mostra(&lidas, um));
-        ficam.cloned().collect()
     }
 
     /// O nome ou o texto que vai, sem os formatos conhecidos nem o que saiu de um campo. Com a
@@ -334,10 +321,10 @@ struct DosCampos {
 
 impl DosCampos {
     fn guardar(&mut self, campo: &Elemento) {
-        self.guardado += campo.nome.len();
-        if self.guardado > TETO {
+        if self.guardado + campo.nome.len() > TETO {
             return;
         }
+        self.guardado += campo.nome.len();
         let baixo = campo.nome.to_lowercase();
         let todas: Vec<_> = palavras(&baixo).map(|onde| &baixo[onde]).collect();
         let sozinhas = todas.chunks(1).filter(|_| de_segredo(campo));

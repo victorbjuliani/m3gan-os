@@ -10,6 +10,7 @@ use m3gan_ponte::{
     Agora, Andamento, Escolha, Mensagem, Previa, RespostaDaPessoa, TarefaEmAndamento, Tela,
 };
 use plano::Elemento;
+use tokio::task::JoinSet;
 use tokio::time::sleep;
 
 const ABRIR: &str = r#"{"intencao": "abrir a mensagem", "acao": {"clicar": "Abrir"}, "efeito": {"aparece": "Lida"}}"#;
@@ -338,7 +339,7 @@ async fn o_que_saiu_de_um_campo_sai_dos_nomes_e_do_titulo() {
         assert!(if sai { marca } else { visto == nome }, "{rotulo}: {visto}");
     }
     // Os campos de senha são procurados mesmo depois de outros encherem o espaço.
-    let cheio = "flor ".repeat(14_000);
+    let cheio = "x".repeat(64 * 1024);
     let itens = [
         ("campo", "Notas", cheio.as_str()),
         ("campo", "Senha", FLOR),
@@ -346,20 +347,32 @@ async fn o_que_saiu_de_um_campo_sai_dos_nomes_e_do_titulo() {
     ];
     let vista = previa(com("Conta", &itens, "")).await;
     assert_eq!(nomes(&vista)[2], "Copiar [oculto 2]");
-    // Entre os que não são de senha, a soma vai até 64 KB.
-    for (bytes, sai) in [
-        (64 * 1024 - FLOR.len(), true),
-        (64 * 1024 - FLOR.len() + 1, false),
+    // A soma vai até 64 KB. O campo que não cabe não gasta o espaço dos seguintes.
+    let cabe = 64 * 1024 - FLOR.len();
+    for (rotulo, tamanhos, sai) in [
+        ("Notas", [cabe, 0], true),
+        ("Notas", [cabe, 1], false),
+        ("Notas", [70_000, cabe], true),
+        ("Token", [70_000, 70_000], true),
     ] {
-        let cheio = "x".repeat(bytes);
+        let cheios = tamanhos.map(|bytes| "x".repeat(bytes));
         let itens = [
-            ("campo", "Notas", cheio.as_str()),
-            ("campo", "Nome", FLOR),
+            ("campo", rotulo, cheios[0].as_str()),
+            ("campo", rotulo, cheios[1].as_str()),
+            (
+                "campo",
+                if rotulo == "Token" { "Senha" } else { "Nome" },
+                FLOR,
+            ),
             ("botão", "", "Copiar margarida"),
             ("botão", "", "Senha"),
         ];
         let vista = previa(com("Conta", &itens, "")).await;
-        assert_eq!(nomes(&vista)[2] != "Copiar margarida", sai, "{bytes}");
+        assert_eq!(
+            nomes(&vista)[3] != "Copiar margarida",
+            sai,
+            "{rotulo} {tamanhos:?}"
+        );
     }
     // Um conteúdo de até duas letras apagaria nomes à toa.
     let itens = [("campo", "Senha", "de"), ("botão", "", "Termos de uso")];
@@ -395,11 +408,13 @@ async fn a_regra_continua_ligada_naquela_janela() {
         assert_eq!(texto == FLOR, vai, "{app} {identidade:?}: {texto}");
     }
     // A identidade que só chega depois.
-    let mut sem = com("Início", &[("botão", "", "Mudar senha")], "");
-    sem.identidade = None;
-    ler(sem).await;
-    let texto = ler(de("Notas", Some("com.exemplo.notas"), "Início")).await;
-    assert_ne!(texto, FLOR);
+    for (janela, identidade) in [("Início", None), ("Ajuda", Some("  ".to_owned()))] {
+        let mut sem = com(janela, &[("botão", "", "Mudar senha")], "");
+        sem.identidade = identidade;
+        ler(sem).await;
+        let texto = ler(de("Notas", Some("com.exemplo.notas"), janela)).await;
+        assert_ne!(texto, FLOR, "{janela}");
+    }
     assert_eq!(ler(de("Agenda", None, "Início")).await, FLOR);
     // Em outra tarefa, começa de novo.
     assert_eq!(previa(com("Entrar", &[], FLOR)).await.texto, FLOR);
@@ -750,6 +765,7 @@ async fn provou(some: &str, antes: Tela, depois: Tela) -> bool {
 async fn o_que_a_regra_escondeu_nao_vale_como_sumido() {
     let nota = "Nota da Ana";
     let pedido = "Pedido [oculto 1]";
+    let fatura = "Fatura [oculto 1] de 2024";
     let botoes = [("botão", "", "Arquivar"), ("botão", "", "Fechar")];
     let com_item = |item: (&'static str, &'static str, &'static str), senha: bool| {
         let mut itens = [botoes[0], botoes[1], item].to_vec();
@@ -762,6 +778,8 @@ async fn o_que_a_regra_escondeu_nao_vale_como_sumido() {
         ..com("Entrada", &botoes, "")
     };
     let grande = format!("{nota}\n{}", "oi ".repeat(30_000));
+    // Cada caso espera mais de um segundo, e por isso andam juntos.
+    let mut casos = JoinSet::new();
     for (some, antes, depois) in [
         (
             nota,
@@ -831,13 +849,60 @@ async fn o_que_a_regra_escondeu_nao_vale_como_sumido() {
             com_item(("link", "de 482913", "Nota"), false),
             com_item(("link", "de 482913", "Nota"), true),
         ),
+        // O detalhe ou a mesma linha muda o que se esconde.
+        (
+            fatura,
+            com_item(("linha", "Cartão da Ana", "Fatura 482913 de 2024"), false),
+            com_item(("linha", "Cartão da Ana", "Fatura 482913 de 2024"), true),
+        ),
+        (
+            fatura,
+            com_item(("link", "Cartão da Ana", "Fatura 482913 de 2024"), false),
+            com_item(("link", "Cartão da Ana", "Fatura 482913 de 2024"), true),
+        ),
+        (
+            pedido,
+            com_item(("linha", "Código", "Pedido 482913: aberto"), false),
+            com_item(("linha", "Código", "Pedido 482913: aberto"), true),
+        ),
+        (
+            "[oculto 1] às 10:30",
+            com_item(("célula", "Código", "482913 às 10:30"), false),
+            com_item(("célula", "Código", "482913 às 10:30"), true),
+        ),
+        (
+            pedido,
+            com("Notas", &botoes, "Pedido 482913"),
+            com("Notas", &botoes, "Pedido 482913 senha: rosa"),
+        ),
+        // Sem os colchetes, e com a regra que só valia antes, porque o texto era grande demais.
+        (
+            "Pedido oculto 1",
+            com("Notas", &botoes, "Pedido 482913"),
+            com("Notas", &botoes, "Pedido 482913\nDigite sua senha"),
+        ),
+        (
+            "[oculto 1]",
+            com("Notas", &botoes, &grande),
+            com("Notas", &botoes, nota),
+        ),
     ] {
-        assert!(!provou(some, antes, depois).await, "{some}");
+        casos.spawn(async move { (some, false, provou(some, antes, depois).await) });
     }
-    // Sumiu mesmo, com a marca ou sem ela.
-    let com_pedido = com("Notas", &botoes, "Pedido 482913");
-    let sem_pedido = com("Notas", &botoes, "Pedido 777777\nDigite sua senha");
-    assert!(provou(pedido, com_pedido, sem_pedido).await);
+    // Sumiu mesmo. Com a marca, só vale se a regra nunca foi ligada: na dúvida, ele continua lá.
+    for (depois, vale) in [
+        ("Pronto", true),
+        ("Pedido 777777", true),
+        ("Digite sua senha", false),
+    ] {
+        let antes = com("Notas", &botoes, "Pedido 482913");
+        let depois_dele = com("Notas", &botoes, depois);
+        casos.spawn(async move { (depois, vale, provou(pedido, antes, depois_dele).await) });
+    }
+    while let Some(caso) = casos.join_next().await {
+        let (qual, esperado, veio) = caso.unwrap();
+        assert_eq!(veio, esperado, "{qual}");
+    }
     // Outra palavra que começa igual não é o texto do plano.
     let anabela = com("Notas", &botoes, "Anabela\nDigite sua senha");
     assert!(provou("Ana", com("Notas", &botoes, "Ana"), anabela).await);
@@ -858,6 +923,39 @@ async fn o_que_a_regra_escondeu_nao_vale_como_sumido() {
         let depois = com("Notas", &botoes, depois);
         assert!(provou(nota, com("Notas", &botoes, nota), depois).await);
     }
+}
+
+#[tokio::test]
+async fn a_duvida_sobre_uma_marca_nao_pede_planos_sem_fim() {
+    let passo = r#"{"intencao": "arquivar", "acao": {"clicar": "Arquivar"}, "efeito": {"some": "Pedido [oculto 1]"}}"#;
+    let (tarefa, modelo) = tarefa("arquiva", (0..30).map(|_| plano(&[passo])).collect());
+    let ler = |texto: &str| {
+        com(
+            "Notas",
+            &[("botão", "", "Arquivar"), ("botão", "", "Senha")],
+            texto,
+        )
+    };
+    let mut resposta = None;
+    let mut feitos = 0;
+    // O texto some a cada passo, e a tarefa nunca tem a prova.
+    let fim = loop {
+        assert!(feitos < 20, "a tarefa não para");
+        let tela = ler(&format!("Leitura {feitos}"));
+        match seguir(&tarefa, &tela, resposta.take()).await.agora {
+            Agora::Agir { liberado, .. } => {
+                liberado.tirar_se(false).unwrap();
+                feitos += 1;
+            }
+            Agora::Confirmar { pergunta, .. } => {
+                let escolha = Escolha::Sim;
+                resposta = Some(RespostaDaPessoa { pergunta, escolha });
+            }
+            outro => break outro,
+        }
+    };
+    assert!(matches!(fim, Agora::Parar { .. }), "veio {}", nome(&fim));
+    assert_eq!((feitos, modelo.pedidos.lock().unwrap().len()), (2, 2));
 }
 
 #[tokio::test]
