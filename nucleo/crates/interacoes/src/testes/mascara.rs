@@ -697,6 +697,30 @@ fn o_rotulo_de_um_campo_conta_com_uma_palavra_so() {
         "userpwd",
         "CC nº",
         "CC número",
+        "CC nr",
+        "CC nro",
+        "CC nbr",
+        "cvvdocartao",
+        "validadedocartao",
+        "validadedoscartoes",
+        "cartãodecrédito",
+        "digiteocodigo",
+        "meussegredos",
+        "secretaccesskey",
+        "keycode",
+        "accesskeypin",
+        "alterarsenha",
+        "alteresenha",
+        "confirmacaodesenha",
+        "jwttoken",
+        "webhooksecret",
+        "senhadasecretaria",
+        "desenharsenha",
+        "resenhasenha",
+        "Secretariasenha",
+        "secretarysecret",
+        "tokenizarsenha",
+        "Senha da secretária",
         "númerocartão",
         "Cards",
         "clientsecrets",
@@ -720,9 +744,9 @@ fn o_rotulo_de_um_campo_conta_com_uma_palavra_so() {
         "Dados\nCartão",
         "Dados\ndo cartão\nde crédito",
     ];
-    let juntos = "acesso deacesso credito debito seguranca verificacao access activation api atual \
+    let juntos = "backup cvc cvv digite mestra mfa privada master signing refresh repita acesso deacesso credito debito seguranca verificacao access activation api atual \
                   auth client confirm confirma confirmar confirmation confirme credit current da do \
-                  debit id info license login meu minha my new nova novo num number numero old otp pin \
+                  debit id info license login meu minha my new nova novo num number numero número old otp pin \
                   pix private recovery repetir security session sms ssh sua user usuario \
                   verification wifi";
     let colados: Vec<_> = juntos.split(' ').map(|um| format!("{um}code")).collect();
@@ -784,6 +808,8 @@ fn o_rotulo_de_um_campo_conta_com_uma_palavra_so() {
         "Resenha",
         "Escreva sua resenha",
         "Desenhar",
+        "Desenhar e resenha",
+        "Redesenhar",
         "Desenhado por",
         "Codec",
         "Video codec",
@@ -793,6 +819,9 @@ fn o_rotulo_de_um_campo_conta_com_uma_palavra_so() {
         "Hotkey",
         "Keypad",
         "Tokenizer",
+        "Tokenizar",
+        "Tokenização",
+        "Tokenised",
         "Secretary",
         "Wildcard",
         "Scorecard",
