@@ -448,6 +448,8 @@ fn escrever_se_prova_pelo_valor_lido_de_volta() {
         ("...", None, false),
         ("🎉", None, false),
         ("🎉", Some("🎉"), true),
+        ("🎉", Some("Oi 🎉"), true),
+        ("sala 5", Some("Na sala 5, às dez"), true),
         ("-5", Some("5"), false),
     ] {
         assert_eq!(
@@ -476,6 +478,126 @@ fn escrever_se_prova_pelo_valor_lido_de_volta() {
         "Ana",
     );
     assert!(!escreveu("Ana", 0, &antes, &outro));
+}
+
+/// O campo pôs a máscara no que foi escrito. Um número a mais, a menos ou fora do lugar é outro.
+#[test]
+fn escrever_se_prova_com_a_mascara_do_campo() {
+    let com = |valor| tela(vec![elemento("campo", "Valor", Some(valor))], "");
+    for (texto, valor, esperado) in [
+        ("11987654321", "(11) 98765-4321", true),
+        ("11987654321", " (11)98765-4321 ", true),
+        ("12345678901", "123.456.789-01", true),
+        ("12345678000190", "12.345.678/0001-90", true),
+        ("24122026", "24/12/2026", true),
+        ("01310100", "01310-100", true),
+        ("1950", "R$ 1.950", true),
+        ("1950,00", "R$ 1.950,00", true),
+        ("1950.00", "US$1,950.00", true),
+        ("R$ 1950,00", "R$ 1.950,00", true),
+        ("1950", "€ 1 950", true),
+        ("1950", "£1,950", true),
+        ("1950", " R$ 1.950", true),
+        ("R$ 1950", "R$1.950", true),
+        ("1950", "$1,950", true),
+        ("1950", "US$1,950", true),
+        ("1950", "€ 1,950", true),
+        ("1950", "€ 1.950", true),
+        ("1950", "1.950", true),
+        ("1950", "1\u{a0}950", true),
+        ("1950", "€ 1\u{202f}950", true),
+        ("1234567", "R$ 1.234.567", true),
+        ("R$ 1.950,00", "R$ 1.950,00", true),
+        ("1.950,00", "R$ 1.950,00", true),
+        ("US$ 1,950.00", "US$ 1,950.00", true),
+        ("1\u{a0}950", "1\u{a0}950", true),
+        ("123456", "R$ 123.456", true),
+        ("(11) 98765-4321", "(11) 98765-4321", true),
+        ("0,50", "R$ 0,50", true),
+        ("0500", "R$ 0500", true),
+        ("1950", "R$ 1950", true),
+        ("-5", "-5", true),
+        ("1133334444", "(11) 3333-4444", true),
+        ("5551234567", "(555) 123-4567", true),
+        ("987654321", "98765-4321", true),
+        ("33334444", "3333-4444", true),
+        ("123456789", "12.345.678-9", true),
+        ("241226", "24/12/26", true),
+        ("1227", "12/27", true),
+        ("1234567812345678", "1234 5678 1234 5678", true),
+        // A mais, a menos e trocado de lugar.
+        ("11987654321", "(11) 98765-43210", false),
+        ("11987654321", "(11) 98765-432", false),
+        ("11987654321", "(11) 98765-4312", false),
+        ("11987654321", "tel (11) 98765-4321", false),
+        ("11987654321", "+55 (11) 98765-4321", false),
+        // O valor é outro.
+        ("1950", "19.50", false),
+        ("1950", "19,50", false),
+        ("1950", "19 50", false),
+        ("1950", "19:50", false),
+        ("950", ".9 50", false),
+        ("950", ".950", false),
+        ("5", "5 (cinco)", false),
+        ("950123", ".950.123", false),
+        ("12345", "1.2345", false),
+        ("12345678", "1.2345.678", false),
+        ("1,227", "12/27", false),
+        ("US$ 100", "US$ 1000", false),
+        ("5", "(5)", false),
+        ("1950", "R$ 1 950", false),
+        ("1950", "$ 1.950", false),
+        ("24122026", "R$ 24/12/2026", false),
+        ("5", "-5", false),
+        ("5", "15", false),
+        ("1950", "(1950)", false),
+        ("1950", "19501", false),
+        ("1950", "1950,00", false),
+        ("11987654321", "+55 11987654321", false),
+        ("1198765", "(11) 9-8765", false),
+        // Dois sinais, grupo de mais ou de menos, zero na frente e decimal com vírgula.
+        ("1234567", "1.234,567", false),
+        ("1950000", "R$ 1.950,000", false),
+        ("1950000", "1 950,000", false),
+        ("1950123", "1950.123", false),
+        ("0500", "0.500", false),
+        ("0950", "R$ 0.950", false),
+        ("5899", "R$ 5,899", false),
+        ("5899", "5,899", false),
+        ("1000.500", "1.000.500", false),
+        ("1950,500", "US$ 1,950,500", false),
+        ("1,234567", "$ 1,234.567", false),
+        // Outra moeda.
+        ("US$ 100", "R$ 100", false),
+        ("R$ 100", "US$ 100", false),
+        ("€ 1950", "$ 1,950", false),
+        ("$ 100", "US$ 100", false),
+        ("R$ 1950", "1.950", false),
+        ("R$ 100", "R$ 1000", false),
+        ("R$ 1", "R$ 1.950", false),
+        ("R$ 24122026", "24/12/2026", false),
+        ("1950", "R$ 1.950,00", false),
+        ("1950", ".19 50", false),
+        ("1,5", "15", false),
+        ("1.950", "1950", false),
+        ("12", "1/2", false),
+        ("123", "12/3", false),
+        ("123", "1/23", false),
+        ("12", "1-2", false),
+        ("1234", "-12-34", false),
+        ("55", "(5 5)", false),
+        ("1950", "1.950R$", false),
+        ("1950", "••••", false),
+        // Sem número, não há máscara.
+        ("Ana", "A na", false),
+        ("Eva Lima", "(Eva) Lima", false),
+    ] {
+        let resposta = escreveu(texto, 0, &com(""), &com(valor));
+        assert_eq!(resposta, esperado, "{texto} {valor}");
+        // O que já estava formatado no campo também vale.
+        let resposta = escreveu(texto, 0, &com(valor), &com(valor));
+        assert_eq!(resposta, esperado, "{texto} {valor} já estava");
+    }
 }
 
 /// Entre campos de mesmo nome, vale o da mesma posição, e não um que já tinha o texto.

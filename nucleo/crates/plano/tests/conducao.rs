@@ -1148,7 +1148,7 @@ async fn o_relogio_que_anda_nao_e_o_resultado() {
     assert_eq!(rumo, "confirmar: descer [sem efeito: clicar no 1]");
 }
 
-/// O campo formatou o telefone, ou escondeu a senha. A tela mudou, e nada disso é dito errado.
+/// O campo cortou o telefone, ou escondeu a senha. A tela mudou, e nada disso é dito errado.
 #[tokio::test]
 async fn um_campo_que_muda_o_texto_nao_conta_como_tela_parada() {
     let escrever = |item: u32| {
@@ -1156,7 +1156,7 @@ async fn um_campo_que_muda_o_texto_nao_conta_como_tela_parada() {
         acao("preencher", &escrever)
     };
     let a = entrada("");
-    let depois = tela("Entrada", &["Abrir | 11 987", "Enviar", "Senha | •••"], "");
+    let depois = tela("Entrada", &["Abrir | 1198", "Enviar", "Senha | •••"], "");
     for (item, com_sim) in [(1, false), (3, true)] {
         let mut cena = cena(&[escrever(item), rolar(), "x".into()]);
         cena.seguir(&a).await;
@@ -1173,7 +1173,7 @@ async fn um_campo_que_muda_o_texto_nao_conta_como_tela_parada() {
     let mut cena = cena(&[escrever(1), escrever(1)]);
     cena.seguir(&a).await;
     assert_eq!(cena.seguir(&depois).await, "agir: preencher");
-    let outra = tela("Entrada", &["Abrir | 1 1987", "Enviar", "Senha"], "");
+    let outra = tela("Entrada", &["Abrir | 119", "Enviar", "Senha"], "");
     let parou =
         "parar: Tentei de dois jeitos e não consegui avançar. Parei neste passo: preencher.";
     assert_eq!(cena.seguir(&outra).await, parou);
@@ -1183,6 +1183,31 @@ async fn um_campo_que_muda_o_texto_nao_conta_como_tela_parada() {
     assert_eq!(cena.seguir(&depois).await, "agir: descer");
     let parou = "parar: Parei porque não consegui planejar esta tarefa.";
     assert_eq!(cena.seguir(&outra).await, parou);
+}
+
+/// Telefone e CPF seguidos, cada um com a máscara do campo, são dois campos preenchidos.
+#[tokio::test]
+async fn dois_campos_com_mascara_seguidos_nao_param_a_tarefa() {
+    let escrever = |item: u32, texto: &str| {
+        let escrever = format!(r#"{{"escrever": {{"item": {item}, "texto": "{texto}"}}}}"#);
+        acao("preencher", &escrever)
+    };
+    let respostas = [
+        escrever(1, "11987654321"),
+        escrever(2, "12345678901"),
+        fim(),
+    ];
+    let mut cena = cena(&respostas);
+    let itens = [
+        ["Telefone", "CPF"],
+        ["Telefone | (11) 98765-4321", "CPF"],
+        ["Telefone | (11) 98765-4321", "CPF | 123.456.789-01"],
+    ];
+    let telas = itens.map(|itens| tela("Cadastro", &itens, ""));
+    assert_eq!(cena.seguir(&telas[0]).await, "agir: preencher");
+    assert_eq!(cena.seguir(&telas[1]).await, "agir: preencher");
+    assert_eq!(cena.seguir(&telas[2]).await, "conferir true");
+    assert_eq!(cena.conducao.historia(), ["preencher", "preencher"]);
 }
 
 /// Pausar a música com o botão e, sem ver mudança, com o espaço, faria ela voltar a tocar.

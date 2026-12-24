@@ -219,8 +219,10 @@ pub fn provou(
             };
             match campo(*posicao, antes, depois) {
                 // Um pedaço que já estava lá não prova que o texto entrou.
-                Campo::Valor(valor) if valor == lido(havia) => valor.trim() == texto,
+                Campo::Valor(valor) if valor == lido(havia) => com_mascara(texto, valor),
                 Campo::Valor(valor) if texto.is_empty() => valor.trim().is_empty(),
+                // "5" dentro de "(5)" ou de "15" é outro número.
+                Campo::Valor(valor) if so_numero(texto) => com_mascara(texto, valor),
                 Campo::Valor(valor) => valor.contains(texto),
                 Campo::Duvida => false,
                 Campo::Sumiu => mudou,
@@ -228,6 +230,66 @@ pub fn provou(
         }
         _ => mudou,
     }
+}
+
+/// As máscaras conhecidas, sem os espaços: telefone, CPF, CNPJ, RG, CEP, data e cartão.
+const MOLDES: [&str; 13] = [
+    "(99)99999-9999",
+    "(99)9999-9999",
+    "(999)999-9999",
+    "99999-9999",
+    "9999-9999",
+    "999.999.999-99",
+    "99.999.999/9999-99",
+    "99.999.999-9",
+    "99999-999",
+    "99/99/9999",
+    "99/99/99",
+    "99/99",
+    "9999999999999999",
+];
+
+/// Um número, um valor em dinheiro, um telefone ou um documento.
+fn so_numero(texto: &str) -> bool {
+    let (_, texto) = moeda(texto);
+    let letra = |letra| char::is_alphabetic(letra);
+    texto.contains(|letra: char| letra.is_ascii_digit()) && !texto.contains(letra)
+}
+
+/// Se o `valor` é o texto inteiro, na ordem, com a máscara de um telefone, um documento, uma data
+/// ou um valor em dinheiro, ou sem mudança nenhuma. "19,50" não é "1950", e "R$ 100" não é "US$ 100".
+fn com_mascara(texto: &str, valor: &str) -> bool {
+    let [texto, valor] = [texto, valor].map(|um| um.replace(['\u{a0}', '\u{202f}'], " "));
+    let ((pedida, texto), (mostrada, valor)) = (moeda(&texto), moeda(&valor));
+    // Com vírgula, "5,899" também pode ser um decimal. Só vale na moeda que a usa no milhar.
+    let milhares = match mostrada {
+        Some("R$") => ".",
+        Some("€") => "., ",
+        Some(_) => ",",
+        None => ". ",
+    };
+    let dinheiro = |sinal: char| {
+        let fora = |letra: char| letra != sinal && !letra.is_ascii_digit();
+        let (inteiro, centavos) = valor.split_at(valor.find(fora).unwrap_or(valor.len()));
+        let grupos: Vec<_> = inteiro.split(sinal).collect();
+        let primeiro = (1..=3).contains(&grupos[0].len()) && !grupos[0].starts_with('0');
+        let certos = primeiro && grupos[1..].iter().all(|grupo| grupo.len() == 3);
+        certos && grupos.concat() + centavos == texto
+    };
+    let molde = valor.replace(' ', "");
+    let molde = molde.replace(|letra: char| letra.is_ascii_digit(), "9");
+    let numeros: String = valor.chars().filter(char::is_ascii_digit).collect();
+    let documento = mostrada.is_none() && MOLDES.contains(&molde.as_str()) && numeros == texto;
+    let mesma = pedida.is_none() || pedida == mostrada;
+    mesma && (valor == texto || documento || milhares.chars().any(dinheiro))
+}
+
+/// O símbolo da moeda e o resto do texto.
+fn moeda(texto: &str) -> (Option<&'static str>, &str) {
+    let texto = texto.trim();
+    let simbolos = ["R$", "US$", "$", "€", "£"].into_iter();
+    let mut com_resto = simbolos.filter_map(|um| Some((Some(um), texto.strip_prefix(um)?.trim())));
+    com_resto.next().unwrap_or((None, texto))
 }
 
 /// Um site ou um arquivo, e não o nome de um app ou de uma pasta.
