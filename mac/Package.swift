@@ -9,6 +9,7 @@ let package = Package(
     products: [
         .library(name: "M3ganNucleo", targets: ["M3ganNucleo"]),
         .library(name: "M3ganApps", targets: ["M3ganApps"]),
+        .library(name: "M3ganPresenca", targets: ["M3ganPresenca"]),
     ],
     targets: [
         .systemLibrary(name: "m3gan_ponteFFI", path: "Gerado/cabecalho"),
@@ -29,5 +30,8 @@ let package = Package(
         .testTarget(name: "M3ganNucleoTests", dependencies: ["M3ganNucleo"]),
         .target(name: "M3ganApps"),
         .testTarget(name: "M3ganAppsTests", dependencies: ["M3ganApps"]),
+        // Pose, cores e contas de lugar, sem tela, para testar também no Linux.
+        .target(name: "M3ganPresenca", dependencies: ["M3ganNucleo"]),
+        .testTarget(name: "M3ganPresencaTests", dependencies: ["M3ganPresenca"]),
     ]
 )
