@@ -4,10 +4,18 @@
     import Metal
 
     /// O rosto numa vista, desenhado pelo Metal. Só desenha de novo quando algum número do
-    /// desenho muda. Com o rosto parado, não gasta placa de vídeo.
+    /// desenho muda. Com o rosto parado, não gasta placa de vídeo. Se um desenho não sai, tenta
+    /// de novo daqui a pouco, as vezes que `UltimoDesenho` deixa.
     final class VistaDoRosto: NSView {
+        /// Quanto o rosto espera para tentar de novo um desenho que não saiu.
+        static let espera: TimeInterval = 0.25
+
         let pintor: Pintor
         private var ultimo = UltimoDesenho()
+        /// A nova tentativa marcada depois de um desenho que não saiu. Quem lê é o teste.
+        private(set) var novaTentativa: Timer?
+        /// Entra no lugar do desenho de verdade, para o teste fazer o desenho falhar.
+        var tenta: (@MainActor ([Float]) -> Bool)?
 
         var pose: Pose {
             didSet { desenha() }
@@ -59,13 +67,32 @@
         /// Desenha quando `UltimoDesenho` pede: antes do primeiro desenho e quando a pose ou o
         /// tamanho mudou. Fora de uma janela, não desenha.
         private func desenha() {
+            // A nova tentativa marcada antes deixa de valer: esta chamada decide de novo.
+            novaTentativa?.invalidate()
+            novaTentativa = nil
             guard window != nil, let camada = layer as? CAMetalLayer else { return }
             let tamanho = camada.drawableSize
             let numeros = pose.numeros(
                 tamanho: SIMD2(Float(tamanho.width), Float(tamanho.height)))
-            guard ultimo.pede(numeros), let quadro = camada.nextDrawable() else { return }
-            pintor.desenha(numeros, em: quadro.texture, mostra: quadro)
-            ultimo.desenhou(numeros)
+            guard ultimo.pede(numeros) else { return }
+            if tenta?(numeros) ?? sai(numeros, em: camada) {
+                ultimo.desenhou(numeros)
+            } else if ultimo.falhou(numeros) {
+                // Sem a nova tentativa, o rosto parado ficaria sem desenho até a próxima mudança.
+                // O relógio dispara uma vez só.
+                let relogio = Timer(timeInterval: Self.espera, repeats: false) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.desenha() }
+                }
+                RunLoop.main.add(relogio, forMode: .common)
+                novaTentativa = relogio
+            }
+        }
+
+        /// Pede o quadro à camada e desenha nele. Falso se a camada não entrega o quadro ou se o
+        /// desenho não sai.
+        private func sai(_ numeros: [Float], em camada: CAMetalLayer) -> Bool {
+            guard let quadro = camada.nextDrawable() else { return false }
+            return pintor.desenha(numeros, em: quadro.texture, mostra: quadro) != nil
         }
     }
 #endif

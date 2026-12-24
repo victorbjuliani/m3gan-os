@@ -81,6 +81,114 @@
             #expect(pintor.mostrados == 8)
         }
 
+        @Test("Um desenho que não sai é tentado de novo três vezes, e depois o rosto espera")
+        func novaTentativa() throws {
+            let janela = Self.janela()
+            let vista = try Self.vista()
+            // Conta as tentativas de desenho, que aqui falham todas.
+            let conta = Conta()
+            vista.tenta = { _ in
+                conta.vezes += 1
+                return false
+            }
+            janela.contentView?.addSubview(vista)
+            // O desenho da entrada na janela falhou, e a vista marcou uma tentativa.
+            #expect(conta.vezes >= 1)
+            var disparos = 0
+            while let relogio = vista.novaTentativa, disparos < 10 {
+                // O relógio dispara uma vez só, e cada disparo é uma tentativa.
+                #expect(relogio.isValid && relogio.timeInterval == 0)
+                let antes = conta.vezes
+                relogio.fire()
+                disparos += 1
+                #expect(conta.vezes == antes + 1)
+            }
+            // Depois de três novas tentativas, nada fica marcado: não vira desenho contínuo.
+            #expect(conta.vezes == 4 && vista.novaTentativa == nil)
+            #expect((1...3).contains(disparos))
+            #expect(vista.pintor.desenhos == 0)
+            // A pose seguinte é outro desenho, com as tentativas dele.
+            vista.pose = Pose(.ouvindo, semMovimento: true)
+            #expect(conta.vezes == 5 && vista.novaTentativa != nil)
+            // Quando o desenho volta a sair, a tentativa marcada deixa de existir.
+            vista.tenta = nil
+            try #require(vista.novaTentativa).fire()
+            #expect(vista.novaTentativa == nil)
+            #expect(vista.pintor.desenhos == 1 && vista.pintor.mostrados == 1)
+        }
+
+        @Test("Outra chamada do desenho desmarca a tentativa que estava marcada")
+        func tentativaDesmarcada() throws {
+            let janela = Self.janela()
+            let vista = try Self.vista()
+            vista.tenta = { _ in false }
+            janela.contentView?.addSubview(vista)
+            let primeira = try #require(vista.novaTentativa)
+            // A pose muda antes de o relógio disparar: a tentativa antiga é desmarcada.
+            vista.pose = Pose(.ouvindo, semMovimento: true)
+            #expect(!primeira.isValid)
+            let segunda = try #require(vista.novaTentativa)
+            #expect(segunda !== primeira && segunda.isValid)
+            // Fora da janela, o relógio dispara e não desenha nem marca outra.
+            vista.removeFromSuperview()
+            segunda.fire()
+            #expect(vista.novaTentativa == nil)
+        }
+
+        @Test("Se a camada não entrega o quadro, o rosto tenta de novo e desenha quando ela volta")
+        func semQuadro() throws {
+            let janela = Self.janela()
+            let vista = try Self.vista()
+            janela.contentView?.addSubview(vista)
+            let camada = try #require(vista.layer as? CAMetalLayer)
+            #expect(vista.pintor.desenhos == 1 && vista.novaTentativa == nil)
+            // Sem a placa de vídeo, a camada não entrega o quadro.
+            camada.device = nil
+            vista.pose = Pose(.ouvindo, semMovimento: true)
+            #expect(vista.pintor.desenhos == 1)
+            let relogio = try #require(vista.novaTentativa)
+            // Com a placa de volta, a nova tentativa desenha a pose que ficou devendo.
+            camada.device = vista.pintor.aparelho
+            relogio.fire()
+            #expect(vista.pintor.desenhos == 2 && vista.pintor.mostrados == 2)
+            #expect(vista.novaTentativa == nil)
+        }
+
+        /// Roda o laço principal até a condição valer, por no máximo `limite` segundos. É nele
+        /// que o relógio da nova tentativa dispara.
+        static func roda(por limite: TimeInterval = 4, ate pronto: () -> Bool = { false }) {
+            let fim = Date().addingTimeInterval(limite)
+            while !pronto(), Date() < fim {
+                _ = RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02))
+            }
+        }
+
+        @Test("A nova tentativa acontece sozinha, depois da espera, e as tentativas acabam")
+        func tentativaSozinha() throws {
+            let janela = Self.janela()
+            let vista = try Self.vista()
+            let conta = Conta()
+            vista.tenta = { _ in
+                conta.vezes += 1
+                return false
+            }
+            let antes = Date()
+            janela.contentView?.addSubview(vista)
+            let primeiras = conta.vezes
+            let relogio = try #require(vista.novaTentativa)
+            // A espera é de um quarto de segundo, contado de quando o desenho falhou.
+            #expect(VistaDoRosto.espera == 0.25)
+            #expect(relogio.fireDate >= antes.addingTimeInterval(0.25))
+            // Ninguém chama o relógio: ele está no laço principal e dispara sozinho.
+            Self.roda { conta.vezes > primeiras }
+            #expect(conta.vezes > primeiras)
+            Self.roda { vista.novaTentativa == nil }
+            // Foram quatro tentativas, e depois delas o rosto espera: não vira desenho contínuo.
+            #expect(conta.vezes == 4 && vista.novaTentativa == nil)
+            Self.roda(por: 0.6)
+            #expect(conta.vezes == 4)
+        }
+
         @Test("Numa tela com o dobro dos pixels, o desenho tem o dobro de lado")
         func retina() throws {
             let janela = Self.janela(escala: 2)

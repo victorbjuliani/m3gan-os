@@ -303,6 +303,47 @@
             #expect(Self.erro(com: texto) == .shader("O texto não tem as funções cantos e rosto."))
         }
 
+        @Test(
+            "A medição não vale se a placa não termina um quadro com sucesso, o de preparo inclusive",
+            arguments: [1, 2, 301])
+        func medicaoComErro(_ ruim: Int) throws {
+            let pintor = try Pintor()
+            var conferidos = 0
+            let estatistica = pintor.mede(lado: 64) { _ in
+                conferidos += 1
+                return conferidos != ruim
+            }
+            #expect(estatistica == nil)
+            // A medição para no quadro que falhou. O primeiro é o de preparo.
+            #expect(conferidos == ruim)
+            #expect(pintor.desenhos == ruim)
+        }
+
+        @Test("Com todos os quadros terminados, a medição confere os 301 e traz o preparo à parte")
+        func medicaoConferida() throws {
+            let pintor = try Pintor()
+            var conferidos = 0
+            let medida = pintor.mede(lado: 64) { comandos in
+                conferidos += 1
+                return Pintor.terminou(comandos)
+            }
+            let estatistica = try #require(medida)
+            #expect(conferidos == 301)
+            #expect(estatistica.quadros == 300 && estatistica.preparo > 0)
+        }
+
+        @Test("Só conta como terminado o comando que a placa terminou sem erro")
+        func terminou() throws {
+            let pintor = try Pintor()
+            let textura = try Self.textura(pintor)
+            let feito = try #require(pintor.desenha(Self.numeros(8, 8), em: textura))
+            feito.waitUntilCompleted()
+            #expect(Pintor.terminou(feito))
+            // Um comando que nunca foi enviado não chega à placa.
+            let parado = try #require(pintor.aparelho.makeCommandQueue()?.makeCommandBuffer())
+            #expect(!Pintor.terminou(parado))
+        }
+
         @Test("O medidor desenha 300 quadros e só devolve os tempos")
         func medicao() throws {
             let pintor = try Pintor()
@@ -315,6 +356,7 @@
                 #expect(estatistica.quadros == 300)
                 #expect(estatistica.mediana > 0)
                 #expect(estatistica.pior >= estatistica.mediana)
+                #expect(estatistica.preparo > 0)
                 // Um desenho antes, que prepara a placa e fica fora da conta, e os 300 medidos.
                 #expect(pintor.desenhos == 301 * (vez + 1))
                 print(
