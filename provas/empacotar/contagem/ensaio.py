@@ -107,9 +107,9 @@ def main(app, janela):
         print("ok: Ctrl+C para a leitura, desliga o ajuste e não grava")
 
         # O `open` daqui demora, e o app só abre depois do Ctrl+C.
-        demorado = 'open() { (sleep 1.25; command open "$@") & wait $! }\n' + funcao
-        esperando = ["pgrep", "-f", "sleep 1.25"]
-        contar(demorado, "com.exemplo.janela", lambda: subprocess.run(esperando, capture_output=True).returncode == 0)
+        marca = pasta / "demorando"
+        demorado = f'open() {{ (touch {marca}; sleep 1.25; command open "$@") & wait $! }}\n{funcao}'
+        contar(demorado, "com.exemplo.janela", marca.exists)
         time.sleep(5)
         assert not aberto() and gravados() == ["contagem-1.json"], gravados()
         print("ok: Ctrl+C antes de o app abrir também para")
