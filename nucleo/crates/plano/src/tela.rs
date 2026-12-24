@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use serde::Serialize;
 
-use crate::relogio::mesmo_texto;
+use crate::relogio::{horas, mesmo_texto, relogio_andou_ate};
 
 #[derive(Clone, PartialEq, Eq, Serialize)]
 pub struct Elemento {
@@ -107,6 +107,50 @@ impl Tela {
     /// Se é a tela que a pessoa viu, fora o app e a janela, conferidos à parte.
     pub(crate) fn e_a_mesma(&self, vista: &Self, passou: Duration) -> bool {
         self.elementos == vista.elementos && mesmo_texto(&self.texto, &vista.texto, passou)
+    }
+
+    /// Se nada mudou nos itens nem no texto, fora o relógio. O app e a janela são conferidos à parte.
+    pub(crate) fn igual_fora_o_relogio(&self, vista: &Self, passou: Duration) -> bool {
+        self.mesmos_itens(vista, passou) && mesmo_texto(&self.texto, &vista.texto, passou)
+    }
+
+    /// Se nada mudou nos itens desde a `vista`, fora um relógio que andou e pode ter parado.
+    pub(crate) fn mesmos_itens(&self, vista: &Self, passou: Duration) -> bool {
+        self.relogios(vista, passou, relogio_andou_ate).is_some()
+    }
+
+    /// Os itens que só mudaram por um relógio que `andou` certo. Vazio se algo mais mudou.
+    pub(crate) fn relogios(
+        &self,
+        vista: &Self,
+        passou: Duration,
+        andou: impl Fn(&str, &str, u64) -> bool,
+    ) -> Option<Vec<usize>> {
+        let detalhe = |item: &Elemento| item.detalhe.clone().unwrap_or_default();
+        let andou = |um: &str, visto: &str| um == visto || andou(um, visto, passou.as_secs());
+        let pares = self.elementos.iter().zip(&vista.elementos).enumerate();
+        let mudou: Vec<_> = pares.filter(|(_, (item, antes))| item != antes).collect();
+        let relogio = |(_, (item, antes)): &(usize, (&Elemento, &Elemento))| {
+            (item.numero, &item.papel) == (antes.numero, &antes.papel)
+                && andou(&item.nome, &antes.nome)
+                && andou(&detalhe(item), &detalhe(antes))
+        };
+        let iguais = self.elementos.len() == vista.elementos.len();
+        (iguais && mudou.iter().all(relogio)).then(|| mudou.iter().map(|(n, _)| *n).collect())
+    }
+
+    /// Se a hora nova de um item já estava na tela: a lista pode ter andado uma linha, e quem age
+    /// precisa de outra decisão. Isto não prova que uma ação funcionou.
+    pub(crate) fn lista_andou(&self, vista: &Self) -> bool {
+        let das = |item: &Elemento| {
+            let detalhe = item.detalhe.as_deref().unwrap_or_default();
+            [horas(&item.nome), horas(detalhe)].concat()
+        };
+        let vistas: Vec<_> = vista.elementos.iter().flat_map(das).collect();
+        let mut pares = self.elementos.iter().zip(&vista.elementos);
+        pares.any(|(item, antes)| {
+            item != antes && das(item).iter().any(|hora| vistas.contains(hora))
+        })
     }
 
     pub(crate) fn tem_titulo(&self, titulo: &str) -> bool {

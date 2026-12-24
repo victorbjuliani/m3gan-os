@@ -199,7 +199,7 @@ pub fn provou(
     depois: &Tela,
     passou: Duration,
 ) -> bool {
-    let mudou = !depois.mesma_janela(antes) || !depois.e_a_mesma(antes, passou);
+    let mudou = !depois.mesma_janela(antes) || !depois.igual_fora_o_relogio(antes, passou);
     match (&escolhida.acao, &escolhida.alvo) {
         (Acao::Abrir(citado), _) => {
             let na_frente = depois.e_o_app(citado, identidade);
