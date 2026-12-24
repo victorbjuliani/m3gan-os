@@ -1,0 +1,147 @@
+#if canImport(AppKit)
+    import AppKit
+    import M3ganPresenca
+
+    /// As janelas transparentes do app: uma por monitor, refeitas quando um monitor entra, sai
+    /// ou muda de lugar.
+    ///
+    /// O relógio de 60 Hz, o aviso de mudança de monitor e a ordem de mostrar, esconder e
+    /// refazer partem do `OverlayController` do Freefall, em
+    /// `vendor/freefall/app/Sources/FreefallClient/UI/Overlay.swift`. Copyright (c) 2026 Freefall
+    /// contributors, licença MIT, com o aviso inteiro em `vendor/freefall/LICENSE`. Aqui a lista
+    /// de monitores vem de fora e o relógio só roda enquanto há controle na tela.
+    @MainActor
+    public final class Janelas {
+        /// O `frame` e o `visibleFrame` de um monitor, nas medidas do macOS.
+        typealias Monitor = (tela: CGRect, visivel: CGRect)
+
+        private let monitores: @MainActor () -> [Monitor]
+        private(set) var paineis: [JanelaTransparente] = []
+        private(set) var relogio: Timer?
+        private var aviso: NSObjectProtocol?
+
+        /// Os controles que recebem clique, com a origem no canto de cima do monitor principal.
+        /// Com a lista vazia, o mouse passa sempre e o ponteiro deixa de ser acompanhado.
+        public internal(set) var controles: [CGRect] = [] {
+            didSet { acompanha() }
+        }
+
+        public convenience init() {
+            self.init { NSScreen.screens.map { (tela: $0.frame, visivel: $0.visibleFrame) } }
+        }
+
+        /// Os monitores vêm de fora para o teste trocar a lista sem trocar de máquina. O
+        /// principal é o primeiro, como em `NSScreen.screens`.
+        init(monitores: @escaping @MainActor () -> [Monitor]) {
+            self.monitores = monitores
+        }
+
+        /// A altura do monitor principal, onde fica a origem das medidas do macOS.
+        private var principal: CGFloat { monitores().first?.tela.height ?? 0 }
+
+        /// A área de cada monitor para a conta do lugar, na ordem das janelas.
+        public var areas: [AreaDoMonitor] {
+            let principal = principal
+            return monitores().map {
+                AreaDoMonitor(tela: $0.tela, visivel: $0.visivel, principal: principal)
+            }
+        }
+
+        public func mostra() {
+            refaz()
+            guard aviso == nil else { return }
+            aviso = NotificationCenter.default.addObserver(
+                forName: NSApplication.didChangeScreenParametersNotification, object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated { self?.refaz() }
+            }
+        }
+
+        public func esconde() {
+            if let aviso { NotificationCenter.default.removeObserver(aviso) }
+            aviso = nil
+            fecha()
+        }
+
+        /// Fecha todas e abre uma por monitor. Não sobra janela de monitor que saiu.
+        func refaz() {
+            fecha()
+            let principal = principal
+            let monitores = monitores()
+            paineis = monitores.map { monitor in
+                let janela = JanelaTransparente(quadro: monitor.tela)
+                janela.contentView = Self.conteudoDeTeste(em: monitor.tela.size)
+                janela.orderFrontRegardless()
+                return janela
+            }
+            controles = monitores.map {
+                let botao = Self.botaoDeTeste(em: $0.tela)
+                return CGRect(
+                    x: botao.minX, y: principal - botao.maxY, width: botao.width,
+                    height: botao.height)
+            }
+        }
+
+        /// Os controles das janelas fechadas deixam de valer, para nenhum clique ficar preso
+        /// num lugar onde já não há controle.
+        private func fecha() {
+            paineis.forEach { $0.orderOut(nil) }
+            paineis = []
+            controles = []
+        }
+
+        /// Liga o mouse das janelas só com o ponteiro em cima de um controle.
+        func passo() {
+            let lugar = NSEvent.mouseLocation
+            let aceita = EntradaNaJanela.aceitaMouse(
+                ponteiro: CGPoint(x: lugar.x, y: principal - lugar.y), controles: controles)
+            for janela in paineis where janela.ignoresMouseEvents == aceita {
+                janela.ignoresMouseEvents = !aceita
+            }
+        }
+
+        /// Com controle na tela, olha o ponteiro 60 vezes por segundo. Sem controle, para.
+        private func acompanha() {
+            passo()
+            if controles.isEmpty {
+                relogio?.invalidate()
+                relogio = nil
+            } else if relogio == nil {
+                let novo = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.passo() }
+                }
+                RunLoop.main.add(novo, forMode: .common)
+                relogio = novo
+            }
+        }
+
+        /// O lugar do botão de teste de um monitor, nas medidas do macOS: perto do canto de
+        /// baixo, à direita.
+        static func botaoDeTeste(em tela: CGRect) -> CGRect {
+            CGRect(x: tela.maxX - 220, y: tela.minY + 84, width: 120, height: 32)
+        }
+
+        /// O que cada janela mostra por enquanto, só para conferir o clique: um retângulo
+        /// amarelo com um botão sem texto, que fica marcado quando recebe o clique. O rosto, a
+        /// etiqueta e a moldura vêm nas issues seguintes e tomam o lugar disto.
+        private static func conteudoDeTeste(em tamanho: CGSize) -> NSView {
+            let inteiro = CGRect(origin: .zero, size: tamanho)
+            let fundo = NSView(frame: inteiro)
+            let quadro = NSView(frame: botaoDeTeste(em: inteiro).insetBy(dx: -60, dy: -44))
+            let cor = Paleta.amarelo
+            quadro.wantsLayer = true
+            quadro.layer?.borderWidth = 2
+            quadro.layer?.borderColor =
+                NSColor(
+                    srgbRed: CGFloat(cor.x), green: CGFloat(cor.y), blue: CGFloat(cor.z), alpha: 1
+                ).cgColor
+            let botao = NSButton(title: "", target: nil, action: nil)
+            botao.setButtonType(.pushOnPushOff)
+            botao.frame = botaoDeTeste(em: inteiro)
+            fundo.addSubview(quadro)
+            fundo.addSubview(botao)
+            return fundo
+        }
+    }
+#endif

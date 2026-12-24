@@ -55,3 +55,12 @@ python3 ferramentas/conferir_vendor.py
 ```
 
 Com o mesmo commit, `git status` não mostra mudança. Com outro, atualize também a tabela acima.
+
+## Trechos adaptados fora de `vendor/`
+
+Arquivos nossos que partem de um trecho de outro projeto. Cada um leva no comentário o aviso de copyright da origem e o caminho da licença.
+
+| Arquivo nosso | Origem | Commit | Licença | O que mudou |
+|---|---|---|---|---|
+| `mac/Sources/M3ganVisual/JanelaTransparente.swift` | Freefall: `OverlayPanel`, em [`Overlay.swift`](freefall/app/Sources/FreefallClient/UI/Overlay.swift), e a leitura da marca de `InjectedInput.isOurs`, em [`InjectedInput.swift`](freefall/app/Sources/FreefallClient/InjectedInput.swift) | `67d375713405aab12cea4bc5eadab121d822af71` | MIT, com o aviso em [`freefall/LICENSE`](freefall/LICENSE) | A janela nunca vira a da frente. O que aparece no compartilhamento de tela fica no padrão do macOS. A marca é a nossa e vale para qualquer tipo de evento. |
+| `mac/Sources/M3ganVisual/Janelas.swift` | Freefall: `OverlayController`, em [`Overlay.swift`](freefall/app/Sources/FreefallClient/UI/Overlay.swift) | `67d375713405aab12cea4bc5eadab121d822af71` | MIT, com o aviso em [`freefall/LICENSE`](freefall/LICENSE) | A lista de monitores vem de fora, para o teste trocá-la. O relógio só roda enquanto há controle na tela, e esconder desliga o aviso de mudança de monitor. A conta de quem recebe o clique fica em `M3ganPresenca`, e o conteúdo da janela é um retângulo de teste. |
