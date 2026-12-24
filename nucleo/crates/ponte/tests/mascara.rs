@@ -159,12 +159,12 @@ async fn so_o_papel_diz_se_o_nome_vai() {
         assert_eq!(nomes(&previa), ["Mudar senha", "Abrir conta"], "{papel}");
         assert_eq!(previa.elementos[1].papel, papel);
         // O detalhe de um botão pode ser a linha em que ele está.
-        assert_eq!(previa.elementos[1].detalhe.as_deref(), Some("[oculto 1]"));
+        assert_eq!(previa.elementos[1].detalhe.as_deref(), Some("[oculto1]"));
     }
     for papel in ["campo", "lista"] {
         let itens = [(papel, "Senha", ""), (papel, "Apelido", FLOR)];
         let previa = previa(com("Conta", &itens, "")).await;
-        assert_eq!(nomes(&previa), ["", "[oculto 1]"], "{papel}");
+        assert_eq!(nomes(&previa), ["", "[oculto1]"], "{papel}");
         assert_eq!(previa.elementos[1].papel, papel);
         assert_eq!(previa.elementos[1].detalhe.as_deref(), Some("Apelido"));
     }
@@ -200,13 +200,13 @@ async fn basta_um_campo_ou_uma_linha_escondida_para_avisar() {
 #[tokio::test]
 async fn palavra_com_jeito_de_senha_sai_dos_nomes() {
     for (nome, esperado) in [
-        ("Copiar 7margarida", "Copiar [oculto 1]"),
-        ("Copiar rosa8azul", "Copiar [oculto 1]"),
-        ("Copiar $margarida", "Copiar [oculto 1]"),
-        ("Copiar rosa_azul", "Copiar [oculto 1]"),
-        ("Copiar 4821", "Copiar [oculto 1]"),
-        ("Copiar 482x", "Copiar [oculto 1]"),
-        ("Usar 4821 e 9f3k", "Usar [oculto 1] e [oculto 2]"),
+        ("Copiar 7margarida", "Copiar [oculto1]"),
+        ("Copiar rosa8azul", "Copiar [oculto1]"),
+        ("Copiar $margarida", "Copiar [oculto1]"),
+        ("Copiar rosa_azul", "Copiar [oculto1]"),
+        ("Copiar 4821", "Copiar [oculto1]"),
+        ("Copiar 482x", "Copiar [oculto1]"),
+        ("Usar 4821 e 9f3k", "Usar [oculto1] e [oculto2]"),
         ("Entrar (nova conta), já!", "Entrar (nova conta), já!"),
         (
             "Bem-vinda à caixa-d’água e/ou loja…",
@@ -214,7 +214,7 @@ async fn palavra_com_jeito_de_senha_sai_dos_nomes() {
         ),
         (
             "“Ajuda” [novo] › Você & «eu»",
-            "“Ajuda” [novo] › Você & [oculto 1]",
+            "“Ajuda” [novo] › Você & [oculto1]",
         ),
     ] {
         let tela = com(nome, &[("botão", "", nome), ("campo", "Senha", "")], "");
@@ -228,8 +228,8 @@ async fn palavra_com_jeito_de_senha_sai_dos_nomes() {
     }
     // Dois motivos para esconder, no mesmo lugar ou fora de ordem.
     for (nome, esperado) in [
-        ("Copiar 482913ab", "Copiar [oculto 1]"),
-        ("Usar rosa$ 482913", "Usar [oculto 1] [oculto 2]"),
+        ("Copiar 482913ab", "Copiar [oculto1]"),
+        ("Usar rosa$ 482913", "Usar [oculto1] [oculto2]"),
     ] {
         let tela = com("Conta", &[("botão", "", nome), ("campo", "Senha", "")], "");
         assert_eq!(nomes(&previa(tela).await)[0], esperado);
@@ -253,7 +253,7 @@ async fn o_nome_que_diz_a_senha_sai_inteiro() {
         ];
         let previa = previa(com(diz, &itens, "")).await;
         assert!(!junto(&previa).contains(FLOR), "{}", junto(&previa));
-        assert_eq!(nomes(&previa), ["Entrar", "[oculto 1]", ""]);
+        assert_eq!(nomes(&previa), ["Entrar", "[oculto1]", ""]);
     }
     let itens = [
         ("campo", "Senha: *", ""),
@@ -300,7 +300,7 @@ async fn o_que_saiu_de_um_campo_sai_dos_nomes_e_do_titulo() {
         ("botão", "", "Marina, mar e maré, marina"),
     ];
     let nomes_vistos = previa(com("Conta", &itens, "")).await;
-    let esperado = ["[oculto 1]", "Somar", "Marina, [oculto 1] e maré, marina"];
+    let esperado = ["[oculto1]", "Somar", "Marina, [oculto1] e maré, marina"];
     assert_eq!(nomes(&nomes_vistos), esperado);
     // De dois campos que começam igual, sai o que o nome repete mais.
     let itens = [
@@ -311,7 +311,7 @@ async fn o_que_saiu_de_um_campo_sai_dos_nomes_e_do_titulo() {
     ];
     assert_eq!(
         nomes(&previa(com("Conta", &itens, "")).await)[3],
-        "Ver [oculto 4] no mapa"
+        "Ver [oculto4] no mapa"
     );
     // Num conteúdo comprido, cada palavra sai se o rótulo fala de segredo. Se não fala, sai o que o
     // nome repete em ordem, também do meio e do fim, a partir de 32 palavras.
@@ -335,7 +335,7 @@ async fn o_que_saiu_de_um_campo_sai_dos_nomes_e_do_titulo() {
         ];
         let vista = previa(com("Conta", &itens, "")).await;
         let visto = nomes(&vista)[1];
-        let marca = visto.starts_with("Copiar [oculto ") && visto.len() < 20;
+        let marca = visto.starts_with("Copiar [oculto") && visto.len() < 20;
         assert!(if sai { marca } else { visto == nome }, "{rotulo}: {visto}");
     }
     // Os campos de senha são procurados mesmo depois de outros encherem o espaço.
@@ -346,7 +346,7 @@ async fn o_que_saiu_de_um_campo_sai_dos_nomes_e_do_titulo() {
         ("botão", "", "Copiar margarida"),
     ];
     let vista = previa(com("Conta", &itens, "")).await;
-    assert_eq!(nomes(&vista)[2], "Copiar [oculto 2]");
+    assert_eq!(nomes(&vista)[2], "Copiar [oculto2]");
     // A soma vai até 64 KB. O campo que não cabe não gasta o espaço dos seguintes.
     let cabe = 64 * 1024 - FLOR.len();
     for (rotulo, tamanhos, sai) in [
@@ -389,7 +389,7 @@ async fn a_regra_continua_ligada_naquela_janela() {
     let com_senha = com("Entrar", &[("campo", "Senha", "")], "");
     assert_eq!(ler(com("Entrar", &[], FLOR)).await, FLOR);
     ler(com_senha).await;
-    assert_eq!(ler(com("Entrar", &[], FLOR)).await, "[oculto 1]");
+    assert_eq!(ler(com("Entrar", &[], FLOR)).await, "[oculto1]");
     assert_eq!(ler(com("Início", &[], FLOR)).await, FLOR);
     let de = |app: &str, identidade: Option<&str>, janela: &str| Tela {
         app: app.into(),
@@ -478,7 +478,7 @@ async fn no_correio_some_so_a_mensagem_que_fala_de_segredo() {
         }
         assert_eq!(
             previa.texto,
-            "3 mensagens\n[oculto 6]\nOi, a pauta vai amanhã\n[oculto 7]"
+            "3 mensagens\n[oculto6]\nOi, a pauta vai amanhã\n[oculto7]"
         );
         let vazias = Tela {
             mensagens: vec![mensagem(&[], ""), mensagem(&[], "Oi")],
@@ -566,8 +566,8 @@ async fn formatos_conhecidos_saem_de_qualquer_janela() {
 
 #[tokio::test]
 async fn a_marca_escrita_na_tela_nao_protege_o_que_vem_junto() {
-    let itens = [("botão", "", "[oculto 1] 4821"), ("campo", "Senha", "")];
-    let ligada = previa(com("[oculto 7] 482913", &itens, "[oculto 1] margarida")).await;
+    let itens = [("botão", "", "[oculto1] 4821"), ("campo", "Senha", "")];
+    let ligada = previa(com("[oculto7] 482913", &itens, "[oculto1] margarida")).await;
     let visto = junto(&ligada);
     for sai in ["4821", FLOR] {
         assert!(!visto.contains(sai), "{visto}");
@@ -718,7 +718,7 @@ async fn um_campo_de_senha_enorme_nao_prende_o_programa() {
             "{palavras}: {:?}",
             inicio.elapsed()
         );
-        assert!(vista.elementos[0].nome.starts_with("[oculto "));
+        assert!(vista.elementos[0].nome.starts_with("[oculto"));
     }
     // Milhares de campos com o mesmo começo, que um nome repete até o teto dos nomes.
     for campos in [600, 3_000, 6_000] {
@@ -790,8 +790,8 @@ async fn a_duvida_de_um_passo_nao_prova_outro() {
         ("482913\nDigite sua senha", "482913\nDigite sua senha"),
     ] {
         for (aparece, some) in [
-            ("Excluir pedido", "Excluir pedido [oculto 1]"),
-            ("Excluir pedido [oculto 1]?", "Excluir pedido [oculto 1]?"),
+            ("Excluir pedido", "Excluir pedido [oculto1]"),
+            ("Excluir pedido [oculto1]?", "Excluir pedido [oculto1]?"),
         ] {
             let passos = passos("aparece", aparece, some);
             let andamento = feito_o_primeiro(passos, com_botoes("", antes), com_botoes("", depois));
@@ -802,15 +802,31 @@ async fn a_duvida_de_um_passo_nao_prova_outro() {
             assert!(parou, "{aparece}: veio {}", nome(&andamento.agora));
         }
     }
+    // A marca que surge na tela não é a palavra "Oculto" que o passo espera ver.
+    let foto = "Foto da praia";
+    for depois in ["Digite sua senha", "482913"] {
+        let andamento = feito_o_primeiro(
+            passos("aparece", "Oculto", foto),
+            com_botoes("", foto),
+            com_botoes("", &format!("{foto}\n{depois}")),
+        );
+        assert_eq!(andamento.await.provados, 0, "{depois}");
+    }
+    let andamento = feito_o_primeiro(
+        passos("aparece", "Oculto", foto),
+        com_botoes("", "Digite sua senha"),
+        com_botoes("Oculto", "Digite sua senha"),
+    );
+    assert_eq!(andamento.await.provados, 1);
     // Com a regra ligada desde o começo, o plano bom é seguido.
     let andamento = feito_o_primeiro(
-        passos("aparece", "Excluir pedido", "Excluir pedido [oculto 1]"),
+        passos("aparece", "Excluir pedido", "Excluir pedido [oculto1]"),
         com_botoes("", "Digite sua senha"),
         com_botoes("Excluir pedido", "Digite sua senha"),
     );
     assert_eq!(andamento.await.provados, 1);
     let andamento = feito_o_primeiro(
-        passos("some", "Ana", "Ana [oculto 1]"),
+        passos("some", "Ana", "Ana [oculto1]"),
         com_botoes("Ana", "Digite sua senha"),
         com_botoes("", "Digite sua senha"),
     );
@@ -831,8 +847,8 @@ async fn a_duvida_de_um_passo_nao_prova_outro() {
 #[tokio::test]
 async fn o_que_a_regra_escondeu_nao_vale_como_sumido() {
     let nota = "Nota da Ana";
-    let pedido = "Pedido [oculto 1]";
-    let fatura = "Fatura [oculto 1] de 2024";
+    let pedido = "Pedido [oculto1]";
+    let fatura = "Fatura [oculto1] de 2024";
     let botoes = [("botão", "", "Arquivar"), ("botão", "", "Fechar")];
     let com_item = |item: (&'static str, &'static str, &'static str), senha: bool| {
         let mut itens = [botoes[0], botoes[1], item].to_vec();
@@ -912,7 +928,7 @@ async fn o_que_a_regra_escondeu_nao_vale_como_sumido() {
             com_item(("link", "", "Pedido #482913"), true),
         ),
         (
-            "de [oculto 1]",
+            "de [oculto1]",
             com_item(("link", "de 482913", "Nota"), false),
             com_item(("link", "de 482913", "Nota"), true),
         ),
@@ -933,7 +949,7 @@ async fn o_que_a_regra_escondeu_nao_vale_como_sumido() {
             com_item(("linha", "Código", "Pedido 482913: aberto"), true),
         ),
         (
-            "[oculto 1] às 10:30",
+            "[oculto1] às 10:30",
             com_item(("célula", "Código", "482913 às 10:30"), false),
             com_item(("célula", "Código", "482913 às 10:30"), true),
         ),
@@ -942,14 +958,30 @@ async fn o_que_a_regra_escondeu_nao_vale_como_sumido() {
             com("Notas", &botoes, "Pedido 482913"),
             com("Notas", &botoes, "Pedido 482913 senha: rosa"),
         ),
+        // A palavra comum antes da marca não tira a dúvida.
+        (
+            "Item oculto [oculto1]",
+            com("Notas", &botoes, "Item oculto 482913"),
+            com("Notas", &botoes, "Item oculto 482913\nDigite sua senha"),
+        ),
+        (
+            "Saldo oculto: [oculto1]",
+            com("Notas", &botoes, "Saldo oculto: 482913"),
+            com("Notas", &botoes, "Saldo oculto: 482913\nDigite sua senha"),
+        ),
+        (
+            "Pedido [oculto]",
+            com("Notas", &botoes, "Pedido 482913\nDigite sua senha"),
+            com("Notas", &botoes, "Pedido 482913\nDigite sua senha"),
+        ),
         // Sem os colchetes, e com a regra que só valia antes, porque o texto era grande demais.
         (
-            "Pedido oculto 1",
+            "Pedido oculto1",
             com("Notas", &botoes, "Pedido 482913"),
             com("Notas", &botoes, "Pedido 482913\nDigite sua senha"),
         ),
         (
-            "[oculto 1]",
+            "[oculto1]",
             com("Notas", &botoes, &grande),
             com("Notas", &botoes, nota),
         ),
@@ -994,7 +1026,7 @@ async fn o_que_a_regra_escondeu_nao_vale_como_sumido() {
         .unwrap();
     assert_eq!(vista.texto, nota);
     let vista = tarefa.previa(com("Senha", &botoes, nota)).await.unwrap();
-    assert_eq!(vista.texto, "[oculto 1]\nNota da Ana");
+    assert_eq!(vista.texto, "[oculto1]\nNota da Ana");
     // O que sumiu mesmo vale, com a regra ligada ou não.
     for depois in ["Digite sua senha", "Pronto para outra"] {
         let depois = com("Notas", &botoes, depois);
@@ -1004,7 +1036,7 @@ async fn o_que_a_regra_escondeu_nao_vale_como_sumido() {
 
 #[tokio::test]
 async fn a_duvida_sobre_uma_marca_nao_pede_planos_sem_fim() {
-    let passo = r#"{"intencao": "arquivar", "acao": {"clicar": "Arquivar"}, "efeito": {"some": "Pedido [oculto 1]"}}"#;
+    let passo = r#"{"intencao": "arquivar", "acao": {"clicar": "Arquivar"}, "efeito": {"some": "Pedido [oculto1]"}}"#;
     let (tarefa, modelo) = tarefa("arquiva", (0..30).map(|_| plano(&[passo])).collect());
     let ler = |texto: &str| {
         com(
@@ -1069,7 +1101,7 @@ async fn pedido_que_fala_de_segredo_nao_vai() {
     for (pedido, vai) in [
         (
             "abre o pedido 99887766 da Ana",
-            "abre o pedido [oculto 1] da Ana",
+            "abre o pedido [oculto1] da Ana",
         ),
         ("revisa o código da PR", "revisa o código da PR"),
     ] {
@@ -1145,7 +1177,7 @@ async fn as_tres_chamadas_recebem_a_tela_da_previa() {
         &vista.elementos[2].nome,
     ] {
         assert!(
-            visto.contains("[oculto ") && enviado.contains(visto),
+            visto.contains("[oculto") && enviado.contains(visto),
             "{visto}: {enviado}"
         );
     }
@@ -1188,10 +1220,10 @@ async fn com_algo_escondido_nada_e_clicado_por_palpite() {
             parecido,
         ),
         // A marca que o plano cita já saiu da tela.
-        (com("Conta", &[itens[1]], ""), "Notas [oculto 9]", parecido),
+        (com("Conta", &[itens[1]], ""), "Notas [oculto9]", parecido),
         (
             com("Conta", &[("link", "", "Notas 482913")], ""),
-            "Notas [oculto 1]",
+            "Notas [oculto1]",
             marcado,
         ),
         (
@@ -1230,13 +1262,13 @@ async fn com_algo_escondido_nada_e_clicado_por_palpite() {
     assert!(veio == "confirmar" && !motivo.contains(marcado), "{motivo}");
     // O que já pedia o sim continua com o motivo dele, e diz também o que falta no nome.
     let enviar = com("Conta", &[("botão", "", "Enviar 482913")], "");
-    let (veio, motivo) = primeiro(&clicar("Enviar [oculto 1]"), None, enviar).await;
+    let (veio, motivo) = primeiro(&clicar("Enviar [oculto1]"), None, enviar).await;
     assert!(
         veio == "confirmar" && motivo.starts_with("Clicar em"),
         "{motivo}"
     );
     assert!(
-        motivo.contains("Uma parte de “Enviar [oculto 1]” foi escondida"),
+        motivo.contains("Uma parte de “Enviar [oculto1]” foi escondida"),
         "{motivo}"
     );
 }
@@ -1249,7 +1281,7 @@ async fn passo_que_escreve_ou_abre_algo_escondido_para_a_tarefa() {
         )
     };
     let abrir =
-        r#"{"intencao": "abrir", "acao": {"abrir": "Site [oculto 1]"}, "efeito": {"janela": "x"}}"#;
+        r#"{"intencao": "abrir", "acao": {"abrir": "Site [oculto1]"}, "efeito": {"janela": "x"}}"#;
     let ler = || com("Conta 482913", &[("campo", "", "Busca")], "");
     for passo in [escrever("o [OCULTO 1]"), abrir.to_string()] {
         let (veio, motivo) = primeiro(&passo, None, ler()).await;

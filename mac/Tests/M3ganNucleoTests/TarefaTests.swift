@@ -196,7 +196,7 @@ struct TarefaTests {
         lida.elementos.append(Elemento(numero: 2, papel: "campo", nome: "margarida", detalhe: "Senha"))
         let aviso = "Esta janela fala de senha ou código, então não li o texto dela."
         let previa = try await tarefa.previa(tela: lida)
-        #expect(previa.elementos.map(\.nome) == ["Abrir", "[oculto 1]"] && previa.aviso == aviso)
+        #expect(previa.elementos.map(\.nome) == ["Abrir", "[oculto1]"] && previa.aviso == aviso)
         #expect(!"\(previa)".contains("margarida"))
         #expect(try tarefa.usos().isEmpty)
         #expect(try await tarefa.proximo(tela: lida).aviso == aviso)
@@ -206,7 +206,7 @@ struct TarefaTests {
         let correio = Tela(
             app: "Mail", identidade: "com.apple.mail", janela: "Entrada", elementos: lida.elementos, texto: "",
             mensagens: mensagens)
-        #expect(try await tarefa.previa(tela: correio).texto == "[oculto 1]\nOi")
+        #expect(try await tarefa.previa(tela: correio).texto == "[oculto1]\nOi")
     }
 }
 

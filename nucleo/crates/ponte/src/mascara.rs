@@ -17,7 +17,8 @@ use risco::Regras;
 
 use crate::tarefa::Tela;
 
-const MARCA: &str = "[oculto ";
+/// O número vem colado: separado, "oculto" contaria como uma palavra que apareceu na tela.
+const MARCA: &str = "[oculto";
 
 /// Os papéis em que o nome é da interface, separados por `|`, como as outras listas.
 const COM_NOME: &str = "botão|item de menu|link|aba|caixa de seleção|opção|controle deslizante";
@@ -77,9 +78,9 @@ impl Mascara {
     /// O que vai ao modelo e o que dizer à pessoa sobre o que não foi lido. Se nada pode ir, a
     /// falha diz por quê.
     ///
-    /// `somem` traz, para cada passo do plano, o texto que ele espera ver sumir. Se um deles ainda está na janela e foi
-    /// escondido aqui, ele continua no texto que vai: sem isso, o passo valeria como feito. Quem o
-    /// escreveu foi o modelo, então nada de novo sai do Mac.
+    /// `somem` traz, para cada passo do plano, o texto que ele espera ver sumir. Se um deles ainda
+    /// está na janela e foi escondido aqui, ele continua no texto que vai: sem isso, o passo valeria
+    /// como feito. Quem o escreveu foi o modelo, então nada de novo sai do Mac.
     pub fn tela(
         &mut self,
         lida: Tela,
@@ -407,9 +408,8 @@ fn com_jeito_de_senha(texto: &str) -> Vec<Range<usize>> {
 
 /// Com os colchetes ou sem eles, como a caixa `plano` compara.
 fn cita_marca(texto: &str) -> bool {
-    let texto = junto(texto);
-    let mut partes = texto.split(" oculto ");
-    partes.any(|depois| depois.starts_with(char::is_numeric))
+    let numero = |depois: &str| depois.starts_with(char::is_numeric);
+    tem_marca(texto) || junto(texto).split(" oculto").any(numero)
 }
 
 pub(crate) fn tem_marca(texto: &str) -> bool {

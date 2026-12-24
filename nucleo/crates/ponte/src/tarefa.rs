@@ -266,7 +266,7 @@ enum Pergunta {
 #[uniffi::export]
 impl Cerebro {
     /// `pedido` é a fala da pessoa, e nunca um texto lido na tela. O que não pode ir ao modelo é
-    /// escondido antes, e o nome de um elemento pode voltar como "[oculto 1]". Quem mostra ou
+    /// escondido antes, e o nome de um elemento pode voltar como "[oculto1]". Quem mostra ou
     /// executa acha o elemento pelo número dele, para a pessoa ver o nome de verdade.
     pub fn nova_tarefa(&self, pedido: String) -> Result<Arc<TarefaEmAndamento>, ErroCerebro> {
         let usos = Usos::default();
