@@ -4,7 +4,7 @@ name: Pacote dos apps de teste
 # só saem por disparo manual na main. A chave fica no ambiente assinatura, que só aceita a main.
 on:
   pull_request:
-    paths: [provas/voz/**, provas/controle/**, provas/empacotar/**, docs/provas/contagem.md, .github/workflows/pacote.yml]
+    paths: [provas/voz/**, provas/controle/**, provas/empacotar/**, docs/provas/*.md, .github/workflows/pacote.yml]
   workflow_dispatch:
 
 permissions:
@@ -15,6 +15,8 @@ concurrency:
 
 env:
   IDENTIFICADOR: io.github.victorbjuliani.m3gan-os
+  # Tudo o que o app de voz pode declarar. O de contagem não declara nada.
+  MICROFONE: '{"com.apple.security.device.audio-input":true}'
 
 jobs:
   compilar:
@@ -29,8 +31,8 @@ jobs:
         with:
           persist-credentials: false
       - run: python3 ferramentas/conferir_vendor.py
-      - run: provas/voz/montar-app.sh
-      - run: provas/empacotar/contagem/montar.sh arm64
+      - run: provas/voz/montar-app.sh && provas/empacotar/conferir.sh provas/voz/.build/ProvaVoz.app "$MICROFONE"
+      - run: provas/empacotar/contagem/montar.sh arm64 && provas/empacotar/conferir.sh provas/controle/.build/arm64/ContarJanela.app
       - id: pacotes
         run: |
           empacotar() {
@@ -115,12 +117,9 @@ jobs:
             test -x "publicado/$2.app/Contents/MacOS/$2"
             test "$(lipo -archs "publicado/$2.app/Contents/MacOS/$2")" = arm64
             codesign --verify --strict -R="identifier \"$IDENTIFICADOR.$1\" and certificate leaf = H\"$digital\"" "publicado/$2.app"
-            codesign -dv "publicado/$2.app" 2>&1 | grep -F '(library-validation,runtime)'
-            declarou=$(codesign -d --entitlements - --xml "publicado/$2.app" 2>/dev/null)
-            if [ -n "$declarou" ]; then declarou=$(plutil -convert json -o - - <<<"$declarou"); fi
-            test "$declarou" = "$3"
+            provas/empacotar/conferir.sh "publicado/$2.app" "$3"
             echo "| \`$1.zip\` | $(stat -f %z "publicado/$1.zip") | $(du -sk "publicado/$2.app" | cut -f 1) | \`$(shasum -a 256 "publicado/$1.zip" | cut -d ' ' -f 1)\` |" >> "$GITHUB_STEP_SUMMARY"
           }
           printf '%s\n' "Apps de teste do commit \`$GITHUB_SHA\`. Baixe em Artifacts, no fim desta página." "" "| Pacote | Bytes | App em KB | SHA-256 |" "|---|---|---|---|" >> "$GITHUB_STEP_SUMMARY"
-          conferir prova-voz ProvaVoz '{"com.apple.security.device.audio-input":true}'
+          conferir prova-voz ProvaVoz "$MICROFONE"
           conferir prova-contagem ContarJanela ''

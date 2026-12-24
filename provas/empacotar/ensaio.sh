@@ -6,6 +6,7 @@ original=$(cd "$1" && pwd)
 declaracoes=
 [ -z "${2:-}" ] || declaracoes=$(cd "$(dirname "$2")" && pwd)/$(basename "$2")
 assinar=$(cd "$(dirname "$0")" && pwd)/assinar.sh
+conferir=$(dirname "$assinar")/conferir.sh
 programa=$(basename "$original" .app)
 nome=$programa.app
 identificador=$(plutil -extract CFBundleIdentifier raw "$original/Contents/Info.plist")
@@ -39,8 +40,6 @@ recusar() {
   echo "ok: recusa $1"
 }
 
-json() { local dados; dados=$(cat); [ -z "$dados" ] || plutil -convert json -o - - <<<"$dados"; }
-
 # O macOS guarda as permissões pelo requisito da assinatura. Se ele mudar, pede todas de novo.
 requisito=
 for versao in 1.0 2.0; do
@@ -51,11 +50,7 @@ for versao in 1.0 2.0; do
   ditto -x -k saida.zip "assinado-$versao"
   test -x "assinado-$versao/$nome/Contents/MacOS/$programa"
   codesign --verify --strict "assinado-$versao/$nome"
-  marcas=$(codesign -dv "assinado-$versao/$nome" 2>&1 | sed -n 's/.*flags=[^(]*(\(.*\)) .*/\1/p')
-  [ "$marcas" = library-validation,runtime ] || { echo "FALHOU: a assinatura saiu com $marcas" && exit 1; }
-  declarou=$(codesign -d --entitlements - --xml "assinado-$versao/$nome" 2>/dev/null)
-  [ "$(json <<<"$declarou")" = "$([ -z "$declaracoes" ] || json <"$declaracoes")" ] ||
-    { echo "FALHOU: a assinatura declara outra coisa: $declarou" && exit 1; }
+  "$conferir" "assinado-$versao/$nome" "$([ -z "$declaracoes" ] || plutil -convert json -o - declaracoes)"
   atual=$(codesign -d -r- "assinado-$versao/$nome" 2>/dev/null)
   [ "${requisito:=$atual}" = "$atual" ] || { echo "FALHOU: a versão $versao mudou de identidade" && exit 1; }
 done

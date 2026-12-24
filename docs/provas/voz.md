@@ -20,7 +20,7 @@ A assinatura do app é um certificado próprio do projeto, que a Apple não conh
 2. Abra o menu Apple > Ajustes do Sistema > Privacidade e Segurança e role até Segurança.
 3. Clique em **Abrir Mesmo Assim** e confirme com a senha do Mac. O botão aparece por cerca de uma hora depois da tentativa de abrir.
 
-Libere só o arquivo baixado da página do passo 1. Não use um pacote gerado antes de 24/12/2026: ele não protege o microfone de outros programas. A Apple explica essa liberação em [Abrir apps com segurança no Mac](https://support.apple.com/pt-br/102445).
+Libere só o arquivo baixado da página do passo 1. Os pacotes das execuções [51426736294](https://github.com/victorbjuliani/m3gan-os/actions/runs/51426736294) e [51543677417](https://github.com/victorbjuliani/m3gan-os/actions/runs/51543677417) não protegiam o microfone de outros programas e foram apagados. Se você baixou um deles, não use. A Apple explica essa liberação em [Abrir apps com segurança no Mac](https://support.apple.com/pt-br/102445).
 
 ## 3. Fazer o teste
 
