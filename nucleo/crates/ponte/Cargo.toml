@@ -8,6 +8,7 @@ publish.workspace = true
 [dependencies]
 comandos = { path = "../comandos" }
 estados.workspace = true
+interacoes = { path = "../interacoes" }
 modelo = { path = "../modelo" }
 plano = { path = "../plano" }
 risco = { path = "../risco" }

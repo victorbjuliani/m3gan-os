@@ -6,17 +6,20 @@ use std::sync::{Arc, LazyLock};
 
 use modelo::{Chave, Claude, Falha, Medidor, ModeloEscolhido, Provedor};
 use plano::{Configuracao, Planejador, Prazos, Tetos};
-use risco::{Conferencia, Regras};
+use risco::Conferencia;
 use tokio::runtime::{Builder, Runtime};
 use tokio::sync::watch;
 use tokio::task::JoinSet;
 
+use crate::mascara::RegrasComMascara;
 use crate::uso::Usos;
+
+pub(crate) const THREADS: &str = "m3gan-cerebro";
 
 /// Um só para o app inteiro. As threads dele esperam a rede no lugar da thread da tela.
 static RUNTIME: LazyLock<io::Result<Runtime>> = LazyLock::new(|| {
     let mut construtor = Builder::new_multi_thread();
-    construtor.worker_threads(2).thread_name("m3gan-cerebro");
+    construtor.worker_threads(2).thread_name(THREADS);
     construtor.enable_all().build()
 });
 
@@ -194,7 +197,7 @@ impl Cerebro {
 
     /// Um novo para cada tarefa, com o medidor dela. A conexão é a mesma.
     pub(crate) fn planejador(&self, medidor: Medidor) -> Result<Planejador, ErroCerebro> {
-        let regras = Arc::new(Regras::default());
+        let regras = Arc::new(RegrasComMascara::default());
         let configuracao = self.configuracao.clone();
         let planejador = Planejador::ligar(configuracao, &self.provedores, medidor, regras)?;
         Ok(planejador)

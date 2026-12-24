@@ -25,7 +25,7 @@ O destino é o provedor de IA configurado para cada papel, pela conta da própri
 
 O plano e a conferência do fim vão para o Claude. As escolhas rápidas podem ir para o Gemini, do Google, que recebe só o pedido e os textos da tela, sem imagem. Para isso, a chave precisa ser do nível pago. Nele, o Google [não usa os dados para melhorar os produtos dele](https://aistudio.google.com/docs/terms), mas [os guarda por 55 dias](https://aistudio.google.com/docs/usage-policies) para detectar abuso, e funcionários autorizados podem ler o que for sinalizado. Os dados podem passar por qualquer país em que o Google opera. No nível gratuito, o Google usa os dados nos produtos dele, e pessoas podem ler o conteúdo. Por isso, ele só serve para telas inventadas.
 
-O áudio e o registro de interações não são enviados. Senha e código de acesso não podem ir, pela regra de segurança do [AGENTS.md](../AGENTS.md#segurança), e a proteção para os que aparecem como texto comum na tela ainda precisa ser construída.
+O áudio e o registro de interações não são enviados. Campo de senha e os gerenciadores de senhas conhecidos nunca são lidos. Numa janela que fala de senha, código de acesso ou chave de API, só vão o título e os nomes de botões, links, menus e campos. No Outlook e no Mail, isso vale para cada mensagem, se a leitura as separar. A regra e o que ela não alcança estão no [AGENTS.md](../AGENTS.md#segurança).
 
 Dois envios dependem de decisão e estão em [Em aberto](#em-aberto): trechos do que ela aprendeu sobre a pessoa e o texto falado, se a voz de resposta vier da nuvem.
 

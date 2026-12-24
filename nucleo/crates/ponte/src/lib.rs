@@ -13,6 +13,7 @@ use estados::{Cor, Estado, Evento, Passo, TransicaoInvalida, merece_aviso_falado
 
 mod cerebro;
 mod comando;
+mod mascara;
 #[cfg(feature = "prova")]
 mod prova;
 mod tarefa;
@@ -24,8 +25,8 @@ pub use comando::{ComandoSimples, FalaReconhecida, reconhecer_fala_a_assistente}
 pub use prova::{Preparo, ProvedorDeProva};
 
 pub use tarefa::{
-    Agora, Andamento, Escolha, Execucao, PassoDoPlano, PassoLiberado, RespostaDaPessoa,
-    TarefaEmAndamento,
+    Agora, Andamento, Escolha, Execucao, Mensagem, PassoDoPlano, PassoLiberado, Previa,
+    RespostaDaPessoa, TarefaEmAndamento, Tela,
 };
 pub use uso::{DesfechoDaChamada, PapelDaChamada, UsoDaChamada};
 

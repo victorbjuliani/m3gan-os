@@ -188,6 +188,26 @@ struct TarefaTests {
         #expect(usos[0].modelo == "claude-haiku-5-5")
         #expect(usos[0].total > 0)
     }
+
+    @Test("Numa janela que fala de senha, só os nomes vão, e a prévia mostra isso sem chamar o modelo")
+    func senhaNaTela() async throws {
+        let tarefa = try tarefa(provedor(.responder, abrir))
+        var lida = tela(["Abrir"], texto: "margarida")
+        lida.elementos.append(Elemento(numero: 2, papel: "campo", nome: "margarida", detalhe: "Senha"))
+        let aviso = "Esta janela fala de senha ou código, então não li o texto dela."
+        let previa = try await tarefa.previa(tela: lida)
+        #expect(previa.elementos.map(\.nome) == ["Abrir", "[oculto1]"] && previa.aviso == aviso)
+        #expect(!"\(previa)".contains("margarida"))
+        #expect(try tarefa.usos().isEmpty)
+        #expect(try await tarefa.proximo(tela: lida).aviso == aviso)
+
+        // No correio, some só a mensagem que fala disso.
+        let mensagens = [Mensagem(elementos: [2], texto: "margarida"), Mensagem(elementos: [], texto: "Oi")]
+        let correio = Tela(
+            app: "Mail", identidade: "com.apple.mail", janela: "Entrada", elementos: lida.elementos, texto: "",
+            mensagens: mensagens)
+        #expect(try await tarefa.previa(tela: correio).texto == "[oculto1]\nOi")
+    }
 }
 
 private struct Inesperado: Error {}
