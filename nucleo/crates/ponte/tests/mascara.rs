@@ -755,18 +755,19 @@ async fn tempo(tela: &Tela) -> Duration {
 }
 
 /// Quantas vezes `maior` custa mais do que `menor`. Vale o menor tempo de cada um, e eles se
-/// revezam: a máquina lenta atrasa os dois e não muda a conta.
+/// revezam: a máquina lenta atrasa os dois e não muda a conta. A primeira rodada não aprova, porque
+/// um `menor` atrasado pela máquina esconderia o código lento.
 async fn custa_ate(teto: f64, nome: &str, maior: Tela, menor: Tela) {
     let (mut do_maior, mut do_menor) = (Duration::MAX, Duration::MAX);
     let inicio = Instant::now();
-    loop {
+    for rodada in 1.. {
         do_maior = do_maior.min(tempo(&maior).await);
         for _ in 0..3 {
             do_menor = do_menor.min(tempo(&menor).await);
         }
         let vezes = do_maior.as_secs_f64() / do_menor.as_secs_f64();
         println!("{nome}: {vezes:.1} vezes, {do_maior:?} e {do_menor:?}");
-        if vezes < teto {
+        if rodada > 1 && vezes < teto {
             break;
         }
         assert!(inicio.elapsed() < PACIENCIA, "{nome}: passou de {teto}");
@@ -802,7 +803,8 @@ fn um_rotulo_comprido(rotulo: &str, repete: usize, palavras: usize) -> Tela {
     com("Conta", &[("campo", &rotulo, &"aa ".repeat(palavras))], "")
 }
 
-/// Campos com o mesmo começo, de até tantas palavras, e um nome que o repete.
+/// Campos com o mesmo começo, de até tantas palavras, e um nome que o repete. Com
+/// quatro vezes mais em cada medida, o conteúdo cresce 16 vezes e passa do teto do que se guarda.
 fn muitos_campos(campos: usize, compridos: usize, no_nome: usize) -> Tela {
     let valores: Vec<_> = (0..campos)
         .map(|n| "aa ".repeat(1 + n % compridos) + &palavra(n))

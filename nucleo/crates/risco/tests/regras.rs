@@ -1096,11 +1096,13 @@ fn um_nome_enorme_nao_trava_a_avaliacao() {
         });
         tempos.min().unwrap()
     };
+    let (mut enorme, mut comum) = (Duration::MAX, Duration::MAX);
     let inicio = Instant::now();
-    loop {
-        let vezes = menor(1_000).as_secs_f64() / menor(250).as_secs_f64();
+    for rodada in 1.. {
+        (enorme, comum) = (enorme.min(menor(1_000)), comum.min(menor(250)));
+        let vezes = enorme.as_secs_f64() / comum.as_secs_f64();
         println!("{vezes:.1} vezes, com teto de 6");
-        if vezes < 6.0 {
+        if rodada > 1 && vezes < 6.0 {
             break;
         }
         assert!(inicio.elapsed() < PACIENCIA, "passou de 6 vezes");

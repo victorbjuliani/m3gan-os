@@ -40,7 +40,8 @@ jobs:
   mac:
     name: Simulação no Mac
     runs-on: macos-26-intel
-    timeout-minutes: 35
+    # Uma máquina travada não obedece ao limite do passo. O job leva perto de 11 minutos.
+    timeout-minutes: 25
     defaults:
       run:
         shell: bash
