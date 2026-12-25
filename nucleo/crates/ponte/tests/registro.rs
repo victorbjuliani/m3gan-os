@@ -413,7 +413,9 @@ async fn esvaziar_espera_a_tarefa_cancelada_que_ainda_esta_acabando() {
         } else {
             registro.de_fora().unwrap().anotar(SystemTime::now())
         };
-        let tarefa = cerebro.nova_tarefa("lê".into(), Some(anotacao.unwrap()));
+        // Quem fez o pedido ainda a guarda, e isso não pode prender a espera.
+        let anotacao = anotacao.unwrap();
+        let tarefa = cerebro.nova_tarefa("lê".into(), Some(anotacao.clone()));
         let tarefa = tarefa.unwrap();
         let leitura = tokio::spawn(tarefa.clone().proximo_ate(grande.clone(), None));
         sleep(Duration::from_millis(1)).await;
@@ -424,6 +426,7 @@ async fn esvaziar_espera_a_tarefa_cancelada_que_ainda_esta_acabando() {
         let esvaziou = timeout(PRAZO, registro.clone().esvaziar()).await;
         esvaziou.unwrap().unwrap();
         assert_eq!(registro.falhas(), Ok(vez));
+        drop(anotacao);
     }
 }
 
