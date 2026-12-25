@@ -198,6 +198,8 @@ public final class JanelaDoRegistro {
     }
 
     private func responde(guardar: Bool) async {
+        // A mesma falha de novo é um aviso novo.
+        aviso = nil
         await tenta(certo: nil, errado: falha(.primeiraVez)) {
             try await $0.responder(guardar: guardar)
         }

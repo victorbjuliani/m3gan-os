@@ -32,6 +32,11 @@ struct AcoesTests {
         await janela.confirma()
         #expect(janela.pergunta == .primeiraVez)
         #expect(janela.aviso == .init(texto: Textos.naoGravouAResposta, falhou: true))
+        // A mesma falha de novo passa por um instante sem aviso, para ser falada outra vez.
+        var sumiu = false
+        janela.aoMudar = { sumiu = sumiu || janela.aviso == nil }
+        await janela.desiste()
+        #expect(sumiu && janela.aviso?.texto == Textos.naoGravouAResposta)
     }
 
     @Test("Apagar um só acontece depois do sim, e só nele")

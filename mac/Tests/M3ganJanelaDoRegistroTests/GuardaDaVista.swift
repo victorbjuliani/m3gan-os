@@ -15,6 +15,9 @@
         private var presa: CheckedContinuation<Void, Never>?
 
         func conserta() { erroAoLer = nil }
+        func quebra() { erroAoLer = Quebrou() }
+        func falhou() { registro.falhas += 1 }
+        func some(_ id: Int64) { registro.pedidos.removeAll { $0.id == id } }
 
         /// Um pedido que entra enquanto a pessoa pensa.
         func entra() {

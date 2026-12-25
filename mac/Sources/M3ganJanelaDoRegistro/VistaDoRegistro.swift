@@ -31,9 +31,13 @@
         @StateObject private var observada: Observada
         @FocusState private var foco: Foco?
         @AccessibilityFocusState private var lido: Foco?
-        @State private var antes: JanelaDoRegistro.Pergunta?
+        @State private var antes: Momento
         /// O botão que respondeu à pergunta. `nil` se ela acabou por outro caminho.
         @State private var resposta: Resposta?
+        /// Quando a pergunta que está na tela abriu ou mudou de conta.
+        @State private var abriu = -TimeInterval.infinity
+        /// O segundo toque de um clique duplo não responde à pergunta que o primeiro abriu.
+        var cliqueDuplo = NSEvent.doubleClickInterval
         /// Por onde os testes veem para onde o VoiceOver vai.
         var voz: @MainActor (Foco?) -> Foco? = { $0 }
         /// Fala com quem usa o VoiceOver, sem mexer no foco.
@@ -46,6 +50,7 @@
             salva: @escaping @MainActor (String) -> Salvou
         ) {
             _observada = StateObject(wrappedValue: Observada(janela))
+            _antes = State(initialValue: Self.momento(janela))
             (self.anuncia, self.salva) = (anuncia, salva)
         }
 
@@ -83,48 +88,65 @@
             .font(.system(size: 14))
             .foregroundStyle(Tom.tinta)
             .background(Tom.janela)
-            .onChange(of: janela.pergunta) { segue($0) }
-            .onChange(of: janela.tela) { _ in if janela.pergunta == nil { leva((nil, .faixa)) } }
+            .onChange(of: Self.momento(janela)) { segue($0) }
             .onChange(of: janela.faixa.titulo) { anuncia($0) }
-            .onChange(of: janela.recado?.texto) { if let texto = $0 { anuncia(texto) } }
+            .onChange(of: janela.aviso?.texto) { if let texto = $0 { anuncia(texto) } }
+            .onChange(of: janela.registro.falhas) { _ in
+                if janela.aviso == nil, let recado = janela.recado { anuncia(recado.texto) }
+            }
         }
 
-        private func segue(_ pergunta: JanelaDoRegistro.Pergunta?) {
-            if let novos = Self.focos(de: antes, para: pergunta, por: resposta) { leva(novos) }
-            antes = pergunta
+        /// O que decide o que está na tela.
+        struct Momento: Equatable {
+            let tela: JanelaDoRegistro.Tela
+            let pergunta: JanelaDoRegistro.Pergunta?
+        }
+
+        private static func momento(_ janela: JanelaDoRegistro) -> Momento {
+            Momento(tela: janela.tela, pergunta: janela.pergunta)
+        }
+
+        private func segue(_ novo: Momento) {
+            if let novos = Self.focos(de: antes, para: novo, por: resposta) { leva(novos) }
+            if novo.pergunta != nil { abriu = agora }
+            antes = novo
         }
 
         /// Só depois de a vista trocar os botões. Sem a navegação por teclado ligada no Mac, botão
         /// não recebe foco, e ele cairia no campo da busca.
-        private func leva(_ novos: (teclado: Foco?, voz: Foco?)) {
+        private func leva(_ novos: (teclado: Foco, voz: Foco)) {
             Task { @MainActor in
-                if NSApplication.shared.isFullKeyboardAccessEnabled { foco = novos.teclado }
+                if temTeclado { foco = novos.teclado }
                 lido = voz(novos.voz)
             }
         }
 
-        /// Para onde vão o teclado e o VoiceOver quando a pergunta abre e, depois do não a apagar
-        /// um pedido, de volta ao botão que perguntou. `nil` deixa os dois onde estão: a pessoa foi
-        /// para outro pedido, para outro botão ou para a busca.
+        /// Para onde vão o teclado e o VoiceOver. `nil` deixa os dois onde estão: a pessoa foi para
+        /// outro pedido, para outro botão ou para a busca.
         static func focos(
-            de antes: JanelaDoRegistro.Pergunta?, para nova: JanelaDoRegistro.Pergunta?,
-            por resposta: Resposta?
-        ) -> (Foco?, Foco?)? {
-            switch (antes, nova, resposta) {
+            de antes: Momento, para agora: Momento, por resposta: Resposta?
+        ) -> (Foco, Foco)? {
+            if antes.pergunta == agora.pergunta {
+                return agora.pergunta == nil ? (.faixa, .faixa) : (.titulo, .titulo)
+            }
+            return switch (antes.pergunta, agora.pergunta, resposta) {
             case (_, .apagar, _): (.nao, .nao)
             // Aqui o não é gravado, e o teclado não começa em nenhuma das respostas.
-            case (_, .primeiraVez, _): (nil, .titulo)
+            case (_, .primeiraVez, _): (.titulo, .titulo)
             case (_, .some, _): (.nao, .titulo)
             case (.apagar, nil, .nao): (.pede, .pede)
-            case (_, nil, .some): (nil, .faixa)
-            default: nil
+            case (_, nil, .some), (.primeiraVez, nil, _): (.faixa, .faixa)
+            default: antes.tela == agora.tela ? nil : (.faixa, .faixa)
             }
         }
+
+        private var temTeclado: Bool { NSApplication.shared.isFullKeyboardAccessEnabled }
 
         private var faixa: some View {
             let faixa = janela.faixa
             return HStack {
                 Text(faixa.titulo).font(.titulo(24, forte: true)).accessibilityAddTraits(.isHeader)
+                    .focusable(temTeclado).focused($foco, equals: .faixa)
                     .accessibilityFocused($lido, equals: .faixa)
                 Spacer()
                 Text(faixa.resumo).font(.system(size: 14, weight: .semibold)).monospacedDigit()
@@ -153,6 +175,7 @@
             VStack(alignment: .leading, spacing: 12) {
                 if !quadro.titulo.isEmpty {
                     Text(quadro.titulo).font(.titulo(30)).accessibilityAddTraits(.isHeader)
+                        .focusable(temTeclado).focused($foco, equals: .titulo)
                         .accessibilityFocused($lido, equals: .titulo)
                 }
                 ForEach(quadro.paragrafos, id: \.self) { negrito($0) }
@@ -288,7 +311,13 @@
                         nao("Não apagar")
                     }
                 } else {
-                    Button("Apagar este pedido…") { faz { await janela.pede(.apagar(pedido.id)) } }
+                    Button("Apagar este pedido…") {
+                        age {
+                            await janela.pede(.apagar(pedido.id))
+                            // Ele já não estava no arquivo, e o botão some junto.
+                            if janela.aviso != nil { leva((.faixa, .faixa)) }
+                        }
+                    }
                         .buttonStyle(Botao())
                         .focused($foco, equals: .pede).accessibilityFocused($lido, equals: .pede)
                 }
@@ -336,6 +365,8 @@
                     if let quadro, !quadro.sim.isEmpty {
                         if !quadro.nao.isEmpty { nao(quadro.nao) }
                         Button(quadro.sim) { sim() }.buttonStyle(Botao(peso: janela.pesoDoSim))
+                            // "Tentar de novo" é outro botão, para o foco dele não ficar num sim.
+                            .id(quadro.nao.isEmpty)
                     } else if lista {
                         doRegistro
                     }
@@ -361,51 +392,65 @@
         /// responde nada: nenhum botão é o padrão.
         private func nao(_ texto: String) -> some View {
             Button(texto) {
+                // Na primeira vez, o não também é gravado.
+                if janela.pergunta == .primeiraVez, cedo { return }
                 resposta = .nao
-                faz { await janela.desiste() }
+                Task { await janela.desiste() }
             }
                 .buttonStyle(Botao())
                 .keyboardShortcut(janela.pergunta == .primeiraVez ? nil : .cancelAction)
                 .focused($foco, equals: .nao).accessibilityFocused($lido, equals: .nao)
         }
 
+        /// Só avança, ao contrário da hora do dia.
+        private var agora: TimeInterval { ProcessInfo.processInfo.systemUptime }
+        private var cedo: Bool { agora - abriu < cliqueDuplo }
+
         private func sim() {
             if janela.tela == .aberta { return confirma() }
-            faz {
+            age {
                 await janela.atualiza()
                 if janela.tela != .aberta { anuncia(janela.faixa.titulo) }
             }
         }
 
         private func confirma() {
-            resposta = .sim
-            faz {
-                guard let copia = await janela.confirma() else {
-                    // A conta mudou, e a pergunta voltou com outro número.
-                    if janela.aviso == nil, let conta = janela.quadro?.paragrafos.first, janela.pergunta != nil {
-                        anuncia(conta)
+            if cedo { return }
+            age(respondendo: .sim) {
+                if let copia = await janela.confirma() {
+                    switch salva(copia) {
+                    case .em(let arquivo): janela.salvou(arquivo)
+                    case .falhou: janela.salvou(nil)
+                    case .desistiu: break
                     }
-                    return
-                }
-                switch salva(copia) {
-                case .em(let arquivo): janela.salvou(arquivo)
-                case .falhou: janela.salvou(nil)
-                case .desistiu: break
+                } else if janela.aviso == nil, janela.pergunta != nil, let quadro = janela.quadro {
+                    // A conta mudou, e a pergunta voltou com outro número. Ninguém fica num sim.
+                    abriu = agora
+                    anuncia(quadro.paragrafos[0])
+                    leva((.nao, .titulo))
                 }
             }
         }
 
         /// Com a pergunta de apagar um aberta, os outros botões valem como não e seguem.
         private func larga(_ acao: @escaping @MainActor () async -> Void) {
-            resposta = nil
-            faz {
+            age {
                 if case .apagar = janela.pergunta { await janela.desiste() }
                 await acao()
             }
         }
 
-        /// Nenhum botão se desliga enquanto o disco responde, porque ele perderia o foco.
-        /// `JanelaDoRegistro` ignora o que chega nessa hora, menos o não.
-        private func faz(_ acao: @escaping @MainActor () async -> Void) { Task { await acao() } }
+        /// Nenhum botão se desliga enquanto o disco responde, porque ele pode perder o foco. O que
+        /// chega nessa hora é ignorado, menos o não, a busca e a lista.
+        private func age(
+            respondendo nova: Resposta? = nil, _ acao: @escaping @MainActor () async -> Void
+        ) {
+            Task {
+                // Quem escolheu no menu do prazo o vê voltar ao que era.
+                if janela.ocupada { return observada.objectWillChange.send() }
+                resposta = nova
+                await acao()
+            }
+        }
     }
 #endif

@@ -21,7 +21,8 @@
 
         init(
             _ dados: Registro, erroAoLer: (any Error)? = nil, falhaAoMudar: Bool = false,
-            largura: CGFloat = 860, altura: CGFloat = 1500, salvou: VistaDoRegistro.Salvou = .desistiu
+            largura: CGFloat = 860, altura: CGFloat = 1500, cliqueDuplo: TimeInterval = 0,
+            salvou: VistaDoRegistro.Salvou = .desistiu
         ) async throws {
             NSApplication.shared.accessibilitySetValue(
                 true, forAttribute: .init(rawValue: "AXEnhancedUserInterface"))
@@ -32,6 +33,9 @@
             janela = NSWindow(
                 contentRect: quadro, styleMask: [.titled], backing: .buffered, defer: false)
             janela.isReleasedWhenClosed = false
+            // Como na janela do app, feita por `NSHostingController`. Sem isto, o Tab não passa pelos
+            // botões que aparecem depois de a janela abrir.
+            janela.autorecalculatesKeyViewLoop = true
             vista = NSView(frame: quadro)
             janela.contentView = vista
             var conteudo = VistaDoRegistro(registro) { [weak self] fala in
@@ -40,6 +44,7 @@
                 self?.copias.append(copia)
                 return salvou
             }
+            conteudo.cliqueDuplo = cliqueDuplo
             conteudo.voz = { [weak self] foco in
                 self?.vozes.append(foco)
                 return foco
@@ -89,6 +94,32 @@
         }
 
         /// O lugar de um texto na tela, mesmo que a rolagem o esconda.
+        /// O que o VoiceOver aperta depois de ir para onde a janela o mandou.
+        func apertaOnde(_ foco: VistaDoRegistro.Foco?) async throws {
+            switch foco {
+            case .nao:
+                let naos = ["Não apagar", "Cancelar", "Manter o prazo de hoje", "Não guardar"]
+                if let nao = botoes.first(where: naos.contains) { try await aperta(nao) }
+            case .pede: try await aperta("Apagar este pedido…")
+            default: break
+            }
+        }
+
+        func quadro(_ texto: String) -> NSRect? {
+            let botao = todosOsBotoes.first { nome($0) == texto || nome($0).contains(texto + ",") }
+            return (botao?.value(forKey: "accessibilityFrame") as? NSValue)?.rectValue
+        }
+
+        /// Um clique no mesmo ponto da tela, no botão que estiver lá agora.
+        func clica(em ponto: NSPoint) async throws {
+            let botao = todosOsBotoes.first {
+                let quadro = ($0.value(forKey: "accessibilityFrame") as? NSValue)?.rectValue
+                return quadro?.contains(ponto) == true
+            }
+            _ = botao?.perform(NSSelectorFromString("accessibilityPerformPress"))
+            try await assenta()
+        }
+
         func lugar(_ texto: String) -> NSRect? {
             let no = nos(vista).first {
                 nome($0).contains(texto)
@@ -258,6 +289,7 @@
             #expect(sim.botoes == ["Não guardar", "Guardar meus pedidos"])
             try await sim.aperta("Guardar meus pedidos")
             #expect(await sim.guarda.feitos == ["responder true"])
+            #expect(sim.falas == ["Registro ligado"] && sim.vozes.last == .faixa)
             let nao = try await JanelaAberta(GuardaDaVista.vazio(respondeu: false))
             try await nao.aperta("Não guardar")
             #expect(await nao.guarda.feitos == ["responder false"])
@@ -431,8 +463,11 @@
             await tela.guarda.prende()
             try await tela.aperta("Apagar tudo")
             #expect(tela.registro.ocupada)
+            let falas = tela.falas
             try await tela.aperta("Apagar tudo")
             #expect(await tela.guarda.leituras == 3)
+            // O toque ignorado não fala como se tivesse acabado.
+            #expect(tela.falas == falas)
             try await tela.tecla("\u{1B}", 53)
             #expect(tela.registro.pergunta == nil)
             for botao in Self.deBaixo { try await tela.aperta(botao) }
@@ -454,6 +489,17 @@
             try await tela.aperta("Tentar de novo")
             #expect(tela.falas == ["Registro fora do ar", "Registro ligado"])
             #expect(tela.vozes == [.faixa])
+            // Se o arquivo some de novo, a janela diz e leva o VoiceOver ao alto.
+            await tela.guarda.quebra()
+            await tela.registro.atualiza()
+            try await tela.assenta()
+            #expect(tela.falas.last == "Registro fora do ar" && tela.vozes == [.faixa, .faixa])
+            await tela.guarda.prende()
+            try await tela.aperta("Tentar de novo", vezes: 2)
+            #expect(tela.falas.count == 3)
+            await tela.guarda.solta()
+            try await tela.assenta()
+            #expect(tela.falas.count == 4)
         }
 
         @Test("Se a conta muda, a pergunta volta e o número novo é falado")
@@ -462,12 +508,83 @@
             try await tela.aperta("Apagar tudo…")
             await tela.guarda.entra()
             try await tela.aperta("Apagar tudo")
-            #expect(tela.registro.pergunta == .apagarTudo && tela.vozes == [.titulo])
+            #expect(tela.registro.pergunta == .apagarTudo && tela.vozes == [.titulo, .titulo])
             #expect(tela.falas.last?.hasPrefix("Saem do arquivo 9 pedidos") == true)
             let antes = tela.falas.count
             try await tela.aperta("Apagar tudo")
             #expect(await tela.guarda.feitos == ["apagar tudo"])
             #expect(tela.falas.dropFirst(antes).allSatisfy { !$0.contains("Saem do arquivo") })
+        }
+
+        @Test("Se o pedido já saiu do arquivo, a janela diz e leva o VoiceOver ao alto")
+        func pedidoQueSumiu() async throws {
+            let tela = try await JanelaAberta(GuardaDaVista.cheio())
+            try await tela.aperta("08:12")
+            await tela.guarda.some(10)
+            try await tela.aperta("Apagar este pedido…")
+            #expect(tela.falas == ["Este pedido já não estava no registro."])
+            #expect(tela.vozes == [.faixa])
+        }
+
+        @Test("A gravação que falhou por trás é falada, e não se mistura com outro aviso")
+        func falhasFaladas() async throws {
+            let tela = try await JanelaAberta(GuardaDaVista.cheio(falhas: 1), falhaAoMudar: true)
+            #expect(tela.falas == [])
+            try await tela.aperta("Pausar o registro")
+            #expect(tela.falas == ["Não consegui gravar a pausa. Ela vale só até você fechar o app."])
+            tela.registro.abre(12)
+            await tela.guarda.falhou()
+            await tela.registro.atualiza()
+            try await tela.assenta()
+            #expect(tela.falas.count == 2)
+            #expect(tela.falas.last?.hasPrefix("Não consegui gravar no registro 2 vezes") == true)
+        }
+
+        @Test("A resposta da primeira vez que não grava é falada a cada tentativa", arguments: ["Guardar meus pedidos", "Não guardar"])
+        func respostaQueFalha(botao: String) async throws {
+            let tela = try await JanelaAberta(
+                GuardaDaVista.vazio(respondeu: false), falhaAoMudar: true)
+            for vez in 1...2 {
+                try await tela.aperta(botao)
+                #expect(tela.falas.count == vez && tela.vozes == [])
+                #expect(tela.falas.allSatisfy { $0.hasPrefix("Não consegui gravar a sua resposta.") })
+            }
+        }
+
+        @Test("O segundo toque de um clique duplo não responde à pergunta que o primeiro abriu")
+        func cliqueDuplo() async throws {
+            let tela = try await JanelaAberta(GuardaDaVista.cheio(), cliqueDuplo: 1000)
+            try await tela.aperta("Apagar tudo…")
+            try await tela.aperta("Apagar tudo")
+            #expect(tela.registro.pergunta == .apagarTudo)
+            #expect(await tela.guarda.leituras == 2)
+            // O não vale sempre, porque não grava nada.
+            try await tela.aperta("Não apagar")
+            #expect(tela.registro.pergunta == nil)
+
+            let nova = try await JanelaAberta(
+                GuardaDaVista.vazio(respondeu: false), erroAoLer: GuardaDaVista.Quebrou(),
+                cliqueDuplo: 1000)
+            await nova.guarda.conserta()
+            try await nova.aperta("Tentar de novo")
+            for botao in ["Guardar meus pedidos", "Não guardar"] { try await nova.aperta(botao) }
+            #expect(await nova.guarda.feitos == [])
+            #expect(NSEvent.doubleClickInterval > 0)
+        }
+
+        @Test("Depois do intervalo, o sim vale, e a conta nova começa outro")
+        func depoisDoIntervalo() async throws {
+            let tela = try await JanelaAberta(GuardaDaVista.cheio(), cliqueDuplo: 1.5)
+            try await tela.aperta("Apagar tudo…")
+            try await Task.sleep(for: .seconds(1.6))
+            await tela.guarda.entra()
+            try await tela.aperta("Apagar tudo")
+            #expect(tela.textos.contains("Saem do arquivo 9 pedidos"))
+            try await tela.aperta("Apagar tudo")
+            #expect(await tela.guarda.feitos == [])
+            try await Task.sleep(for: .seconds(1.6))
+            try await tela.aperta("Apagar tudo")
+            #expect(await tela.guarda.feitos == ["apagar tudo"])
         }
 
         @Test("A mesma falha duas vezes é falada duas vezes")
@@ -504,19 +621,33 @@
         func focos() {
             typealias Foco = VistaDoRegistro.Foco
             typealias Pergunta = JanelaDoRegistro.Pergunta
-            let casos: [(Pergunta?, Pergunta?, VistaDoRegistro.Resposta?, [Foco?]?)] = [
+            func momento(_ tela: JanelaDoRegistro.Tela, _ pergunta: Pergunta?) -> VistaDoRegistro.Momento {
+                .init(tela: tela, pergunta: pergunta)
+            }
+            let casos: [(Pergunta?, Pergunta?, VistaDoRegistro.Resposta?, [Foco]?)] = [
                 (nil, .apagar(1), nil, [.nao, .nao]), (nil, .apagarTudo, nil, [.nao, .titulo]),
-                (nil, .primeiraVez, nil, [nil, .titulo]),
+                (nil, .primeiraVez, nil, [.titulo, .titulo]),
                 (.apagar(1), .exportar, nil, [.nao, .titulo]),
-                (.apagar(1), nil, .nao, [.pede, .pede]), (.apagar(1), nil, .sim, [nil, .faixa]),
-                (.apagar(1), nil, nil, nil), (.apagarTudo, nil, .nao, [nil, .faixa]),
-                (.primeiraVez, nil, .sim, [nil, .faixa]),
+                (.apagar(1), nil, .nao, [.pede, .pede]), (.apagar(1), nil, .sim, [.faixa, .faixa]),
+                (.apagar(1), nil, nil, nil), (.apagarTudo, nil, .nao, [.faixa, .faixa]),
+                (.primeiraVez, nil, .sim, [.faixa, .faixa]), (.primeiraVez, nil, nil, [.faixa, .faixa]),
             ]
             for (antes, nova, resposta, esperado) in casos {
-                let novos = VistaDoRegistro.focos(de: antes, para: nova, por: resposta)
+                let novos = VistaDoRegistro.focos(
+                    de: momento(.aberta, antes), para: momento(.aberta, nova), por: resposta)
                 #expect(
                     novos.map { [$0.0, $0.1] } == esperado,
                     "\(String(describing: (antes, nova, resposta)))")
+            }
+            // A tela que troca sempre tem um destino, com pergunta ou sem.
+            for (antes, nova, esperado) in [
+                (momento(.abrindo, nil), momento(.aberta, nil), Foco.faixa),
+                (momento(.semAcesso, .primeiraVez), momento(.aberta, .primeiraVez), .titulo),
+                (momento(.aberta, .primeiraVez), momento(.semAcesso, .primeiraVez), .titulo),
+                (momento(.aberta, .apagar(1)), momento(.semAcesso, nil), .faixa),
+            ] {
+                let novos = VistaDoRegistro.focos(de: antes, para: nova, por: nil)
+                #expect(novos?.0 == esperado && novos?.1 == esperado, "\(antes) \(nova)")
             }
         }
 
@@ -627,6 +758,44 @@
             #expect(await tela.guarda.feitos == [])
         }
 
+        @Test(
+            "Pelo teclado, tentar de novo não deixa o foco em cima do sim da primeira vez",
+            .enabled(if: tecladoLigado), arguments: [false, true])
+        func tentarDeNovoPeloTeclado(perguntaAberta: Bool) async throws {
+            let tela = try await JanelaAberta(
+                GuardaDaVista.vazio(respondeu: false),
+                erroAoLer: perguntaAberta ? nil : GuardaDaVista.Quebrou())
+            if perguntaAberta {
+                await tela.guarda.quebra()
+                await tela.registro.atualiza()
+                try await tela.assenta()
+                #expect(tela.vozes == [.titulo])
+            }
+            for _ in 0..<10 where tela.comFoco != ["Tentar de novo"] {
+                try await tela.tecla("\t", 48)
+            }
+            // Uma falha deixa o foco onde está.
+            try await tela.tecla(" ", 49)
+            #expect(tela.comFoco == ["Tentar de novo"])
+            await tela.guarda.conserta()
+            try await tela.tecla(" ", 49)
+            #expect(tela.registro.pergunta == .primeiraVez && tela.registro.tela == .aberta)
+            #expect(tela.comFoco == ["Posso guardar o que você me pede?"])
+            #expect(tela.vozes.last == .titulo)
+            try await tela.tecla(" ", 49)
+            #expect(await tela.guarda.feitos == [])
+        }
+
+        @Test("Pelo teclado, depois do sim o foco vai para a faixa", .enabled(if: tecladoLigado))
+        func faixaPeloTeclado() async throws {
+            let tela = try await JanelaAberta(GuardaDaVista.cheio())
+            try await tela.aperta("Apagar tudo…")
+            try await tela.aperta("Apagar tudo")
+            #expect(tela.comFoco == ["Registro ligado"])
+            try await tela.tecla(" ", 49)
+            #expect(await tela.guarda.feitos == ["apagar tudo"])
+        }
+
         @Test("Pelo teclado, pausar deixa o foco no botão, que agora volta", .enabled(if: tecladoLigado))
         func pausaPeloTeclado() async throws {
             let tela = try await JanelaAberta(GuardaDaVista.vazio())
@@ -637,6 +806,20 @@
             #expect(tela.registro.registro.pausado && tela.comFoco == ["Voltar a guardar"])
             try await tela.tecla(" ", 49)
             #expect(await tela.guarda.feitos == ["pausar", "voltar"])
+        }
+
+        @Test("Pelo teclado, o botão guarda o foco enquanto o disco responde", .enabled(if: tecladoLigado))
+        func focoComDiscoPreso() async throws {
+            let tela = try await JanelaAberta(GuardaDaVista.cheio())
+            for _ in 0..<20 where tela.comFoco != ["Exportar…"] {
+                try await tela.tecla("\t", 48)
+            }
+            await tela.guarda.prende()
+            try await tela.tecla(" ", 49)
+            #expect(tela.registro.ocupada && tela.comFoco == ["Exportar…"])
+            await tela.guarda.solta()
+            try await tela.assenta()
+            #expect(tela.registro.pergunta == .exportar && tela.comFoco == ["Cancelar"])
         }
 
         @Test("Com a pergunta de apagar um aberta, a busca não perde o teclado na primeira letra")
