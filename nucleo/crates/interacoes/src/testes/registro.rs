@@ -27,7 +27,14 @@ impl Pasta {
         Self(pasta)
     }
 
+    /// O registro de quem já disse que ele pode guardar.
     pub(super) fn abrir(&self) -> CanalDaPessoa {
+        let canal = self.abrir_sem_resposta();
+        aceitar(&canal);
+        canal
+    }
+
+    pub(super) fn abrir_sem_resposta(&self) -> CanalDaPessoa {
         CanalDaPessoa::abrir(&self.0).unwrap()
     }
 
@@ -50,6 +57,24 @@ impl Drop for Pasta {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
     }
+}
+
+/// Como `responder(true)`, sem deixar de fora os pedidos antigos que os testes registram.
+pub(super) fn aceitar(canal: &CanalDaPessoa) {
+    let feito = canal.porta.pedir(|banco| {
+        banco
+            .conexao
+            .execute("UPDATE ajustes SET respondeu = 1", [])?;
+        banco.respondeu = true;
+        Ok(())
+    });
+    feito.unwrap();
+}
+
+/// Apaga o que está na lista agora, como a janela faz.
+pub(super) fn apagar_tudo(canal: &CanalDaPessoa) -> Result<(), Erro> {
+    let lista = canal.listar()?;
+    canal.apagar_tudo(lista.iter().map(|interacao| interacao.id).collect())
 }
 
 pub(super) fn dados() -> Dados {
@@ -266,7 +291,7 @@ fn numero_apagado_nao_volta() {
     let pasta = Pasta::nova();
     let canal = pasta.abrir();
     let antiga = canal.registrar(Meio::Voz, "x".into(), dados());
-    canal.apagar_tudo().unwrap();
+    apagar_tudo(&canal).unwrap();
     drop(canal);
     let nova = pasta.abrir().registrar(Meio::Voz, "y".into(), dados());
     assert!(nova.0 > antiga.0);
@@ -412,7 +437,7 @@ fn falha_ao_gravar_so_soma_no_contador() {
     canal.indicar_trabalho(id, "Projeto".into());
     // Apagar que falha é erro, e não "já não existia".
     assert!(matches!(canal.apagar(id), Err(Erro::Banco(_))));
-    assert!(matches!(canal.apagar_tudo(), Err(Erro::Banco(_))));
+    assert!(matches!(apagar_tudo(&canal), Err(Erro::Banco(_))));
     assert_eq!(canal.falhas(), 3);
     rodar("DROP TRIGGER i; DROP TRIGGER u; DROP TRIGGER d;");
     canal.registrar(Meio::Voz, "depois".into(), dados());
@@ -487,7 +512,7 @@ fn apagar_tudo_nao_deixa_resto() {
         pasta.contem("Margarida"),
         "o teste precisa enxergar o texto"
     );
-    canal.apagar_tudo().unwrap();
+    apagar_tudo(&canal).unwrap();
     assert!(canal.listar().unwrap().is_empty());
     for texto in ["girassol", "Margarida", "com.exemplo"] {
         assert!(!pasta.contem(texto), "{texto}");

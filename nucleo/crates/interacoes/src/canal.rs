@@ -7,10 +7,8 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use serde::Serialize;
-
 use crate::banco::Banco;
-use crate::dados::{Ajustes, Avaliacao, Dados, Id, Interacao, Meio, Origem, Total};
+use crate::dados::{Ajustes, Avaliacao, Dados, Id, Interacao, Meio, Origem, Registro, Total};
 
 /// Com o app parado, de quanto em quanto tempo o prazo é conferido.
 pub(crate) const INTERVALO: Duration = Duration::from_secs(60 * 60);
@@ -28,14 +26,16 @@ pub enum Erro {
     VersaoMaisNova,
     #[error("o registro já foi fechado")]
     Fechado,
+    #[error("os pedidos mudaram desde que a pessoa os viu")]
+    Mudou,
 }
 
 type Gravacao = Box<dyn FnOnce(&Banco) -> Result<(), Erro> + Send>;
 type Controle = Box<dyn FnOnce(&mut Banco) + Send>;
 
 pub(crate) enum Ordem {
-    /// Guarda algo sobre a pessoa. Em pausa, é descartada. Ninguém espera, e a falha só é
-    /// contada.
+    /// Guarda algo sobre a pessoa. Em pausa, ou antes de ela responder, é descartada. Ninguém
+    /// espera, e a falha só é contada.
     Gravar(Gravacao),
     /// Controle da pessoa sobre o registro. Vale também em pausa, e quem pede espera a
     /// resposta.
@@ -92,7 +92,7 @@ fn trabalhar(mut banco: Banco, ordens: Receiver<Ordem>, porta: &Porta, intervalo
         // Antes da ordem, para nenhuma lista mostrar interação vencida.
         contar(banco.vencer());
         match ordem {
-            Ok(Ordem::Gravar(tarefa)) if !banco.pausado => contar(tarefa(&banco)),
+            Ok(Ordem::Gravar(tarefa)) if banco.guarda() => contar(tarefa(&banco)),
             Ok(Ordem::Gravar(_)) | Err(RecvTimeoutError::Timeout) => {}
             Ok(Ordem::Controlar(tarefa)) => tarefa(&mut banco),
             Ok(Ordem::Fechar) | Err(RecvTimeoutError::Disconnected) => return,
@@ -173,22 +173,26 @@ impl CanalDaPessoa {
         self.porta.pedir(|banco| banco.totais())
     }
 
-    /// Tudo o que está guardado, em JSON.
-    pub fn exportar(&self) -> Result<String, Erro> {
-        #[derive(Serialize)]
-        struct Tudo {
-            interacoes: Vec<Interacao>,
-            totais: Vec<Total>,
-            ajustes: Ajustes,
-        }
-        let tudo = self.porta.pedir(|banco| {
-            Ok(Tudo {
+    pub fn ler(&self) -> Result<Registro, Erro> {
+        self.porta.pedir(|banco| {
+            Ok(Registro {
                 interacoes: banco.listar()?,
                 totais: banco.totais()?,
                 ajustes: banco.ajustes()?,
             })
-        })?;
-        Ok(serde_json::to_string_pretty(&tudo)?)
+        })
+    }
+
+    /// Tudo o que está guardado, em JSON.
+    pub fn exportar(&self) -> Result<String, Erro> {
+        Ok(serde_json::to_string_pretty(&self.ler()?)?)
+    }
+
+    /// Se a pessoa deixa o registro guardar. Até a resposta, nada entra nele, e o que ela pediu
+    /// antes fica de fora. O não deixa o registro pausado. Em caso de erro, ele continua sem
+    /// resposta.
+    pub fn responder(&self, guardar: bool) -> Result<(), Erro> {
+        self.porta.pedir(move |banco| banco.responder(guardar))
     }
 
     /// Remove do arquivo. Devolve falso se a interação já não existia.
@@ -196,9 +200,11 @@ impl CanalDaPessoa {
         self.porta.pedir(move |banco| banco.apagar(id))
     }
 
-    /// Remove do arquivo as interações e os totais. A pausa e o prazo ficam.
-    pub fn apagar_tudo(&self) -> Result<(), Erro> {
-        self.porta.pedir(|banco| banco.apagar_tudo())
+    /// Remove do arquivo as interações e os totais. A pausa e o prazo ficam. `vistas` são as
+    /// interações que a pessoa viu que somem. Se não forem mais as mesmas, nada é apagado, e o
+    /// erro é [`Erro::Mudou`].
+    pub fn apagar_tudo(&self, vistas: Vec<Id>) -> Result<(), Erro> {
+        self.porta.pedir(move |banco| banco.apagar_tudo(vistas))
     }
 
     /// Nada entra no registro até `retomar`, nem depois de reabrir o app.
@@ -206,7 +212,7 @@ impl CanalDaPessoa {
         self.porta.pedir(|banco| banco.pausar(true))
     }
 
-    /// Pedido feito antes deste momento e ainda não registrado fica de fora, mesmo depois de
+    /// Só vale depois da resposta da pessoa. Pedido feito antes deste momento e ainda não registrado fica de fora, mesmo depois de
     /// reabrir o app. Vale a hora do sistema: se ela estiver adiantada e for corrigida, os
     /// pedidos novos ficam de fora até o app reabrir.
     pub fn retomar(&self) -> Result<(), Erro> {
@@ -214,10 +220,12 @@ impl CanalDaPessoa {
     }
 
     /// Passado o prazo, a interação é apagada e entra só nos totais do mês. Vale a hora do
-    /// sistema: com ela adiantada, as interações vencem antes. Em caso de erro, o prazo
+    /// sistema: com ela adiantada, as interações vencem antes. `vistas` são as que a pessoa viu
+    /// que vencem com o prazo novo, como em [`Self::apagar_tudo`]. Em caso de erro, o prazo
     /// anterior continua.
-    pub fn definir_prazo(&self, dias: u16) -> Result<(), Erro> {
-        self.porta.pedir(move |banco| banco.definir_prazo(dias))
+    pub fn definir_prazo(&self, dias: u16, vistas: Vec<Id>) -> Result<(), Erro> {
+        self.porta
+            .pedir(move |banco| banco.definir_prazo(dias, vistas))
     }
 
     pub fn ajustes(&self) -> Result<Ajustes, Erro> {

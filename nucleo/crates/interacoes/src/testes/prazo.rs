@@ -3,7 +3,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use rusqlite::Connection;
 
-use super::registro::{Pasta, dados, encher, pedidos};
+use super::registro::{Pasta, aceitar, apagar_tudo, dados, encher, pedidos};
 use crate::banco::migrar;
 use crate::canal::INTERVALO;
 use crate::dados::desde_1970;
@@ -16,6 +16,14 @@ fn dados_de(dias: u32) -> Dados {
         quando: SystemTime::now() - DIA * dias,
         ..dados()
     }
+}
+
+/// Muda o prazo sabendo o que vence com ele, como a janela faz.
+fn definir_prazo(canal: &CanalDaPessoa, dias: u16) -> Result<(), Erro> {
+    let limite = SystemTime::now().checked_sub(DIA * u32::from(dias));
+    let lista = canal.listar()?;
+    let vencem = |interacao: &&Interacao| Some(interacao.dados.quando) <= limite;
+    canal.definir_prazo(dias, lista.iter().filter(vencem).map(|i| i.id).collect())
 }
 
 /// Muda o banco para todas as interações vencerem daqui a `falta`. A data muda numa ordem só,
@@ -70,7 +78,7 @@ fn em_pausa_ainda_da_para_apagar_e_exportar() {
     canal.pausar().unwrap();
     assert!(canal.exportar().unwrap().contains("girassol"));
     assert!(canal.apagar(id).unwrap());
-    canal.apagar_tudo().unwrap();
+    apagar_tudo(&canal).unwrap();
     assert!(canal.ajustes().unwrap().pausado);
 }
 
@@ -78,11 +86,11 @@ fn em_pausa_ainda_da_para_apagar_e_exportar() {
 fn apagar_tudo_leva_os_totais_e_mantem_os_ajustes() {
     let pasta = Pasta::nova();
     let canal = pasta.abrir();
-    canal.definir_prazo(30).unwrap();
+    definir_prazo(&canal, 30).unwrap();
     encher(&canal, &dados());
     canal.registrar(Meio::Voz, "velha".into(), dados_de(31));
     assert_eq!(canal.totais().unwrap().len(), 1);
-    canal.apagar_tudo().unwrap();
+    apagar_tudo(&canal).unwrap();
     assert!(canal.listar().unwrap().is_empty());
     assert!(canal.totais().unwrap().is_empty());
     assert!(!pasta.contem("girassol"));
@@ -139,14 +147,14 @@ fn o_mes_do_total_e_o_da_hora_local() {
     if let Ok(meses) = std::env::var("MESES_ESPERADOS") {
         let pasta = Pasta::nova();
         let canal = pasta.abrir();
-        canal.definir_prazo(u16::MAX).unwrap();
+        definir_prazo(&canal, u16::MAX).unwrap();
         // Dia 1º de dezembro de 2025, à 1h e às 4h em UTC. Em São Paulo, a primeira ainda é 30
         // de novembro. As duas vencem na mesma rodada.
         for segundos in [1_764_550_800, 1_764_561_600] {
             let quando = SystemTime::UNIX_EPOCH + Duration::from_secs(segundos);
             canal.registrar(Meio::Voz, "x".into(), Dados { quando, ..dados() });
         }
-        canal.definir_prazo(1).unwrap();
+        definir_prazo(&canal, 1).unwrap();
         let totais = canal.totais().unwrap();
         let lidos: Vec<_> = totais
             .iter()
@@ -211,7 +219,7 @@ fn totais_da_segunda_versao_dizem_quantos_ficaram_sem_custo_quando_da_para_saber
 fn totais_separam_mes_origem_e_resultado() {
     let pasta = Pasta::nova();
     let canal = pasta.abrir();
-    canal.definir_prazo(u16::MAX).unwrap();
+    definir_prazo(&canal, u16::MAX).unwrap();
     let marco = SystemTime::UNIX_EPOCH + Duration::from_secs(1_741_608_000);
     let em = |quando, resultado| Dados {
         quando,
@@ -225,7 +233,7 @@ fn totais_separam_mes_origem_e_resultado() {
     let abril = marco + DIA * 31;
     canal.registrar(Meio::Voz, "e".into(), em(abril, Resultado::Concluido));
     assert_eq!(canal.listar().unwrap().len(), 5);
-    canal.definir_prazo(90).unwrap();
+    definir_prazo(&canal, 90).unwrap();
     let totais = canal.totais().unwrap();
     assert_eq!(totais[0].mes, "2025-04", "o mês mais novo vem primeiro");
     let mut grupos: Vec<_> = totais
@@ -252,7 +260,7 @@ fn vence_ao_abrir_e_ao_encurtar_o_prazo() {
     let id = canal.registrar(Meio::Voz, "corrigida".into(), dados_de(11));
     canal.corrigir(id, Meio::Voz, "correção".into(), dados_de(2));
     assert_eq!(canal.listar().unwrap().len(), 122);
-    canal.definir_prazo(10).unwrap();
+    definir_prazo(&canal, 10).unwrap();
     assert!(!pasta.contem("girassol"));
     assert!(!pasta.contem("Margarida"));
     let lista = canal.listar().unwrap();
@@ -274,6 +282,7 @@ fn vence_com_o_app_parado() {
     assert!(INTERVALO <= Duration::from_secs(60 * 60));
     let pasta = Pasta::nova();
     let canal = CanalDaPessoa::abrir_com(&pasta.0, Duration::from_millis(20)).unwrap();
+    aceitar(&canal);
     canal.registrar(Meio::Voz, "girassol".into(), dados());
     assert_eq!(pedidos(&canal), ["girassol"]);
     vencer_daqui_a(&canal, Duration::ZERO);
@@ -313,7 +322,12 @@ fn exporta_em_json_sem_perder_campo() {
         "sem_custo": 0,
     }]);
     assert_eq!(json["totais"], esperado);
-    let esperado = serde_json::json!({"pausado": false, "prazo_em_dias": 90});
+    let esperado = serde_json::json!({
+        "pausado": false,
+        "pausa_so_ate_fechar": false,
+        "prazo_em_dias": 90,
+        "respondeu": true,
+    });
     assert_eq!(json["ajustes"], esperado);
 }
 
@@ -329,7 +343,8 @@ fn sem_conseguir_gravar_vale_a_pausa() {
     };
     travar(true);
     assert!(matches!(canal.pausar(), Err(Erro::Banco(_))));
-    assert!(canal.ajustes().unwrap().pausado);
+    let ajustes = canal.ajustes().unwrap();
+    assert!(ajustes.pausado && ajustes.pausa_so_ate_fechar);
     assert!(canal.retomar().is_err());
     assert!(canal.ajustes().unwrap().pausado);
     // O prazo também não pôde ser aplicado, e isso aparece.
@@ -337,6 +352,9 @@ fn sem_conseguir_gravar_vale_a_pausa() {
     travar(false);
     let antes = canal.falhas();
     canal.registrar(Meio::Voz, "em pausa".into(), dados());
+    canal.pausar().unwrap();
+    let ajustes = canal.ajustes().unwrap();
+    assert!(ajustes.pausado && !ajustes.pausa_so_ate_fechar);
     canal.retomar().unwrap();
     assert!(pedidos(&canal).is_empty());
     assert_eq!(canal.falhas(), antes);
@@ -379,7 +397,7 @@ fn commit_recusado_ao_apagar_tudo_e_erro_e_nao_apaga() {
     canal.registrar(Meio::Voz, "velha".into(), dados_de(91));
     canal.registrar(Meio::Voz, "nova".into(), dados());
     prender(&canal);
-    assert!(matches!(canal.apagar_tudo(), Err(Erro::Banco(_))));
+    assert!(matches!(apagar_tudo(&canal), Err(Erro::Banco(_))));
     assert_eq!(pedidos(&canal), ["nova"]);
     assert_eq!(canal.totais().unwrap().len(), 1);
 }
@@ -403,7 +421,7 @@ fn commit_recusado_ao_definir_o_prazo_mantem_o_anterior() {
     let canal = pasta.abrir();
     canal.registrar(Meio::Voz, "x".into(), dados_de(10));
     prender(&canal);
-    assert!(matches!(canal.definir_prazo(5), Err(Erro::Banco(_))));
+    assert!(matches!(definir_prazo(&canal, 5), Err(Erro::Banco(_))));
     assert_eq!(canal.ajustes().unwrap().prazo_em_dias, 90);
     assert_eq!(pedidos(&canal), ["x"]);
 }
@@ -435,7 +453,7 @@ fn prazo_que_nao_grava_e_erro() {
         feito.unwrap();
     };
     rodar("CREATE TEMP TRIGGER u BEFORE UPDATE ON ajustes BEGIN SELECT RAISE(ABORT, 'u'); END;");
-    assert!(matches!(canal.definir_prazo(5), Err(Erro::Banco(_))));
+    assert!(matches!(definir_prazo(&canal, 5), Err(Erro::Banco(_))));
     assert_eq!(canal.ajustes().unwrap().prazo_em_dias, 90);
 }
 
@@ -450,7 +468,7 @@ fn sem_somar_nos_totais_nao_apaga() {
         Ok(banco.conexao.execute_batch(sql)?)
     });
     feito.unwrap();
-    assert!(matches!(canal.definir_prazo(5), Err(Erro::Banco(_))));
+    assert!(matches!(definir_prazo(&canal, 5), Err(Erro::Banco(_))));
     assert_eq!(pedidos(&canal), ["x"]);
     assert_eq!(canal.ajustes().unwrap().prazo_em_dias, 90);
 }
@@ -466,7 +484,7 @@ fn sem_apagar_nao_soma_nos_totais() {
         Ok(banco.conexao.execute_batch(sql)?)
     });
     feito.unwrap();
-    assert!(matches!(canal.definir_prazo(5), Err(Erro::Banco(_))));
+    assert!(matches!(definir_prazo(&canal, 5), Err(Erro::Banco(_))));
     assert!(canal.totais().unwrap().is_empty());
 }
 
@@ -495,7 +513,7 @@ fn tempo_absurdo_nao_impede_de_vencer() {
     // Duas na mesma rodada e uma na rodada seguinte.
     canal.registrar(Meio::Voz, "a".into(), absurdo(40));
     canal.registrar(Meio::Voz, "b".into(), absurdo(40));
-    canal.definir_prazo(30).unwrap();
+    definir_prazo(&canal, 30).unwrap();
     canal.registrar(Meio::Voz, "c".into(), absurdo(40));
     let totais = canal.totais().unwrap();
     assert_eq!(totais.len(), 1);
@@ -545,7 +563,7 @@ fn apagar_tudo_apaga_os_dois_ou_nenhum() {
         Ok(banco.conexao.execute_batch(sql)?)
     });
     feito.unwrap();
-    assert!(matches!(canal.apagar_tudo(), Err(Erro::Banco(_))));
+    assert!(matches!(apagar_tudo(&canal), Err(Erro::Banco(_))));
     assert_eq!(pedidos(&canal), ["nova"]);
     assert_eq!(canal.totais().unwrap().len(), 1);
 }
