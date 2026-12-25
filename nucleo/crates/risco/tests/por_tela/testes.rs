@@ -1067,6 +1067,7 @@ fn elemento(numero: u32, papel: &str, nome: &str, detalhe: Option<&str>) -> Elem
 
 fn tela(app: &str, elementos: Vec<Elemento>, texto: &str) -> Tela {
     Tela {
+        incompleta: false,
         app: app.into(),
         identidade: medida::casos::identidade_de(app),
         janela: "Janela".into(),

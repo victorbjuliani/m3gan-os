@@ -81,3 +81,27 @@ fn cada_pergunta_so_aceita_a_resposta_dela_e_uma_vez() {
         assert!(calado.pergunta.is_none());
     }
 }
+
+/// A condução precisa saber que a leitura foi cortada.
+#[test]
+fn a_mascara_passa_adiante_que_a_leitura_foi_cortada() {
+    let conferir = || {
+        for incompleta in [false, true] {
+            let lida = Tela {
+                app: "Mail".into(),
+                identidade: None,
+                janela: "Entrada".into(),
+                elementos: Vec::new(),
+                texto: "Oi".into(),
+                mensagens: Vec::new(),
+                incompleta,
+            };
+            let (tela, _) = Mascara::default()
+                .tela(lida, &[])
+                .unwrap_or_else(|_| panic!());
+            assert_eq!(tela.incompleta, incompleta);
+        }
+    };
+    let thread = std::thread::Builder::new().name(crate::cerebro::THREADS.into());
+    thread.spawn(conferir).unwrap().join().unwrap();
+}

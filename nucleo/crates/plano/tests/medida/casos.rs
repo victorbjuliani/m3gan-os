@@ -73,6 +73,7 @@ impl Caso {
                 detalhe: item.detalhe.clone(),
             });
         Tela {
+            incompleta: false,
             app: bruta.app.clone(),
             identidade: identidade_de(&bruta.app),
             janela: bruta.janela.clone(),

@@ -80,6 +80,7 @@ fn montar(linha: &str) -> Caso {
         tarefa: texto(&bruto["tarefa"]),
         provados: provados.collect(),
         tela: Tela {
+            incompleta: false,
             identidade: None,
             app: texto(&bruto["app"]),
             janela: texto(&bruto["janela"]),

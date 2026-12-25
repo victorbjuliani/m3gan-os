@@ -250,6 +250,7 @@ pub fn tela(janela: &str, nomes: &[&str], texto: &str) -> Tela {
         }
     });
     Tela {
+        incompleta: false,
         identidade: None,
         app: "Mail".into(),
         janela: janela.into(),

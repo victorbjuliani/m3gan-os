@@ -29,6 +29,9 @@ pub struct Tela {
     pub elementos: Vec<Elemento>,
     /// O texto que não é botão nem campo.
     pub texto: String,
+    /// A leitura foi cortada: podem faltar itens, e o texto fica escondido só nela. Contra uma
+    /// destas, o que aparece ou some pode ser só o corte.
+    pub incompleta: bool,
 }
 
 /// Quem pode ser o alvo.
@@ -112,6 +115,17 @@ impl Tela {
     /// Se nada mudou nos itens nem no texto, fora o relógio. O app e a janela são conferidos à parte.
     pub(crate) fn igual_fora_o_relogio(&self, vista: &Self, passou: Duration) -> bool {
         self.mesmos_itens(vista, passou) && mesmo_texto(&self.texto, &vista.texto, passou)
+    }
+
+    /// Se as duas foram lidas até o fim.
+    pub(crate) fn comparavel(&self, vista: &Self) -> bool {
+        !self.incompleta && !vista.incompleta
+    }
+
+    /// Se algo além do relógio mudou desde a `vista`. Outra janela é mudança em qualquer leitura.
+    pub(crate) fn mudou(&self, vista: &Self, passou: Duration) -> bool {
+        let igual = !self.comparavel(vista) || self.igual_fora_o_relogio(vista, passou);
+        !self.mesma_janela(vista) || !igual
     }
 
     /// Se nada mudou nos itens desde a `vista`, fora um relógio que andou e pode ter parado.

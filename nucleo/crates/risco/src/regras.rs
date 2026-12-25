@@ -179,6 +179,7 @@ fn sem_repetir(texto: &str, alvo: Option<&Elemento>, tela: &Tela) -> (Option<Ele
         detalhe: alvo.detalhe.as_ref().map(trocar),
     });
     let tela = Tela {
+        incompleta: false,
         app: trocar(&tela.app),
         identidade: None,
         janela: trocar(&tela.janela),
@@ -218,7 +219,7 @@ fn nao_citado(alvo: &str, para: &str) -> String {
 
 /// Um texto do plano ou da tela para a pessoa ler. As aspas mostram onde ele começa e acaba,
 /// e nenhum deles pode trazer as suas.
-fn citar(texto: &str) -> String {
+pub fn citar(texto: &str) -> String {
     const MAXIMO: usize = 80;
     let texto = legivel(texto);
     match texto.char_indices().nth(MAXIMO) {
