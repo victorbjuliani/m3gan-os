@@ -337,35 +337,92 @@ async fn a_chamada_cancelada_entra_no_custo() {
     }
 }
 
+/// Em cada caso a tarefa e o passo continuam guardados, e o arquivo abre mesmo assim.
 #[tokio::test]
-async fn cancelar_registra_na_hora_mesmo_com_a_tarefa_guardada() {
-    let pasta = Pasta::nova(Some(true));
-    let (tarefa, _modelo) = anotada(&pasta, "lê", vec![diz(PASSO)], &[]).await;
-    let registro_ainda_aberto = tarefa.clone();
-    tarefa.cancelar().unwrap();
-    tarefa.cancelar().unwrap();
-    // A gravação é feita pela thread do registro, que a tarefa guardada mantém aberta.
-    let arquivo = pasta.0.join("interacoes.sqlite3");
-    for _ in 0..500 {
-        if std::fs::read(&arquivo)
-            .unwrap()
-            .windows(6)
-            .any(|parte| parte == b"parado")
-        {
-            return drop(registro_ainda_aberto);
-        }
-        sleep(Duration::from_millis(10)).await;
-    }
-    panic!("não registrou");
+async fn todo_cancelamento_registra_na_hora() {
+    let caso = async |cancelar: fn(&TarefaEmAndamento, &PassoLiberado)| {
+        let pasta = Pasta::nova(Some(true));
+        let (tarefa, modelo) = anotada(&pasta, "lê", vec![diz(PASSO)], &[]).await;
+        let passo = liberado(&tarefa, &entrada("")).await;
+        cancelar(&tarefa, &passo);
+        assert_eq!(passo.tirar_se(false).err(), Some(ErroCerebro::Cancelado));
+        let depois = tarefa.clone().proximo_ate(entrada("Lida"), None).await;
+        assert_eq!(depois.err(), Some(ErroCerebro::Cancelado));
+        let lidos = pasta.lido();
+        assert_eq!(lidos.len(), 1);
+        let dados = &lidos[0].dados;
+        assert_eq!((dados.resultado, dados.passos), (Resultado::Parado, 0));
+        assert_eq!(dados.custo_em_microdolares, Some(3));
+        assert_eq!(modelo.pedidos.lock().unwrap().len(), 1);
+    };
+    caso(|tarefa, _| {
+        tarefa.cancelar().unwrap();
+        tarefa.cancelar().unwrap();
+    })
+    .await;
+    caso(|tarefa, _| tarefa.cancelamento().unwrap().cancelar().unwrap()).await;
+    // A `Task` de quem executa foi cancelada.
+    caso(|_, passo| {
+        assert_eq!(passo.tirar_se(true).err(), Some(ErroCerebro::Cancelado));
+    })
+    .await;
 }
 
 #[tokio::test]
-async fn a_tarefa_abandonada_ou_quebrada_tambem_entra() {
+async fn cancelar_durante_a_previa_registra_na_hora() {
+    let grande = entrada(&"palavra comum ".repeat(4000));
+    for _ in 0..5 {
+        let pasta = Pasta::nova(Some(true));
+        let (tarefa, _modelo) = anotada(&pasta, "lê", vec![], &[]).await;
+        let previa = tokio::spawn(tarefa.clone().previa(grande.clone()));
+        sleep(Duration::from_millis(2)).await;
+        tarefa.cancelar().unwrap();
+        assert_eq!(pasta.lido()[0].dados.resultado, Resultado::Parado);
+        let _ = previa.await.unwrap();
+    }
+}
+
+/// O cancelamento cai em qualquer ponto do começo da chamada. Ou ela não sai, ou o registro tem o
+/// custo dela.
+#[tokio::test(flavor = "multi_thread")]
+async fn cancelar_no_comeco_da_chamada_nao_perde_o_custo() {
+    let pasta = Pasta::nova(Some(true));
+    let registro = pasta.abrir().await.unwrap();
+    let mut com_custo = 0;
+    for volta in 0..1000 {
+        let (cerebro, _modelo) = cerebro_com(vec![preso(PASSO)], &[], None);
+        let anotacao = registro.clone().anotar(Meio::Voz, SystemTime::now());
+        let tarefa = cerebro.nova_tarefa("lê".into(), Some(anotacao.unwrap()));
+        let tarefa = tarefa.unwrap();
+        let espera = tokio::spawn(tarefa.clone().proximo_ate(entrada(""), None));
+        let inicio = std::time::Instant::now();
+        while inicio.elapsed() < Duration::from_micros(volta % 120) {
+            std::hint::spin_loop();
+        }
+        tarefa.cancelar().unwrap();
+        assert_eq!(espera.await.unwrap().err(), Some(ErroCerebro::Cancelado));
+        // Solta pela última leitura, se ela ainda estiver acabando.
+        while Arc::strong_count(&tarefa) > 1 {
+            tokio::task::yield_now().await;
+        }
+        com_custo += usize::from(!tarefa.usos().unwrap().is_empty());
+    }
+    drop(registro);
+    let lidos = pasta.lido();
+    assert_eq!(lidos.len(), 1000);
+    let custos = lidos.iter().map(|um| um.dados.custo_em_microdolares);
+    assert_eq!(custos.filter(|custo| *custo != Some(0)).count(), com_custo);
+}
+
+#[tokio::test]
+async fn a_tarefa_largada_ou_quebrada_tambem_entra() {
+    let sem_conexao = || Err(modelo::Falha::SemConexao);
     let casos = [
-        (vec![diz(PASSO)], 1, Resultado::Parado),
-        // Sem decisão para dar, o modelo de mentira entra em pânico.
-        (vec![], 1, Resultado::Travou),
         (vec![], 0, Resultado::Parado),
+        (vec![diz(PASSO)], 1, Resultado::Parado),
+        // O modelo falhou, e ninguém tentou de novo.
+        (vec![sem_conexao()], 1, Resultado::Travou),
+        (vec![sem_conexao(), diz(PASSO)], 2, Resultado::Parado),
     ];
     for (decisoes, leituras, resultado) in casos {
         let pasta = Pasta::nova(Some(true));
@@ -378,19 +435,124 @@ async fn a_tarefa_abandonada_ou_quebrada_tambem_entra() {
         assert_eq!(lidos.len(), 1);
         assert_eq!(lidos[0].dados.resultado, resultado, "{leituras}");
     }
+
+    // Sem decisão para dar, o modelo de mentira entra em pânico. A tarefa continua guardada.
+    let pasta = Pasta::nova(Some(true));
+    let (tarefa, _modelo) = anotada(&pasta, "lê", vec![], &[]).await;
+    let quebrou = tarefa.clone().proximo_ate(entrada(""), None).await;
+    assert_eq!(quebrou.err(), Some(ErroCerebro::Interno));
+    assert_eq!(pasta.lido()[0].dados.resultado, Resultado::Travou);
+
+    // A leitura solta no meio, sem cancelar.
+    let pasta = Pasta::nova(Some(true));
+    let (tarefa, mut modelo) = anotada(&pasta, "lê", vec![preso(PASSO)], &[]).await;
+    let leitura = tokio::spawn(tarefa.clone().proximo_ate(entrada(""), None));
+    timeout(PRAZO, modelo.comecou.recv()).await.unwrap();
+    leitura.abort();
+    timeout(PRAZO, modelo.soltou.recv()).await.unwrap();
+    drop(tarefa);
+    let dados = &pasta.lido()[0].dados;
+    assert_eq!(
+        (dados.resultado, dados.custo_em_microdolares),
+        (Resultado::Parado, Some(3))
+    );
+}
+
+/// O passo de uma tarefa já registrada sumiria do registro.
+#[tokio::test]
+async fn depois_de_parar_a_tarefa_nao_segue() {
+    let pasta = Pasta::nova(Some(true));
+    let decisoes = vec![diz(PASSO), diz(PASSO)];
+    let (tarefa, modelo) = anotada(&pasta, "lê a mensagem", decisoes, &[]).await;
+    let no_m3gan = Tela {
+        app: "M3gan OS".into(),
+        ..entrada("")
+    };
+    let mut textos = vec![];
+    for tela in [&no_m3gan, &entrada(""), &entrada("Lida")] {
+        match seguir(&tarefa, tela).await {
+            Agora::Parar { texto } => textos.push(texto),
+            outro => panic!("veio {}", nome(&outro)),
+        }
+    }
+    assert_eq!((&textos[0], &textos[0]), (&textos[1], &textos[2]));
+    assert_eq!(modelo.pedidos.lock().unwrap().len(), 1);
+    assert_eq!(pasta.lido()[0].dados.resultado, Resultado::Recusado);
+}
+
+/// Lê a tela uma vez, com uma decisão, e diz se o registro marcou conteúdo de fora.
+async fn marcou(tela: Tela) -> bool {
+    let pasta = Pasta::nova(Some(true));
+    let (tarefa, modelo) = anotada(&pasta, "lê", vec![diz(PASSO)], &[]).await;
+    tarefa.clone().proximo_ate(tela, None).await.unwrap();
+    assert_eq!(modelo.pedidos.lock().unwrap().len(), 1);
+    drop(tarefa);
+    pasta.lido()[0].dados.leu_de_fora
 }
 
 #[tokio::test]
-async fn uma_falha_do_modelo_nao_acaba_a_tarefa_no_registro() {
+async fn a_marca_de_fora_segue_o_que_foi_ao_modelo() {
+    for (papel, nome, detalhe, esperado) in [
+        ("linha", "Oi, Marina", None, true),
+        ("célula", "12", None, true),
+        ("texto", "Oi", None, true),
+        ("link", "Reunião de terça", None, true),
+        ("campo", "Oi, Marina", Some("Mensagem"), true),
+        ("lista", "Brasil", Some("País"), true),
+        ("botão", "Abrir", Some("Oi, Marina"), true),
+        ("campo", "", Some("Mensagem"), false),
+        ("lista", " ", Some("País"), false),
+        ("botão", "Abrir", None, false),
+        ("item de menu", "Arquivo", None, false),
+        ("aba", "Entrada", None, false),
+    ] {
+        let mut tela = entrada("");
+        tela.elementos.push(Elemento {
+            numero: 2,
+            papel: papel.into(),
+            nome: nome.into(),
+            detalhe: detalhe.map(Into::into),
+        });
+        assert_eq!(marcou(tela).await, esperado, "{papel} {nome}");
+    }
+    assert!(marcou(entrada("Oi")).await);
+    assert!(!marcou(entrada(" \n\t")).await);
+    // Só a marca do que foi escondido chegou ao modelo.
+    assert!(!marcou(tela("Trocar senha", &["Abrir"], "Oi, Marina")).await);
+    let cortada = Tela {
+        incompleta: true,
+        ..entrada("Oi, Marina")
+    };
+    assert!(!marcou(cortada).await);
+}
+
+#[tokio::test]
+async fn a_tela_que_nao_foi_ao_modelo_nao_marca() {
+    let ler = async |telas: &[&str], decisoes: Vec<Linha>, fins: &[Resposta]| {
+        let pasta = Pasta::nova(Some(true));
+        let (tarefa, modelo) = anotada(&pasta, "lê a mensagem", decisoes, fins).await;
+        for texto in telas {
+            if let Agora::Agir { liberado, .. } = seguir(&tarefa, &entrada(texto)).await {
+                liberado.tirar_se(false).unwrap();
+            }
+        }
+        drop(tarefa);
+        let conferiu = modelo.conferencias.lock().unwrap().clone();
+        (pasta.lido()[0].dados.leu_de_fora, conferiu)
+    };
+    // A primeira leitura decide, e a segunda, com texto, só libera o passo.
     let pasta = Pasta::nova(Some(true));
-    let decisoes = vec![Err(modelo::Falha::SemConexao), diz(FIM)];
-    let (tarefa, _modelo) = anotada(&pasta, "lê", decisoes, &[Diz(0, 0.9)]).await;
-    assert!(tarefa.clone().proximo_ate(entrada(""), None).await.is_err());
-    seguir(&tarefa, &entrada("")).await;
-    drop(tarefa);
-    let lidos = pasta.lido();
-    assert_eq!(lidos.len(), 1);
-    assert_ne!(lidos[0].dados.resultado, Resultado::Travou);
+    let (tarefa, modelo) = anotada(&pasta, "lê a mensagem", vec![diz(PASSO)], &[]).await;
+    let primeira = tarefa.clone().proximo_ate(entrada(""), None).await;
+    assert_eq!(nome(&primeira.unwrap().agora), "olhar");
+    let segunda = tarefa.clone().proximo_ate(entrada("Lida"), None).await;
+    drop((segunda, tarefa));
+    assert_eq!(modelo.pedidos.lock().unwrap().len(), 1);
+    assert!(!pasta.lido()[0].dados.leu_de_fora);
+
+    let decisoes = || [PASSO, FIM].map(diz).into();
+    assert!(ler(&["", "Lida"], decisoes(), &[Diz(0, 0.9)]).await.0);
+    assert!(!ler(&["", ""], decisoes(), &[Diz(0, 0.9)]).await.0);
 }
 
 #[tokio::test]
@@ -520,6 +682,18 @@ async fn nenhum_texto_da_tela_nem_da_assistente_chega_ao_arquivo() {
         "hortelã",
     ] {
         assert!(!tudo.contains(frase), "{frase}");
+    }
+}
+
+#[tokio::test]
+async fn abrir_nao_espera_o_disco_na_thread_de_quem_chama() {
+    let pasta = Pasta::nova(Some(true));
+    let _aberto = pasta.abrir().await.unwrap();
+    // Com o arquivo em uso, a segunda abertura espera um segundo. A primeira volta dela não.
+    tokio::select! {
+        biased;
+        _ = pasta.abrir() => panic!("esperou o disco"),
+        _ = std::future::ready(()) => {}
     }
 }
 

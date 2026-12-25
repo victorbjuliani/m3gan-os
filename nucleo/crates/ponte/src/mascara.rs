@@ -432,6 +432,19 @@ pub(crate) fn sem_marca(texto: &str) -> String {
     limpo + resto
 }
 
+/// Se vai ao modelo algo que veio de fora: o texto, o nome de um link e o que a máscara já trata como
+/// conteúdo. O título da janela e os nomes de botões, menus e abas não contam, e uma marca também não.
+pub(crate) fn tem_conteudo(tela: &plano::Tela) -> bool {
+    let dos_elementos = tela.elementos.iter().flat_map(|um| {
+        let nome = (!com_nome(um) || um.papel == "link").then_some(&um.nome);
+        // Num campo, o detalhe é o rótulo. Num botão, é a linha em que ele está.
+        let detalhe = um.detalhe.as_ref().filter(|_| !com_conteudo(um));
+        nome.into_iter().chain(detalhe)
+    });
+    let mut textos = dos_elementos.chain([&tela.texto]);
+    textos.any(|texto| !sem_marca(texto).replace("•••", "").trim().is_empty())
+}
+
 pub(crate) fn tem_marca(texto: &str) -> bool {
     let texto = texto.to_lowercase();
     let mut depois = texto.split('[').skip(1);

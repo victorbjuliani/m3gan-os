@@ -4,7 +4,7 @@
 //! travas da issue 4 entrarem e a issue 114 aprovar um limite para a conferência do fim.
 
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
 use interacoes::Resultado;
@@ -15,7 +15,7 @@ use plano::{
 use risco::{Conferencia, Fim, citar};
 
 use crate::cerebro::{Cancelamento, Cerebro, ErroCerebro, fora_da_tela};
-use crate::mascara::{Mascara, sem_marca, tem_marca};
+use crate::mascara::{Mascara, sem_marca, tem_conteudo, tem_marca};
 use crate::registro::{Anotacao, Ficha};
 use crate::uso::UsoDaChamada;
 
@@ -240,6 +240,8 @@ impl PassoLiberado {
         if cancelada {
             self.controle.cancelamento.cancelar()?;
         }
+        // Quem cancela espera isto, e o registro conta o passo que saiu.
+        let _em_chamada = self.controle.em_chamada();
         let liberado = &self.controle.liberado;
         let vale = liberado.compare_exchange(self.numero, 0, Ordering::SeqCst, Ordering::SeqCst);
         if self.controle.cancelamento.cancelado()? {
@@ -258,24 +260,78 @@ struct Controle {
     cancelamento: Arc<Cancelamento>,
     /// O número do passo que pode ser executado. Zero é nenhum.
     liberado: AtomicU64,
+    /// Se há uma [`Chamada`]. Quem cancela no meio dela deixa o registro para ela, que ainda vai
+    /// contar o próprio uso.
+    em_chamada: Mutex<bool>,
     ficha: Ficha,
 }
 
-/// A chamada que está com a tarefa. É solta depois do pedido ao modelo. Se foi cancelada, o uso dela
-/// já chegou aqui, e a tarefa entra no registro.
+impl Controle {
+    fn novo(ficha: Ficha) -> Arc<Self> {
+        Arc::new_cyclic(|este: &Weak<Self>| {
+            let este = este.clone();
+            Self {
+                cancelamento: Cancelamento::com(move || {
+                    if let Some(este) = este.upgrade()
+                        && !*este.em_chamada()
+                    {
+                        este.ficha.acabar(Resultado::Parado);
+                    }
+                }),
+                liberado: AtomicU64::new(0),
+                em_chamada: Mutex::new(false),
+                ficha,
+            }
+        })
+    }
+
+    fn em_chamada(&self) -> MutexGuard<'_, bool> {
+        let em_chamada = self.em_chamada.lock();
+        em_chamada.unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Depois de cancelar, nenhuma chamada começa.
+    fn entrar<'a>(
+        &'a self,
+        dentro: tokio::sync::MutexGuard<'a, Dentro>,
+    ) -> Result<Chamada<'a>, ErroCerebro> {
+        let mut em_chamada = self.em_chamada();
+        if self.cancelamento.cancelado()? {
+            return Err(ErroCerebro::Cancelado);
+        }
+        *em_chamada = true;
+        Ok(Chamada {
+            antes: self.ficha.usos.todos().len(),
+            conteudo: false,
+            controle: self,
+            dentro,
+        })
+    }
+}
+
+/// Uma leitura da tela em andamento. É solta depois do pedido ao modelo, com o uso dele já contado,
+/// e é aqui que a tarefa que acabou ou foi cancelada entra no registro.
 struct Chamada<'a> {
-    dentro: Option<tokio::sync::MutexGuard<'a, Dentro>>,
+    dentro: tokio::sync::MutexGuard<'a, Dentro>,
     controle: &'a Controle,
+    /// Se a tela desta leitura tem algo de fora.
+    conteudo: bool,
+    /// Quantas chamadas ao modelo já havia.
+    antes: usize,
 }
 
 impl Drop for Chamada<'_> {
     fn drop(&mut self) {
-        // Antes de olhar o cancelamento: quem cancela olha se a tarefa está livre depois de marcar.
-        let quebrou = self.dentro.take().is_some_and(|dentro| dentro.no_meio);
-        if *self.controle.cancelamento.0.borrow() {
-            self.controle.ficha.acabar(Resultado::Parado);
-        } else if quebrou {
-            self.controle.ficha.acabar(Resultado::Travou);
+        let ficha = &self.controle.ficha;
+        ficha.leu(self.conteudo, self.antes);
+        let mut em_chamada = self.controle.em_chamada();
+        *em_chamada = false;
+        if let Some(resultado) = self.dentro.acabou {
+            ficha.acabar(resultado);
+        } else if self.controle.cancelamento.cancelado() == Ok(true) {
+            ficha.acabar(Resultado::Parado);
+        } else if std::thread::panicking() {
+            ficha.acabar(Resultado::Travou);
         }
     }
 }
@@ -307,8 +363,8 @@ struct Dentro {
     /// Até a primeira leitura, o pedido ainda não passou pela máscara, e a tarefa não o tem.
     nova: Option<Arc<Condutor>>,
     mascara: Mascara,
-    /// O motivo, se a tarefa parou por causa de um segredo.
-    parou: Option<&'static str>,
+    /// O que dizer à pessoa, se a tarefa parou. Ela não segue mais.
+    parou: Option<String>,
     pedido: String,
     tarefa: Conducao,
     conferencia: Conferencia,
@@ -320,6 +376,8 @@ struct Dentro {
     fim: Option<Fim>,
     /// Como a tarefa entra no registro, se acabou ou parou.
     acabou: Option<Resultado>,
+    /// Se a última leitura deu erro. Largada assim, a tarefa travou.
+    falhou: bool,
     /// Ligado durante cada chamada. Se já estava, um pânico deixou a tarefa pela metade.
     no_meio: bool,
 }
@@ -337,7 +395,8 @@ impl Cerebro {
     /// executa acha o elemento pelo número dele, para a pessoa ver o nome de verdade.
     ///
     /// Com `anotacao`, a tarefa entra no registro uma vez, quando acaba, para ou é cancelada. A que
-    /// ficou no meio entra quando este objeto é solto.
+    /// ficou no meio entra quando este objeto é solto. O título da janela não conta como conteúdo
+    /// de fora.
     #[uniffi::method(default(anotacao = None))]
     pub fn nova_tarefa(
         &self,
@@ -358,14 +417,11 @@ impl Cerebro {
                 vista: None,
                 fim: None,
                 acabou: None,
+                falhou: false,
                 no_meio: false,
             }),
             citados: Mutex::default(),
-            controle: Arc::new(Controle {
-                cancelamento: Cancelamento::new()?,
-                liberado: AtomicU64::new(0),
-                ficha,
-            }),
+            controle: Controle::novo(ficha),
             inicio: Instant::now(),
         }))
     }
@@ -384,12 +440,7 @@ impl TarefaEmAndamento {
     /// tirado deixa de valer. No ator que chamou `proximo`, nada mais é entregue. Cancelando de
     /// outra thread, uma resposta que já estava saindo ainda pode chegar.
     pub fn cancelar(&self) -> Result<(), ErroCerebro> {
-        self.controle.cancelamento.cancelar()?;
-        // Com uma chamada no meio, quem registra é ela, depois de contar o próprio uso.
-        if self.dentro.try_lock().is_ok() {
-            self.controle.ficha.acabar(Resultado::Parado);
-        }
-        Ok(())
+        self.controle.cancelamento.cancelar()
     }
 
     /// O uso de cada chamada ao modelo que já acabou. A de um pedido cancelado chega logo depois
@@ -418,7 +469,7 @@ impl TarefaEmAndamento {
                     aviso: aviso.map(Into::into),
                 },
                 Err(motivo) => Previa {
-                    aviso: Some(motivo.into()),
+                    aviso: Some(motivo),
                     ..Previa::default()
                 },
             })
@@ -443,13 +494,12 @@ impl TarefaEmAndamento {
         let cancelamento = self.controle.cancelamento.clone();
         let proximo = async move {
             let livre = self.dentro.try_lock().map_err(|_| ErroCerebro::Ocupada)?;
-            let mut chamada = Chamada {
-                dentro: Some(livre),
-                controle: &self.controle,
-            };
-            let dentro = chamada.dentro.as_deref_mut().ok_or(ErroCerebro::Interno)?;
-            let ficha = &self.controle.ficha;
-            ficha.passou_por(tela.identidade.as_deref());
+            let mut chamada = self.controle.entrar(livre)?;
+            let Chamada {
+                dentro, conteudo, ..
+            } = &mut chamada;
+            let identidade = tela.identidade.as_deref();
+            self.controle.ficha.passou_por(identidade);
             self.controle.liberado.store(0, Ordering::SeqCst);
             if std::mem::replace(&mut dentro.no_meio, true) {
                 return Err(ErroCerebro::Interno);
@@ -470,15 +520,12 @@ impl TarefaEmAndamento {
             let agora = match (dentro.fim, tela) {
                 (Some(fim), _) => Ok(acabar(fim)),
                 (None, Err(motivo)) => {
-                    dentro.parou = Some(motivo);
-                    dentro.acabou = Some(Resultado::Recusado);
-                    let texto = motivo.into();
-                    Ok(Agora::Parar { texto })
+                    dentro.acabou.get_or_insert(Resultado::Recusado);
+                    dentro.parou = Some(motivo.clone());
+                    Ok(Agora::Parar { texto: motivo })
                 }
                 (None, Ok((mut tela, _))) => {
-                    if !tela.texto.trim().is_empty() {
-                        ficha.leu_texto();
-                    }
+                    *conteudo = tem_conteudo(&tela);
                     rotulo_no_nome(&mut tela.elementos);
                     match dentro.tarefa.proximo(&tela, lida, resposta).await {
                         Ok(rumo) => Ok(dentro.mostrar(rumo, &tela, &self.controle).await),
@@ -491,9 +538,7 @@ impl TarefaEmAndamento {
                 Ok(Agora::Confirmar { .. }) => dentro.vista.take().or(Some((crua, lida))),
                 _ => None,
             };
-            if let Some(resultado) = dentro.acabou {
-                ficha.acabar(resultado);
-            }
+            dentro.falhou = agora.is_err();
             let agora = agora?;
             let feitos = dentro.tarefa.historia().iter();
             Ok(Andamento {
@@ -509,7 +554,11 @@ impl TarefaEmAndamento {
 
 impl Drop for TarefaEmAndamento {
     fn drop(&mut self) {
-        self.controle.ficha.acabar(Resultado::Parado);
+        self.controle.ficha.acabar(if self.dentro.get_mut().falhou {
+            Resultado::Travou
+        } else {
+            Resultado::Parado
+        });
     }
 }
 
@@ -520,25 +569,21 @@ impl TarefaEmAndamento {
 }
 
 impl Dentro {
-    /// O pedido, só na primeira vez, e a tela. Depois de parar por causa de um segredo, nenhuma
-    /// outra tela é lida.
-    fn esconder(
-        &mut self,
-        tela: Tela,
-    ) -> Result<(plano::Tela, Option<&'static str>), &'static str> {
+    /// O pedido, só na primeira vez, e a tela. Depois de parar, nenhuma outra tela é lida.
+    fn esconder(&mut self, tela: Tela) -> Result<(plano::Tela, Option<&'static str>), String> {
         if let Some(condutor) = self.nova.take() {
             let pedido = self.mascara.pedido(&self.pedido);
-            self.parou = pedido.is_none().then_some(PEDIDO_COM_SEGREDO);
+            self.parou = pedido.is_none().then(|| PEDIDO_COM_SEGREDO.into());
             self.pedido = pedido.unwrap_or_default();
             self.tarefa = Conducao::nova(condutor, self.pedido.clone());
         }
-        self.parou.map_or(Ok(()), Err)?;
+        self.parou.clone().map_or(Ok(()), Err)?;
         let titulo = self.mascara.titulo(&tela);
         let tela = self.mascara.tela(tela);
         if let Ok((tela, _)) = &tela {
             self.tarefa.identificar_o_titulo(titulo, &tela.janela);
         }
-        tela
+        tela.map_err(Into::into)
     }
 
     /// Cada pergunta vale até a próxima leitura da tela.
@@ -559,7 +604,7 @@ impl Dentro {
     async fn mostrar(&mut self, rumo: Rumo, tela: &plano::Tela, controle: &Arc<Controle>) -> Agora {
         match rumo {
             Rumo::Agir(passo) | Rumo::Confirmar(passo, _) if usa_escondido(&passo.acao) => {
-                self.parou = Some(PASSO_COM_SEGREDO);
+                self.parou = Some(PASSO_COM_SEGREDO.into());
                 self.acabou = Some(Resultado::Recusado);
                 let texto = PASSO_COM_SEGREDO.into();
                 Agora::Parar { texto }
@@ -615,7 +660,10 @@ impl Dentro {
                         pergunta: self.perguntar(Pergunta::Continuar),
                         texto,
                     },
-                    _ => Agora::Parar { texto },
+                    _ => {
+                        self.parou = Some(texto.clone());
+                        Agora::Parar { texto }
+                    }
                 }
             }
         }

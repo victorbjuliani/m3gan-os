@@ -12,7 +12,7 @@ use std::time::{Instant, SystemTime};
 use interacoes::{App, CanalDaPessoa, CanalDeFora, Dados, Erro, Marca, Resultado};
 
 use crate::cerebro::RUNTIME;
-use crate::uso::{UsoDaChamada, Usos};
+use crate::uso::{PapelDaChamada, UsoDaChamada, Usos};
 
 #[cfg(test)]
 mod testes;
@@ -179,23 +179,26 @@ struct Acabou {
 
 /// O que a tarefa junta para o registro. Nenhum campo tem texto da tela.
 pub(crate) struct Ficha {
-    anotacao: Option<Arc<Anotacao>>,
+    /// Vazia depois de registrar: ela mantém o arquivo aberto.
+    anotacao: Mutex<Option<Arc<Anotacao>>>,
     /// Como a pessoa falou. Quem esconde segredo é o registro.
     pedido: String,
     pub usos: Usos,
     apps: Mutex<Vec<App>>,
     passos: AtomicU32,
+    viu_conteudo: AtomicBool,
     leu_de_fora: AtomicBool,
 }
 
 impl Ficha {
     pub fn nova(anotacao: Option<Arc<Anotacao>>, pedido: String) -> Self {
         Self {
-            anotacao,
+            anotacao: Mutex::new(anotacao),
             pedido,
             usos: Usos::default(),
             apps: Mutex::default(),
             passos: AtomicU32::new(0),
+            viu_conteudo: AtomicBool::new(false),
             leu_de_fora: AtomicBool::new(false),
         }
     }
@@ -209,9 +212,15 @@ impl Ficha {
         }
     }
 
-    /// A tela que vai ao modelo tem texto que não é botão nem campo.
-    pub fn leu_texto(&self) {
-        self.leu_de_fora.store(true, Ordering::SeqCst);
+    /// Uma leitura acabou. `conteudo` diz se a tela dela tem algo de fora, e `antes`, quantas
+    /// chamadas ao modelo já havia.
+    pub fn leu(&self, conteudo: bool, antes: usize) {
+        let ja_viu = self.viu_conteudo.fetch_or(conteudo, Ordering::SeqCst);
+        // A decisão leva só esta tela. A conferência leva também o que as outras mostraram.
+        let foi =
+            |uso: &UsoDaChamada| conteudo || ja_viu && uso.papel == PapelDaChamada::Conferencia;
+        let foi = self.usos.todos().iter().skip(antes).any(foi);
+        self.leu_de_fora.fetch_or(foi, Ordering::SeqCst);
     }
 
     /// Um passo saiu para ser executado.
@@ -221,7 +230,8 @@ impl Ficha {
 
     /// Chame só depois que a última chamada ao modelo contou o próprio uso.
     pub fn acabar(&self, resultado: Resultado) {
-        let Some(anotacao) = &self.anotacao else {
+        let mut anotacao = self.anotacao.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(anotacao) = anotacao.take() else {
             return;
         };
         let acabou = Acabou {

@@ -67,22 +67,35 @@ const PASSOS: u32 = 40;
 
 /// Cancela um pedido em andamento. Vale para um pedido só, e não tem volta.
 #[derive(uniffi::Object)]
-pub struct Cancelamento(pub(crate) watch::Sender<bool>);
+pub struct Cancelamento {
+    aviso: watch::Sender<bool>,
+    depois: Box<dyn Fn() + Send + Sync>,
+}
+
+impl Cancelamento {
+    /// `depois` roda a cada cancelamento, já com ele marcado.
+    pub(crate) fn com(depois: impl Fn() + Send + Sync + 'static) -> Arc<Self> {
+        let depois = Box::new(depois);
+        let aviso = watch::Sender::new(false);
+        Arc::new(Self { aviso, depois })
+    }
+}
 
 #[uniffi::export]
 impl Cancelamento {
     #[uniffi::constructor]
     pub fn new() -> Result<Arc<Self>, ErroCerebro> {
-        Ok(Arc::new(Self(watch::Sender::new(false))))
+        Ok(Self::com(|| {}))
     }
 
     pub fn cancelar(&self) -> Result<(), ErroCerebro> {
-        self.0.send_replace(true);
+        self.aviso.send_replace(true);
+        (self.depois)();
         Ok(())
     }
 
     pub fn cancelado(&self) -> Result<bool, ErroCerebro> {
-        Ok(*self.0.borrow())
+        Ok(*self.aviso.borrow())
     }
 }
 
@@ -97,7 +110,7 @@ pub(crate) async fn fora_da_tela<T: Send + 'static>(
         return Err(ErroCerebro::Cancelado);
     }
     let runtime = RUNTIME.as_ref().map_err(|_| ErroCerebro::Interno)?;
-    let mut cancelado = cancelamento.0.subscribe();
+    let mut cancelado = cancelamento.aviso.subscribe();
     let mut tarefas = JoinSet::new();
     tarefas.spawn_on(pedido, runtime.handle());
     tokio::select! {
