@@ -6,9 +6,13 @@ import Testing
 @testable import Simulacao
 
 private let outlook = AppDoMac(nome: "Outlook", identidade: "com.microsoft.Outlook")
+private let telas = [
+    Monitor(nome: "principal", lugar: Retangulo(x: 0, y: 0, largura: 1440, altura: 900)),
+    Monitor(nome: "monitor 2", lugar: Retangulo(x: 1440, y: 0, largura: 1920, altura: 1080)),
+]
 private let enviarNoOutlook = ElementoMostrado(
     papel: "botão", nome: "Enviar", detalhe: "Barra da mensagem",
-    posicao: Posicao(de: Retangulo(x: 100, y: 50, largura: 20, altura: 10), em: [principal]))
+    posicao: Posicao(de: Retangulo(x: 100, y: 50, largura: 20, altura: 10), em: telas))
 
 private func proximo(
     _ acao: Acao = .clicar("Enviar"), _ alvo: ElementoMostrado? = enviarNoOutlook, motivos: [String] = []
@@ -84,10 +88,13 @@ struct QuadroTests {
             quadro?.dados.map(\.nome) == ["Eu iria", "Achei", "Posição", "Risco"]
                 && quadro?.dados.map(\.valor) == [
                     "clicar em “Enviar”", "botão “Enviar”, Barra da mensagem",
-                    "110 pontos da esquerda e 55 do topo, em “Tela do Mac”", "Não pediria confirmação",
+                    "110 pontos da esquerda e 55 do topo, no monitor principal", "Não pediria confirmação",
                 ])
         let semAlvo = Quadro(.passo(proximo(.abrir("Agenda"), nil)), app: outlook)
         #expect(semAlvo?.dados.map(\.nome) == ["Eu iria", "Risco"])
+        let noOutro = Posicao(de: Retangulo(x: 1440, y: 0, largura: 2, altura: 2), em: telas)
+        let aoLado = ElementoMostrado(papel: "botão", nome: "Ok", detalhe: nil, posicao: noOutro)
+        #expect(dados(Quadro(.passo(proximo(.clicar("x"), aoLado)), app: outlook))["Posição"]?.hasSuffix("no monitor 2") == true)
         let semNome = ElementoMostrado(papel: "campo", nome: "", detalhe: nil, posicao: nil)
         #expect(dados(Quadro(.passo(proximo(.clicar("x"), semNome)), app: outlook))["Achei"] == "campo")
     }
