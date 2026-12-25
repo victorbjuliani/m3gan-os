@@ -133,6 +133,8 @@ enum Espera {
 struct Decidida {
     escolhida: Escolhida,
     vista: Tela,
+    /// O resumo do título da `vista`, como foi lido.
+    titulo: u64,
     hora: Duration,
 }
 
@@ -141,6 +143,8 @@ pub struct Conducao {
     condutor: Arc<Condutor>,
     pedido: String,
     ultima: Tela,
+    /// O resumo do título desta leitura. Zero se quem chama não esconde nada.
+    titulo: u64,
     /// A hora da `ultima` leitura.
     lida: Duration,
     /// A leitura em que a conta das batidas começou, com a hora dela.
@@ -183,6 +187,7 @@ impl Conducao {
             condutor,
             pedido,
             ultima: Tela::default(),
+            titulo: 0,
             lida: Duration::ZERO,
             compasso: Default::default(),
             batidas: BTreeMap::new(),
@@ -243,17 +248,18 @@ impl Conducao {
         }
     }
 
-    /// Diz que uma janela já vista passou a chegar com outro título, porque quem a esconde escondeu
-    /// mais. Sem isto, ela pareceria outra janela.
-    pub fn trocar_o_titulo(&mut self, antes: &str, depois: &str) {
+    /// Diz qual é a janela da próxima leitura, pelo resumo do título como foi lido, e como ele chega.
+    /// Quem a esconde pode esconder mais do mesmo título, e sem isto ela pareceria outra janela.
+    pub fn identificar_o_titulo(&mut self, titulo: u64, janela: &str) {
+        self.titulo = titulo;
         let feita = match &mut self.espera {
             Espera::Efeito(feita, ..) | Espera::Sim(feita, _) => Some(feita),
             Espera::Nada | Espera::Continuar => None,
         };
         let outras = self.decidida.iter_mut().chain(&mut self.sem_efeito);
         for uma in feita.into_iter().chain(outras) {
-            if uma.vista.janela == antes {
-                uma.vista.janela = depois.into();
+            if uma.titulo == titulo {
+                uma.vista.janela = janela.into();
             }
         }
     }
@@ -330,6 +336,7 @@ impl Conducao {
                         self.decidida = Some(Decidida {
                             escolhida,
                             vista: tela.clone(),
+                            titulo: self.titulo,
                             hora: agora,
                         });
                         return Ok(Rumo::OlharDeNovo);
@@ -467,6 +474,7 @@ impl Conducao {
             escolhida,
             vista,
             hora,
+            titulo,
         } = feita;
         // Uma janela nova pode ser uma página que ainda carrega.
         if !tela.mesma_janela(vista) {
@@ -527,6 +535,7 @@ impl Conducao {
         self.sem_efeito = Some(Decidida {
             escolhida: escolhida.clone(),
             vista: if cheia { tela } else { vista }.clone(),
+            titulo: if cheia { self.titulo } else { *titulo },
             hora: agora,
         });
         true
@@ -583,6 +592,7 @@ impl Conducao {
         let decidida = Decidida {
             escolhida,
             vista: tela.clone(),
+            titulo: self.titulo,
             hora: agora,
         };
         // O sim vale para a pergunta que a pessoa leu, e só uma vez.

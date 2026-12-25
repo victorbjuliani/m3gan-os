@@ -1123,19 +1123,79 @@ async fn o_titulo_ja_visto_nao_mostra_o_que_um_campo_de_codigo_repete() {
     }
 }
 
+/// Durante a espera, aparece outra janela com o mesmo título à vista, e só o dela é refeito.
+#[tokio::test]
+async fn o_titulo_refeito_de_outra_janela_nao_prova_uma_acao() {
+    let em = |app: &str, janela: &str, codigo: Option<&str>| {
+        let abrir = ("botão", "", "Abrir");
+        let campo = codigo.map(|codigo| ("campo", "Código", codigo));
+        let itens: Vec<_> = [abrir].into_iter().chain(campo).collect();
+        let mut tela = com(janela, &itens, "");
+        (tela.app, tela.identidade) = (app.into(), None);
+        tela
+    };
+    let conta = |app, codigo| em(app, "Conta margarida", codigo);
+    let reuniao = |hora: &str| em("Notas", &format!("Reunião {hora}"), None);
+    for (antes, no_meio, volta) in [
+        (
+            conta("Notas", None),
+            [conta("Mail", Some("")), conta("Mail", Some(FLOR))],
+            conta("Notas", None),
+        ),
+        (
+            cortada(reuniao("10:00")),
+            [cortada(reuniao("15:00")), reuniao("15:00")],
+            reuniao("10:00"),
+        ),
+    ] {
+        let (tarefa, _) = tarefa("abre", vec![diz(ABRIR), diz(FIM)]);
+        let andamento = seguir(&tarefa, &antes, None).await;
+        let Agora::Agir { liberado, .. } = andamento.agora else {
+            panic!("veio {}", nome(&andamento.agora));
+        };
+        liberado.tirar_se(false).unwrap();
+        for tela in no_meio {
+            let lida = tarefa.clone().proximo_ate(tela, None).await.unwrap();
+            assert_eq!(nome(&lida.agora), "esperar");
+        }
+        let fim = seguir(&tarefa, &volta, None).await;
+        assert_eq!(fim.feitos, ["abrir a mensagem, mas não vi o resultado"]);
+    }
+}
+
 /// O relógio do texto conta desde a leitura da pergunta, e não desde o começo da tarefa.
 #[tokio::test]
 async fn o_sim_se_perde_se_a_hora_andou_mais_que_o_tempo_da_resposta() {
     let ler = |hora: &str| com("Senha", &[("botão", "", "Excluir")], hora);
     let apagar = r#"{"intencao": "apagar", "acao": {"clicar": 1}}"#;
-    let (tarefa, _) = tarefa("apaga a nota", vec![diz(apagar), diz(apagar)]);
-    sleep(Duration::from_millis(2200)).await;
-    let perguntou = seguir(&tarefa, &ler("14:32:05"), None).await;
-    let Agora::Confirmar { pergunta, .. } = perguntou.agora else {
-        panic!("veio {}", nome(&perguntou.agora));
-    };
-    let depois = tarefa.clone().proximo_ate(ler("14:32:07"), Some(pergunta));
-    assert_eq!(nome(&depois.await.unwrap().agora), "olhar");
+    // Quanto esperar antes da pergunta e antes do sim, o que se leu no meio e a hora do sim.
+    for (antes, pensou, no_meio, hora, veio) in [
+        (2200, 0, &[][..], "14:32:07", "olhar"),
+        (0, 2200, &[], "14:32:07", "agir"),
+        // A pergunta continua a ser a da primeira leitura.
+        (0, 2200, &["14:32:07", "14:32:08"], "14:32:08", "agir"),
+        (0, 2200, &["14:32:07", "14:32:08"], "14:32:09", "olhar"),
+    ] {
+        let (tarefa, _) = tarefa("apaga a nota", vec![diz(apagar), diz(apagar)]);
+        sleep(Duration::from_millis(antes)).await;
+        let perguntou = seguir(&tarefa, &ler("14:32:05"), None).await;
+        let Agora::Confirmar { mut pergunta, .. } = perguntou.agora else {
+            panic!("veio {}", nome(&perguntou.agora));
+        };
+        sleep(Duration::from_millis(pensou)).await;
+        for hora in no_meio {
+            let lida = seguir(&tarefa, &ler(hora), None).await;
+            let Agora::Confirmar {
+                pergunta: outra, ..
+            } = lida.agora
+            else {
+                panic!("veio {}", nome(&lida.agora));
+            };
+            pergunta = outra;
+        }
+        let depois = tarefa.clone().proximo_ate(ler(hora), Some(pergunta));
+        assert_eq!(nome(&depois.await.unwrap().agora), veio, "{antes} {hora}");
+    }
 }
 
 /// O título some quando a leitura inteira mostra o campo de código. A janela é a mesma.
@@ -1176,10 +1236,17 @@ async fn o_sim_nao_passa_para_um_item_que_so_difere_na_hora() {
             tela.mensagens = vec![mensagem(&[1], &format!("Reunião das {hora}"))];
             tela
         };
+        let com_duas = |[ana, bia]: [u32; 2]| {
+            let mut tela = dia(&[excluir, excluir], texto);
+            tela.mensagens = vec![mensagem(&[ana], "Ana"), mensagem(&[bia], "Bia")];
+            tela
+        };
         let trocas = [
             // Só o texto diz qual é a reunião.
             (clicar, com_hora("10:00"), com_hora("15:00")),
             (clicar, com_mensagem("10:00"), com_mensagem("15:00")),
+            // As mesmas mensagens, com os botões trocados.
+            (clicar, com_duas([1, 2]), com_duas([2, 1])),
             (
                 clicar,
                 dia(&[botao("", "Excluir a das 10:00")], texto),
@@ -1189,6 +1256,12 @@ async fn o_sim_nao_passa_para_um_item_que_so_difere_na_hora() {
                 clicar,
                 dia(&[botao("10:00", "Excluir")], texto),
                 dia(&[botao("15:00", "Excluir")], texto),
+            ),
+            // Nem um minuto depois: num item, a hora diz qual ele é.
+            (
+                clicar,
+                dia(&[botao("", "Excluir a das 10:00")], texto),
+                dia(&[botao("", "Excluir a das 10:01")], texto),
             ),
             // O vizinho dele, e o que está em foco para uma tecla.
             (
@@ -1463,8 +1536,10 @@ async fn passo_que_escreve_ou_abre_algo_escondido_para_a_tarefa() {
         assert_eq!(veio, "parar", "{passo}");
         assert!(motivo.starts_with("Parei porque este passo usa um dado que eu escondi"));
     }
-    let (veio, _) = primeiro(&escrever("bolo"), ler()).await;
-    assert_ne!(veio, "parar");
+    for texto in ["bolo", "oculto1 [bolo]"] {
+        let (veio, _) = primeiro(&escrever(texto), ler()).await;
+        assert_ne!(veio, "parar", "{texto}");
+    }
     // Também o que a pessoa disse e as regras deixariam seguir sem perguntar.
     for (texto, esperado) in [("rosa", "agir"), ("[oculto1]", "parar")] {
         let pedido = "busca 482913 e rosa";

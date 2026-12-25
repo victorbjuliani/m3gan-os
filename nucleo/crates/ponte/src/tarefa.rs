@@ -291,8 +291,8 @@ struct Dentro {
     conferencia: Conferencia,
     /// A pergunta que está na tela e o que o sim a ela quer dizer.
     pergunta: Option<(u64, Pergunta)>,
-    /// A última leitura, como ela veio, e a hora dela. Não sai daqui.
-    vista: (plano::Tela, Duration),
+    /// A leitura da pergunta aberta, como ela veio, e a hora dela. Não sai daqui.
+    vista: Option<(plano::Tela, Duration)>,
     /// O que a conferência disse, se a tarefa acabou.
     fim: Option<Fim>,
     /// Ligado durante cada chamada. Se já estava, um pânico deixou a tarefa pela metade.
@@ -322,7 +322,7 @@ impl Cerebro {
                 pedido,
                 conferencia: self.conferencia(usos.medidor(true))?,
                 pergunta: None,
-                vista: Default::default(),
+                vista: None,
                 fim: None,
                 no_meio: false,
             }),
@@ -400,7 +400,7 @@ impl TarefaEmAndamento {
         tela: Tela,
         sim: Option<u64>,
     ) -> Result<Andamento, ErroCerebro> {
-        let agora = self.inicio.elapsed();
+        let lida = self.inicio.elapsed();
         let cancelamento = self.controle.cancelamento.clone();
         let proximo = async move {
             let mut dentro = self.dentro.try_lock().map_err(|_| ErroCerebro::Ocupada)?;
@@ -408,7 +408,13 @@ impl TarefaEmAndamento {
             if std::mem::replace(&mut dentro.no_meio, true) {
                 return Err(ErroCerebro::Interno);
             }
-            dentro.conferir_a_pergunta(&tela, agora);
+            // A mesma comparação de uma tela à vista. A escondida não diz se só a hora mudou.
+            let crua = como_veio(&tela);
+            if let Some((vista, hora)) = dentro.vista.take() {
+                let passou = lida.saturating_sub(hora);
+                dentro.tarefa.conferir_a_pergunta(&vista, &crua, passou);
+                dentro.vista = Some((vista, hora));
+            }
             let tela = dentro.esconder(tela);
             for (citado, app) in std::mem::take(&mut *self.citados()) {
                 dentro.tarefa.identificar(&citado, app);
@@ -424,13 +430,17 @@ impl TarefaEmAndamento {
                 }
                 (None, Ok((mut tela, _))) => {
                     rotulo_no_nome(&mut tela.elementos);
-                    match dentro.tarefa.proximo(&tela, agora, resposta).await {
+                    match dentro.tarefa.proximo(&tela, lida, resposta).await {
                         Ok(rumo) => Ok(dentro.mostrar(rumo, &tela, &self.controle).await),
                         Err(falha) => Err(falha),
                     }
                 }
             };
             dentro.no_meio = false;
+            dentro.vista = match &agora {
+                Ok(Agora::Confirmar { .. }) => dentro.vista.take().or(Some((crua, lida))),
+                _ => None,
+            };
             let agora = agora?;
             let feitos = dentro.tarefa.historia().iter();
             Ok(Andamento {
@@ -464,30 +474,12 @@ impl Dentro {
             self.tarefa = Conducao::nova(condutor, self.pedido.clone());
         }
         self.parou.map_or(Ok(()), Err)?;
+        let titulo = self.mascara.titulo(&tela);
         let tela = self.mascara.tela(tela);
-        for (antes, depois) in self.mascara.trocados.drain(..) {
-            self.tarefa.trocar_o_titulo(&antes, &depois);
+        if let Ok((tela, _)) = &tela {
+            self.tarefa.identificar_o_titulo(titulo, &tela.janela);
         }
         tela
-    }
-
-    /// A marca não separa dois itens que só diferem na hora, e o sim dado a um não vale para o outro.
-    /// Vale a mesma comparação de uma tela à vista, em que só o relógio do texto pode andar.
-    fn conferir_a_pergunta(&mut self, tela: &Tela, agora: Duration) {
-        let mensagens = tela.mensagens.iter().map(|uma| uma.texto.as_str());
-        let textos: Vec<_> = [tela.texto.as_str()].into_iter().chain(mensagens).collect();
-        let tela = plano::Tela {
-            app: tela.app.clone(),
-            identidade: tela.identidade.clone(),
-            janela: tela.janela.clone(),
-            elementos: tela.elementos.clone(),
-            texto: textos.join("\n"),
-            incompleta: tela.incompleta,
-        };
-        let (vista, hora) = std::mem::replace(&mut self.vista, (tela, agora));
-        let passou = agora.saturating_sub(hora);
-        self.tarefa
-            .conferir_a_pergunta(&vista, &self.vista.0, passou);
     }
 
     /// Cada pergunta vale até a próxima leitura da tela.
@@ -574,6 +566,22 @@ fn acabar(fim: Fim) -> Agora {
         Fim::SemConfirmacao(falha) => Agora::SemConfirmacao {
             motivo: falha.map(|falha| falha.to_string()),
         },
+    }
+}
+
+/// A leitura inteira, com cada mensagem e os itens dela no texto, para comparar com outra.
+fn como_veio(tela: &Tela) -> plano::Tela {
+    let mut texto = tela.texto.clone();
+    for uma in &tela.mensagens {
+        texto += &format!("\n{:?} {}", uma.elementos, uma.texto);
+    }
+    plano::Tela {
+        app: tela.app.clone(),
+        identidade: tela.identidade.clone(),
+        janela: tela.janela.clone(),
+        elementos: tela.elementos.clone(),
+        texto,
+        incompleta: tela.incompleta,
     }
 }
 

@@ -64,13 +64,15 @@ pub(crate) struct Mascara {
     numeros: HashMap<u64, usize>,
     /// O app, a identidade dele e o título de cada janela que já falou de segredo nesta tarefa.
     ligadas: HashSet<(String, String, String)>,
-    /// O que já foi mostrado no lugar de cada título.
-    titulos: HashMap<u64, String>,
-    /// O que foi mostrado no lugar de um título e o que passou a ser, para a condução saber.
-    pub trocados: Vec<(String, String)>,
 }
 
 impl Mascara {
+    /// O resumo do título como foi lido. A mesma janela pode sair daqui com outro título. O app é
+    /// comparado à parte.
+    pub fn titulo(&self, lida: &Tela) -> u64 {
+        self.resumo.hash_one(&lida.janela)
+    }
+
     /// Vazio se o pedido não pode ir. "Revisa o código da PR" vai: numa tela, ficaria a dúvida.
     pub fn pedido(&mut self, pedido: &str) -> Option<String> {
         fora_da_tela();
@@ -233,12 +235,6 @@ impl Mascara {
         };
         textos.retain(|texto| !texto.is_empty());
         let janela = self.visivel(&lida.janela, sem_texto || falam[0], &do_campo);
-        // Uma leitura cortada ou um campo de código pode esconder mais de um título que já apareceu.
-        let titulo = self.resumo.hash_one((&lida.app, &lida.janela));
-        let antes = self.titulos.insert(titulo, janela.clone());
-        if let Some(antes) = antes.filter(|antes| *antes != janela) {
-            self.trocados.push((antes, janela.clone()));
-        }
         let tela = plano::Tela {
             app: lida.app,
             identidade: lida.identidade,
