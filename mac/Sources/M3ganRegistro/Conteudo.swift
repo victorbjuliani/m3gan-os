@@ -30,7 +30,7 @@ extension JanelaDoRegistro {
         public var titulo: String
         public var paragrafos: [String]
         public var pontos: [String] = []
-        /// Vazios quando o quadro não pergunta nada.
+        /// Sem `nao`, o `sim` é só uma saída, como "Tentar de novo". Vazio, não há botão.
         public var nao = ""
         public var sim = ""
         public var apaga = false
@@ -92,7 +92,10 @@ extension JanelaDoRegistro {
                 ? Quadro(
                     titulo: "Não estou guardando nada",
                     paragrafos: [
-                        "O registro está vazio e pausado. Ele continua pausado até você voltar a guardar, mesmo depois de reabrir o app."
+                        "O registro está vazio e pausado. "
+                            + (pausaSoAteFechar
+                                ? Self.pausaQueAcaba
+                                : "Ele continua pausado até você voltar a guardar, mesmo depois de reabrir o app.")
                     ], pontos: Self.oQueFica)
                 : Quadro(
                     titulo: "Ainda não há pedidos aqui",
@@ -100,14 +103,24 @@ extension JanelaDoRegistro {
                         "O próximo pedido que você fizer aparece nesta lista quando a tarefa acabar."
                     ], pontos: Self.oQueFica)
         }
-        if !busca.isEmpty, achados.isEmpty {
+        if buscaVazia {
             return Quadro(
-                titulo: "Nenhum pedido com “\(busca)”",
+                titulo: "Nenhum pedido com “\(procurado)”",
                 paragrafos: ["A busca olha o texto do pedido e o nome do app."],
                 sim: "Limpar a busca")
         }
         return nil
     }
+
+    private static let pausaQueAcaba =
+        "Não consegui gravar a pausa, e ela vale só até você fechar o app."
+
+    /// A busca que não achou nada. O campo dela continua à vista, e a saída é limpar.
+    public var buscaVazia: Bool {
+        tela == .aberta && pergunta == nil && !vazia && !procurado.isEmpty && achados.isEmpty
+    }
+
+    private var procurado: String { busca.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     func quadro(da pergunta: Pergunta) -> Quadro? {
         let pedidos = Textos.conta(somem, "pedido", "pedidos")
@@ -133,11 +146,15 @@ extension JanelaDoRegistro {
                     "As cópias que você exportou e os backups deste Mac não são apagados.",
                 ], nao: "Não apagar", sim: "Apagar tudo", apaga: true)
         case .exportar:
+            let texto = somem == 0 ? "" : "o texto de \(pedidos)\(temTotais ? ", " : " e ")"
+            let totais = temTotais ? "os totais dos meses antigos e " : ""
+            let aviso =
+                somem == 0 ? "" : "**Quem abrir esse arquivo consegue ler os seus pedidos.** "
             return Quadro(
                 titulo: "Exportar uma cópia do registro?",
                 paragrafos: [
-                    "A cópia leva o texto de \(pedidos), os totais dos meses antigos e os seus ajustes, num arquivo JSON.",
-                    "**Quem abrir esse arquivo consegue ler os seus pedidos.** Apagar o registro aqui não apaga a cópia.",
+                    "A cópia leva \(texto)\(totais)os seus ajustes, num arquivo JSON.",
+                    "\(aviso)Apagar o registro aqui não apaga a cópia.",
                 ], nao: "Cancelar", sim: "Escolher onde salvar…")
         case .prazo(let dias):
             return Quadro(
@@ -154,18 +171,22 @@ extension JanelaDoRegistro {
         guard tela == .aberta, registro.falhas > 0 else { return nil }
         let vezes = Textos.conta(registro.falhas, "vez", "vezes")
         return Aviso(
-            texto: "Não consegui gravar no registro \(vezes) desde que o app abriu, e algum pedido pode ter ficado de fora. Veja se há espaço livre neste Mac.",
+            texto: "Não consegui gravar no registro \(vezes) desde que o app abriu. Algum pedido pode ter ficado de fora, ou continuar aqui depois do prazo. Veja se há espaço livre neste Mac.",
             falhou: true)
     }
 
     /// Com a lista à vista e o registro pausado, o que a pausa quer dizer.
     public var pausa: String? {
         guard quadro == nil, registro.pausado else { return nil }
-        return "Nada do que você pedir agora entra aqui, nem depois de reabrir o app. O que já estava guardado continua."
+        let quando =
+            pausaSoAteFechar
+            ? Self.pausaQueAcaba
+            : "Nada do que você pedir agora entra aqui, nem depois de reabrir o app."
+        return "\(quando) O que já estava guardado continua."
     }
 
     var achados: [Pedido] {
-        let busca = comparavel(busca.trimmingCharacters(in: .whitespacesAndNewlines))
+        let busca = comparavel(procurado)
         guard !busca.isEmpty else { return registro.pedidos }
         return registro.pedidos.filter { pedido in
             ([pedido.texto] + pedido.apps).contains { comparavel($0).contains(busca) }
@@ -252,7 +273,7 @@ extension JanelaDoRegistro {
     /// Só quando o pedido tem a marca.
     public func explicacaoDaMarca(_ pedido: Pedido) -> String? {
         pedido.texto.contains(Self.marca)
-            ? "Reconheci uma senha, um código ou um número de cartão no pedido e guardei só esta marca no lugar."
+            ? "Este pedido parecia ter uma senha, um código ou um número de cartão, e guardei esta marca no lugar. Às vezes ela cobre o pedido inteiro."
             : nil
     }
 
@@ -270,15 +291,17 @@ extension JanelaDoRegistro {
 
     /// Uma linha por mês, do mais novo para o mais antigo. Durante a busca, nenhuma.
     public var meses: [Mes] {
-        guard busca.isEmpty else { return [] }
+        guard procurado.isEmpty else { return [] }
         return Dictionary(grouping: registro.totais, by: \.mes).sorted { $0.key > $1.key }.map {
             mes, totais in
             let custos = totais.compactMap(\.custo)
+            let custo = Textos.custo(custos.isEmpty ? nil : custos.reduce(0, +))
+            let faltaCusto = !custos.isEmpty && custos.count < totais.count
             return Mes(
                 nome: Textos.mes(mes), pedidos: "\(totais.map(\.pedidos).reduce(0, +))",
                 passos: "\(totais.map(\.passos).reduce(0, +))",
                 tempo: Textos.tempo(totais.map(\.duracao).reduce(0, +)),
-                custo: Textos.custo(custos.isEmpty ? nil : custos.reduce(0, +)))
+                custo: faltaCusto ? "\(custo) ou mais" : custo)
         }
     }
 }

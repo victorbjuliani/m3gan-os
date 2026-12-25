@@ -15,7 +15,7 @@ extension Textos {
         guard let micros else { return "Não sei" }
         if micros <= 0 { return "US$ 0" }
         if micros < 50 { return "menos de US$ 0,0001" }
-        let casas = micros < 100_000 ? 4 : 2
+        let casas = micros < 99_950 ? 4 : 2
         let unidade = casas == 4 ? 100 : 10_000
         let partes = (micros + unidade / 2) / unidade
         let base = casas == 4 ? 10_000 : 100
