@@ -37,16 +37,29 @@ const CODIGO_DE: &str = "acesso|ativacao|autenticacao|autorizacao|backups?|confi
 const CODE_DE: &str = "access|activation|auth|authentication|authorization|backup|confirmation|digit|\
     log ?in|one time|pass|recovery|reset|security|sign in|temporary|unlock|verification|verify";
 /// As palavras que, no rótulo de um campo, falam de um segredo em qualquer lugar de um nome colado,
-/// como em "alterarsenha", e os nomes comuns que começam por uma delas ou a têm dentro.
-const DENTRO: &str = "cart(?:ao|oes)|codigo|secret|segredo|senha|token";
-const COMUNS_COM_ELAS: &str = "resenha|(?:re)?desenh|secretar[iy]|tokeni[sz]";
-/// Estas contam inteiras, ou coladas a outra ou a uma de [`JUNTO`]: "Ricardo" tem "card", "Codec" tem
-/// "code", e nomes assim não acabam. Colada a uma palavra fora de [`JUNTO`], ela não é reconhecida.
-const DE_CAMPO: &str = "cards?|cardno|chaves?|codes?|cods?|keys?|palavrapasse|pwds?";
+/// como em "alterarsenha" e "stripekey". Na dúvida, contam.
+const DENTRO: &str = "card|cart(?:ao|oes)|chave|code|codigo|credential|credencia(?:l|is)|cv[cv]|key|\
+    palavras?passe|pwd|secret|segredo|senha|token";
+/// O começo dos nomes comuns que têm uma delas dentro. Só ele sai antes da busca.
+const COMECO_COMUM: &str = "resenha|(?:re)?desenh|secretar[iy]|tokeni[sz]";
+/// Os nomes comuns que saem só como palavra inteira, já sem os acentos: "ricardosenha" conta. São os
+/// mais usados em português e em inglês. Um nome raro, como "Keyse", esconde o campo.
+const COMUM_INTEIRO: &str = "ricc?ard(?:[aio]|inho|ina)?|cardo[sz][ao]|cardenas|cardea(?:l|is)|cardiff|\
+    cardina(?:ls?|is)|cardiac(?:[ao]s?)?|cardio|cardiolog(?:ia|y|ist|ista)|cardiovascular(?:es)?|\
+    (?:mio|peri|taqui|tachy)cardi[ao]|cardapios?|cardumes?|cardigans?|cardiga|cardassian(?:[ao]s?)?|\
+    picard|bacardi|placards?|discard(?:s|ed|ing)?|(?:flash|post|score|wild)cards?|cardboard|\
+    chavez|chave(?:iro|ta|amento|na)s?|(?:en|de|trans)code(?:[sd]|rs?)?|code(?:d|rs?|cs?|in[ae]|x)|\
+    codenames?|nicodem(?:us|os?)|sacode|(?:bar|geo|hard|post)codes?|unicode|xcode|psicodehlic[ao]s?|\
+    (?:mon|tur|don|joc|whis|lac)keys?|mic?key|hockey|smokey|hawkeye|hickey|sharkey|rickey|\
+    h?okey|malarkey|key(?:board|note|stone|stroke|hole|pad|word|chain|frame)s?|key(?:ed|es|nes|ll?a)|\
+    crikey|starkey|dickey|hotkeys?";
+/// Estas são curtas demais para contar dentro de outro nome: "opinião" tem "pin". Contam inteiras, ou
+/// coladas a outra ou a uma de [`JUNTO`].
+const DE_CAMPO: &str = "cods?|otps?|pins?";
 const JUNTO: &str = "(?:de)?(?:acesso|credito|debito|seguranca|verificacao)|access|activation|api|atual|\
-    auth|backup|client|confirm(?:a|ar|ation|e)?|credit|current|cv[cv]|d[ao]|debit|digite|id|info|\
-    license|login|master|mestra|meu|mfa|minha|my|new|nov[ao]|num|number|n[uú]mero|old|otp|pin|pix|\
-    privada|private|recovery|refresh|repetir|repita|security|session|signing|sms|ssh|sua|user|usuario|\
+    auth|backup|client|confirm(?:a|ar|ation|e)?|credit|current|d[ao]|debit|digite|id|info|license|\
+    login|master|mestra|meu|mfa|minha|my|new|nov[ao]|num|number|n[uú]mero|old|pix|privada|private|\
+    recovery|refresh|repetir|repita|security|session|signing|sms|ssh|sua|user|usuario|valor|value|\
     verification|wifi";
 /// Os usos de "código" e de "code" que não são um segredo. Os outros, na dúvida, contam: "Escreva o
 /// código" pode vir antes de "que enviamos".
@@ -122,7 +135,9 @@ static REGRAS: LazyLock<Regras> = LazyLock::new(|| {
         de_campo: regex(format!(
             r"\b(?:{JUNTO})*(?:{DE_CAMPO})(?:{JUNTO}|{DE_CAMPO})*\b|{DENTRO}|\bcart\.|\bcc ?n(?:[oº]|[uú]m\w*|b?r|ro)\b"
         )),
-        comuns_do_campo: regex(format!(r"\b(?:{COMUNS_COM_ELAS})")),
+        comuns_do_campo: regex(format!(
+            r"\b(?:{COMECO_COMUM}|(?:{COMUM_INTEIRO})\d*\b)"
+        )),
         sigla_ou_numero: regex(r"(\p{Lu})(\p{Lu}\p{Ll})|(\p{L})(\d)".into()),
         frase: regex(
             r"\b(?:mnem[oô]nic(?:s|[ao]s?)?|(?:frases?|palavras?)(?: chave)? (?:(?:d[ae]|para) (?:acesso|recuperacao|seguranca|backup)|secretas?|semente)|semente de recuperacao|(?:seed|recovery|secret|backup) ?(?:phrases?|words)|(?:12|24|doze) palavras|(?:12|24) word|(?:recovery|backup) seed)\b"
