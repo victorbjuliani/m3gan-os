@@ -28,6 +28,28 @@ const CHAVES_EM_INGLES: &str = "access|auth|authentication|backup|decryption|enc
     private|recovery|security|signing|ssh|unlock";
 const CHAVES: &str = "assinatura|autenticacao|backup|criptogra\\w+|desbloqueio|encriptacao|filevault|\
     login|mestr[ae]s?|recuperacao|reserva|ssh";
+/// Os nomes que só contam numa tela. Num pedido, "acha a chave do produto" e "as perguntas de
+/// segurança do trabalho" são comuns, e a tarefa pararia. Um contrato também cita a assinatura
+/// eletrônica: ela só conta com quem a digita, ou como rótulo de um campo.
+const DE_TELA: &str = "chaves? ?(?:(?:d[aeo]s?|para) ?(?:(?:minha|seu|sua) )?(?:ativacao|licencas?|\
+    produtos?|redes?|wi ?fi)|wi ?fi|wpa\\d?)|\
+    (?:activation|licen[cs]e|network|product|registration|serial|wi ?fi|wpa\\d?) ?keys?|jwt|\
+    (?:perguntas?|respostas?) (?:de seguranca|secretas?)|security (?:answer|question)s?|\
+    (?:altere|cadastre|confirme|crie|digite|entre com|esquec(?:eu|i)|informe|insira|preencha|recupere|redefina|\
+    repita|troque) (?:aqui )?(?:a )?(?:minha |nova |sua )*assinatura eletr[oô]nica|\
+    \\w*(?:passw[oö]rt|kennw[oö]rt|wachtwoord)\\w*|mots? ?de ?passe|parol[ae] d.ordine|\
+    codic[ei] (?:di |d.)?(?:accesso|sicurezza|verifica)|\
+    \\w+(?:ier|stell|tig)ungscodes?|(?:sicherheits|zugangs|einmal)codes?|\
+    (?:cambi|confirm|digit|escrib|ingres|introdu|olvid|recuper|rep[ei]t)\\w* (?:la )?clave|\
+    (?:mi|nueva|su|tu) clave|claves? (?:actual|del? (?:acceso|cajero|red|seguridad|usuario|wi ?fi)|\
+    incorrecta|personal|privadas?|secretas?)|\
+    (?:codigos?|codes?) (?:abaixo|below)(?:\\W*|\\b\\D*: ?)(?:[a-z] )?\\d(?:[ .–]?\\d){3,7}";
+/// Estes não têm borda de palavra. No fim, o japonês com o sinal em caractere separado, e a senha em
+/// coreano, que também começa "criptografia".
+const SEM_BORDA: &str = "^(?:alterar|cadastrar|confirmar|criar|desbloquear|digitar|recuperar|redefinir|trocar) \
+    (?:a )?(?:minha |nova |sua )*assinatura eletr[oô]nica|\
+    ^(?:minha|sua) assinatura eletr[oô]nica\\W*$|\
+    ^(?:bearer|claves?)\\W*$|\\bclaves?:|authorization\\W*bearer|парол|密码|密碼|(?:パ|ハ\u{309a})スワー(?:ド|ト\u{3099})|비밀 ?번호|암호(?:[^화]|$)";
 /// O começo das palavras que, na mesma linha de "duas etapas", falam de entrar numa conta.
 const ENTRAR: &str = "acess|aprov|ativ|autentic|configur|confirm|entra|prote|segur|valid|\
     approv|auth|enabl|log|secur|sign|turn|verif";
@@ -41,7 +63,8 @@ const CODE_DE: &str = "access|activation|auth|authentication|authorization|backu
 const DENTRO: &str = "card|cart(?:ao|oes)|chave|code|codigo|credential|credencia(?:l|is)|cv[cv]|key|\
     palavras?passe|pwd|secret|segredo|senha|token";
 /// O começo dos nomes comuns que têm uma delas dentro. Só ele sai antes da busca.
-const COMECO_COMUM: &str = "resenha|(?:re)?desenh|secretar[iy]|tokeni[sz]";
+const COMECO_COMUM: &str =
+    "clave de sol\\b|palabras? clave|resenha|(?:re)?desenh|secretar[iy]|tokeni[sz]";
 /// Os nomes comuns que saem só como palavra inteira, já sem os acentos: "ricardosenha" conta. São os
 /// mais usados em português e em inglês. Um nome raro, como "Keyse", esconde o campo.
 const COMUM_INTEIRO: &str = "ricc?ard(?:[aio]|inho|ina)?|cardo[sz][ao]|cardenas|cardea(?:l|is)|cardiff|\
@@ -77,6 +100,12 @@ struct Regras {
     segredo: Regex,
     /// Outros nomes de segredo, para saber se uma tela fala de um.
     outros_nomes: Regex,
+    de_tela: Regex,
+    /// Duas linhas da mesma frase: a de baixo começa com minúscula ou é só um número, ou a de cima
+    /// termina numa ligação. Uma palavra só em minúscula, com outra embaixo, são duas colunas.
+    partida: Regex,
+    /// "Chave de rede elétrica" e "palavras-chave do produto", que não são uma senha.
+    comum_de_tela: Regex,
     passos: Regex,
     entrar: Regex,
     colado: Regex,
@@ -121,6 +150,9 @@ static REGRAS: LazyLock<Regras> = LazyLock::new(|| {
         outros_nomes: regex(format!(
             r"\b(?:contrase(?:nh?|ñ)as?|pass ?phrases?|pass ?keys?|passwd|pwd|credentials?|secrets?|otps|(?:cvv|cvc)2|puk\d?|csc|cvn|api ?keys|(?:{CHAVES_EM_INGLES}) keys?|chaves? (?:(?:d[aeo]|para) )?(?:{CHAVES})|2fa|mfa|(?:2|two|dual|multi) ?factor|(?:2|dois) fatores|multi ?fator|authenticator|autenticador|os (?:\d+|{UNIDADES}) digitos|segundo fator|second factor)\b|\bp\.i\.n\b"
         )),
+        de_tela: regex(format!(r"\b(?:{DE_TELA})\b|{SEM_BORDA}")),
+        comum_de_tela: regex(r"chaves? d[ae]s? redes? eleh?trica|palavras? chaves? d[eo]s? produto".into()),
+        partida: regex(r"(?i: (?:d[aeo]|para)|^\W*authorization\W*)\n|(?:^\P{Ll}.*|\s.*)\n\p{Ll}|\n(?:\p{L}-)?\d[\d .–-]*$".into()),
         passos: regex(r"\b(?:(?:em )?(?:2|dois|duas|dos) (?:pasos|passos|etapas)|(?:2|two|multi) ?step)".into()),
         entrar: regex(format!(r"\b(?:{ENTRAR})")),
         colado: regex(r"(\p{Ll})(\p{Lu})".into()),
@@ -133,7 +165,7 @@ static REGRAS: LazyLock<Regras> = LazyLock::new(|| {
             r"\b(?:(?:codigos?|cod\.?) (?:{DEPOIS_DE_CODIGO})|(?:{ANTES_DE_CODIGO}) de codigos?|(?:{ANTES_DE_CODE}) codes?|codes? (?:{DEPOIS_DE_CODE}))\b|^(?:copiar codigo|copy code)$|\b(?:(?:execut|revis|test)\w*(?: d?[oe])? codigos?|(?:review|run|test)\w*(?: the)? codes?)(?:$| (?:abaixo|below)\b)"
         )),
         de_campo: regex(format!(
-            r"\b(?:{JUNTO})*(?:{DE_CAMPO})(?:{JUNTO}|{DE_CAMPO})*\b|{DENTRO}|\bcart\.|\bcc ?n(?:[oº]|[uú]m\w*|b?r|ro)\b"
+            r"\b(?:{JUNTO})*(?:{DE_CAMPO})(?:{JUNTO}|{DE_CAMPO})*\b|{DENTRO}|\bclaves?\b|assinatura eletr[oô]nica|\bcart\.|\bcc ?n(?:[oº]|[uú]m\w*|b?r|ro)\b"
         )),
         comuns_do_campo: regex(format!(
             r"\b(?:{COMECO_COMUM}|(?:{COMUM_INTEIRO})\d*\b)"
@@ -231,7 +263,7 @@ pub fn trocar(
 /// Se o texto cita senha, PIN, chave de API ou outro nome de segredo, com ou sem o segredo.
 /// "Chave" e "cartão" sozinhos são comuns demais.
 pub fn cita_segredo(texto: &str) -> bool {
-    alguma_linha(texto, |linha| {
+    alguma_frase(texto, |linha| {
         REGRAS.segredo.is_match(linha)
             || REGRAS.outros_nomes.is_match(linha)
             || REGRAS
@@ -252,6 +284,10 @@ fn sem_usos_comuns(linha: &str) -> Cow<'_, str> {
 /// uma coluna ou de uma aba, e não conta.
 pub fn fala_de_segredo(texto: &str) -> bool {
     cita_segredo(texto)
+        || alguma_frase(texto, |linha| {
+            let resto = REGRAS.comum_de_tela.replace_all(linha, " ");
+            REGRAS.de_tela.is_match(&resto)
+        })
         || alguma_linha(texto, |linha| {
             let resto = sem_usos_comuns(linha);
             let mut palavras = resto.split(|letra: char| !letra.is_alphanumeric());
@@ -276,7 +312,7 @@ pub fn rotula_segredo(texto: &str) -> bool {
 /// Se o texto fala de uma frase de recuperação. Cada palavra dela é comum, e nenhuma regra acha
 /// onde ela termina.
 pub fn fala_de_frase(texto: &str) -> bool {
-    alguma_linha(texto, |linha| REGRAS.frase.is_match(linha))
+    alguma_frase(texto, |linha| REGRAS.frase.is_match(linha))
 }
 
 /// O segundo hífen é o que não quebra linha, comum em página de ajuda. Um nome colado, como
@@ -285,6 +321,17 @@ fn alguma_linha(texto: &str, regra: impl Fn(&str) -> bool) -> bool {
     let regra = |linha: &str| regra(&simplificar(linha).replace(['_', '-', '\u{2011}'], " "));
     let mut linhas = texto.lines();
     linhas.any(|linha| regra(linha) || regra(&REGRAS.colado.replace_all(linha, "$1 $2")))
+}
+
+/// Como [`alguma_linha`], e também cada linha com a de baixo, se a frase continua nela. "Código" e
+/// "Entrada" são duas colunas.
+fn alguma_frase(texto: &str, regra: impl Fn(&str) -> bool) -> bool {
+    let linhas = texto.lines().map(str::trim);
+    let linhas: Vec<_> = linhas.filter(|linha| !linha.is_empty()).collect();
+    let duas = linhas.windows(2).map(|duas| duas.join("\n"));
+    let mut partidas = duas.filter(|duas| REGRAS.partida.is_match(duas));
+    alguma_linha(texto, &regra)
+        || partidas.any(|duas| alguma_linha(&duas.replace('\n', " "), &regra))
 }
 
 /// Minúsculas com um espaço só entre palavras, sem os acentos que o vocabulário usa. Aceita
