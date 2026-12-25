@@ -94,10 +94,13 @@ async fn nada_entra_antes_do_sim_e_o_nao_continua_valendo() {
     pedir(&registro, "antes da resposta", 0);
     assert!(pedidos(&registro).await.is_empty());
     assert!(!ler(&registro).await.ajustes.respondeu);
-    // Voltar a guardar não responde pela pessoa.
+    // Pausar e voltar a guardar não respondem pela pessoa.
+    registro.clone().pausar().await.unwrap();
+    assert!(!ler(&registro).await.ajustes.respondeu);
     registro.clone().voltar_a_guardar().await.unwrap();
     pedir(&registro, "ainda sem resposta", 0);
     assert!(pedidos(&registro).await.is_empty());
+    assert!(!ler(&registro).await.ajustes.respondeu);
 
     registro.clone().responder(false).await.unwrap();
     pedir(&registro, "depois do não", 0);
