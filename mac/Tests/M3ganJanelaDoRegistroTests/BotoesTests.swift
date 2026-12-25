@@ -93,7 +93,6 @@
             }.map(nome)
         }
 
-        /// O lugar de um texto na tela, mesmo que a rolagem o esconda.
         /// O que o VoiceOver aperta depois de ir para onde a janela o mandou.
         func apertaOnde(_ foco: VistaDoRegistro.Foco?) async throws {
             switch foco {
@@ -120,6 +119,7 @@
             try await assenta()
         }
 
+        /// O lugar de um texto na tela, mesmo que a rolagem o esconda.
         func lugar(_ texto: String) -> NSRect? {
             let no = nos(vista).first {
                 nome($0).contains(texto)
@@ -570,6 +570,36 @@
             for botao in ["Guardar meus pedidos", "Não guardar"] { try await nova.aperta(botao) }
             #expect(await nova.guarda.feitos == [])
             #expect(NSEvent.doubleClickInterval > 0)
+        }
+
+        @Test("O segundo toque de um clique duplo não volta a guardar")
+        func cliqueDuploNaPausa() async throws {
+            let tela = try await JanelaAberta(GuardaDaVista.cheio(), cliqueDuplo: 1000)
+            // A janela já abre com a leitura feita, sem troca de tela.
+            try await tela.aperta("Pausar o registro")
+            try await tela.aperta("Voltar a guardar")
+            #expect(await tela.guarda.feitos == ["pausar"])
+
+            let presa = try await JanelaAberta(
+                GuardaDaVista.cheio(pausado: true), erroAoLer: GuardaDaVista.Quebrou(),
+                cliqueDuplo: 1000)
+            await presa.guarda.conserta()
+            try await presa.aperta("Tentar de novo")
+            try await presa.aperta("Voltar a guardar")
+            #expect(await presa.guarda.feitos == [])
+
+            // Pausar nunca espera.
+            let pausa = try await JanelaAberta(GuardaDaVista.cheio(), cliqueDuplo: 1000)
+            try await pausa.aperta("Apagar tudo…")
+            try await pausa.aperta("Não apagar")
+            try await pausa.aperta("Pausar o registro")
+            #expect(await pausa.guarda.feitos == ["pausar"])
+
+            let depois = try await JanelaAberta(GuardaDaVista.cheio(), cliqueDuplo: 1.5)
+            try await depois.aperta("Pausar o registro")
+            try await Task.sleep(for: .seconds(1.6))
+            try await depois.aperta("Voltar a guardar")
+            #expect(await depois.guarda.feitos == ["pausar", "voltar"])
         }
 
         @Test("Depois do intervalo, o sim vale, e a conta nova começa outro")
