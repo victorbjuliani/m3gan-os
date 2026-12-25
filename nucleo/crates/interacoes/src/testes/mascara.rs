@@ -756,7 +756,7 @@ fn o_rotulo_de_um_campo_conta_com_uma_palavra_so() {
                 productkey publickey qrcode resetcode serialkey servicekey signincode stripekey \
                 tokenizationkey tokenizedcard totpcode unlockcode usercredentials credencialdobanco \
                 verifycode novopin userpin userpins smsotps codsdeacesso palavraspasse chavepixatual \
-                credenciaisdobanco codpin meunovopin pindowifi VPNPin PUK passwd";
+                credenciaisdobanco codpin meunovopin pindowifi mackey hmackey VPNPin PUK passwd";
     let juntos = "backup digite mestra mfa privada master signing refresh repita acesso deacesso \
                   credito debito seguranca verificacao access activation api atual auth client confirm \
                   confirma confirmar confirmation confirme credit current da do debit id info license \
@@ -852,7 +852,7 @@ fn o_rotulo_de_um_campo_conta_com_uma_palavra_so() {
 #[test]
 fn uma_palavra_comum_so_fica_de_fora_inteira() {
     for palavra in include_str!("palavras-comuns.txt").lines() {
-        for rotulo in [palavra.to_string(), format!("Nome: {palavra}1")] {
+        for rotulo in [palavra.to_string(), format!("Nome: {palavra}12")] {
             assert!(!rotula_segredo(&rotulo), "{rotulo}");
         }
         for segredo in ["senha", "card", "chave", "code", "key"] {
