@@ -41,7 +41,7 @@ public actor LeitorDaJanela: LeitorDaSimulacao {
         return try await leitor.janela(de: aberto)
     }
 
-    public func quemAbre(_ citado: String) async -> AppDoMac? {
+    public func quemAbre(_ citado: String) async -> (app: AppDoMac, nomes: [String])? {
         var identidade = await apps.identidade(doEndereco: citado)
         if identidade == nil { identidade = await apps.identidade(doApp: citado) }
         guard let identidade else { return nil }
@@ -49,7 +49,7 @@ public actor LeitorDaJanela: LeitorDaSimulacao {
         let aberto = LeitorPorAcessibilidade.abertos(AppDoMac(nome: citado, identidade: identidade)).first
         let arquivo = NSWorkspace.shared.urlForApplication(withBundleIdentifier: identidade)
         let nome = aberto?.localizedName ?? arquivo?.deletingPathExtension().lastPathComponent ?? citado
-        return AppDoMac(nome: nome, identidade: identidade)
+        return (AppDoMac(nome: nome, identidade: identidade), await apps.nomes(daIdentidade: identidade))
     }
 
     /// Devolve se todos os apps confirmaram que voltaram ao normal.

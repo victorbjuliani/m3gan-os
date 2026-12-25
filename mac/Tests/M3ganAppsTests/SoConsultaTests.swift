@@ -8,7 +8,7 @@ struct SoConsultaTests {
     static let permitidos: Set<String> = [
         // Do próprio alvo.
         "AppsDoMac", "Endereco", "Self", "init", "url", "apps", "eApp", "comparavel", "identidade",
-        "identidadeDaFrente", "preenchida", "lugares", "lugaresDoMac", "nomeMostrado",
+        "identidadeDaFrente", "preenchida", "lugares", "lugaresDoMac", "nomeMostrado", "nomes",
         // Perguntas ao macOS.
         "NSWorkspace", "shared", "urlForApplication", "frontmostApplication", "bundleIdentifier",
         "FileManager", "default", "displayName", "homeDirectoryForCurrentUser", "enumerator",

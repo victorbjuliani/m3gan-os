@@ -49,10 +49,9 @@ public final class Sessao {
         guard permitido else { throw FaltaParaSimular.permissao }
         guard !chave.isEmpty else { throw FaltaParaSimular.chave }
         let modelo = "claude-haiku-5-5"
-        // Nenhum limite da conferência do fim está aprovado. O da escolha foi medido.
+        // Nenhum limite da conferência do fim está aprovado.
         let configuracao = ConfiguracaoDoCerebro(
-            modeloDoPlano: modelo, modeloDaEscolha: modelo, limites: [modelo: 0.9], modeloDaConferencia: modelo,
-            limiteDaConferencia: nil)
+            modeloDaDecisao: modelo, modeloDaConferencia: modelo, limiteDaConferencia: nil)
         let cerebro = try await Cerebro.ligar(chave: chave, configuracao: configuracao)
         return try Sessao(cerebro, bloqueio: bloqueio, pasta: pasta, teclado: teclado, escutar: escutar)
     }

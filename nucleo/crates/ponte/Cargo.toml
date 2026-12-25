@@ -17,6 +17,8 @@ tokio.workspace = true
 uniffi = { workspace = true, features = ["macro-scaffolding"] }
 
 [dev-dependencies]
+rusqlite.workspace = true
+serde_json.workspace = true
 tokio = { workspace = true, features = ["net"] }
 
 [features]

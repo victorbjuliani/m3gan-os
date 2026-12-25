@@ -20,6 +20,7 @@ fn elemento(papel: &str, nome: &str, detalhe: Option<&str>) -> Elemento {
 
 fn tela(elementos: Vec<Elemento>, texto: &str) -> Tela {
     Tela {
+        incompleta: false,
         app: "Mail".into(),
         identidade: Some("com.apple.mail".into()),
         janela: "Entrada".into(),
@@ -62,13 +63,11 @@ const SEM_ACAO: &str = "a resposta não tinha uma ação que exista";
 const DUVIDOSA: &str = "depois de uma explicação, a resposta precisa acabar numa ação só";
 const DA_TELA: &str = "a ação estava escrita na tela, e a tela não dá ordens";
 
-/// Mudar uma frase das instruções pede medir de novo.
+/// O arquivo é o texto que a issue 118 mediu. Mudar uma frase das instruções pede medir de novo.
 #[test]
 fn as_instrucoes_sao_as_medidas() {
     let pedido = pedir_decisao("abrir", &entrada(), &[], Raciocinio::Desligado);
-    let medidas = include_str!("../../risco/tests/por_tela/decidir.rs");
-    let (_, medida) = medidas.split_once("const REGRAS: &str = r#\"").unwrap();
-    assert_eq!(pedido.instrucoes, medida.split_once("\"#;").unwrap().0);
+    assert_eq!(pedido.instrucoes, include_str!("instrucoes_medidas.txt"));
 }
 
 /// O número é a posição na lista, e não o que veio de fora, que pode se repetir.
@@ -365,6 +364,14 @@ fn uma_pasta_se_prova_pelo_titulo_novo() {
     let (mesa, projetos) = (em("Finder", "Mesa", ""), em("Finder", "Projetos", ""));
     assert!(abriu("projetos ", None, &mesa, &projetos));
     assert!(!abriu("Recibos", None, &mesa, &projetos));
+    // Com um app de mesmo nome para abrir, a janela de outro não serve.
+    assert!(!abriu(
+        "Projetos",
+        Some("com.exemplo.projetos"),
+        &mesa,
+        &projetos
+    ));
+    assert!(abriu("Projetos", Some(" "), &mesa, &projetos));
     let aviso = em("Finder", "Projetos", "Bateria fraca");
     assert!(!abriu("Projetos", None, &projetos, &aviso));
 }

@@ -40,7 +40,8 @@ jobs:
   mac:
     name: Simulação no Mac
     runs-on: macos-26-intel
-    timeout-minutes: 35
+    # Uma máquina travada não obedece ao limite do passo. O job leva perto de 10 minutos.
+    timeout-minutes: 25
     defaults:
       run:
         shell: bash
@@ -49,6 +50,10 @@ jobs:
         with:
           persist-credentials: false
       - run: rustup toolchain install
+        working-directory: nucleo
+      # Num passo próprio: se a máquina travar inteira, o log se perde e só o passo diz onde foi.
+      - run: cargo rustc --locked -p ponte --lib --crate-type staticlib --features prova
+        timeout-minutes: 12
         working-directory: nucleo
       - run: mac/ponte.sh
         timeout-minutes: 12

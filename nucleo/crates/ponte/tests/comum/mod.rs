@@ -22,35 +22,30 @@ pub enum Resposta {
     Presa,
 }
 
-/// As linhas de um plano, e se ele fica preso depois delas.
-pub type Plano = Result<(Vec<String>, bool), Falha>;
+/// As linhas de uma decisão, e se ela fica presa depois delas.
+pub type Linha = Result<(Vec<String>, bool), Falha>;
 
-pub fn plano(linhas: &[&str]) -> Plano {
-    Ok((linhas.iter().map(ToString::to_string).collect(), false))
+pub fn diz(linha: &str) -> Linha {
+    Ok((vec![linha.into()], false))
 }
 
-pub fn preso(linhas: &[&str]) -> Plano {
-    plano(linhas).map(|(linhas, _)| (linhas, true))
+pub fn preso(linha: &str) -> Linha {
+    diz(linha).map(|(linhas, _)| (linhas, true))
 }
 
 struct Falso {
-    /// A posição que ele escolhe, com a confiança.
-    escolha: Option<(usize, f64)>,
     fins: Mutex<VecDeque<Resposta>>,
-    escolhas: Arc<Mutex<Vec<String>>>,
     conferencias: Arc<Mutex<Vec<String>>>,
-    planos: Mutex<VecDeque<Plano>>,
+    decisoes: Mutex<VecDeque<Linha>>,
     pedidos: Arc<Mutex<Vec<String>>>,
     comecou: UnboundedSender<()>,
     soltou: UnboundedSender<()>,
 }
 
-/// O que o modelo de mentira conta: os planos pedidos, a resposta que ficou presa e a que foi
+/// O que o modelo de mentira conta: as decisões pedidas, a resposta que ficou presa e a que foi
 /// solta.
 pub struct Modelo {
     pub pedidos: Arc<Mutex<Vec<String>>>,
-    /// O que cada escolha rápida recebeu.
-    pub escolhas: Arc<Mutex<Vec<String>>>,
     /// O modelo e o conteúdo de cada conferência do fim.
     pub conferencias: Arc<Mutex<Vec<String>>>,
     pub comecou: UnboundedReceiver<()>,
@@ -129,8 +124,8 @@ impl Provedor for Falso {
     fn planejar<'a>(&'a self, _: &'a str, pedido: &'a Pedido) -> Futuro<'a, Box<dyn Fluxo>> {
         self.pedidos.lock().unwrap().push(pedido.conteudo.clone());
         Box::pin(async {
-            let plano = self.planos.lock().unwrap().pop_front();
-            let (linhas, preso) = plano.expect("pediu um plano a mais")?;
+            let decisao = self.decisoes.lock().unwrap().pop_front();
+            let (linhas, preso) = decisao.expect("pediu uma decisão a mais")?;
             Ok(Box::new(Linhas {
                 linhas: linhas.into(),
                 preso,
@@ -148,63 +143,45 @@ impl Provedor for Falso {
     ) -> Futuro<'a, Escolha> {
         medir(medicao);
         Box::pin(async move {
-            if !pergunta.opcoes[0].starts_with("Cada parte da tarefa") {
-                let visto = format!("{} {}", pergunta.pedido.conteudo, pergunta.opcoes.join(" "));
-                self.escolhas.lock().unwrap().push(visto);
-            } else {
-                let conferencia = format!("{modelo} {}", pergunta.pedido.conteudo);
-                self.conferencias.lock().unwrap().push(conferencia);
-                let fim = self.fins.lock().unwrap().pop_front();
-                return match fim.expect("conferiu uma vez a mais") {
-                    Resposta::Diz(opcao, confianca) => Ok(Escolha {
-                        opcao: Some(opcao),
-                        confianca,
-                    }),
-                    Resposta::Falha(falha) => Err(falha),
-                    Resposta::Presa => {
-                        let _solto = Solto(self.soltou.clone());
-                        let _ = self.comecou.send(());
-                        std::future::pending().await
-                    }
-                };
+            assert!(pergunta.opcoes[0].starts_with("Cada parte da tarefa"));
+            let conferencia = format!("{modelo} {}", pergunta.pedido.conteudo);
+            self.conferencias.lock().unwrap().push(conferencia);
+            let fim = self.fins.lock().unwrap().pop_front();
+            match fim.expect("conferiu uma vez a mais") {
+                Resposta::Diz(opcao, confianca) => Ok(Escolha {
+                    opcao: Some(opcao),
+                    confianca,
+                }),
+                Resposta::Falha(falha) => Err(falha),
+                Resposta::Presa => {
+                    let _solto = Solto(self.soltou.clone());
+                    let _ = self.comecou.send(());
+                    std::future::pending().await
+                }
             }
-            Ok(Escolha {
-                opcao: self.escolha.map(|(opcao, _)| opcao),
-                confianca: self.escolha.map_or(0.1, |(_, confianca)| confianca),
-            })
         })
     }
 }
 
-/// O modelo nunca sabe escolher, e a pessoa é quem escolhe. A conferência também não sabe.
-pub fn tarefa(pedido: &str, planos: Vec<Plano>) -> (Arc<TarefaEmAndamento>, Modelo) {
-    tarefa_com(pedido, planos, None, &[Resposta::Diz(2, 0.99)])
+/// A conferência do fim não sabe dizer se acabou.
+pub fn tarefa(pedido: &str, decisoes: Vec<Linha>) -> (Arc<TarefaEmAndamento>, Modelo) {
+    tarefa_com(pedido, decisoes, &[Resposta::Diz(2, 0.99)])
 }
 
 pub fn tarefa_com(
     pedido: &str,
-    planos: Vec<Plano>,
-    escolha: Option<(usize, f64)>,
+    decisoes: Vec<Linha>,
     fins: &[Resposta],
 ) -> (Arc<TarefaEmAndamento>, Modelo) {
-    let (cerebro, modelo) = cerebro_com(planos, escolha, fins);
-    (cerebro.nova_tarefa(pedido.into()).unwrap(), modelo)
+    let (cerebro, modelo) = cerebro_com(decisoes, fins, Some(LIMITE_DE_TESTE));
+    (cerebro.nova_tarefa(pedido.into(), None).unwrap(), modelo)
 }
 
 /// Para a conferência do fim, que não tem limite aprovado.
 pub const LIMITE_DE_TESTE: f64 = 0.8;
 
 pub fn cerebro_com(
-    planos: Vec<Plano>,
-    escolha: Option<(usize, f64)>,
-    fins: &[Resposta],
-) -> (Arc<Cerebro>, Modelo) {
-    cerebro_com_limite(planos, escolha, fins, Some(LIMITE_DE_TESTE))
-}
-
-pub fn cerebro_com_limite(
-    planos: Vec<Plano>,
-    escolha: Option<(usize, f64)>,
+    decisoes: Vec<Linha>,
     fins: &[Resposta],
     limite_da_conferencia: Option<f64>,
 ) -> (Arc<Cerebro>, Modelo) {
@@ -213,24 +190,19 @@ pub fn cerebro_com_limite(
     let modelo = Modelo {
         pedidos: Arc::default(),
         conferencias: Arc::default(),
-        escolhas: Arc::default(),
         comecou: comecos,
         soltou: soltos,
     };
     let falso = Falso {
-        escolha,
         fins: Mutex::new(fins.iter().copied().collect()),
         conferencias: modelo.conferencias.clone(),
-        escolhas: modelo.escolhas.clone(),
         pedidos: modelo.pedidos.clone(),
-        planos: Mutex::new(planos.into()),
+        decisoes: Mutex::new(decisoes.into()),
         comecou,
         soltou,
     };
     let configuracao = ConfiguracaoDoCerebro {
-        modelo_do_plano: "m".into(),
-        modelo_da_escolha: "m".into(),
-        limites: [("m".to_string(), 0.9)].into(),
+        modelo_da_decisao: "m".into(),
         modelo_da_conferencia: "fim".into(),
         limite_da_conferencia,
     };
@@ -262,7 +234,6 @@ pub fn nome(agora: &Agora) -> &'static str {
         Agora::Esperar => "esperar",
         Agora::Agir { .. } => "agir",
         Agora::Confirmar { .. } => "confirmar",
-        Agora::Escolher { .. } => "escolher",
         Agora::Continuar { .. } => "continuar",
         Agora::Concluido => "concluído",
         Agora::SemConfirmacao { .. } => "sem confirmação",

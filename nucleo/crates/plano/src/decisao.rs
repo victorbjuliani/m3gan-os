@@ -9,7 +9,7 @@ use modelo::{Pedido, Raciocinio};
 use serde::Deserialize;
 use serde_json::{Deserializer, Value, json};
 
-use crate::tela::sem_caixa;
+use crate::tela::{conhecida, sem_caixa};
 use crate::{Acao, Elemento, Tela};
 
 /// A redação escolhida na medição da issue 118. Mudar uma frase pede medir de novo.
@@ -199,16 +199,19 @@ pub fn provou(
     depois: &Tela,
     passou: Duration,
 ) -> bool {
-    let mudou = !depois.mesma_janela(antes) || !depois.igual_fora_o_relogio(antes, passou);
+    let mudou = depois.mudou(antes, passou);
     match (&escolhida.acao, &escolhida.alvo) {
         (Acao::Abrir(citado), _) => {
-            let na_frente = depois.e_o_app(citado, identidade);
+            // Se o macOS disse que app abriu, o nome igual não basta: ele pode ser de outro.
+            let nao_disse = conhecida(identidade).is_none();
+            let sabe = nao_disse || depois.sabe_o_app();
+            let na_frente = sabe && depois.e_o_app(citado, identidade);
             if endereco(citado) {
                 return mudou && (na_frente || identidade.is_none());
             }
             // Uma pasta não é um app, e abre com o nome dela no título.
             let titulo = |tela: &Tela| sem_caixa(&tela.janela) == sem_caixa(citado);
-            na_frente || titulo(depois) && !titulo(antes)
+            na_frente || nao_disse && titulo(depois) && !titulo(antes)
         }
         (Acao::Escrever { texto, .. }, Some((posicao, alvo))) => {
             let texto = texto.trim();
@@ -220,8 +223,11 @@ pub fn provou(
             match campo(*posicao, antes, depois) {
                 // "5" dentro de "(5)" ou de "15" é outro número.
                 Campo::Valor(valor) if so_numero(texto) => com_mascara(texto, valor),
-                // Um pedaço que já estava lá não prova que o texto entrou.
-                Campo::Valor(valor) if valor == lido(havia) => valor.trim() == texto,
+                // Um pedaço que já estava lá não prova que o texto entrou. Numa leitura cortada, o que
+                // havia pode ter vindo escondido.
+                Campo::Valor(valor) if antes.incompleta || valor == lido(havia) => {
+                    valor.trim() == texto
+                }
                 Campo::Valor(valor) if texto.is_empty() => valor.trim().is_empty(),
                 Campo::Valor(valor) => valor.contains(texto),
                 Campo::Duvida => false,
