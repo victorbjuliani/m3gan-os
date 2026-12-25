@@ -3,8 +3,8 @@
 use plano::{Acao, Decisor, Elemento, Proposta, Risco, SemAvaliacao, Tela};
 
 use crate::gate::Veto;
-use crate::texto::{Lista, conhecido, nossa};
-use crate::{endereco, gate};
+use crate::texto::{Lista, conhecido, nossa, palavras};
+use crate::{dito, endereco, gate};
 
 /// Está no nome do app e no do pacote de teste.
 const PROPRIO_APP: &str = "m3gan";
@@ -16,8 +16,9 @@ pub struct Regras {
 
 impl Default for Regras {
     fn default() -> Self {
-        // As regras do Freefall são montadas no primeiro uso, que não pode ser um clique.
+        // As regras são montadas no primeiro uso, que não pode ser um clique.
         gate::texto("");
+        dito::endereco_novo("", "");
         Self {
             lista: Lista::nova(),
         }
@@ -74,6 +75,15 @@ impl Decisor for Regras {
                     Some(Veto::Confirmar) => {
                         " O texto é longo demais para eu checar ou pode apertar Enter e rodar um comando."
                     }
+                    // Uma senha com "@" não é um e-mail, e o aviso contaria como ela é. O nome do
+                    // campo vem da tela: ele só tira o aviso, e nunca a pergunta.
+                    None if dito::endereco_novo(pedido, texto) => {
+                        if de_senha(*elemento) {
+                            ""
+                        } else {
+                            " O texto pode ter um e-mail ou um endereço que você não citou."
+                        }
+                    }
                     None if self.duvida(&[&passo.intencao, alvo], *elemento) => "",
                     None => return Ok(Risco::Livre),
                 };
@@ -103,6 +113,14 @@ impl Regras {
             .chain(detalhe);
         !conhecido(&elemento.nome) || textos.any(|texto| self.lista.suspeita(texto))
     }
+}
+
+fn de_senha(campo: Option<&Elemento>) -> bool {
+    let secreta = |uma: &String| {
+        ["pin", "senha", "senhas"].contains(&uma.as_str()) || uma.contains("password")
+    };
+    let secreto = |texto: &String| palavras(texto).is_some_and(|uma| uma.iter().any(secreta));
+    campo.is_some_and(|campo| secreto(&campo.papel) || secreto(&campo.nome))
 }
 
 fn proprio(app: &str) -> bool {

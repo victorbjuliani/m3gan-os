@@ -5,10 +5,12 @@
 //! nome lido na tela só pode fazer o passo pedir confirmação. Na dúvida, o passo pede.
 
 mod conferencia;
+mod dito;
 mod endereco;
 mod gate;
 mod regras;
 mod texto;
 
 pub use conferencia::{Conferencia, Configuracao, Fim};
+pub use dito::{AppCitado, app_novo};
 pub use regras::Regras;
