@@ -49,10 +49,15 @@ impl Tela {
         mesmo_app((&self.app, self.identidade.as_deref()), (nome, identidade))
     }
 
+    /// Se a leitura diz de quem é o app. Só pelo nome, ele pode ser outro.
+    pub(crate) fn sabe_o_app(&self) -> bool {
+        conhecida(self.identidade.as_deref()).is_some()
+    }
+
     /// Esta leitura com a identidade da anterior, se ela veio sem nenhuma no mesmo app.
     pub(crate) fn lembrando(&self, antes: &Self) -> Self {
         let mut tela = self.clone();
-        if conhecida(self.identidade.as_deref()).is_none() && self.mesmo_app(antes) {
+        if !self.sabe_o_app() && self.mesmo_app(antes) {
             tela.identidade.clone_from(&antes.identidade);
         }
         tela

@@ -102,6 +102,7 @@ fn tela(texto: &str) -> Tela {
     });
     Tela {
         app: "Finder".into(),
+        identidade: Some("com.apple.finder".into()),
         janela: "Locais".into(),
         elementos: elementos.collect(),
         texto: texto.into(),

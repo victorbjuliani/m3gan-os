@@ -76,6 +76,7 @@ async fn o_item_so_vale_na_tela_em_que_foi_escolhido() {
         (
             Tela {
                 app: "Notas".into(),
+                identidade: Some("com.apple.Notes".into()),
                 ..entrada("")
             },
             false,
@@ -819,6 +820,7 @@ async fn so_a_mesma_acao_no_mesmo_app_ja_foi_feita() {
         entrada(""),
         Tela {
             app: "Notas".into(),
+            identidade: Some("com.apple.Notes".into()),
             ..entrada("")
         },
     );
@@ -832,28 +834,22 @@ async fn so_a_mesma_acao_no_mesmo_app_ja_foi_feita() {
     assert_eq!(cena.seguir(&nova).await, "agir: clicar no 1");
 }
 
-/// O app é o mesmo pela identidade, também quando uma leitura vem sem ela ou com outro nome.
+/// O app é o mesmo pela identidade, também quando uma leitura vem com outro nome.
 #[tokio::test]
 async fn a_acao_ja_feita_e_achada_pela_identidade_do_app() {
-    let em = |app: &str, identidade: Option<&str>, texto: &str| Tela {
-        app: app.into(),
-        identidade: identidade.map(Into::into),
-        ..entrada(texto)
+    let mut cena = cena(&[clicar(2), clicar(2)]);
+    cena.seguir(&entrada("")).await;
+    cena.sim(&entrada("")).await;
+    let depois = Tela {
+        app: "Correio".into(),
+        ..entrada("Sem rede")
     };
-    let id = Some("com.apple.mail");
-    for depois in [em("Mail", None, "Sem rede"), em("Correio", id, "Sem rede")] {
-        let mut cena = cena(&[clicar(2), clicar(2)]);
-        let a = em("Mail", id, "");
-        cena.seguir(&a).await;
-        cena.sim(&a).await;
-        let pergunta =
-            "confirmar: clicar no 2 [risco: isto envia algo] [já feita: clicar no 2 > Sem rede]";
-        assert_eq!(cena.seguir(&depois).await, pergunta);
-    }
+    let pergunta =
+        "confirmar: clicar no 2 [risco: isto envia algo] [já feita: clicar no 2 > Sem rede]";
+    assert_eq!(cena.seguir(&depois).await, pergunta);
 }
 
-/// A mesma tecla de outro jeito, o app sem identidade na primeira vez e o mesmo app aberto de
-/// outro lugar são a mesma ação.
+/// A mesma tecla de outro jeito e o mesmo app aberto de outro lugar são a mesma ação.
 #[tokio::test]
 async fn a_acao_ja_feita_e_achada_escrita_de_outro_jeito() {
     let teclas = |teclas: &str| acao("enviar", &format!(r#"{{"apertar": {teclas}}}"#));
@@ -864,12 +860,10 @@ async fn a_acao_ja_feita_e_achada_escrita_de_outro_jeito() {
     };
     let itens = ["Para", "Abrir", "Enviar", "PARA"];
     let sem = tela("Entrada", &itens, "");
-    let com = |texto: &str| Tela {
-        identidade: Some("com.apple.mail".into()),
-        ..tela("Entrada", &itens, texto)
-    };
+    let com = |texto: &str| tela("Entrada", &itens, texto);
     let notas = Tela {
         app: "Notas".into(),
+        identidade: Some("com.apple.Notes".into()),
         ..entrada("")
     };
     let pedidas = r#"["cmd", "return"]"#;

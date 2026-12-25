@@ -229,6 +229,8 @@ pub struct Conducao {
     travou: Option<String>,
     parado: u8,
     mudancas: u8,
+    /// Se a última delas foi por não saber de quem é o app, e não por outra tela.
+    sem_o_app: bool,
     passos: u32,
     disse_fim: bool,
     assentou: bool,
@@ -260,6 +262,7 @@ impl Conducao {
             travou: None,
             parado: 0,
             mudancas: 0,
+            sem_o_app: false,
             passos: 0,
             disse_fim: false,
             assentou: true,
@@ -301,8 +304,13 @@ impl Conducao {
         let mesma = tela.mesma_janela(vista) && tela.e_a_mesma(vista, passou);
         if let (Espera::Sim(..), false) = (&self.espera, mesma) {
             self.espera = Espera::Nada;
-            self.mudancas += 1;
+            self.mudou(false);
         }
+    }
+
+    fn mudou(&mut self, sem_o_app: bool) {
+        self.mudancas += 1;
+        self.sem_o_app = sem_o_app;
     }
 
     /// Diz qual é a janela da próxima leitura, pelo resumo do título como foi lido, e como ele chega.
@@ -338,6 +346,9 @@ impl Conducao {
         resposta: Resposta,
     ) -> Result<Rumo, Falha> {
         self.notar_relogios(tela, agora);
+        // A identidade lembrada vem do nome, e outro app pode ter o mesmo. Para o sim e para os
+        // motivos de perguntar, vale a leitura como veio.
+        let (lida, sabe_o_app) = (tela, tela.sabe_o_app());
         self.ultima = tela.lembrando(&self.ultima);
         let tela = &self.ultima.clone();
         self.comeco.get_or_insert_with(|| tela.identidade.clone());
@@ -345,11 +356,13 @@ impl Conducao {
         match (std::mem::replace(&mut self.espera, Espera::Nada), resposta) {
             (Espera::Efeito(feita, com_sim, mut leituras), _) => {
                 self.tempo_de_espera += leituras.desde_a_ultima(agora);
-                if !self.reagiu(&feita, com_sim, &mut leituras, tela, agora) {
+                if !self.reagiu(&feita, com_sim, &mut leituras, lida, agora) {
                     self.espera = Espera::Efeito(feita, com_sim, leituras);
                     return Ok(Rumo::Esperar);
                 }
             }
+            // Nem o sim nem a pergunta valem para um app que só se conhece pelo nome.
+            (Espera::Sim(..), _) if !sabe_o_app => self.mudou(true),
             (Espera::Sim(decidida, duvida), Resposta::Sim) => {
                 confirmada = Some(duvida);
                 self.decidida = Some(decidida);
@@ -377,7 +390,10 @@ impl Conducao {
                 return Ok(Rumo::Parar(Motivo::SemAvanco(self.travou.clone())));
             }
             if self.mudancas >= MUDANCAS {
-                return Ok(Rumo::Parar(Motivo::TelaMudando));
+                return Ok(Rumo::Parar(match self.sem_o_app {
+                    true => Motivo::SemAvaliacao,
+                    false => Motivo::TelaMudando,
+                }));
             }
             if self.passos >= self.condutor.passos {
                 self.espera = Espera::Continuar;
@@ -410,10 +426,10 @@ impl Conducao {
                     }
                 }
             };
-            // O sim é para a tela que a pessoa viu, e não só para o item.
-            let inteira = decidida.na_mesma_tela(tela, agora);
+            // O sim é para a tela que a pessoa viu, no app em que ela estava, e não só para o item.
+            let inteira = sabe_o_app && decidida.na_mesma_tela(tela, agora);
             if !inteira && (confirmada.is_some() || !self.vale(&decidida, tela, agora)) {
-                self.mudancas += 1;
+                self.mudou(false);
                 continue;
             }
             let escolhida = decidida.escolhida;
@@ -422,7 +438,7 @@ impl Conducao {
                 let passou = agora.saturating_sub(ultima.hora);
                 let igual =
                     !tela.comparavel(&ultima.vista) || tela.mesmos_itens(&ultima.vista, passou);
-                tela.elementos.is_empty() || tela.mesma_janela(&ultima.vista) && igual
+                tela.elementos.is_empty() || lida.mesma_janela(&ultima.vista) && igual
             };
             self.sem_efeito = self.sem_efeito.take_if(parada);
             // Sem efeito uma vez, a mesma ação na mesma tela não vai ter outro.
@@ -436,9 +452,9 @@ impl Conducao {
                 self.feitos.push(porque);
                 continue;
             }
-            match self.avaliar(escolhida, tela, agora, confirmada.take(), inteira) {
+            match self.avaliar(escolhida, [tela, lida], agora, confirmada.take(), inteira) {
                 Some(rumo) => return Ok(rumo),
-                None => self.mudancas += 1,
+                None => self.mudou(!sabe_o_app),
             }
         }
     }
@@ -540,7 +556,9 @@ impl Conducao {
         let identidade = self.aberto(escolhida).map(|app| app.identidade.as_str());
         // Uma janela sem elementos ainda pode estar se montando, e não prova nada.
         let cheia = !tela.elementos.is_empty();
-        let provou = cheia && provou(escolhida, identidade, vista, tela, passou);
+        // Um app abriu com a identidade que o macOS deu, mesmo que ela falte na última leitura.
+        let depois = identidade.map_or(tela, |_| &self.ultima);
+        let provou = cheia && provou(escolhida, identidade, vista, depois, passou);
         let reacao = leituras.ler(tela, agora, provou);
         if matches!(reacao, Reacao::LerDeNovo) {
             return false;
@@ -602,7 +620,7 @@ impl Conducao {
     fn avaliar(
         &mut self,
         escolhida: Escolhida,
-        tela: &Tela,
+        [tela, lida]: [&Tela; 2],
         agora: Duration,
         confirmada: Option<Duvida>,
         inteira: bool,
@@ -632,7 +650,7 @@ impl Conducao {
         let mut antes = self.com_sim.iter().rev();
         let ja_feita = antes.find(|(chave, onde, _)| {
             // Abrir é o mesmo em qualquer app.
-            *chave == esta && (abre || tela.mesmo_app(onde))
+            *chave == esta && (abre || lida.mesmo_app(onde))
         });
         let ultima = self.sem_efeito.as_ref();
         let duvida = Duvida {
@@ -647,7 +665,7 @@ impl Conducao {
         let agir = escolhida.clone();
         let decidida = Decidida {
             escolhida,
-            vista: tela.clone(),
+            vista: lida.clone(),
             titulo: self.titulo,
             hora: agora,
         };
