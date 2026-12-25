@@ -42,25 +42,27 @@ struct RegistroTests {
         #expect(erro?.localizedDescription.hasPrefix("Não consegui abrir o registro.") == true)
     }
 
+    /// A segunda abertura só dá certo se a thread da tela soltar o primeiro registro enquanto ela
+    /// espera o disco. Se abrir prendesse a thread, ele só seria solto depois, e ela falharia sempre.
     @Test("Abrir não prende a thread da tela", .timeLimit(.minutes(1)))
     @MainActor
     func semPrender() async throws {
         try await naPasta { pasta in
-            // Aberto aqui, o arquivo faz a segunda abertura esperar um segundo no disco.
-            let aberto = try await Registro.abrir(pasta: pasta)
-            var acabou = false
-            let segunda = Task { @MainActor in
-                defer { acabou = true }
-                _ = try await Registro.abrir(pasta: pasta)
+            // A espera no disco é de um segundo. Outro teste pode segurar a thread da tela por mais
+            // do que isso, e aí a volta não diz nada: vale tentar de novo.
+            for _ in 0..<10 {
+                var primeiro: Registro? = try await Registro.abrir(pasta: pasta)
+                var comecou = false
+                let segunda = Task { @MainActor in
+                    comecou = true
+                    return try await Registro.abrir(pasta: pasta)
+                }
+                while !comecou { await Task.yield() }
+                withExtendedLifetime(primeiro) {}
+                primeiro = nil
+                if case .success = await segunda.result { return }
             }
-            var voltas = 0
-            while !acabou {
-                voltas += 1
-                try await Task.sleep(for: .milliseconds(5))
-            }
-            await #expect(throws: ErroRegistro.SemAcesso) { try await segunda.value }
-            #expect(voltas > 20)
-            withExtendedLifetime(aberto) {}
+            Issue.record("A abertura nunca viu o primeiro registro ser solto.")
         }
     }
 }
