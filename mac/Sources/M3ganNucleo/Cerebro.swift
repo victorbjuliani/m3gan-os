@@ -15,6 +15,7 @@ extension Cerebro {
 
 /// Com isto, `localizedDescription` é o texto que a pessoa lê, e não o nome do erro.
 extension ErroCerebro: CustomStringConvertible {}
+extension ErroRegistro: CustomStringConvertible {}
 
 extension TarefaEmAndamento {
     /// Diz o próximo passo com a tela que acabou de ser lida. `sim` é o número da pergunta que a

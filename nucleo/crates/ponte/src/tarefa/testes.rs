@@ -142,7 +142,11 @@ async fn cada_pergunta_so_aceita_a_resposta_dela_e_uma_vez() {
         limite_da_conferencia: None,
     };
     let cerebro = Cerebro::ligar("sk-inventada-1234567890".into(), configuracao);
-    let tarefa = cerebro.await.unwrap().nova_tarefa("abre".into()).unwrap();
+    let tarefa = cerebro
+        .await
+        .unwrap()
+        .nova_tarefa("abre".into(), None)
+        .unwrap();
     let mut dentro = tarefa.dentro.lock().await;
     for tipo in [Pergunta::Confirmar, Pergunta::Continuar] {
         let numero = dentro.perguntar(tipo);

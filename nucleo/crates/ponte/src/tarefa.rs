@@ -4,9 +4,10 @@
 //! travas da issue 4 entrarem e a issue 114 aprovar um limite para a conferência do fim.
 
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
+use interacoes::Resultado;
 use plano::{
     Acao, AppAberto, Conducao, Condutor, Duvida, Elemento, Escolhida, JaFeita, Motivo, Resposta,
     Rumo,
@@ -15,7 +16,8 @@ use risco::{Conferencia, Fim, citar};
 
 use crate::cerebro::{Cancelamento, Cerebro, ErroCerebro, fora_da_tela};
 use crate::mascara::{Mascara, sem_marca, tem_marca};
-use crate::uso::{UsoDaChamada, Usos};
+use crate::registro::{Anotacao, Ficha};
+use crate::uso::UsoDaChamada;
 
 #[cfg(test)]
 mod testes;
@@ -213,8 +215,8 @@ impl From<Escolhida> for PassoMostrado {
 }
 
 /// O único passo que pode ser executado. Só a ponte cria um, e ele vale uma vez, até a próxima
-/// leitura da tela ou o cancelamento. Quem executa recebe este tipo, e nunca uma [`Execucao`],
-/// que qualquer código pode montar.
+/// leitura da tela, o cancelamento ou a tarefa ser solta. Quem executa recebe este tipo, e nunca
+/// uma [`Execucao`], que qualquer código pode montar.
 #[derive(uniffi::Object)]
 pub struct PassoLiberado {
     numero: u64,
@@ -238,12 +240,15 @@ impl PassoLiberado {
         if cancelada {
             self.controle.cancelamento.cancelar()?;
         }
+        // Quem cancela espera isto, e o registro conta o passo que saiu.
+        let _em_chamada = self.controle.em_chamada();
         let liberado = &self.controle.liberado;
         let vale = liberado.compare_exchange(self.numero, 0, Ordering::SeqCst, Ordering::SeqCst);
         if self.controle.cancelamento.cancelado()? {
             return Err(ErroCerebro::Cancelado);
         }
         vale.map_err(|_| ErroCerebro::PassoVencido)?;
+        self.controle.ficha.agiu();
         Ok(Execucao {
             acao: self.acao.clone(),
             alvo: self.alvo.clone(),
@@ -255,6 +260,63 @@ struct Controle {
     cancelamento: Arc<Cancelamento>,
     /// O número do passo que pode ser executado. Zero é nenhum.
     liberado: AtomicU64,
+    /// Se há uma [`Chamada`]. Quem cancela no meio dela deixa o registro para ela, que ainda vai
+    /// contar o próprio uso.
+    em_chamada: Mutex<bool>,
+    ficha: Ficha,
+}
+
+impl Controle {
+    fn novo(ficha: Ficha) -> Arc<Self> {
+        Arc::new_cyclic(|este: &Weak<Self>| {
+            let este = este.clone();
+            Self {
+                cancelamento: Cancelamento::com(move || {
+                    if let Some(este) = este.upgrade()
+                        && !*este.em_chamada()
+                    {
+                        este.ficha.acabar(Resultado::Parado);
+                    }
+                }),
+                liberado: AtomicU64::new(0),
+                em_chamada: Mutex::new(false),
+                ficha,
+            }
+        })
+    }
+
+    fn em_chamada(&self) -> MutexGuard<'_, bool> {
+        let em_chamada = self.em_chamada.lock();
+        em_chamada.unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn entrar<'a>(&'a self, dentro: tokio::sync::MutexGuard<'a, Dentro>) -> Chamada<'a> {
+        *self.em_chamada() = true;
+        let controle = self;
+        Chamada { dentro, controle }
+    }
+}
+
+/// Uma leitura da tela em andamento. É solta depois do pedido ao modelo, com o uso dele já contado,
+/// e é aqui que a tarefa que acabou ou foi cancelada entra no registro.
+struct Chamada<'a> {
+    dentro: tokio::sync::MutexGuard<'a, Dentro>,
+    controle: &'a Controle,
+}
+
+impl Drop for Chamada<'_> {
+    fn drop(&mut self) {
+        let ficha = &self.controle.ficha;
+        let mut em_chamada = self.controle.em_chamada();
+        *em_chamada = false;
+        if let Some(resultado) = self.dentro.acabou {
+            ficha.acabar(resultado);
+        } else if self.controle.cancelamento.cancelado() == Ok(true) {
+            ficha.acabar(Resultado::Parado);
+        } else if std::thread::panicking() {
+            ficha.acabar(Resultado::Travou);
+        }
+    }
 }
 
 /// Os números não se repetem entre tarefas, para a resposta de uma não valer em outra.
@@ -268,7 +330,6 @@ fn numero() -> u64 {
 #[derive(uniffi::Object)]
 pub struct TarefaEmAndamento {
     dentro: tokio::sync::Mutex<Dentro>,
-    usos: Usos,
     /// Os apps que chegaram desde a última leitura.
     citados: Mutex<Vec<(String, Option<AppAberto>)>>,
     controle: Arc<Controle>,
@@ -285,8 +346,8 @@ struct Dentro {
     /// Até a primeira leitura, o pedido ainda não passou pela máscara, e a tarefa não o tem.
     nova: Option<Arc<Condutor>>,
     mascara: Mascara,
-    /// O motivo, se a tarefa parou por causa de um segredo.
-    parou: Option<&'static str>,
+    /// O que dizer à pessoa, se a tarefa parou. Ela não segue mais.
+    parou: Option<String>,
     pedido: String,
     tarefa: Conducao,
     conferencia: Conferencia,
@@ -296,6 +357,10 @@ struct Dentro {
     vista: Option<(plano::Tela, Duration)>,
     /// O que a conferência disse, se a tarefa acabou.
     fim: Option<Fim>,
+    /// Como a tarefa entra no registro, se acabou ou parou.
+    acabou: Option<Resultado>,
+    /// Se a última leitura deu erro. Largada assim, a tarefa travou.
+    falhou: bool,
     /// Ligado durante cada chamada. Se já estava, um pânico deixou a tarefa pela metade.
     no_meio: bool,
 }
@@ -311,9 +376,17 @@ impl Cerebro {
     /// `pedido` é a fala da pessoa, e nunca um texto lido na tela. O que não pode ir ao modelo é
     /// escondido antes, e o nome de um elemento pode voltar como "[oculto1]". Quem mostra ou
     /// executa acha o elemento pelo número dele, para a pessoa ver o nome de verdade.
-    pub fn nova_tarefa(&self, pedido: String) -> Result<Arc<TarefaEmAndamento>, ErroCerebro> {
-        let usos = Usos::default();
-        let condutor = Arc::new(self.condutor(usos.medidor(false))?);
+    ///
+    /// Com `anotacao`, a tarefa entra no registro uma vez, quando acaba, para ou é cancelada. A que
+    /// ficou no meio entra quando este objeto é solto.
+    #[uniffi::method(default(anotacao = None))]
+    pub fn nova_tarefa(
+        &self,
+        pedido: String,
+        anotacao: Option<Arc<Anotacao>>,
+    ) -> Result<Arc<TarefaEmAndamento>, ErroCerebro> {
+        let ficha = Ficha::nova(anotacao, pedido.clone());
+        let condutor = Arc::new(self.condutor(ficha.usos.medidor(false))?);
         Ok(Arc::new(TarefaEmAndamento {
             dentro: tokio::sync::Mutex::new(Dentro {
                 mascara: Mascara::default(),
@@ -321,18 +394,16 @@ impl Cerebro {
                 tarefa: Conducao::nova(condutor.clone(), String::new()),
                 nova: Some(condutor),
                 pedido,
-                conferencia: self.conferencia(usos.medidor(true))?,
+                conferencia: self.conferencia(ficha.usos.medidor(true))?,
                 pergunta: None,
                 vista: None,
                 fim: None,
+                acabou: None,
+                falhou: false,
                 no_meio: false,
             }),
-            usos,
             citados: Mutex::default(),
-            controle: Arc::new(Controle {
-                cancelamento: Cancelamento::new()?,
-                liberado: AtomicU64::new(0),
-            }),
+            controle: Controle::novo(ficha),
             inicio: Instant::now(),
         }))
     }
@@ -357,7 +428,7 @@ impl TarefaEmAndamento {
     /// O uso de cada chamada ao modelo que já acabou. A de um pedido cancelado chega logo depois
     /// do cancelamento.
     pub fn usos(&self) -> Result<Vec<UsoDaChamada>, ErroCerebro> {
-        Ok(self.usos.todos())
+        Ok(self.controle.ficha.usos.todos())
     }
 
     pub fn cancelamento(&self) -> Result<Arc<Cancelamento>, ErroCerebro> {
@@ -380,7 +451,7 @@ impl TarefaEmAndamento {
                     aviso: aviso.map(Into::into),
                 },
                 Err(motivo) => Previa {
-                    aviso: Some(motivo.into()),
+                    aviso: Some(motivo),
                     ..Previa::default()
                 },
             })
@@ -404,7 +475,9 @@ impl TarefaEmAndamento {
         let lida = self.inicio.elapsed();
         let cancelamento = self.controle.cancelamento.clone();
         let proximo = async move {
-            let mut dentro = self.dentro.try_lock().map_err(|_| ErroCerebro::Ocupada)?;
+            let livre = self.dentro.try_lock().map_err(|_| ErroCerebro::Ocupada)?;
+            let mut chamada = self.controle.entrar(livre);
+            let dentro = &mut *chamada.dentro;
             self.controle.liberado.store(0, Ordering::SeqCst);
             if std::mem::replace(&mut dentro.no_meio, true) {
                 return Err(ErroCerebro::Interno);
@@ -417,6 +490,10 @@ impl TarefaEmAndamento {
                 dentro.vista = Some((vista, hora));
             }
             let tela = dentro.esconder(tela);
+            // Só aqui, porque a máscara leva tempo. Sobra o instante entre conferir e o pedido sair.
+            if self.controle.cancelamento.cancelado()? {
+                return Err(ErroCerebro::Cancelado);
+            }
             for (citado, app) in std::mem::take(&mut *self.citados()) {
                 dentro.tarefa.identificar(&citado, app);
             }
@@ -425,11 +502,13 @@ impl TarefaEmAndamento {
             let agora = match (dentro.fim, tela) {
                 (Some(fim), _) => Ok(acabar(fim)),
                 (None, Err(motivo)) => {
-                    dentro.parou = Some(motivo);
-                    let texto = motivo.into();
-                    Ok(Agora::Parar { texto })
+                    dentro.acabou.get_or_insert(Resultado::Recusado);
+                    dentro.parou = Some(motivo.clone());
+                    Ok(Agora::Parar { texto: motivo })
                 }
                 (None, Ok((mut tela, _))) => {
+                    let identidade = tela.identidade.as_deref();
+                    self.controle.ficha.passou_por(identidade);
                     rotulo_no_nome(&mut tela.elementos);
                     match dentro.tarefa.proximo(&tela, lida, resposta).await {
                         Ok(rumo) => Ok(dentro.mostrar(rumo, &tela, &self.controle).await),
@@ -442,6 +521,7 @@ impl TarefaEmAndamento {
                 Ok(Agora::Confirmar { .. }) => dentro.vista.take().or(Some((crua, lida))),
                 _ => None,
             };
+            dentro.falhou = agora.is_err();
             let agora = agora?;
             let feitos = dentro.tarefa.historia().iter();
             Ok(Andamento {
@@ -455,6 +535,21 @@ impl TarefaEmAndamento {
     }
 }
 
+impl Drop for TarefaEmAndamento {
+    fn drop(&mut self) {
+        let dentro = self.dentro.get_mut();
+        let resultado = match () {
+            _ if dentro.parou.is_some() => Resultado::Recusado,
+            _ if dentro.falhou => Resultado::Travou,
+            _ => Resultado::Parado,
+        };
+        // O passo que ainda não saiu deixa de valer, porque não entraria no registro.
+        let _em_chamada = self.controle.em_chamada();
+        self.controle.liberado.store(0, Ordering::SeqCst);
+        self.controle.ficha.acabar(resultado);
+    }
+}
+
 impl TarefaEmAndamento {
     fn citados(&self) -> MutexGuard<'_, Vec<(String, Option<AppAberto>)>> {
         self.citados.lock().unwrap_or_else(PoisonError::into_inner)
@@ -462,25 +557,21 @@ impl TarefaEmAndamento {
 }
 
 impl Dentro {
-    /// O pedido, só na primeira vez, e a tela. Depois de parar por causa de um segredo, nenhuma
-    /// outra tela é lida.
-    fn esconder(
-        &mut self,
-        tela: Tela,
-    ) -> Result<(plano::Tela, Option<&'static str>), &'static str> {
+    /// O pedido, só na primeira vez, e a tela. Depois de parar, nenhuma outra tela é lida.
+    fn esconder(&mut self, tela: Tela) -> Result<(plano::Tela, Option<&'static str>), String> {
         if let Some(condutor) = self.nova.take() {
             let pedido = self.mascara.pedido(&self.pedido);
-            self.parou = pedido.is_none().then_some(PEDIDO_COM_SEGREDO);
+            self.parou = pedido.is_none().then(|| PEDIDO_COM_SEGREDO.into());
             self.pedido = pedido.unwrap_or_default();
             self.tarefa = Conducao::nova(condutor, self.pedido.clone());
         }
-        self.parou.map_or(Ok(()), Err)?;
+        self.parou.clone().map_or(Ok(()), Err)?;
         let titulo = self.mascara.titulo(&tela);
         let tela = self.mascara.tela(tela);
         if let Ok((tela, _)) = &tela {
             self.tarefa.identificar_o_titulo(titulo, &tela.janela);
         }
-        tela
+        tela.map_err(Into::into)
     }
 
     /// Cada pergunta vale até a próxima leitura da tela.
@@ -501,7 +592,8 @@ impl Dentro {
     async fn mostrar(&mut self, rumo: Rumo, tela: &plano::Tela, controle: &Arc<Controle>) -> Agora {
         match rumo {
             Rumo::Agir(passo) | Rumo::Confirmar(passo, _) if usa_escondido(&passo.acao) => {
-                self.parou = Some(PASSO_COM_SEGREDO);
+                self.parou = Some(PASSO_COM_SEGREDO.into());
+                self.acabou = Some(Resultado::Recusado);
                 let texto = PASSO_COM_SEGREDO.into();
                 Agora::Parar { texto }
             }
@@ -534,16 +626,32 @@ impl Dentro {
                     .conferir(&self.pedido, provados, tela)
                     .await;
                 self.fim = (fim != Fim::Falta).then_some(fim);
+                self.acabou = match fim {
+                    Fim::Concluida(_) => Some(Resultado::Concluido),
+                    Fim::SemConfirmacao(_) => Some(Resultado::SemConfirmacao),
+                    Fim::Falta => None,
+                };
                 acabar(fim)
             }
             Rumo::Parar(motivo) => {
                 let texto = sem_marca(&motivo.texto());
+                self.acabou = match motivo {
+                    // Espera a pessoa dizer se continua.
+                    Motivo::Teto { .. } => None,
+                    Motivo::Recusado(_) => Some(Resultado::Recusado),
+                    // A ação foi feita, e a tela não mostrou o que ela fez.
+                    Motivo::SemResposta(_) => Some(Resultado::SemConfirmacao),
+                    _ => Some(Resultado::Travou),
+                };
                 match motivo {
                     Motivo::Teto { .. } => Agora::Continuar {
                         pergunta: self.perguntar(Pergunta::Continuar),
                         texto,
                     },
-                    _ => Agora::Parar { texto },
+                    _ => {
+                        self.parou = Some(texto.clone());
+                        Agora::Parar { texto }
+                    }
                 }
             }
         }

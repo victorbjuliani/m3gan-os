@@ -16,7 +16,7 @@ use crate::uso::Usos;
 pub(crate) const THREADS: &str = "m3gan-cerebro";
 
 /// Um só para o app inteiro. As threads dele esperam a rede no lugar da thread da tela.
-static RUNTIME: LazyLock<io::Result<Runtime>> = LazyLock::new(|| {
+pub(crate) static RUNTIME: LazyLock<io::Result<Runtime>> = LazyLock::new(|| {
     let mut construtor = Builder::new_multi_thread();
     construtor.worker_threads(2).thread_name(THREADS);
     construtor.enable_all().build()
@@ -67,22 +67,35 @@ const PASSOS: u32 = 40;
 
 /// Cancela um pedido em andamento. Vale para um pedido só, e não tem volta.
 #[derive(uniffi::Object)]
-pub struct Cancelamento(watch::Sender<bool>);
+pub struct Cancelamento {
+    aviso: watch::Sender<bool>,
+    depois: Box<dyn Fn() + Send + Sync>,
+}
+
+impl Cancelamento {
+    /// `depois` roda a cada cancelamento, já com ele marcado.
+    pub(crate) fn com(depois: impl Fn() + Send + Sync + 'static) -> Arc<Self> {
+        let depois = Box::new(depois);
+        let aviso = watch::Sender::new(false);
+        Arc::new(Self { aviso, depois })
+    }
+}
 
 #[uniffi::export]
 impl Cancelamento {
     #[uniffi::constructor]
     pub fn new() -> Result<Arc<Self>, ErroCerebro> {
-        Ok(Arc::new(Self(watch::Sender::new(false))))
+        Ok(Self::com(|| {}))
     }
 
     pub fn cancelar(&self) -> Result<(), ErroCerebro> {
-        self.0.send_replace(true);
+        self.aviso.send_replace(true);
+        (self.depois)();
         Ok(())
     }
 
     pub fn cancelado(&self) -> Result<bool, ErroCerebro> {
-        Ok(*self.0.borrow())
+        Ok(*self.aviso.borrow())
     }
 }
 
@@ -97,7 +110,7 @@ pub(crate) async fn fora_da_tela<T: Send + 'static>(
         return Err(ErroCerebro::Cancelado);
     }
     let runtime = RUNTIME.as_ref().map_err(|_| ErroCerebro::Interno)?;
-    let mut cancelado = cancelamento.0.subscribe();
+    let mut cancelado = cancelamento.aviso.subscribe();
     let mut tarefas = JoinSet::new();
     tarefas.spawn_on(pedido, runtime.handle());
     tokio::select! {

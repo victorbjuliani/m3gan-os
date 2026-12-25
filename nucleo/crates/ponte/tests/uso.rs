@@ -101,7 +101,8 @@ async fn cada_tarefa_tem_o_proprio_uso() {
     let decisoes = [ABRIR, FIM, ABRIR, FIM].map(diz).into();
     let fins = [Resposta::Diz(0, 0.9), Resposta::Falha(Falha::SemRede)];
     let (cerebro, _modelo) = cerebro_com(decisoes, &fins, Some(LIMITE_DE_TESTE));
-    let [uma, outra] = ["lê", "abre"].map(|pedido| cerebro.nova_tarefa(pedido.into()).unwrap());
+    let [uma, outra] =
+        ["lê", "abre"].map(|pedido| cerebro.nova_tarefa(pedido.into(), None).unwrap());
     let ate_a_conferencia = |desfecho| {
         [
             (Decisao, "m".into(), Concluida),
