@@ -31,6 +31,12 @@ extension Relatorio {
         ]
     }
 
+    public var notas: [String] {
+        let semPreco = chamadas.filter { $0.dolares == nil }.count
+        let faltou = semPreco == 0 ? "" : " Não sei o preço de \(semPreco) das \(chamadas.count) chamadas, e elas ficaram fora da conta."
+        return ["O custo é uma estimativa.\(faltou) Se você não salvar, estes números somem no próximo comando."]
+    }
+
     private func etapa(_ nome: String, _ dela: [Chamada]) -> Etapa {
         let (tempo, custo) = (dela.map(\.segundos).reduce(0, +), dela.compactMap(\.dolares).reduce(0, +))
         return Etapa(nome: nome, chamadas: dela.count, tempo: Self.segundos(tempo), custo: Self.dolares(custo))
