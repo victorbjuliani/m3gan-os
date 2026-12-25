@@ -905,7 +905,9 @@ async fn uma_leitura_cortada_so_manda_os_nomes_e_a_seguinte_volta_ao_normal() {
 #[tokio::test]
 async fn o_que_a_leitura_cortada_leu_ainda_liga_a_regra_e_para_a_tarefa() {
     let senha = [("campo", "Campo de senha", "")];
+    let linha = [("linha", "", "Digite sua senha")];
     for lida in [
+        com("Conta", &linha, ""),
         com("Conta", &senha, ""),
         com("Conta", &[], "Digite sua senha"),
     ] {

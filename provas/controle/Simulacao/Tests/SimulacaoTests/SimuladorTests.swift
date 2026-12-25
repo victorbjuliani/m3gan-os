@@ -66,8 +66,10 @@ struct SimuladorTests {
         cena.comecar()
         guard case .passo = try await cena.parada() else { throw Inesperado(cena.simulador.estado) }
         await cena.mac.incompletar(true)
+        let antes = await cena.mac.lidos.count
         cena.simulador.fiz()
-        while await cena.mac.lidos.count < 3 { try await Task.sleep(for: .milliseconds(5)) }
+        // A prova pode vir só depois da primeira resposta da ponte.
+        while await cena.mac.lidos.count < antes + 6, cena.simulador.feitos == 0 { try await Task.sleep(for: .milliseconds(5)) }
         #expect(cena.simulador.feitos == 0)
         await cena.mac.incompletar(false)
         _ = try await cena.fazer(entrada + [ItemLido.texto("Senha")])
@@ -349,8 +351,10 @@ struct PararTests {
         cena.comecar()
         _ = try await cena.parada()
         try await soltas(1)
-        cena.simulador.comecar("cuida da agenda", em: agenda)
-        #expect(cena.simulador.estado == .avisoDeEnvio(agenda))
+        // O nome é o mesmo, e o app não.
+        let outro = AppDoMac(nome: correio.nome, identidade: "com.exemplo.outro")
+        cena.simulador.comecar("cuida da mensagem", em: outro)
+        #expect(cena.simulador.estado == .avisoDeEnvio(outro))
         try await soltas(2)
         cena.simulador.parar()
         try await soltas(3)
