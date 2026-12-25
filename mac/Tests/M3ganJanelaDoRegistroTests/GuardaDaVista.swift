@@ -7,12 +7,23 @@
         struct Quebrou: Error {}
 
         var registro: Registro
-        let erroAoLer: (any Error)?
+        private(set) var erroAoLer: (any Error)?
         let falhaAoMudar: Bool
         private(set) var feitos: [String] = []
         private(set) var leituras = 0
         private var prender = false
         private var presa: CheckedContinuation<Void, Never>?
+
+        func conserta() { erroAoLer = nil }
+
+        /// Um pedido que entra enquanto a pessoa pensa.
+        func entra() {
+            registro.pedidos.insert(
+                Pedido(
+                    id: 13, quando: Self.agora, origem: .voz, texto: "abre o Word", apps: [],
+                    passos: 1, resultado: .semConfirmacao, duracao: 1, custo: 0, leuDeFora: false),
+                at: 0)
+        }
 
         /// A próxima leitura fica presa até `solta`.
         func prende() { prender = true }

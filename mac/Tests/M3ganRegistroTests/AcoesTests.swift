@@ -266,8 +266,12 @@ struct AcoesTests {
         await janela.pausa()
         #expect(janela.aviso == .init(texto: Textos.pausaSoNaMemoria, falhou: true))
         #expect(janela.registro.pausado)
+        var sumiu = false
+        janela.aoMudar = { sumiu = sumiu || janela.aviso == nil }
         await janela.voltaAGuardar()
         #expect(janela.aviso == .init(texto: Textos.naoVoltou, falhou: true))
+        // Entre um aviso e outro igual há um instante sem nenhum, e o segundo também é falado.
+        #expect(sumiu)
         #expect(janela.registro.pausado)
     }
 

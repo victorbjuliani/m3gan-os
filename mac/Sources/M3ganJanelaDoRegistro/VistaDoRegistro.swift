@@ -34,6 +34,8 @@
         @State private var antes: JanelaDoRegistro.Pergunta?
         /// O botão que respondeu à pergunta. `nil` se ela acabou por outro caminho.
         @State private var resposta: Resposta?
+        /// Por onde os testes veem para onde o VoiceOver vai.
+        var voz: @MainActor (Foco?) -> Foco? = { $0 }
         /// Fala com quem usa o VoiceOver, sem mexer no foco.
         private let anuncia: @MainActor (String) -> Void
         /// Pergunta à pessoa onde salvar a cópia e grava. Se ela desistir, nada aparece.
@@ -69,7 +71,7 @@
                         if janela.quadro == nil || janela.buscaVazia { barra }
                         if let quadro = janela.quadro { mostra(quadro) } else { lista }
                         if let quadro = janela.quadro, janela.buscaVazia {
-                            Button(quadro.sim) { (janela.busca, foco) = ("", .busca) }
+                            Button(quadro.sim) { (janela.busca, foco, lido) = ("", .busca, voz(.busca)) }
                                 .buttonStyle(Botao())
                         }
                     }
@@ -82,35 +84,37 @@
             .foregroundStyle(Tom.tinta)
             .background(Tom.janela)
             .onChange(of: janela.pergunta) { segue($0) }
+            .onChange(of: janela.tela) { _ in if janela.pergunta == nil { leva((nil, .faixa)) } }
             .onChange(of: janela.faixa.titulo) { anuncia($0) }
             .onChange(of: janela.recado?.texto) { if let texto = $0 { anuncia(texto) } }
         }
 
         private func segue(_ pergunta: JanelaDoRegistro.Pergunta?) {
-            if let novos = Self.focos(
-                de: antes, para: pergunta, por: resposta, naBusca: foco == .busca)
-            {
-                // Só depois de a vista trocar os botões. Sem a navegação por teclado ligada no Mac,
-                // botão não recebe foco, e ele cairia no campo da busca.
-                Task { @MainActor in
-                    if NSApplication.shared.isFullKeyboardAccessEnabled { foco = novos.0 }
-                    lido = novos.1
-                }
-            }
-            (antes, resposta) = (pergunta, nil)
+            if let novos = Self.focos(de: antes, para: pergunta, por: resposta) { leva(novos) }
+            antes = pergunta
         }
 
-        /// Para onde vão o teclado e o VoiceOver: para o não, quando a pergunta abre, e, depois do
-        /// não a apagar um pedido, para o botão que perguntou. `nil` deixa os dois onde estão: a
-        /// pessoa foi para outro pedido, para outro botão ou para a busca.
+        /// Só depois de a vista trocar os botões. Sem a navegação por teclado ligada no Mac, botão
+        /// não recebe foco, e ele cairia no campo da busca.
+        private func leva(_ novos: (teclado: Foco?, voz: Foco?)) {
+            Task { @MainActor in
+                if NSApplication.shared.isFullKeyboardAccessEnabled { foco = novos.teclado }
+                lido = voz(novos.voz)
+            }
+        }
+
+        /// Para onde vão o teclado e o VoiceOver quando a pergunta abre e, depois do não a apagar
+        /// um pedido, de volta ao botão que perguntou. `nil` deixa os dois onde estão: a pessoa foi
+        /// para outro pedido, para outro botão ou para a busca.
         static func focos(
             de antes: JanelaDoRegistro.Pergunta?, para nova: JanelaDoRegistro.Pergunta?,
-            por resposta: Resposta?, naBusca: Bool
+            por resposta: Resposta?
         ) -> (Foco?, Foco?)? {
             switch (antes, nova, resposta) {
             case (_, .apagar, _): (.nao, .nao)
+            // Aqui o não é gravado, e o teclado não começa em nenhuma das respostas.
+            case (_, .primeiraVez, _): (nil, .titulo)
             case (_, .some, _): (.nao, .titulo)
-            case _ where naBusca: nil
             case (.apagar, nil, .nao): (.pede, .pede)
             case (_, nil, .some): (nil, .faixa)
             default: nil
@@ -170,14 +174,15 @@
             HStack(alignment: .bottom, spacing: 20) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Buscar nos pedidos").fontWeight(.semibold).accessibilityHidden(true)
-                    TextField("", text: Binding { janela.busca } set: { janela.busca = $0 })
+                    TextField("", text: Binding { janela.busca } set: { (resposta, janela.busca) = (nil, $0) })
                         .textFieldStyle(.plain).padding(.horizontal, 12).frame(minHeight: 36)
                         .background(Tom.campo, in: .rect(cornerRadius: 8))
                         .overlay {
                             let (cor, largura) = foco == .busca ? (Tom.foco, 3.0) : (Tom.borda, 1)
                             RoundedRectangle(cornerRadius: 8).stroke(cor, lineWidth: largura)
                         }
-                        .focused($foco, equals: .busca).accessibilityLabel("Buscar nos pedidos")
+                        .focused($foco, equals: .busca).accessibilityFocused($lido, equals: .busca)
+                        .accessibilityLabel("Buscar nos pedidos")
                 }
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Guardar cada pedido por").fontWeight(.semibold).accessibilityHidden(true)
@@ -185,7 +190,6 @@
                         ForEach(janela.prazos, id: \.dias) { Text($0.nome).tag($0.dias) }
                     }
                     .labelsHidden().frame(width: 170, height: 36, alignment: .leading)
-                    .disabled(janela.ocupada)
                 }
             }
         }
@@ -219,7 +223,10 @@
         private func item(_ pedido: Pedido) -> some View {
             let aberto = janela.aberto == pedido.id
             return VStack(alignment: .leading, spacing: 0) {
-                Button { janela.abre(pedido.id) } label: {
+                Button {
+                    resposta = nil
+                    janela.abre(pedido.id)
+                } label: {
                     HStack(alignment: .firstTextBaseline, spacing: 12) {
                         Text(janela.hora(pedido)).monospacedDigit().foregroundStyle(Tom.apoio)
                             .frame(width: 44, alignment: .leading)
@@ -278,12 +285,11 @@
                     negrito(JanelaDoRegistro.perguntaDeApagarUm)
                     HStack(spacing: 10) {
                         Button("Apagar") { confirma() }.buttonStyle(Botao(peso: .apaga))
-                            .disabled(janela.ocupada)
                         nao("Não apagar")
                     }
                 } else {
                     Button("Apagar este pedido…") { faz { await janela.pede(.apagar(pedido.id)) } }
-                        .buttonStyle(Botao()).disabled(janela.ocupada)
+                        .buttonStyle(Botao())
                         .focused($foco, equals: .pede).accessibilityFocused($lido, equals: .pede)
                 }
             }
@@ -330,9 +336,8 @@
                     if let quadro, !quadro.sim.isEmpty {
                         if !quadro.nao.isEmpty { nao(quadro.nao) }
                         Button(quadro.sim) { sim() }.buttonStyle(Botao(peso: janela.pesoDoSim))
-                            .disabled(janela.ocupada)
                     } else if lista {
-                        doRegistro.disabled(janela.ocupada)
+                        doRegistro
                     }
                 }
                 .buttonStyle(Botao())
@@ -345,15 +350,15 @@
                 Button("Apagar tudo…") { larga { await janela.pede(.apagarTudo) } }
                 Button("Exportar…") { larga { await janela.pede(.exportar) } }
             }
-            if janela.registro.pausado {
-                Button("Voltar a guardar") { larga { await janela.voltaAGuardar() } }
-            } else {
-                Button("Pausar o registro") { larga { await janela.pausa() } }
+            // Um botão só, que troca de nome, para o foco ficar nele.
+            let pausado = janela.registro.pausado
+            Button(pausado ? "Voltar a guardar" : "Pausar o registro") {
+                larga { pausado ? await janela.voltaAGuardar() : await janela.pausa() }
             }
         }
 
         /// Esc é o não, menos na primeira vez, em que o não é uma resposta gravada. Return não
-        /// responde nada: nenhum botão é o padrão. O não vale mesmo enquanto o sim lê o arquivo.
+        /// responde nada: nenhum botão é o padrão.
         private func nao(_ texto: String) -> some View {
             Button(texto) {
                 resposta = .nao
@@ -365,13 +370,23 @@
         }
 
         private func sim() {
-            if janela.tela == .aberta { confirma() } else { faz { await janela.atualiza() } }
+            if janela.tela == .aberta { return confirma() }
+            faz {
+                await janela.atualiza()
+                if janela.tela != .aberta { anuncia(janela.faixa.titulo) }
+            }
         }
 
         private func confirma() {
             resposta = .sim
             faz {
-                guard let copia = await janela.confirma() else { return }
+                guard let copia = await janela.confirma() else {
+                    // A conta mudou, e a pergunta voltou com outro número.
+                    if janela.aviso == nil, let conta = janela.quadro?.paragrafos.first, janela.pergunta != nil {
+                        anuncia(conta)
+                    }
+                    return
+                }
                 switch salva(copia) {
                 case .em(let arquivo): janela.salvou(arquivo)
                 case .falhou: janela.salvou(nil)
@@ -382,12 +397,15 @@
 
         /// Com a pergunta de apagar um aberta, os outros botões valem como não e seguem.
         private func larga(_ acao: @escaping @MainActor () async -> Void) {
+            resposta = nil
             faz {
                 if case .apagar = janela.pergunta { await janela.desiste() }
                 await acao()
             }
         }
 
+        /// Nenhum botão se desliga enquanto o disco responde, porque ele perderia o foco.
+        /// `JanelaDoRegistro` ignora o que chega nessa hora, menos o não.
         private func faz(_ acao: @escaping @MainActor () async -> Void) { Task { await acao() } }
     }
 #endif

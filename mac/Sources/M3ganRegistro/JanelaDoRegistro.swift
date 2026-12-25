@@ -209,7 +209,11 @@ public final class JanelaDoRegistro {
     ) async -> Bool? {
         guard tela == .aberta, pergunta == nil else { return nil }
         var gravou: Bool?
-        await ocupa { gravou = await self.tenta(certo: certo, errado: errado, acao) }
+        await ocupa {
+            // O aviso de antes sai primeiro: a mesma falha de novo é um aviso novo.
+            self.aviso = nil
+            gravou = await self.tenta(certo: certo, errado: errado, acao)
+        }
         return gravou
     }
 
