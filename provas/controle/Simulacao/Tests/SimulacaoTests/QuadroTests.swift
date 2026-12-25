@@ -58,7 +58,7 @@ struct QuadroTests {
         }
     }
 
-    @Test("Return não envia, não diz sim, não gasta mais crédito e não para")
+    @Test("Return não envia, não diz sim, não passa do teto de tentativas e não para")
     func semReturn() {
         for quadro in todos() {
             let principal = quadro.botoes[0].acao
@@ -146,12 +146,13 @@ struct QuadroTests {
         #expect(fim?.textos == ["Esta versão ainda não confere se a tarefa terminou, então confira no Outlook."])
         let feito = Quadro(.parou(motivo: "Fiz isto e não vi o resultado: enviar. Confira."), app: outlook, envioLiberado: true)
         #expect(feito?.titulo == "Não vi o resultado do passo" && feito?.textos.count == 1)
-        #expect(feito?.textos[0].hasPrefix("Você fez o passo") == true)
-        let semAvanco = "Tentei de dois jeitos e não consegui avançar. Parei neste passo: enviar."
+        #expect(feito?.textos[0].hasPrefix("Você fez o passo, e a janela não mostrou o resultado.") == true)
+        // O nome do passo não conta como o que fazer.
+        let semAvanco = "Tentei de dois jeitos e não consegui avançar. Parei neste passo: abrir “Confira outra vez.” na lista."
         let parada = Quadro(.parou(motivo: semAvanco), app: outlook, envioLiberado: true)
-        #expect(parada?.textos.first == "Mostrei dois jeitos, e a tarefa não avançou. Parei neste passo: enviar.")
+        #expect(parada?.textos.first == "A tarefa não avançou. Parei neste passo: abrir “Confira outra vez.” na lista.")
         #expect(parada?.textos.count == 2)
-        for motivo in ["Parei. Confira a tela.", "Parei. Peça outra vez.", "Parei. Faça esta parte você."] {
+        for motivo in ["Parei. Peça outra vez.", "Parei. Tente de novo.", "Parei. Peça de outro jeito ou faça esta parte você."] {
             #expect(Quadro(.parou(motivo: motivo), app: outlook, envioLiberado: true)?.textos == [motivo])
         }
         let recusado = Quadro(.parou(motivo: "Parei."), app: outlook, envioLiberado: true, disseNao: "enviar")
@@ -241,6 +242,7 @@ struct QuadroTests {
         let pasta = FileManager.default.temporaryDirectory
         let disco = #expect(throws: (any Error).self) { try Data().write(to: pasta) }
         #expect(emTexto(try #require(disco)).hasPrefix("Não consegui usar o arquivo"))
+        #expect(emTexto(NSError(domain: "NSPOSIXErrorDomain", code: 28)).hasPrefix("Não consegui usar o arquivo"))
         #expect(emTexto(FaltaParaSimular.chave) == "Falta a chave do Claude. Cole a chave da API do Claude para começar. Ela fica só na memória.")
     }
 
@@ -263,7 +265,7 @@ struct QuadroTests {
         #expect(medido.etapas.map(\.chamadas) == [0, 2, 0, 1, 3])
         #expect(medido.etapas.map(\.tempo) == ["0,9 s", "2,5 s", "3,4 s", "1,2 s", "8,4 s"])
         #expect(medido.etapas.map(\.custo) == ["US$ 0,0000", "US$ 0,0040", "US$ 0,0000", "US$ 0,0018", "US$ 0,0058"])
-        #expect(medido.notas == ["O custo é uma estimativa. Não sei o preço de 1 das 3 chamadas, e elas ficaram fora da conta. Se você não salvar, estes números somem no próximo comando."])
+        #expect(medido.notas == ["O custo é uma estimativa. Chamadas sem preço, fora da conta: 1 de 3. Se você não salvar, estes números somem no próximo comando."])
         #expect(Relatorio().notas == ["O custo é uma estimativa. Se você não salvar, estes números somem no próximo comando."])
         let nomes: [Relatorio.Resultado] = [.comandoSimples, .parou, .falhou]
         #expect(nomes.map(\.emTexto) == ["Comando simples", "Parou", "Falhou"])

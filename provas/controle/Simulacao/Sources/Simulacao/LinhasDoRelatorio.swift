@@ -33,7 +33,7 @@ extension Relatorio {
 
     public var notas: [String] {
         let semPreco = chamadas.filter { $0.dolares == nil }.count
-        let faltou = semPreco == 0 ? "" : " Não sei o preço de \(semPreco) das \(chamadas.count) chamadas, e elas ficaram fora da conta."
+        let faltou = semPreco == 0 ? "" : " Chamadas sem preço, fora da conta: \(semPreco) de \(chamadas.count)."
         return ["O custo é uma estimativa.\(faltou) Se você não salvar, estes números somem no próximo comando."]
     }
 

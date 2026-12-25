@@ -217,6 +217,26 @@ struct SimuladorTests {
         #expect(espaco.alvo == nil && outra.simulador.feitos == ["pausar, mas não vi o resultado"])
     }
 
+    @Test("A recusa por risco e a falta de avanço, como a ponte as manda, têm texto próprio")
+    func paradas() async throws {
+        let apagar = decisao("apagar a pasta de testes", #"{"escrever": {"item": 1, "texto": "rm -rf ~/testes"}}"#)
+        let risco = try Cena([apagar, apagar], [.controle("campo", "", detalhe: "Comando")])
+        risco.comecar("escreve o comando que apaga a pasta de testes")
+        let recusa = Quadro(try await risco.parada(), app: correio, envioLiberado: true)
+        #expect(recusa?.titulo == "Parei por causa do risco")
+        #expect(
+            recusa?.textos == [
+                "Parei porque não posso fazer isto: o texto a escrever parece um comando perigoso.",
+                "Este passo não é liberado nem com o seu sim. Se o pedido estiver certo, escreva de outro jeito e tente de novo.",
+            ])
+        // A pessoa viu o passo uma vez só: o texto não pode falar de dois jeitos.
+        let repetida = try Cena([abrirMensagem, abrirMensagem, abrirMensagem], entrada)
+        repetida.comecar()
+        _ = try await repetida.parada()
+        let parada = Quadro(try await repetida.fazer(entrada), app: correio, envioLiberado: true)
+        #expect(parada?.textos.first == "A tarefa não avançou. Parei neste passo: abrir a mensagem.")
+    }
+
     @Test("Enquanto o app não reage, relê a janela e diz que está esperando")
     func espera() async throws {
         let cena = try Cena([abrirMensagem], entrada)
