@@ -145,7 +145,7 @@ pub struct Interacao {
 /// Soma das interações vencidas de um mês, com a mesma origem e o mesmo resultado.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Total {
-    /// `AAAA-MM`, em UTC.
+    /// `AAAA-MM`, na hora local do computador quando a interação venceu.
     pub mes: String,
     pub origem: Origem,
     pub resultado: Resultado,
@@ -154,6 +154,9 @@ pub struct Total {
     pub duracao_em_ms: i64,
     /// Soma dos custos conhecidos. Vazio se nenhum era.
     pub custo_em_microdolares: Option<i64>,
+    /// Quantas estavam sem custo conhecido. Vazio num total antigo, de quando isso não era
+    /// contado.
+    pub sem_custo: Option<i64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
