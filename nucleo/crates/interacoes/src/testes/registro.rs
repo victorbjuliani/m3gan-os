@@ -30,7 +30,9 @@ impl Pasta {
     /// O registro de quem já disse que ele pode guardar.
     pub(super) fn abrir(&self) -> CanalDaPessoa {
         let canal = self.abrir_sem_resposta();
-        aceitar(&canal);
+        if !canal.ajustes().unwrap().respondeu {
+            canal.responder(true).unwrap();
+        }
         canal
     }
 
@@ -57,18 +59,6 @@ impl Drop for Pasta {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
     }
-}
-
-/// Como `responder(true)`, sem deixar de fora os pedidos antigos que os testes registram.
-pub(super) fn aceitar(canal: &CanalDaPessoa) {
-    let feito = canal.porta.pedir(|banco| {
-        banco
-            .conexao
-            .execute("UPDATE ajustes SET respondeu = 1", [])?;
-        banco.respondeu = true;
-        Ok(())
-    });
-    feito.unwrap();
 }
 
 /// Apaga o que está na lista agora, como a janela faz.
@@ -106,7 +96,12 @@ fn guarda_todos_os_campos_e_sobrevive_a_reabertura() {
         .apps
         .push(App::novo("com.exemplo.Correio").unwrap());
     esperados.leu_de_fora = true;
-    let id = canal.registrar(Meio::Voz, "abre a agenda".into(), esperados.clone());
+    let id = canal.registrar(
+        canal.marcar(),
+        Meio::Voz,
+        "abre a agenda".into(),
+        esperados.clone(),
+    );
     canal.avaliar(id, Avaliacao::Boa);
     canal.indicar_trabalho(id, "Projeto Girassol".into());
     drop(canal);
@@ -143,7 +138,7 @@ fn guarda_cada_resultado_e_o_custo_vazio() {
             custo_em_microdolares: None,
             ..dados()
         };
-        canal.registrar(Meio::Texto, "x".into(), sem_custo);
+        canal.registrar(canal.marcar(), Meio::Texto, "x".into(), sem_custo);
     }
     let lista = canal.listar().unwrap();
     let lidos: Vec<_> = lista.iter().rev().map(|i| i.dados.resultado).collect();
@@ -159,9 +154,11 @@ fn guarda_cada_resultado_e_o_custo_vazio() {
 fn so_o_canal_da_pessoa_grava_voz_ou_texto() {
     let pasta = Pasta::nova();
     let canal = pasta.abrir();
-    canal.registrar(Meio::Voz, "a".into(), dados());
-    canal.registrar(Meio::Texto, "b".into(), dados());
-    canal.canal_de_fora().registrar("c".into(), dados());
+    canal.registrar(canal.marcar(), Meio::Voz, "a".into(), dados());
+    canal.registrar(canal.marcar(), Meio::Texto, "b".into(), dados());
+    canal
+        .canal_de_fora()
+        .registrar(canal.marcar(), "c".into(), dados());
     let origens: Vec<_> = canal.listar().unwrap().iter().map(|i| i.origem).collect();
     assert_eq!(origens, [Origem::OutroPrograma, Origem::Texto, Origem::Voz]);
 }
@@ -170,12 +167,24 @@ fn so_o_canal_da_pessoa_grava_voz_ou_texto() {
 fn correcao_fica_ligada_e_sobrevive_ao_fim_da_corrigida() {
     let pasta = Pasta::nova();
     let canal = pasta.abrir();
-    let errada = canal.registrar(Meio::Voz, "abre o correio".into(), dados());
-    let certa = canal.corrigir(errada, Meio::Voz, "não, a agenda".into(), dados());
+    let errada = canal.registrar(canal.marcar(), Meio::Voz, "abre o correio".into(), dados());
+    let certa = canal.corrigir(
+        errada,
+        canal.marcar(),
+        Meio::Voz,
+        "não, a agenda".into(),
+        dados(),
+    );
     assert_eq!(canal.listar().unwrap()[0].corrige, Some(errada));
 
     assert!(canal.apagar(errada).unwrap());
-    let atrasada = canal.corrigir(errada, Meio::Texto, "a agenda".into(), dados());
+    let atrasada = canal.corrigir(
+        errada,
+        canal.marcar(),
+        Meio::Texto,
+        "a agenda".into(),
+        dados(),
+    );
     let lista = canal.listar().unwrap();
     assert_eq!(
         lista.iter().map(|i| i.id).collect::<Vec<_>>(),
@@ -199,11 +208,13 @@ fn gravar_nao_espera_o_banco() {
     let (avisar, voltaram) = mpsc::channel();
     let no_prazo = thread::scope(|escopo| {
         escopo.spawn(|| {
-            let id = canal.registrar(Meio::Voz, "um".into(), dados());
-            canal.corrigir(id, Meio::Voz, "dois".into(), dados());
+            let id = canal.registrar(canal.marcar(), Meio::Voz, "um".into(), dados());
+            canal.corrigir(id, canal.marcar(), Meio::Voz, "dois".into(), dados());
             canal.avaliar(id, Avaliacao::Ruim);
             canal.indicar_trabalho(id, "Projeto".into());
-            canal.canal_de_fora().registrar("três".into(), dados());
+            canal
+                .canal_de_fora()
+                .registrar(canal.marcar(), "três".into(), dados());
             avisar.send(()).unwrap();
         });
         // A gravação só é solta depois desta espera.
@@ -227,7 +238,7 @@ fn canal_fechado_nao_trava_quem_pede() {
     });
     let no_prazo = fechou.recv_timeout(Duration::from_secs(60)).is_ok();
     assert!(no_prazo, "o canal não fechou");
-    de_fora.registrar("tarde demais".into(), dados());
+    de_fora.registrar(de_fora.marcar(), "tarde demais".into(), dados());
     assert_eq!(de_fora.porta.falhas.load(Ordering::Relaxed), 1);
     assert!(matches!(
         de_fora.porta.pedir(|_| Ok(())),
@@ -239,7 +250,7 @@ fn canal_fechado_nao_trava_quem_pede() {
 pub(super) fn encher(canal: &CanalDaPessoa, dados: &Dados) -> Vec<Id> {
     let registrar = |n: usize| {
         let pedido = format!("girassol {}", "azul ".repeat(n * 7 % 90));
-        let id = canal.registrar(Meio::Voz, pedido, dados.clone());
+        let id = canal.registrar(canal.marcar(), Meio::Voz, pedido, dados.clone());
         canal.indicar_trabalho(id, "Projeto Margarida".into());
         id
     };
@@ -250,8 +261,8 @@ pub(super) fn encher(canal: &CanalDaPessoa, dados: &Dados) -> Vec<Id> {
 fn apagar_uma_remove_do_arquivo_e_so_ela() {
     let pasta = Pasta::nova();
     let canal = pasta.abrir();
-    canal.registrar(Meio::Voz, "fica".into(), dados());
-    let id = canal.registrar(Meio::Voz, "girassol".into(), dados());
+    canal.registrar(canal.marcar(), Meio::Voz, "fica".into(), dados());
+    let id = canal.registrar(canal.marcar(), Meio::Voz, "girassol".into(), dados());
     assert_eq!(canal.listar().unwrap().len(), 2);
     assert!(pasta.contem("girassol"), "o teste precisa enxergar o texto");
     assert!(canal.apagar(id).unwrap());
@@ -279,7 +290,7 @@ fn apagar_uma_a_uma_nao_deixa_resto() {
 fn trocar_o_trabalho_nao_deixa_o_nome_antigo_no_arquivo() {
     let pasta = Pasta::nova();
     let canal = pasta.abrir();
-    let id = canal.registrar(Meio::Voz, "x".into(), dados());
+    let id = canal.registrar(canal.marcar(), Meio::Voz, "x".into(), dados());
     canal.indicar_trabalho(id, "Projeto Margarida".into());
     canal.indicar_trabalho(id, "Outro".into());
     canal.listar().unwrap();
@@ -290,10 +301,11 @@ fn trocar_o_trabalho_nao_deixa_o_nome_antigo_no_arquivo() {
 fn numero_apagado_nao_volta() {
     let pasta = Pasta::nova();
     let canal = pasta.abrir();
-    let antiga = canal.registrar(Meio::Voz, "x".into(), dados());
+    let antiga = canal.registrar(canal.marcar(), Meio::Voz, "x".into(), dados());
     apagar_tudo(&canal).unwrap();
     drop(canal);
-    let nova = pasta.abrir().registrar(Meio::Voz, "y".into(), dados());
+    let canal = pasta.abrir();
+    let nova = canal.registrar(canal.marcar(), Meio::Voz, "y".into(), dados());
     assert!(nova.0 > antiga.0);
 }
 
@@ -306,7 +318,9 @@ fn marca_de_leitura_e_origem_nao_mudam() {
             leu_de_fora,
             ..dados()
         };
-        canal.canal_de_fora().registrar("x".into(), dados);
+        canal
+            .canal_de_fora()
+            .registrar(canal.marcar(), "x".into(), dados);
         drop(canal);
         let direto = Connection::open(pasta.arquivo()).unwrap();
         for troca in ["leu_de_fora = NOT leu_de_fora", "origem = 'voz'"] {
@@ -332,14 +346,14 @@ fn so_o_dono_le_o_banco_e_o_diario() {
         vistos
     };
     let canal = pasta.abrir();
-    canal.registrar(Meio::Voz, "x".into(), dados());
+    canal.registrar(canal.marcar(), Meio::Voz, "x".into(), dados());
     canal.listar().unwrap();
     assert_eq!(conferir(), 2, "banco e diário");
     drop(canal);
 
     fs::set_permissions(pasta.arquivo(), fs::Permissions::from_mode(0o644)).unwrap();
     let canal = pasta.abrir();
-    canal.registrar(Meio::Voz, "y".into(), dados());
+    canal.registrar(canal.marcar(), Meio::Voz, "y".into(), dados());
     canal.listar().unwrap();
     assert_eq!(conferir(), 2, "banco e diário");
 }
@@ -360,7 +374,7 @@ fn segunda_copia_do_app_nao_abre_o_mesmo_banco() {
         }
         assert!(inicio.elapsed() < Duration::from_secs(60), "espera demais");
     }
-    canal.registrar(Meio::Voz, "x".into(), dados());
+    canal.registrar(canal.marcar(), Meio::Voz, "x".into(), dados());
     assert_eq!(pedidos(&canal), ["x"]);
 }
 
@@ -406,9 +420,11 @@ fn segredo_nao_chega_ao_arquivo() {
     let pasta = Pasta::nova();
     let canal = pasta.abrir();
     let segredo = "a minha senha é girassol";
-    let id = canal.registrar(Meio::Voz, segredo.into(), dados());
-    canal.corrigir(id, Meio::Texto, segredo.into(), dados());
-    canal.canal_de_fora().registrar(segredo.into(), dados());
+    let id = canal.registrar(canal.marcar(), Meio::Voz, segredo.into(), dados());
+    canal.corrigir(id, canal.marcar(), Meio::Texto, segredo.into(), dados());
+    canal
+        .canal_de_fora()
+        .registrar(canal.marcar(), segredo.into(), dados());
     canal.indicar_trabalho(id, segredo.into());
     let lista = canal.listar().unwrap();
     assert!(lista.iter().all(|i| i.pedido == MARCA));
@@ -426,13 +442,13 @@ fn falha_ao_gravar_so_soma_no_contador() {
             .pedir(move |banco| Ok(banco.conexao.execute_batch(sql)?));
         feito.unwrap();
     };
-    let id = canal.registrar(Meio::Voz, "guardado".into(), dados());
+    let id = canal.registrar(canal.marcar(), Meio::Voz, "guardado".into(), dados());
     rodar(
         "CREATE TEMP TRIGGER i BEFORE INSERT ON interacoes BEGIN SELECT RAISE(ABORT, 'i'); END;
          CREATE TEMP TRIGGER u BEFORE UPDATE ON interacoes BEGIN SELECT RAISE(ABORT, 'u'); END;
          CREATE TEMP TRIGGER d BEFORE DELETE ON interacoes BEGIN SELECT RAISE(ABORT, 'd'); END;",
     );
-    canal.registrar(Meio::Voz, "perdido".into(), dados());
+    canal.registrar(canal.marcar(), Meio::Voz, "perdido".into(), dados());
     canal.avaliar(id, Avaliacao::Boa);
     canal.indicar_trabalho(id, "Projeto".into());
     // Apagar que falha é erro, e não "já não existia".
@@ -440,7 +456,7 @@ fn falha_ao_gravar_so_soma_no_contador() {
     assert!(matches!(apagar_tudo(&canal), Err(Erro::Banco(_))));
     assert_eq!(canal.falhas(), 3);
     rodar("DROP TRIGGER i; DROP TRIGGER u; DROP TRIGGER d;");
-    canal.registrar(Meio::Voz, "depois".into(), dados());
+    canal.registrar(canal.marcar(), Meio::Voz, "depois".into(), dados());
     assert_eq!(pedidos(&canal), ["depois", "guardado"]);
     assert_eq!(canal.falhas(), 3);
 }
@@ -480,7 +496,7 @@ fn banco_mais_novo_que_o_app_nao_abre() {
 fn linha_que_nao_da_para_ler_e_erro_e_nao_some() {
     let pasta = Pasta::nova();
     let canal = pasta.abrir();
-    canal.registrar(Meio::Voz, "x".into(), dados());
+    canal.registrar(canal.marcar(), Meio::Voz, "x".into(), dados());
     drop(canal);
     for troca in ["resultado = 'outro'", "resultado = 'parado', apps = 'x'"] {
         let direto = Connection::open(pasta.arquivo()).unwrap();
@@ -552,7 +568,7 @@ fn fechar_espera_o_que_esta_na_fila() {
     };
     canal.porta.mandar(Ordem::Controlar(Box::new(segurar)));
     let fechar = thread::spawn(move || {
-        canal.registrar(Meio::Voz, "girassol".into(), dados());
+        canal.registrar(canal.marcar(), Meio::Voz, "girassol".into(), dados());
         drop(canal);
     });
     thread::sleep(Duration::from_millis(300));

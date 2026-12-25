@@ -3,12 +3,16 @@
 use std::fs;
 use std::io::ErrorKind;
 use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime};
 
 use rusqlite::{Connection, Params, Row, Transaction, params};
 
 use crate::canal::Erro;
-use crate::dados::{Ajustes, Avaliacao, Dados, Id, Interacao, Origem, Total, desde_1970, em_ms};
+use crate::dados::{
+    Ajustes, Avaliacao, Dados, Id, Interacao, Marca, Origem, Total, desde_1970, em_ms,
+};
 use crate::mascara::mascarar;
 
 pub(crate) const ARQUIVO: &str = "interacoes.sqlite3";
@@ -33,8 +37,14 @@ pub(crate) struct Banco {
     pub(crate) conexao: Connection,
     pub(crate) pausado: bool,
     pub(crate) respondeu: bool,
-    /// Pedido feito antes disto pode ter sido feito em pausa.
-    retomado_em: SystemTime,
+    /// Muda a cada resposta, pausa ou retomada. O pedido com a marca de outra fica de fora.
+    pub(crate) fase: Arc<AtomicU64>,
+}
+
+/// Nenhuma fase se repete, nem ao reabrir o registro.
+fn nova_fase() -> u64 {
+    static FASES: AtomicU64 = AtomicU64::new(0);
+    FASES.fetch_add(1, Ordering::SeqCst)
 }
 
 impl Banco {
@@ -45,17 +55,14 @@ impl Banco {
         conexao.busy_timeout(Duration::from_secs(1))?;
         conexao.execute_batch(MODO)?;
         migrar(&mut conexao, PASSOS)?;
-        let sql = "SELECT pausado, respondeu, retomado_em FROM ajustes";
-        let ler = |linha: &Row<'_>| Ok((linha.get(0)?, linha.get(1)?, linha.get(2)?));
-        let (pausado, respondeu, retomado_em): (bool, bool, i64) =
-            conexao.query_row(sql, [], ler)?;
-        let retomado_em = Duration::from_millis(retomado_em.unsigned_abs());
+        let sql = "SELECT pausado, respondeu FROM ajustes";
+        let ler = |linha: &Row<'_>| Ok((linha.get(0)?, linha.get(1)?));
+        let (pausado, respondeu) = conexao.query_row(sql, [], ler)?;
         let mut banco = Self {
             conexao,
             pausado,
             respondeu,
-            // Se o relógio estava adiantado ao retomar, vale a hora desta abertura.
-            retomado_em: (SystemTime::UNIX_EPOCH + retomado_em).min(SystemTime::now()),
+            fase: Arc::new(nova_fase().into()),
         };
         banco.vencer()?;
         Ok(banco)
@@ -69,13 +76,14 @@ impl Banco {
 
     pub(crate) fn inserir(
         &self,
+        marca: Marca,
         id: Id,
         origem: Origem,
         pedido: &str,
         dados: &Dados,
         corrige: Option<Id>,
     ) -> Result<(), Erro> {
-        if dados.quando < self.retomado_em {
+        if marca.0 != self.fase.load(Ordering::SeqCst) {
             return Ok(());
         }
         // A corrigida pode já ter sido apagada: a correção entra sem a ligação.
@@ -156,14 +164,11 @@ impl Banco {
     fn mudar_a_pausa(&mut self, pausado: bool, respondeu: bool) -> Result<(), Erro> {
         // Se a gravação falhar, fica valendo a pausa.
         self.pausado = true;
-        let agora = SystemTime::now();
-        // O milissegundo que começou conta como pausa.
-        let sql = "UPDATE ajustes SET pausado = ?1, retomado_em = ?2 + 1, respondeu = ?3";
-        self.conexao
-            .execute(sql, params![pausado, desde_1970(agora), respondeu])?;
+        self.fase.store(nova_fase(), Ordering::SeqCst);
+        let sql = "UPDATE ajustes SET pausado = ?1, respondeu = ?2";
+        self.conexao.execute(sql, params![pausado, respondeu])?;
         self.pausado = pausado;
         self.respondeu = respondeu;
-        self.retomado_em = agora;
         Ok(())
     }
 
@@ -184,13 +189,13 @@ impl Banco {
         let (prazo_em_dias, pausa_gravada): (u16, bool) = self.conexao.query_row(sql, [], ler)?;
         Ok(Ajustes {
             pausado: self.pausado,
-            pausa_so_ate_fechar: self.pausado && !pausa_gravada,
+            pausa_so_ate_fechar: self.respondeu && self.pausado && !pausa_gravada,
             respondeu: self.respondeu,
             prazo_em_dias,
         })
     }
 
-    /// Até a pessoa responder, o arquivo fica como estava.
+    /// Até a pessoa responder, nada vence sozinho. Só o que ela mandar some.
     pub(crate) fn vencer(&mut self) -> Result<(), Erro> {
         if !self.respondeu {
             return Ok(());

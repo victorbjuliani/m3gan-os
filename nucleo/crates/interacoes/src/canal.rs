@@ -8,7 +8,9 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use crate::banco::Banco;
-use crate::dados::{Ajustes, Avaliacao, Dados, Id, Interacao, Meio, Origem, Registro, Total};
+use crate::dados::{
+    Ajustes, Avaliacao, Dados, Id, Interacao, Marca, Meio, Origem, Registro, Total,
+};
 
 /// Com o app parado, de quanto em quanto tempo o prazo é conferido.
 pub(crate) const INTERVALO: Duration = Duration::from_secs(60 * 60);
@@ -47,6 +49,7 @@ pub(crate) enum Ordem {
 pub(crate) struct Porta {
     fila: Sender<Ordem>,
     proximo: AtomicI64,
+    fase: Arc<AtomicU64>,
     pub(crate) falhas: AtomicU64,
 }
 
@@ -61,9 +64,20 @@ impl Porta {
         self.mandar(Ordem::Gravar(Box::new(tarefa)));
     }
 
-    fn registrar(&self, origem: Origem, pedido: String, dados: Dados, corrige: Option<Id>) -> Id {
+    fn marcar(&self) -> Marca {
+        Marca(self.fase.load(Ordering::SeqCst))
+    }
+
+    fn registrar(
+        &self,
+        marca: Marca,
+        origem: Origem,
+        pedido: String,
+        dados: Dados,
+        corrige: Option<Id>,
+    ) -> Id {
         let id = Id(self.proximo.fetch_add(1, Ordering::Relaxed));
-        self.gravar(move |banco| banco.inserir(id, origem, &pedido, &dados, corrige));
+        self.gravar(move |banco| banco.inserir(marca, id, origem, &pedido, &dados, corrige));
         id
     }
 
@@ -89,7 +103,7 @@ fn trabalhar(mut banco: Banco, ordens: Receiver<Ordem>, porta: &Porta, intervalo
     };
     loop {
         let ordem = ordens.recv_timeout(intervalo);
-        // Antes da ordem, para nenhuma lista mostrar interação vencida.
+        // Antes da ordem, para nenhuma lista mostrar interação vencida depois da resposta.
         contar(banco.vencer());
         match ordem {
             Ok(Ordem::Gravar(tarefa)) if banco.guarda() => contar(tarefa(&banco)),
@@ -124,6 +138,7 @@ impl CanalDaPessoa {
         let porta = Arc::new(Porta {
             fila,
             proximo: AtomicI64::new(banco.proximo_id()?),
+            fase: banco.fase.clone(),
             falhas: AtomicU64::new(0),
         });
         let da_thread = porta.clone();
@@ -142,15 +157,28 @@ impl CanalDaPessoa {
         }
     }
 
+    /// Chamada quando a pessoa faz o pedido. O número da marca vai junto no fim da tarefa.
+    pub fn marcar(&self) -> Marca {
+        self.porta.marcar()
+    }
+
     /// Chamada no fim da tarefa. O número volta na hora, antes de gravar.
-    pub fn registrar(&self, meio: Meio, pedido: String, dados: Dados) -> Id {
-        self.porta.registrar(meio.into(), pedido, dados, None)
+    pub fn registrar(&self, marca: Marca, meio: Meio, pedido: String, dados: Dados) -> Id {
+        self.porta
+            .registrar(marca, meio.into(), pedido, dados, None)
     }
 
     /// Registra um pedido que corrige outro.
-    pub fn corrigir(&self, corrigida: Id, meio: Meio, pedido: String, dados: Dados) -> Id {
+    pub fn corrigir(
+        &self,
+        corrigida: Id,
+        marca: Marca,
+        meio: Meio,
+        pedido: String,
+        dados: Dados,
+    ) -> Id {
         self.porta
-            .registrar(meio.into(), pedido, dados, Some(corrigida))
+            .registrar(marca, meio.into(), pedido, dados, Some(corrigida))
     }
 
     pub fn avaliar(&self, id: Id, avaliacao: Avaliacao) {
@@ -173,6 +201,7 @@ impl CanalDaPessoa {
         self.porta.pedir(|banco| banco.totais())
     }
 
+    /// Os pedidos, os totais e os ajustes de um mesmo momento.
     pub fn ler(&self) -> Result<Registro, Erro> {
         self.porta.pedir(|banco| {
             Ok(Registro {
@@ -188,9 +217,9 @@ impl CanalDaPessoa {
         Ok(serde_json::to_string_pretty(&self.ler()?)?)
     }
 
-    /// Se a pessoa deixa o registro guardar. Até a resposta, nada entra nele, e o que ela pediu
-    /// antes fica de fora. O não deixa o registro pausado. Em caso de erro, ele continua sem
-    /// resposta.
+    /// Se a pessoa deixa o registro guardar. Até a primeira resposta, nada entra nele, e o que ela
+    /// pediu antes fica de fora. O não deixa o registro pausado. Em caso de erro, vale a resposta
+    /// anterior, se havia uma, com o registro em pausa até fechar o app.
     pub fn responder(&self, guardar: bool) -> Result<(), Erro> {
         self.porta.pedir(move |banco| banco.responder(guardar))
     }
@@ -212,9 +241,7 @@ impl CanalDaPessoa {
         self.porta.pedir(|banco| banco.pausar(true))
     }
 
-    /// Só vale depois da resposta da pessoa. Pedido feito antes deste momento e ainda não registrado fica de fora, mesmo depois de
-    /// reabrir o app. Vale a hora do sistema: se ela estiver adiantada e for corrigida, os
-    /// pedidos novos ficam de fora até o app reabrir.
+    /// Não responde pela pessoa. Pedido marcado antes deste momento fica de fora.
     pub fn retomar(&self) -> Result<(), Erro> {
         self.porta.pedir(|banco| banco.pausar(false))
     }
@@ -255,8 +282,12 @@ pub struct CanalDeFora {
 }
 
 impl CanalDeFora {
-    pub fn registrar(&self, pedido: String, dados: Dados) -> Id {
+    pub fn marcar(&self) -> Marca {
+        self.porta.marcar()
+    }
+
+    pub fn registrar(&self, marca: Marca, pedido: String, dados: Dados) -> Id {
         self.porta
-            .registrar(Origem::OutroPrograma, pedido, dados, None)
+            .registrar(marca, Origem::OutroPrograma, pedido, dados, None)
     }
 }
