@@ -3,7 +3,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use rusqlite::Connection;
 
-use super::registro::{Pasta, apagar_tudo, dados, encher, pedidos};
+use super::registro::{Pasta, apagar_tudo, dados, encher, mexer, pedidos};
 use crate::banco::migrar;
 use crate::canal::INTERVALO;
 use crate::dados::desde_1970;
@@ -475,19 +475,73 @@ fn commit_recusado_ao_definir_o_prazo_mantem_o_anterior() {
 }
 
 #[test]
-fn total_que_nao_da_para_ler_e_erro_na_lista_e_na_exportacao() {
+fn total_estranho_nao_esconde_o_resto_e_some_ao_apagar_tudo() {
+    for troca in [
+        "resultado = 'outro'",
+        "origem = 'outra'",
+        "quantidade = -1",
+        "passos = -1",
+        "duracao_em_ms = -1",
+        "custo_em_microdolares = -1",
+        "sem_custo = -1",
+    ] {
+        let pasta = Pasta::nova();
+        let canal = pasta.abrir();
+        canal.registrar(canal.marcar(), Meio::Voz, "velha".into(), dados_de(91));
+        canal.registrar(canal.marcar(), Meio::Texto, "velha".into(), dados_de(91));
+        canal.registrar(canal.marcar(), Meio::Voz, "nova".into(), dados());
+        drop(canal);
+        mexer(
+            &pasta,
+            &format!("UPDATE totais SET {troca} WHERE origem = 'voz'"),
+        );
+        let canal = pasta.abrir();
+        let lido = canal.ler().unwrap();
+        assert_eq!((lido.totais.len(), lido.ilegiveis), (1, 1), "{troca}");
+        assert_eq!(lido.totais[0].origem, Origem::Texto);
+        assert_eq!(pedidos(&canal), ["nova"]);
+        assert!(canal.exportar().unwrap().contains("nova"));
+        apagar_tudo(&canal).unwrap();
+        let lido = canal.ler().unwrap();
+        assert_eq!((lido.totais.len(), lido.ilegiveis), (0, 0), "{troca}");
+    }
+}
+
+/// Ela some sem entrar na soma e não impede as outras de vencer.
+#[test]
+fn linha_estranha_tambem_vence() {
     let pasta = Pasta::nova();
     let canal = pasta.abrir();
-    canal.registrar(canal.marcar(), Meio::Voz, "velha".into(), dados_de(91));
-    assert_eq!(canal.totais().unwrap().len(), 1);
+    for pedido in ["velha", "girassol"] {
+        canal.registrar(canal.marcar(), Meio::Voz, pedido.into(), dados_de(10));
+    }
     drop(canal);
-    let direto = Connection::open(pasta.arquivo()).unwrap();
-    let sql = "UPDATE totais SET resultado = 'outro'";
-    direto.execute(sql, []).unwrap();
-    drop(direto);
+    mexer(
+        &pasta,
+        "UPDATE interacoes SET passos = 1 << 62 WHERE id = 2",
+    );
     let canal = pasta.abrir();
-    assert!(canal.totais().is_err());
-    assert!(canal.exportar().is_err());
+    assert_eq!(canal.ler().unwrap().ilegiveis, 1);
+    // A pessoa só viu uma.
+    assert!(matches!(canal.definir_prazo(5, vec![]), Err(Erro::Mudou)));
+    canal.definir_prazo(5, vec![Id(1)]).unwrap();
+    let lido = canal.ler().unwrap();
+    assert_eq!((lido.interacoes.len(), lido.ilegiveis), (0, 0));
+    assert_eq!((lido.totais[0].quantidade, lido.totais[0].passos), (1, 3));
+    assert!(!pasta.contem("girassol"));
+
+    // Uma data antes de 1970 já venceu. Uma tão antiga que não tem mês também não prende nada.
+    canal.registrar(canal.marcar(), Meio::Voz, "tulipa".into(), dados());
+    canal.registrar(canal.marcar(), Meio::Voz, "nova".into(), dados());
+    drop(canal);
+    mexer(
+        &pasta,
+        "UPDATE interacoes SET quando = -(1 << 62) WHERE pedido = 'tulipa'",
+    );
+    let canal = pasta.abrir();
+    assert_eq!(pedidos(&canal), ["nova"]);
+    assert_eq!((canal.falhas(), canal.ler().unwrap().totais.len()), (0, 1));
+    assert!(!pasta.contem("tulipa"));
 }
 
 #[test]

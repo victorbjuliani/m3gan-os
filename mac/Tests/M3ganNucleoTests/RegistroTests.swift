@@ -62,6 +62,7 @@ struct RegistroTests {
             #expect(total.custoEmMicrodolares == 0 && (0..<60_000).contains(total.duracaoEmMs))
             #expect(!lido.ajustes.pausaSoAteFechar)
             #expect(lido.ajustes.prazoEmDias == 90 && !lido.ajustes.pausado && lido.falhas == 0)
+            #expect(lido.ilegiveis == 0)
 
             await #expect(throws: ErroRegistro.Mudou) { try await registro.apagarTudo(vistos: []) }
             #expect(try await registro.exportar().contains("com.exemplo.Agenda"))

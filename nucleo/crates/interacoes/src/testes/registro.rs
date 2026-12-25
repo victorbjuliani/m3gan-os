@@ -491,20 +491,103 @@ fn banco_mais_novo_que_o_app_nao_abre() {
     assert!(matches!(aberto, Err(Erro::VersaoMaisNova)));
 }
 
+/// Muda o arquivo por fora do app, sem deixar nele o que havia antes.
+pub(super) fn mexer(pasta: &Pasta, sql: &str) {
+    let direto = Connection::open(pasta.arquivo()).unwrap();
+    direto.execute_batch("PRAGMA secure_delete = ON").unwrap();
+    direto.execute_batch(sql).unwrap();
+}
+
 #[test]
-fn linha_que_nao_da_para_ler_e_erro_e_nao_some() {
+fn linha_estranha_nao_esconde_as_outras_e_some_ao_apagar_tudo() {
+    for troca in [
+        "resultado = 'outro'",
+        "origem = 'outra'",
+        "apps = 'x'",
+        "apps = '[\"Contrato da Marina.docx\"]'",
+        "avaliacao = 'média'",
+        "passos = -1",
+        "passos = 1 << 40",
+        "custo_em_microdolares = -1",
+        "duracao_em_ms = -1",
+        "leu_de_fora = 'x'",
+    ] {
+        let pasta = Pasta::nova();
+        let canal = pasta.abrir();
+        for pedido in ["antes", "girassol", "depois"] {
+            canal.registrar(canal.marcar(), Meio::Voz, pedido.into(), dados());
+        }
+        drop(canal);
+        // A tabela confere o tipo. Sem isto, o texto não entra na coluna de número.
+        let solta = "PRAGMA writable_schema = ON;
+            UPDATE sqlite_schema SET sql = replace(sql, ') STRICT', ')');
+            PRAGMA writable_schema = RESET;";
+        let mudar = format!("UPDATE interacoes SET {troca} WHERE pedido = 'girassol'");
+        mexer(
+            &pasta,
+            &format!("{solta} DROP TRIGGER marcas_nao_mudam; {mudar}"),
+        );
+
+        let canal = pasta.abrir();
+        let lido = canal.ler().unwrap();
+        assert_eq!((lido.interacoes.len(), lido.ilegiveis), (2, 1), "{troca}");
+        assert_eq!(pedidos(&canal), ["depois", "antes"], "{troca}");
+        let copia: serde_json::Value = serde_json::from_str(&canal.exportar().unwrap()).unwrap();
+        assert_eq!(copia["interacoes"][1]["pedido"], "antes");
+        assert_eq!(copia["ilegiveis"], 1, "{troca}");
+        assert!(pasta.contem("girassol"));
+
+        // A pessoa só viu as outras duas. Se elas mudaram, nada some.
+        assert!(matches!(canal.apagar_tudo(vec![Id(1)]), Err(Erro::Mudou)));
+        apagar_tudo(&canal).unwrap();
+        let lido = canal.ler().unwrap();
+        assert_eq!((lido.interacoes.len(), lido.ilegiveis), (0, 0), "{troca}");
+        assert!(!pasta.contem("girassol"), "{troca}");
+    }
+}
+
+#[test]
+fn so_com_linhas_estranhas_apagar_tudo_tambem_funciona() {
     let pasta = Pasta::nova();
     let canal = pasta.abrir();
-    canal.registrar(canal.marcar(), Meio::Voz, "x".into(), dados());
+    canal.registrar(canal.marcar(), Meio::Voz, "girassol".into(), dados());
     drop(canal);
-    for troca in ["resultado = 'outro'", "resultado = 'parado', apps = 'x'"] {
-        let direto = Connection::open(pasta.arquivo()).unwrap();
-        let sql = format!("UPDATE interacoes SET {troca}");
-        direto.execute(&sql, []).unwrap();
-        drop(direto);
+    mexer(&pasta, "UPDATE interacoes SET passos = -1");
+    let canal = pasta.abrir();
+    assert_eq!(canal.ler().unwrap().ilegiveis, 1);
+    canal.apagar_tudo(vec![]).unwrap();
+    assert_eq!(canal.ler().unwrap().ilegiveis, 0);
+    assert!(!pasta.contem("girassol"));
+}
+
+/// Sem a linha dos ajustes, a pessoa responde de novo. Até lá, nada entra.
+#[test]
+fn ajustes_estranhos_voltam_aos_do_comeco() {
+    for (troca, respondeu) in [
+        ("DELETE FROM ajustes", false),
+        ("UPDATE ajustes SET prazo_em_dias = -1", true),
+        ("UPDATE ajustes SET prazo_em_dias = 65536", true),
+    ] {
+        let pasta = Pasta::nova();
         let canal = pasta.abrir();
-        assert!(canal.listar().is_err(), "{troca}");
-        assert!(canal.exportar().is_err(), "{troca}");
+        canal.registrar(canal.marcar(), Meio::Voz, "antes".into(), dados());
+        drop(canal);
+        mexer(&pasta, troca);
+        let canal = CanalDaPessoa::abrir(&pasta.0).unwrap();
+        let ajustes = canal.ler().unwrap().ajustes;
+        assert_eq!(
+            (ajustes.respondeu, ajustes.prazo_em_dias),
+            (respondeu, 90),
+            "{troca}"
+        );
+        canal.registrar(canal.marcar(), Meio::Voz, "depois".into(), dados());
+        let esperados: &[_] = if respondeu {
+            &["depois", "antes"]
+        } else {
+            &["antes"]
+        };
+        assert_eq!(pedidos(&canal), esperados, "{troca}");
+        apagar_tudo(&canal).unwrap();
     }
 }
 

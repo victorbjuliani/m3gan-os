@@ -197,6 +197,24 @@ async fn so_some_o_que_a_pessoa_viu() {
 }
 
 #[tokio::test]
+async fn uma_linha_estranha_no_arquivo_nao_esconde_o_resto() {
+    let pasta = Pasta::nova();
+    let registro = pasta.abrir().await;
+    registro.clone().responder(true).await.unwrap();
+    pedir(&registro, "sobe", 0);
+    pedir(&registro, "desce", 0);
+    registro.clone().esvaziar().await.unwrap();
+    drop(registro);
+    pasta.sql("UPDATE interacoes SET passos = -1 WHERE id = 1");
+    let registro = pasta.abrir().await;
+    assert_eq!(pedidos(&registro).await, ["desce"]);
+    assert_eq!(ler(&registro).await.ilegiveis, 1);
+    let vistos = ids(&registro).await;
+    registro.clone().apagar_tudo(vistos).await.unwrap();
+    assert_eq!(ler(&registro).await.ilegiveis, 0);
+}
+
+#[tokio::test]
 async fn a_exportacao_traz_tudo_com_o_segredo_escondido() {
     let pasta = Pasta::nova();
     let registro = pasta.abrir().await;

@@ -33,6 +33,12 @@ const MODO: &str = "PRAGMA secure_delete = ON;
     PRAGMA locking_mode = EXCLUSIVE;
     PRAGMA journal_mode = TRUNCATE;";
 
+/// Sem os ajustes, ou com um prazo impossível, nada mais seria lido. Voltam a ser os do começo: sem
+/// resposta, nada é guardado.
+const CONSERTO: &str = "INSERT INTO ajustes (pausado, prazo_em_dias, respondeu)
+        SELECT 0, 90, 0 WHERE NOT EXISTS (SELECT 1 FROM ajustes);
+    UPDATE ajustes SET prazo_em_dias = 90 WHERE prazo_em_dias NOT BETWEEN 0 AND 65535;";
+
 pub(crate) struct Banco {
     pub(crate) conexao: Connection,
     pub(crate) pausado: bool,
@@ -55,6 +61,7 @@ impl Banco {
         conexao.busy_timeout(Duration::from_secs(1))?;
         conexao.execute_batch(MODO)?;
         migrar(&mut conexao, PASSOS)?;
+        conexao.execute_batch(CONSERTO)?;
         let sql = "SELECT pausado, respondeu FROM ajustes";
         let ler = |linha: &Row<'_>| Ok((linha.get(0)?, linha.get(1)?));
         let (pausado, respondeu) = conexao.query_row(sql, [], ler)?;
@@ -121,19 +128,16 @@ impl Banco {
         Ok(())
     }
 
-    /// Da mais nova para a mais antiga.
-    pub(crate) fn listar(&self) -> Result<Vec<Interacao>, Erro> {
-        let mut consulta = self
-            .conexao
-            .prepare("SELECT * FROM interacoes ORDER BY id DESC")?;
-        consulta.query_and_then([], ler_interacao)?.collect()
+    /// Da mais nova para a mais antiga, e quantas não dá para ler.
+    pub(crate) fn listar(&self) -> Result<(Vec<Interacao>, u64), Erro> {
+        let sql = "SELECT * FROM interacoes ORDER BY id DESC";
+        ler_linhas(&self.conexao, sql, [], ler_interacao)
     }
 
-    pub(crate) fn totais(&self) -> Result<Vec<Total>, Erro> {
-        let mut consulta = self
-            .conexao
-            .prepare("SELECT * FROM totais ORDER BY mes DESC")?;
-        consulta.query_and_then([], ler_total)?.collect()
+    /// Com quantos não dá para ler.
+    pub(crate) fn totais(&self) -> Result<(Vec<Total>, u64), Erro> {
+        let sql = "SELECT * FROM totais ORDER BY mes DESC";
+        ler_linhas(&self.conexao, sql, [], ler_total)
     }
 
     pub(crate) fn apagar(&self, id: Id) -> Result<bool, Erro> {
@@ -147,7 +151,7 @@ impl Banco {
 
     pub(crate) fn apagar_tudo(&mut self, vistas: Vec<Id>) -> Result<(), Erro> {
         let transacao = self.conexao.transaction()?;
-        conferir(&transacao, "SELECT id FROM interacoes", [], vistas)?;
+        conferir(&transacao, "true", [], vistas)?;
         transacao.execute_batch("DELETE FROM interacoes; DELETE FROM totais;")?;
         Ok(transacao.commit()?)
     }
@@ -177,8 +181,7 @@ impl Banco {
         let transacao = self.conexao.transaction()?;
         transacao.execute("UPDATE ajustes SET prazo_em_dias = ?1", [dias])?;
         let agora = SystemTime::now();
-        let vencidas = format!("SELECT id FROM interacoes WHERE {VENCIDAS}");
-        conferir(&transacao, &vencidas, [desde_1970(agora)], vistas)?;
+        conferir(&transacao, VENCIDAS, [desde_1970(agora)], vistas)?;
         trocar_por_totais(&transacao, agora)?;
         Ok(transacao.commit()?)
     }
@@ -209,31 +212,55 @@ impl Banco {
 /// As que já passaram do prazo na hora dada.
 const VENCIDAS: &str = "quando <= ?1 - 86400000 * (SELECT prazo_em_dias FROM ajustes)";
 
-/// Falha se o que vai sumir não é o que a pessoa viu.
+/// O que dá para ler e quantas linhas não dão. Uma linha estranha não esconde as outras.
+fn ler_linhas<T>(
+    conexao: &Connection,
+    sql: &str,
+    valores: impl Params,
+    ler: impl Fn(&Row<'_>) -> Result<T, Erro>,
+) -> Result<(Vec<T>, u64), Erro> {
+    let mut consulta = conexao.prepare(sql)?;
+    let mut linhas = consulta.query(valores)?;
+    let (mut lidas, mut ilegiveis) = (Vec::new(), 0);
+    while let Some(linha) = linhas.next()? {
+        match ler(linha) {
+            Ok(lida) => lidas.push(lida),
+            Err(_) => ilegiveis += 1,
+        }
+    }
+    Ok((lidas, ilegiveis))
+}
+
+/// O número das interações que dá para ler, em ordem.
+fn numeros(conexao: &Connection, onde: &str, valores: impl Params) -> Result<Vec<Id>, Erro> {
+    let sql = format!("SELECT * FROM interacoes WHERE {onde} ORDER BY id");
+    let (lidas, _) = ler_linhas(conexao, &sql, valores, ler_interacao)?;
+    Ok(lidas.into_iter().map(|uma| uma.id).collect())
+}
+
+/// Falha se o que vai sumir não é o que a pessoa viu. O que não dá para ler ela não vê, e some junto.
 fn conferir(
     transacao: &Transaction<'_>,
-    sql: &str,
+    onde: &str,
     valores: impl Params,
     mut vistas: Vec<Id>,
 ) -> Result<(), Erro> {
-    let mut consulta = transacao.prepare(&format!("{sql} ORDER BY id"))?;
-    let ids = consulta.query_map(valores, |linha| linha.get(0).map(Id))?;
-    let somem = ids.collect::<Result<Vec<_>, _>>()?;
+    let somem = numeros(transacao, onde, valores)?;
     vistas.sort_unstable();
     (somem == vistas).then_some(()).ok_or(Erro::Mudou)
 }
 
-/// Troca as interações vencidas pelos totais do mês.
+/// Troca as interações vencidas pelos totais do mês. A que não dá para ler some sem entrar na soma.
 fn trocar_por_totais(transacao: &Transaction<'_>, agora: SystemTime) -> Result<(), Erro> {
     let agora = [desde_1970(agora)];
+    let somadas = serde_json::to_string(&numeros(transacao, VENCIDAS, agora)?)?;
     // Cada duração entra com até 2^32 ms, cerca de 49 dias: um tempo absurdo estouraria a
     // soma, e nada mais venceria. Custo desconhecido fica vazio, e não zero.
-    let somar = format!(
-        "INSERT INTO totais
+    let somar = "INSERT INTO totais
          SELECT strftime('%Y-%m', quando / 1000, 'unixepoch', 'localtime'), origem, resultado,
             count(*), sum(passos), sum(min(duracao_em_ms, 1 << 32)),
             sum(custo_em_microdolares), sum(custo_em_microdolares IS NULL)
-         FROM interacoes WHERE {VENCIDAS} GROUP BY 1, 2, 3
+         FROM interacoes WHERE id IN (SELECT value FROM json_each(?1)) GROUP BY 1, 2, 3
          ON CONFLICT DO UPDATE SET
             quantidade = quantidade + excluded.quantidade,
             passos = passos + excluded.passos,
@@ -241,9 +268,8 @@ fn trocar_por_totais(transacao: &Transaction<'_>, agora: SystemTime) -> Result<(
             custo_em_microdolares = coalesce(
                 custo_em_microdolares + excluded.custo_em_microdolares,
                 custo_em_microdolares, excluded.custo_em_microdolares),
-            sem_custo = sem_custo + excluded.sem_custo"
-    );
-    transacao.execute(&somar, agora)?;
+            sem_custo = sem_custo + excluded.sem_custo";
+    transacao.execute(somar, [somadas])?;
     transacao.execute(&format!("DELETE FROM interacoes WHERE {VENCIDAS}"), agora)?;
     Ok(())
 }
@@ -279,11 +305,7 @@ pub(crate) fn migrar(conexao: &mut Connection, passos: &[&str]) -> Result<(), Er
 }
 
 fn ler_interacao(linha: &Row<'_>) -> Result<Interacao, Erro> {
-    let ms = |coluna| {
-        linha
-            .get(coluna)
-            .map(|ms: i64| Duration::from_millis(ms.unsigned_abs()))
-    };
+    let ms = |coluna| Ok::<_, Erro>(Duration::from_millis(sem_sinal(linha.get(coluna)?)?));
     Ok(Interacao {
         id: Id(linha.get("id")?),
         origem: linha.get("origem")?,
@@ -303,7 +325,21 @@ fn ler_interacao(linha: &Row<'_>) -> Result<Interacao, Erro> {
     })
 }
 
+fn sem_sinal(numero: i64) -> Result<u64, Erro> {
+    let fora_da_faixa = |_| rusqlite::Error::IntegralValueOutOfRange(0, numero);
+    Ok(numero.try_into().map_err(fora_da_faixa)?)
+}
+
 fn ler_total(linha: &Row<'_>) -> Result<Total, Erro> {
+    for coluna in [
+        "quantidade",
+        "passos",
+        "duracao_em_ms",
+        "custo_em_microdolares",
+        "sem_custo",
+    ] {
+        sem_sinal(linha.get::<_, Option<_>>(coluna)?.unwrap_or(0))?;
+    }
     Ok(Total {
         mes: linha.get("mes")?,
         origem: linha.get("origem")?,
