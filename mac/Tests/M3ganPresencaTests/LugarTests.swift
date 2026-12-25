@@ -150,6 +150,8 @@ private let comAlvo: [(CGFloat, CGFloat, CGFloat, CGFloat, CGFloat, CGFloat)] = 
     (200, 200, 300, 80, 798, 776),
     (850, 800, 200, 40, 1026, 509),
     (900, 480, 400, 360, 798, 372),
+    // Mais estreito do que o de cima: só toma o canto e o lugar acima da cabeça dela.
+    (1000, 480, 300, 360, 798, 372),
     (700, 60, 700, 800, 798, 776),
     (600, 790, 188, 40, 798, 776),
     (600, 790, 188.5, 40, 1026, 509),
@@ -177,6 +179,18 @@ private let comDock: [(Expressao, CGFloat, CGFloat, CGFloat, CGFloat)] = [
     (.trabalhando, 420, 600, 798, 726),
     (.esperando, 1244, 100, 906, 786),
     (.esperando, 1243.5, 100, 906, 726),
+]
+
+/// Esta tabela foi calculada à mão, com as duas regras juntas. Num monitor de 1440 por 900,
+/// trabalhando, com o Dock de x 420 a 1020 e de y 830 a 892: x, y, largura e altura do alvo do
+/// passo e canto da etiqueta.
+private let comDockEAlvo: [(CGFloat, CGFloat, CGFloat, CGFloat, CGFloat, CGFloat)] = [
+    // Longe da etiqueta, que só sobe para cima do Dock.
+    (200, 200, 300, 80, 798, 726),
+    // Embaixo da etiqueta: ela vai para cima da cabeça.
+    (850, 700, 200, 40, 1026, 509),
+    // Embaixo da etiqueta e do lugar acima da cabeça: ela vai para cima do alvo.
+    (900, 480, 400, 360, 798, 372),
 ]
 
 @Suite("Lugar no canto")
@@ -240,7 +254,7 @@ struct LugarNoCantoTests {
     @Test("Trabalhando, a etiqueta sai de cima do alvo do passo")
     func alvoDoPasso() {
         let a = area(1440, 900)
-        #expect(comAlvo.count == 15)
+        #expect(comAlvo.count == 16)
         for (x, y, largura, altura, esquerda, cima) in comAlvo {
             let alvo = CGRect(x: x, y: y, width: largura, height: altura)
             let lugar = Lugar(.trabalhando, em: a, alvo: alvo, altura: comum)
@@ -256,10 +270,12 @@ struct LugarNoCantoTests {
     @Test("Com lugar para fugir, a etiqueta fica a mais de 10 pt do alvo")
     func longeDoAlvo() {
         let a = area(1440, 900)
-        // Embaixo da etiqueta, embaixo dela e da cabeça, e só encostando nos 10 pt de folga.
+        // Embaixo da etiqueta, embaixo dela e da cabeça com duas larguras, e só encostando nos
+        // 10 pt de folga.
         let alvos = [
             CGRect(x: 850, y: 800, width: 200, height: 40),
             CGRect(x: 900, y: 480, width: 400, height: 360),
+            CGRect(x: 1000, y: 480, width: 300, height: 360),
             CGRect(x: 600, y: 790, width: 188.5, height: 40),
         ]
         for alvo in alvos {
@@ -301,6 +317,34 @@ struct LugarNoCantoTests {
         #expect(trabalhando == Lugar(.trabalhando, em: a, altura: comum))
     }
 
+    @Test("Fora do pedido, o envio e o botão não mudam nada, nem embaixo da etiqueta")
+    func envioEBotaoSoNoPedido() {
+        let a = area(1440, 900)
+        // Os dois ficam embaixo da etiqueta de todos os estados. Se contassem como alvo do passo
+        // ou como Dock, ela sairia do lugar.
+        let envio = CGRect(x: 930, y: 790, width: 180, height: 60)
+        let botao = CGRect(x: 950, y: 800, width: 120, height: 30)
+        let doca = CGRect(x: 420, y: 830, width: 600, height: 62)
+        let alvo = CGRect(x: 900, y: 480, width: 400, height: 360)
+        let pares: [(CGRect?, CGRect?)] = [(envio, nil), (nil, botao), (envio, botao)]
+        for expressao in Expressao.allCases where expressao != .pedindoConfirmacao {
+            for (comDock, comAlvo) in [(false, false), (true, false), (false, true), (true, true)] {
+                let sem = Lugar(
+                    expressao, em: a, doca: comDock ? doca : nil, alvo: comAlvo ? alvo : nil,
+                    altura: comum)
+                if !comDock, !comAlvo {
+                    #expect(cruza(sem.etiqueta, envio) && cruza(sem.etiqueta, botao))
+                }
+                for (oEnvio, oBotao) in pares {
+                    let com = Lugar(
+                        expressao, em: a, doca: comDock ? doca : nil, alvo: comAlvo ? alvo : nil,
+                        envio: oEnvio, botao: oBotao, altura: comum)
+                    #expect(com == sem, "\(expressao), Dock \(comDock), alvo \(comAlvo)")
+                }
+            }
+        }
+    }
+
     @Test("A etiqueta fica acima do Dock quando os dois dividem a mesma faixa")
     func acimaDoDock() {
         let a = area(1440, 900)
@@ -312,6 +356,21 @@ struct LugarNoCantoTests {
             #expect(perto(lugar.etiqueta.minY, cima), "\(expressao), \(doca): \(lugar.etiqueta)")
             // O rosto fica onde estava.
             #expect(lugar.rosto == Lugar(expressao, em: a, altura: comum).rosto)
+        }
+    }
+
+    @Test("Trabalhando com o Dock à vista, a etiqueta fica acima dele e sai de cima do alvo")
+    func dockEAlvo() {
+        let a = area(1440, 900)
+        let doca = CGRect(x: 420, y: 830, width: 600, height: 62)
+        #expect(comDockEAlvo.count == 3)
+        for (x, y, largura, altura, esquerda, cima) in comDockEAlvo {
+            let alvo = CGRect(x: x, y: y, width: largura, height: altura)
+            let lugar = Lugar(.trabalhando, em: a, doca: doca, alvo: alvo, altura: comum)
+            #expect(
+                perto(lugar.etiqueta, CGRect(x: esquerda, y: cima, width: 400, height: 96)),
+                "\(alvo): \(lugar.etiqueta)")
+            #expect(perto(lugar.rosto.x, 1300) && perto(lugar.rosto.y, 714))
         }
     }
 
@@ -634,6 +693,33 @@ struct LugarNoPedidoTests {
             )
             let recorte = try #require(coberto.recorte)
             #expect(!cruza(coberto.etiqueta, recorte) && !cruza(coberto.cabeca, recorte))
+        }
+    }
+
+    @Test("Num monitor estreito, a etiqueta por cima do envio usa a largura que há, até 400 pt")
+    func monitorEstreito() {
+        // Em 800 pt, a etiqueta inteira tem os 400 pt de sempre, de 372 a 772, e o recorte acaba
+        // 12 pt antes dela.
+        let lugar = Lugar(
+            .pedindoConfirmacao, em: area(800, 600),
+            envio: CGRect(x: 20, y: 150, width: 760, height: 350), altura: doPedido)
+        #expect(lugar.envioCoberto && lugar.formato == .inteira)
+        #expect(lugar.etiqueta == CGRect(x: 372, y: 282, width: 400, height: 300))
+        #expect(lugar.recorte == CGRect(x: 15, y: 145, width: 345, height: 360))
+        // Numa área de 400 pt, ela fica com 360: a largura da área menos 12 pt de um lado e 28
+        // do outro. Com o envio no meio, ela vai para a direita. Com ele mais à direita, para a
+        // esquerda.
+        let estreita = area(400, 600)
+        let aDireita = Lugar(
+            .pedindoConfirmacao, em: estreita,
+            envio: CGRect(x: 20, y: 150, width: 360, height: 300), altura: comum)
+        #expect(aDireita.etiqueta == CGRect(x: 12, y: 486, width: 360, height: 96))
+        let aEsquerda = Lugar(
+            .pedindoConfirmacao, em: estreita,
+            envio: CGRect(x: 100, y: 150, width: 300, height: 300), altura: comum)
+        #expect(aEsquerda.etiqueta == CGRect(x: 28, y: 486, width: 360, height: 96))
+        for coberto in [aDireita, aEsquerda] {
+            #expect(coberto.envioCoberto && coberto.formato == .inteira)
         }
     }
 
@@ -997,6 +1083,53 @@ struct LugarNoPedidoComBotaoTests {
         #expect(
             Lugar(.pedindoConfirmacao, em: a, envio: largo, botao: colado, altura: doPedido)
                 == naBorda)
+        // Numa área baixa, o pedido sem envio fica no canto e a cabeça encosta no alto do monitor.
+        // Um botão colado nessa borda por fora também não liga o aviso: a folga de 5 pt dele
+        // entraria no monitor por cima da cabeça, que vai de x 1145 a 1379.
+        let baixa = area(1440, 330)
+        var noCantoBaixo = Lugar(.pedindoConfirmacao, em: baixa, altura: comum)
+        #expect(perto(noCantoBaixo.cabeca.minY, 30))
+        #expect(noCantoBaixo.cabeca.minX < 1200 && noCantoBaixo.cabeca.maxX > 1290)
+        noCantoBaixo.dedo = CGPoint(x: 1245, y: 14)
+        let emCima = CGRect(x: 1200, y: -2, width: 90, height: 32)
+        #expect(
+            Lugar(.pedindoConfirmacao, em: baixa, botao: emCima, altura: comum) == noCantoBaixo)
+        // Numa área com 100 pt de altura, o menor rosto não cabe e a cabeça passa da borda de
+        // baixo. Um botão colado nessa borda por fora também não liga o aviso.
+        let rasa = CGRect(x: 0, y: 0, width: 1440, height: 100)
+        let aDireita = CGRect(x: 800, y: 20, width: 500, height: 60)
+        var naRasa = Lugar(.pedindoConfirmacao, em: rasa, envio: aDireita, altura: comum)
+        #expect(naRasa.cabeca.maxY > 100 && naRasa.cabeca.minX < 200 && naRasa.cabeca.maxX > 260)
+        naRasa.dedo = CGPoint(x: 230, y: 115)
+        let embaixo = CGRect(x: 200, y: 100, width: 60, height: 30)
+        #expect(
+            Lugar(.pedindoConfirmacao, em: rasa, envio: aDireita, botao: embaixo, altura: comum)
+                == naRasa)
+        // Um botão fora do monitor, por qualquer lado ou canto, não muda o pedido: ele é o mesmo
+        // de quando o botão não é dado, com o dedo no centro do botão. Vale sem envio, com envio
+        // que deixa lugar ao lado, com envio largo demais e com envio fora do monitor.
+        let largoDemais = CGRect(x: 100, y: 150, width: 1200, height: 500)
+        let botoesFora = [
+            // À esquerda, encostado à direita, em cima e encostado embaixo.
+            CGRect(x: -200, y: 300, width: 90, height: 32),
+            CGRect(x: 1440, y: 300, width: 90, height: 32),
+            CGRect(x: 200, y: -30, width: 90, height: 32),
+            CGRect(x: 200, y: 900, width: 90, height: 32),
+            // Nos quatro cantos, longe o bastante para caber um vão até o envio largo demais.
+            CGRect(x: -400, y: -40, width: 90, height: 32),
+            CGRect(x: 1700, y: -40, width: 90, height: 32),
+            CGRect(x: -400, y: 950, width: 90, height: 32),
+            CGRect(x: 1700, y: 950, width: 90, height: 32),
+        ]
+        for envio in [nil, envio, largoDemais] + fora.map(Optional.some) {
+            for botao in botoesFora {
+                var semEle = Lugar(.pedindoConfirmacao, em: a, envio: envio, altura: doPedido)
+                semEle.dedo = CGPoint(x: botao.midX, y: botao.midY)
+                #expect(
+                    Lugar(.pedindoConfirmacao, em: a, envio: envio, botao: botao, altura: doPedido)
+                        == semEle, "envio \(String(describing: envio)), botão \(botao)")
+            }
+        }
         // Um envio fora do monitor não entra na conta: com botão, o pedido é o mesmo de quando só
         // o botão é dado. Com a folga, o botão largo demais vai de 257 a 1177 e deixa 223 pt do
         // lado mais folgado. O centro dele, em 717, manda ela para a direita. Os números do pedido
@@ -1090,6 +1223,66 @@ struct LugarNoPedidoComBotaoTests {
             botao: CGRect(x: 670, y: 100, width: 100, height: 36), altura: doPedido)
         #expect(lugar.etiqueta == CGRect(x: 1012, y: 582, width: 400, height: 300))
         #expect(lugar.envioCoberto && !lugar.botaoCoberto)
+    }
+
+    @Test("Sem lugar ao lado, ela fica na metade do monitor em que o botão não está")
+    func ladoLongeDoBotao() {
+        let a = area(1440, 900)
+        // O envio com folga vai de 35 a 1345, com o centro em 690. O centro do botão fica em 700,
+        // à esquerda do meio do monitor, que é 720: ela vai para a direita. Se o lado saísse do
+        // centro do envio ou do conjunto, ela iria para a esquerda.
+        let direita = Lugar(
+            .pedindoConfirmacao, em: a, envio: CGRect(x: 40, y: 160, width: 1300, height: 600),
+            botao: CGRect(x: 650, y: 100, width: 100, height: 36), altura: doPedido)
+        #expect(direita.etiqueta == CGRect(x: 1012, y: 582, width: 400, height: 300))
+        #expect(direita.envioCoberto && !direita.botaoCoberto)
+        // O mesmo, espelhado: o envio com folga vai de 95 a 1405, com o centro em 750, e o centro
+        // do botão fica em 740, à direita do meio do monitor.
+        let esquerda = Lugar(
+            .pedindoConfirmacao, em: a, envio: CGRect(x: 100, y: 160, width: 1300, height: 600),
+            botao: CGRect(x: 690, y: 100, width: 100, height: 36), altura: doPedido)
+        #expect(esquerda.etiqueta == CGRect(x: 28, y: 582, width: 400, height: 300))
+        #expect(esquerda.envioCoberto && !esquerda.botaoCoberto)
+    }
+
+    @Test("Por cima do botão sozinho e largo demais, a etiqueta vai até a borda do monitor")
+    func bordaComBotaoSozinho() {
+        // Num monitor de 640 pt de largura, este botão não deixa 230 pt de nenhum lado. Ela fica
+        // na metade em que o centro dele não está, com a etiqueta de 400 pt, e avisa que o
+        // cobre. Se a largura fosse medida até a borda do botão, a etiqueta teria 385 pt. Os
+        // números são os de hoje e mudam com a #190, que muda o pedido com botão largo demais.
+        let a = area(640, 480)
+        let naEsquerda = Lugar(
+            .pedindoConfirmacao, em: a, botao: CGRect(x: 240, y: 200, width: 180, height: 40),
+            altura: doPedido)
+        #expect(naEsquerda.etiqueta == CGRect(x: 28, y: 162, width: 400, height: 300))
+        #expect(naEsquerda.botaoCoberto && !naEsquerda.envioCoberto)
+        #expect(naEsquerda.recorte == nil)
+        let naDireita = Lugar(
+            .pedindoConfirmacao, em: a, botao: CGRect(x: 220, y: 200, width: 180, height: 40),
+            altura: doPedido)
+        #expect(naDireita.etiqueta == CGRect(x: 212, y: 162, width: 400, height: 300))
+        #expect(naDireita.botaoCoberto && !naDireita.envioCoberto)
+        #expect(naDireita.recorte == nil)
+    }
+
+    @Test("O lado sai do centro do envio e do botão, os dois já com a folga de 5 pt")
+    func ladoComAFolga() {
+        let a = area(1440, 900)
+        // O envio com folga vai de 295 a 705, e o botão, de 1095 a 1149. O centro do conjunto fica
+        // em 722, à direita do meio do monitor, e ela vai para a esquerda. Sem a folga do botão,
+        // o centro ficaria em 719,5 e ela iria para a direita.
+        let lugar = Lugar(
+            .pedindoConfirmacao, em: a, envio: CGRect(x: 300, y: 200, width: 400, height: 400),
+            botao: CGRect(x: 1100, y: 150, width: 44, height: 30), altura: doPedido)
+        #expect(lugar.etiqueta == CGRect(x: 28, y: 692, width: 255, height: 190))
+        #expect(!lugar.envioCoberto && !lugar.botaoCoberto)
+        // O mesmo, espelhado: o centro fica em 718, e ela vai para a direita.
+        let espelho = Lugar(
+            .pedindoConfirmacao, em: a, envio: CGRect(x: 740, y: 200, width: 400, height: 400),
+            botao: CGRect(x: 296, y: 150, width: 44, height: 30), altura: doPedido)
+        #expect(espelho.etiqueta == CGRect(x: 1157, y: 692, width: 255, height: 190))
+        #expect(!espelho.envioCoberto && !espelho.botaoCoberto)
     }
 
     @Test(
@@ -1249,7 +1442,8 @@ struct LugarNoPedidoComBotaoTests {
                                 #expect(lugar.recorte == inteiro, "\(nota)")
                             }
                             // Com envio à vista, o botão largo demais não escolhe o lugar: ela
-                            // fica onde ficaria só com o envio.
+                            // fica onde ficaria só com o envio. Vale até a #190, que muda o pedido
+                            // com esse botão.
                             if largo, inteiro != nil {
                                 soComOEnvio += 1
                                 var soOEnvio = Lugar(
@@ -1310,6 +1504,8 @@ struct LugarNoPedidoComBotaoTests {
                 }
             }
         }
+        // As três primeiras contagens valem até a #190, que muda o pedido com botão largo demais
+        // e a etiqueta do envio que o recorte não mostra inteiro.
         #expect(pelaEtiqueta > 0 && pelaCabeca > 0 && semInteira > 0)
         #expect(aEsquerda > 0 && aDireita > 0)
     }
@@ -1346,6 +1542,8 @@ struct LugarNoPedidoComBotaoTests {
                     }
                 }
             }
+            // A igualdade do envio vale até a #190, que muda a etiqueta do envio que o recorte
+            // não mostra inteiro.
             for envio in envios {
                 let visivel = try #require(noMonitor(envio, a))
                 ladoDoEnvio += (envio.midX > a.midX) != (visivel.midX > a.midX) ? 1 : 0
@@ -1389,5 +1587,354 @@ struct LugarNoPedidoComBotaoTests {
             }
         }
         #expect(ladoDoEnvio > 0 && ladoDoBotao > 0)
+    }
+
+    /// Números sorteados com semente fixa: os mesmos casos em toda rodada.
+    private struct Sorteio {
+        var estado: UInt64
+
+        mutating func proximo() -> UInt64 {
+            estado = estado &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+            var z = estado
+            z ^= z >> 33
+            z = z &* 0xff51_afd7_ed55_8ccd
+            z ^= z >> 33
+            return z
+        }
+
+        /// Um número inteiro de `de` a `ate`.
+        mutating func entre(_ de: CGFloat, _ ate: CGFloat) -> CGFloat {
+            de + CGFloat(proximo() % UInt64(max(ate - de, 0) + 1))
+        }
+    }
+
+    /// Onde começa um trecho de `tamanho` pt num eixo do monitor, que vai de `de` a `ate`. Na
+    /// posição 0 ele fica todo antes do monitor, na 1 passa do começo, na 2 fica dentro, na 3
+    /// passa do fim e na 4 fica todo depois. Fora do monitor, um em cada quatro encosta na borda.
+    private func comeco(
+        _ posicao: Int, _ tamanho: CGFloat, _ de: CGFloat, _ ate: CGFloat, _ s: inout Sorteio
+    ) -> CGFloat {
+        let longe = s.entre(0, 3) == 0 ? 0 : s.entre(1, 600)
+        switch posicao {
+        case 0: return de - tamanho - longe
+        case 1: return de - s.entre(1, tamanho - 1)
+        case 2: return s.entre(de, ate - tamanho)
+        case 3: return ate - tamanho + s.entre(1, tamanho - 1)
+        default: return ate + longe
+        }
+    }
+
+    @Test("Em casos sorteados, só conta o que está no monitor, e nada fica coberto sem aviso")
+    func sorteados() {
+        typealias Forma = (largo: Bool, x: Int, y: Int)
+        // O envio e o botão de cada caso: nenhum, ou comum e largo demais em cada uma das 25
+        // posições, que são as 5 de `comeco` na horizontal vezes as 5 na vertical. Assim cada um
+        // fica dentro, passa de cada borda e fica fora por cada lado e por cada canto.
+        var formas: [Forma?] = [nil]
+        for largo in [false, true] {
+            for x in 0..<5 {
+                for y in 0..<5 { formas.append((largo, x, y)) }
+            }
+        }
+        let monitores = telas + [(800, 600), (1920, 1080), (1440, 560)]
+        // O monitor principal e vizinhos à esquerda, em cima, à direita e embaixo dele.
+        let origens: [(CGFloat, CGFloat)] = [(0, 0), (-1920, 0), (0, -1080), (1440, 0), (0, 900)]
+        let alturas: [Lugar.Altura] = [doPedido, comum, alta]
+        let vezes = 40
+        var s = Sorteio(estado: 136)
+        var casos = 0
+        var foraDaForma = 0
+        var erros = 0
+        var primeiro = ""
+        // Por onde os casos passam: botão coberto, envio coberto, pedido no canto, ela no vão
+        // entre o envio e o botão e os formatos da etiqueta.
+        var cobertos = 0
+        var enviosCobertos = 0
+        var noCanto = 0
+        var noVao = 0
+        var formatos: Set<FormatoDaEtiqueta> = []
+        for doEnvio in formas {
+            for doBotao in formas {
+                for _ in 0..<vezes {
+                    let (largura, alto) = monitores[Int(s.entre(0, CGFloat(monitores.count - 1)))]
+                    let origem = origens[Int(s.entre(0, CGFloat(origens.count - 1)))]
+                    let a = CGRect(
+                        x: origem.0, y: origem.1 + 30, width: largura, height: alto - 30)
+                    let altura = alturas[Int(s.entre(0, CGFloat(alturas.count - 1)))]
+                    func sorteia(
+                        _ forma: Forma?, _ larguras: (CGFloat, CGFloat), _ altos: (CGFloat, CGFloat)
+                    ) -> CGRect? {
+                        guard let forma else { return nil }
+                        // Dentro do monitor, o largo demais deixa menos de 270 pt de cada lado.
+                        let larga =
+                            forma.largo
+                            ? a.width - s.entre(10, 260) : s.entre(larguras.0, larguras.1)
+                        let alta = s.entre(altos.0, altos.1)
+                        let r = CGRect(
+                            x: comeco(forma.x, larga, a.minX, a.maxX, &s),
+                            y: comeco(forma.y, alta, a.minY, a.maxY, &s), width: larga,
+                            height: alta)
+                        // O sorteio deu a forma pedida: fora, dentro ou passando da borda.
+                        let fora = forma.x % 4 == 0 || forma.y % 4 == 0
+                        let todoDentro = forma.x == 2 && forma.y == 2
+                        if (noMonitor(r, a) == nil) != fora || dentro(r, a) != todoDentro {
+                            foraDaForma += 1
+                        }
+                        return r
+                    }
+                    let envio = sorteia(
+                        doEnvio, ((0.2 * largura).rounded(), (0.5 * largura).rounded()),
+                        ((0.2 * alto).rounded(), (0.8 * alto).rounded()))
+                    let botao = sorteia(doBotao, (60, 200), (24, 60))
+                    let lugar = Lugar(
+                        .pedindoConfirmacao, em: a, envio: envio, botao: botao, altura: altura)
+                    var erro: String? = nil
+
+                    // A regra: o pedido é o mesmo de quando só a parte que está no monitor é
+                    // dada, com o dedo no centro do botão inteiro. Para o envio cortado pela borda,
+                    // vale até a #190, que muda a etiqueta do envio que o recorte não mostra
+                    // inteiro.
+                    var soOVisivel = Lugar(
+                        .pedindoConfirmacao, em: a, envio: envio.flatMap { noMonitor($0, a) },
+                        botao: botao.flatMap { noMonitor($0, a) }, altura: altura)
+                    soOVisivel.dedo = botao.map { CGPoint(x: $0.midX, y: $0.midY) }
+                    if lugar != soOVisivel {
+                        erro = "difere do pedido só com o que está no monitor"
+                    }
+
+                    // O resultado: o aviso do botão diz o que ela e a etiqueta cobrem da parte
+                    // dele que está no monitor, e só um botão largo demais fica coberto.
+                    let livre = botao.flatMap { comFolga($0, a) }
+                    let cobre =
+                        livre.map { cruza(lugar.etiqueta, $0) || cruza(lugar.cabeca, $0) } ?? false
+                    if lugar.botaoCoberto != cobre { erro = "o aviso do botão não diz a verdade" }
+                    if let livre, cobre, max(livre.minX - a.minX, a.maxX - livre.maxX) - 40 >= 230 {
+                        erro = "um botão que deixa lugar ao lado ficou coberto"
+                    }
+                    // O recorte fica dentro do monitor e livre. Sem o aviso do envio coberto, ele
+                    // é todo o envio que está no monitor. Com o aviso, a etiqueta vai inteira.
+                    let inteiro = envio.flatMap { comFolga($0, a) }
+                    if let recorte = lugar.recorte,
+                        !dentro(recorte, a) || cruza(lugar.etiqueta, recorte)
+                            || cruza(lugar.cabeca, recorte)
+                    {
+                        erro = "o recorte saiu do monitor ou ficou coberto"
+                    }
+                    if !lugar.envioCoberto, lugar.recorte != inteiro {
+                        erro = "sem o aviso, o recorte não é o envio que está no monitor"
+                    }
+                    if lugar.envioCoberto, lugar.formato != .inteira {
+                        erro = "o envio ficou coberto sem a etiqueta inteira"
+                    }
+                    // O aviso do envio diz se ela ou a etiqueta cobrem o envio que está no
+                    // monitor. O recorte que sobra é parte desse envio, com a mesma altura.
+                    let cobreOEnvio =
+                        inteiro.map { cruza(lugar.etiqueta, $0) || cruza(lugar.cabeca, $0) }
+                        ?? false
+                    if lugar.envioCoberto != cobreOEnvio {
+                        erro = "o aviso do envio não diz a verdade"
+                    }
+                    if lugar.envioCoberto, let recorte = lugar.recorte, let inteiro,
+                        recorte.minX < inteiro.minX - 1e-9 || recorte.maxX > inteiro.maxX + 1e-9
+                            || recorte.minY != inteiro.minY || recorte.height != inteiro.height
+                    {
+                        erro = "o recorte que sobrou não é parte do envio"
+                    }
+                    if !dentro(lugar.etiqueta, a) || lugar.cabeca.minX < a.minX
+                        || lugar.cabeca.maxX > a.maxX || lugar.cabeca.minY < a.minY
+                    {
+                        erro = "ela ou a etiqueta saíram do monitor"
+                    }
+                    // O Dock e o alvo do passo não entram no pedido. Aqui eles ficam embaixo da
+                    // etiqueta e da cabeça, ao contrário, ou o Dock no pé do monitor com o alvo no
+                    // canto de cima. Só quando o pedido vai para o canto, sem nada para deixar
+                    // livre, o Dock conta, como nos outros estados.
+                    let (doca, alvo): (CGRect, CGRect) =
+                        switch casos % 3 {
+                        case 0: (lugar.etiqueta, lugar.cabeca)
+                        case 1: (lugar.cabeca, lugar.etiqueta)
+                        default:
+                            (
+                                CGRect(x: a.minX, y: a.maxY - 70, width: a.width, height: 62),
+                                CGRect(x: a.minX, y: a.minY, width: 300, height: 200)
+                            )
+                        }
+                    let comOsDois = Lugar(
+                        .pedindoConfirmacao, em: a, doca: doca, alvo: alvo, envio: envio,
+                        botao: botao, altura: altura)
+                    var semOsDois = lugar
+                    if inteiro == nil, livre == nil {
+                        semOsDois = Lugar(.concluido, em: a, doca: doca, altura: altura)
+                        semOsDois.dedo = lugar.dedo
+                    }
+                    if comOsDois != semOsDois {
+                        erro = "o Dock ou o alvo do passo mudaram o pedido"
+                    }
+
+                    casos += 1
+                    cobertos += cobre ? 1 : 0
+                    enviosCobertos += lugar.envioCoberto ? 1 : 0
+                    noCanto += inteiro == nil && livre == nil ? 1 : 0
+                    if let inteiro, let livre {
+                        let (de, ate) = (lugar.etiqueta.minX, lugar.etiqueta.maxX)
+                        let entre =
+                            (livre.maxX <= de && ate <= inteiro.minX)
+                            || (inteiro.maxX <= de && ate <= livre.minX)
+                        noVao += entre ? 1 : 0
+                    }
+                    formatos.insert(lugar.formato)
+                    if let erro {
+                        erros += 1
+                        if primeiro.isEmpty {
+                            primeiro =
+                                "\(erro): monitor \(a), envio \(String(describing: envio)), "
+                                + "botão \(String(describing: botao)): \(lugar)"
+                        }
+                    }
+                }
+            }
+        }
+        #expect(casos == formas.count * formas.count * vezes && foraDaForma == 0)
+        #expect(erros == 0, "\(erros) de \(casos) casos. O primeiro: \(primeiro)")
+        #expect(cobertos > 0 && enviosCobertos > 0 && noCanto > 0 && noVao > 0)
+        #expect(formatos.count == 3)
+    }
+}
+
+@Suite("Lugar num monitor fora da origem")
+struct LugarForaDaOrigemTests {
+    /// Verdadeiro se `la` é `aqui` deslocado de `dx` e `dy`.
+    private func deslocado(_ la: Lugar, _ aqui: Lugar, _ dx: CGFloat, _ dy: CGFloat) -> Bool {
+        func ponto(_ p: CGPoint?, _ q: CGPoint?) -> Bool {
+            guard let p, let q else { return p == nil && q == nil }
+            return perto(p.x, q.x + dx) && perto(p.y, q.y + dy)
+        }
+        func caixa(_ r: CGRect?, _ s: CGRect?) -> Bool {
+            guard let r, let s else { return r == nil && s == nil }
+            return perto(
+                r, CGRect(x: s.minX + dx, y: s.minY + dy, width: s.width, height: s.height))
+        }
+        return ponto(la.rosto, aqui.rosto) && perto(la.tamanho, aqui.tamanho)
+            && caixa(la.etiqueta, aqui.etiqueta) && la.formato == aqui.formato
+            && caixa(la.recorte, aqui.recorte) && ponto(la.dedo, aqui.dedo)
+            && la.envioCoberto == aqui.envioCoberto && la.botaoCoberto == aqui.botaoCoberto
+    }
+
+    @Test("Num monitor vizinho, o lugar é o mesmo do monitor principal, deslocado junto com ele")
+    func monitorVizinho() {
+        // Monitores à direita, à esquerda, embaixo e em cima do principal, e dois na diagonal.
+        let vizinhos: [(CGFloat, CGFloat)] = [
+            (1440, 0), (-1280, 0), (0, 900), (0, -1080), (-1920, -180), (1440, 330),
+        ]
+        typealias Caso = (doca: CGRect?, alvo: CGRect?, envio: CGRect?, botao: CGRect?)
+        var casos: [Caso] = [(nil, nil, nil, nil)]
+        // O Dock de `comDock` e os alvos de `comAlvo`, sem Dock e com ele.
+        for (_, x, largura, _, _) in comDock {
+            casos.append((CGRect(x: x, y: 830, width: largura, height: 62), nil, nil, nil))
+        }
+        let noMeio = CGRect(x: 420, y: 830, width: 600, height: 62)
+        for (x, y, largura, altura, _, _) in comAlvo {
+            let alvo = CGRect(x: x, y: y, width: largura, height: altura)
+            casos.append((nil, alvo, nil, nil))
+            casos.append((noMeio, alvo, nil, nil))
+        }
+        let pedidos: [(CGRect?, CGRect?)] = [
+            // Ao lado do envio, de cada lado, e com a cabeça encolhida.
+            (CGRect(x: 634, y: 140, width: 749, height: 450), nil),
+            (CGRect(x: 58, y: 140, width: 749, height: 450), nil),
+            (CGRect(x: 300, y: 140, width: 1100, height: 500), nil),
+            // Por cima do envio, à direita e à esquerda.
+            (CGRect(x: 40, y: 160, width: 1360, height: 600), nil),
+            (CGRect(x: 100, y: 160, width: 1340, height: 600), nil),
+            // Com botão: ao lado dos dois, no vão, por cima do envio longe do botão, de cada
+            // lado, e com o botão largo demais.
+            (
+                CGRect(x: 700, y: 200, width: 600, height: 400),
+                CGRect(x: 300, y: 150, width: 90, height: 30)
+            ),
+            (
+                CGRect(x: 700, y: 200, width: 600, height: 500),
+                CGRect(x: 40, y: 60, width: 90, height: 32)
+            ),
+            (
+                CGRect(x: 40, y: 160, width: 1360, height: 600),
+                CGRect(x: 1280, y: 700, width: 100, height: 36)
+            ),
+            (
+                CGRect(x: 40, y: 160, width: 1360, height: 600),
+                CGRect(x: 60, y: 100, width: 90, height: 32)
+            ),
+            (
+                CGRect(x: 1000, y: 100, width: 400, height: 350),
+                CGRect(x: 262, y: 600, width: 910, height: 44)
+            ),
+            // Só com o botão, comum e largo demais.
+            (nil, CGRect(x: 800, y: 500, width: 90, height: 32)),
+            (nil, CGRect(x: 262, y: 600, width: 910, height: 36)),
+            // Com parte fora do monitor e com um dos dois todo fora.
+            (
+                CGRect(x: -400, y: 200, width: 700, height: 300),
+                CGRect(x: 1390, y: 400, width: 200, height: 36)
+            ),
+            (
+                CGRect(x: 700, y: 200, width: 600, height: 400),
+                CGRect(x: -200, y: 300, width: 90, height: 32)
+            ),
+            (
+                CGRect(x: 1500, y: 100, width: 400, height: 300),
+                CGRect(x: 800, y: 500, width: 90, height: 32)
+            ),
+        ]
+        for (envio, botao) in pedidos { casos.append((nil, nil, envio, botao)) }
+        var vistos = 0
+        var erros = 0
+        var primeiro = ""
+        for (largura, alto) in telas {
+            let a = area(largura, alto)
+            // Os casos são escritos para 1440 por 900. Nos outros monitores, encolhem na mesma
+            // proporção, em múltiplos de meio ponto.
+            func naTela(_ r: CGRect) -> CGRect {
+                func meio(_ v: CGFloat, _ f: CGFloat) -> CGFloat { (2 * v * f).rounded() / 2 }
+                let (fx, fy) = (largura / 1440, alto / 900)
+                return CGRect(
+                    x: meio(r.minX, fx), y: meio(r.minY, fy), width: meio(r.width, fx),
+                    height: meio(r.height, fy))
+            }
+            for expressao in Expressao.allCases {
+                for caso in casos {
+                    let (doca, alvo) = (caso.doca.map(naTela), caso.alvo.map(naTela))
+                    let (envio, botao) = (caso.envio.map(naTela), caso.botao.map(naTela))
+                    for altura in [comum, doPedido] as [Lugar.Altura] {
+                        let aqui = Lugar(
+                            expressao, em: a, doca: doca, alvo: alvo, envio: envio, botao: botao,
+                            altura: altura)
+                        for (dx, dy) in vizinhos {
+                            func anda(_ r: CGRect) -> CGRect {
+                                CGRect(
+                                    x: r.minX + dx, y: r.minY + dy, width: r.width,
+                                    height: r.height)
+                            }
+                            let la = Lugar(
+                                expressao, em: anda(a), doca: doca.map(anda), alvo: alvo.map(anda),
+                                envio: envio.map(anda), botao: botao.map(anda), altura: altura)
+                            vistos += 1
+                            if !deslocado(la, aqui, dx, dy) {
+                                erros += 1
+                                if primeiro.isEmpty {
+                                    let dados = [doca, alvo, envio, botao].map {
+                                        String(describing: $0)
+                                    }
+                                    primeiro =
+                                        "\(expressao) em \(anda(a)), Dock, alvo, envio e botão "
+                                        + "\(dados): \(la). No principal: \(aqui)"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        #expect(casos.count == 58 && vistos == 5 * 12 * 58 * 2 * 6)
+        #expect(erros == 0, "\(erros) de \(vistos) casos. O primeiro: \(primeiro)")
     }
 }
