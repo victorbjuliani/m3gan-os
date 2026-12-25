@@ -425,6 +425,39 @@
             #expect(vista.pintor.desenhos == 1)
         }
 
+        @Test("Sem a troca do teste, a resposta é da placa: o comando nunca enviado não terminou")
+        func respostaDaPlaca() throws {
+            let vista = try Self.vista()
+            // A resposta que o app usa lê o estado que a placa dá ao comando. Um comando que
+            // nunca foi enviado não chega à placa, e a resposta não pode ser que ele terminou bem.
+            let parado = try #require(
+                vista.pintor.aparelho.makeCommandQueue()?.makeCommandBuffer())
+            #expect(!vista.terminou(parado))
+        }
+
+        @Test("A vista entrega o quadro e volta sem esperar a placa terminar o comando")
+        func semEsperarAPlaca() throws {
+            let janela = Self.janela()
+            let vista = try Self.vista()
+            let voltou = DispatchSemaphore(value: 0)
+            let livre = DispatchSemaphore(value: 0)
+            // A placa pergunta de uma thread dela, quando termina o comando. A resposta espera a
+            // vista voltar do desenho, por até 5 s, e só avisa o teste se a encontrou de volta.
+            vista.terminou = { _ in
+                if voltou.wait(timeout: .now() + 5) == .success {
+                    // O sinal fica para o comando seguinte, se a entrada desenhar mais de um.
+                    voltou.signal()
+                    livre.signal()
+                }
+                return true
+            }
+            janela.contentView?.addSubview(vista)
+            voltou.signal()
+            // Se a vista esperasse a placa terminar, a thread da tela estaria presa enquanto a
+            // resposta espera por ela: o prazo da resposta acabaria, e este aviso não viria.
+            #expect(livre.wait(timeout: .now() + 20) == .success)
+        }
+
         @Test(
             "O erro de um quadro que já deu lugar a outro não desfaz o quadro novo",
             .timeLimit(.minutes(1)))
