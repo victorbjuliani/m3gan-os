@@ -997,6 +997,26 @@ struct LugarNoPedidoComBotaoTests {
         #expect(
             Lugar(.pedindoConfirmacao, em: a, envio: largo, botao: colado, altura: doPedido)
                 == naBorda)
+        // Um envio fora do monitor não entra na conta: com botão, o pedido é o mesmo de quando só
+        // o botão é dado. Com a folga, o botão largo demais vai de 257 a 1177 e deixa 223 pt do
+        // lado mais folgado. O centro dele, em 717, manda ela para a direita. Do botão comum, à
+        // direita, ela foge para a esquerda.
+        let botaoLargo = CGRect(x: 262, y: 500, width: 910, height: 36)
+        let soOLargo = Lugar(.pedindoConfirmacao, em: a, botao: botaoLargo, altura: doPedido)
+        #expect(soOLargo.etiqueta == CGRect(x: 1012, y: 582, width: 400, height: 300))
+        #expect(perto(soOLargo.cabeca.minX, 1044) && perto(soOLargo.cabeca.minY, 46))
+        #expect(soOLargo.recorte == nil && soOLargo.dedo == CGPoint(x: 717, y: 518))
+        let botaoComum = CGRect(x: 1200, y: 500, width: 90, height: 32)
+        let soOComum = Lugar(.pedindoConfirmacao, em: a, botao: botaoComum, altura: doPedido)
+        #expect(soOComum.etiqueta == CGRect(x: 28, y: 582, width: 400, height: 300))
+        #expect(soOComum.recorte == nil && soOComum.dedo == CGPoint(x: 1245, y: 516))
+        for envio in fora {
+            for (botao, soOBotao) in [(botaoLargo, soOLargo), (botaoComum, soOComum)] {
+                #expect(
+                    Lugar(.pedindoConfirmacao, em: a, envio: envio, botao: botao, altura: doPedido)
+                        == soOBotao, "envio \(envio), botão \(botao)")
+            }
+        }
     }
 
     @Test("Com o botão longe do envio, ela fica no vão entre os dois e não cobre nenhum")
