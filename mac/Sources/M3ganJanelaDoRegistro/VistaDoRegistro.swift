@@ -23,7 +23,7 @@
 
     /// O desenho da janela do registro. O que ela diz e faz vem de `JanelaDoRegistro`.
     public struct VistaDoRegistro: View {
-        public enum Salvou: Sendable { case em(String), falhou, desistiu }
+        public enum Salvou: Equatable, Sendable { case em(String), falhou, desistiu }
 
         enum Resposta { case sim, nao }
         enum Foco: Hashable { case faixa, titulo, busca, nao, pede }
