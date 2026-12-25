@@ -42,10 +42,14 @@ public struct Total: Equatable, Sendable {
     public var passos: Int
     public var duracao: TimeInterval
     public var custo: Int?
+    /// Quantos pedidos estão sem custo conhecido. `nil` quando nem isso se sabe.
+    public var semCusto: Int?
 
-    public init(mes: String, pedidos: Int, passos: Int, duracao: TimeInterval, custo: Int?) {
+    public init(
+        mes: String, pedidos: Int, passos: Int, duracao: TimeInterval, custo: Int?, semCusto: Int?
+    ) {
         (self.mes, self.pedidos, self.passos) = (mes, pedidos, passos)
-        (self.duracao, self.custo) = (duracao, custo)
+        (self.duracao, self.custo, self.semCusto) = (duracao, custo, semCusto)
     }
 }
 
@@ -54,22 +58,33 @@ public struct Registro: Equatable, Sendable {
     public var pedidos: [Pedido]
     public var totais: [Total]
     public var pausado: Bool
+    /// A pausa que não foi gravada acaba quando o app fecha.
+    public var pausaSoAteFechar: Bool
     /// Em dias.
     public var prazo: Int
     /// Falso até a pessoa dizer, na primeira vez, se quer guardar os pedidos.
     public var respondeu: Bool
     /// Quantas gravações falharam desde que o app abriu.
     public var falhas: Int
+    /// Quantos pedidos e totais do arquivo não deu para ler.
+    public var ilegiveis: Int
 
     public init(
-        pedidos: [Pedido], totais: [Total], pausado: Bool, prazo: Int, respondeu: Bool, falhas: Int
+        pedidos: [Pedido], totais: [Total], pausado: Bool, pausaSoAteFechar: Bool = false,
+        prazo: Int, respondeu: Bool, falhas: Int, ilegiveis: Int = 0
     ) {
         (self.pedidos, self.totais, self.pausado) = (pedidos, totais, pausado)
-        (self.prazo, self.respondeu, self.falhas) = (prazo, respondeu, falhas)
+        (self.pausaSoAteFechar, self.prazo, self.respondeu) = (pausaSoAteFechar, prazo, respondeu)
+        (self.falhas, self.ilegiveis) = (falhas, ilegiveis)
     }
 }
 
 public struct VersaoMaisNova: Error {
+    public init() {}
+}
+
+/// Os pedidos não são mais os que a pessoa viu, e nada foi apagado.
+public struct Mudou: Error {
     public init() {}
 }
 
@@ -81,13 +96,15 @@ public protocol GuardaDoRegistro: Sendable {
     func responder(guardar: Bool) async throws
     /// Apagar um pedido que já não existe não é erro.
     func apagar(_ id: Int64) async throws
-    func apagarTudo() async throws
+    /// `vistos` são todos os pedidos que a pessoa viu. Lança `Mudou` se não forem mais os mesmos.
+    func apagarTudo(vistos: [Int64]) async throws
     /// O registro inteiro, em JSON.
     func exportar() async throws -> String
     /// Mesmo se a gravação falhar, o registro fica pausado até o app fechar.
     func pausar() async throws
     /// Se a gravação falhar, o registro continua pausado.
     func voltarAGuardar() async throws
-    /// Os pedidos vencidos com o prazo novo são apagados na hora.
-    func mudarPrazo(dias: Int) async throws
+    /// Os pedidos vencidos com o prazo novo são apagados na hora. `vistos` são eles, como em
+    /// `apagarTudo`.
+    func mudarPrazo(dias: Int, vistos: [Int64]) async throws
 }

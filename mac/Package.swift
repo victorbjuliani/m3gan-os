@@ -34,6 +34,11 @@ let package = Package(
         // O que a janela do registro mostra e faz, sem tela.
         .target(name: "M3ganRegistro"),
         .testTarget(name: "M3ganRegistroTests", dependencies: ["M3ganRegistro"]),
+        // O registro em disco, para ela e para o app.
+        .target(name: "M3ganRegistroNoDisco", dependencies: ["M3ganNucleo", "M3ganRegistro"]),
+        .testTarget(
+            name: "M3ganRegistroNoDiscoTests",
+            dependencies: ["M3ganRegistroNoDisco", "M3ganNucleo", "M3ganRegistro"]),
         // O desenho dela. No Linux, os arquivos ficam vazios.
         .target(name: "M3ganJanelaDoRegistro", dependencies: ["M3ganRegistro", "M3ganPresenca"]),
         .testTarget(
@@ -46,6 +51,7 @@ let package = Package(
         .target(name: "M3ganVisual", dependencies: ["M3ganPresenca"]),
         .testTarget(name: "M3ganVisualTests", dependencies: ["M3ganVisual", "M3ganPresenca"]),
         // O app. Por enquanto, só abre as janelas.
-        .executableTarget(name: "M3gan", dependencies: ["M3ganVisual", "M3ganPresenca"]),
+        .executableTarget(
+            name: "M3gan", dependencies: ["M3ganVisual", "M3ganPresenca", "M3ganRegistroNoDisco"]),
     ]
 )

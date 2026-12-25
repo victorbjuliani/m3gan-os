@@ -60,13 +60,13 @@
         func apagar(_ id: Int64) async throws {
             try muda("apagar \(id)") { $0.pedidos.removeAll { $0.id == id } }
         }
-        func apagarTudo() async throws {
+        func apagarTudo(vistos: [Int64]) async throws {
             try muda("apagar tudo") { ($0.pedidos, $0.totais) = ([], []) }
         }
         func exportar() async throws -> String { "{}" }
         func pausar() async throws { try muda("pausar") { $0.pausado = true } }
         func voltarAGuardar() async throws { try muda("voltar") { $0.pausado = false } }
-        func mudarPrazo(dias: Int) async throws { try muda("prazo \(dias)") { $0.prazo = dias } }
+        func mudarPrazo(dias: Int, vistos: [Int64]) async throws { try muda("prazo \(dias)") { $0.prazo = dias } }
 
         static let agora = Date(timeIntervalSince1970: 1_798_113_600)  // 24/12/2026, 9h em São Paulo
 
@@ -111,9 +111,9 @@
                         .semConfirmacao, 3, 22.4, 6_400, origem: .texto),
                 ],
                 totais: [
-                    Total(mes: "2026-09", pedidos: 30, passos: 100, duracao: 1000, custo: 210_000),
-                    Total(mes: "2026-09", pedidos: 11, passos: 18, duracao: 80, custo: nil),
-                    Total(mes: "2026-08", pedidos: 26, passos: 73, duracao: 660, custo: 140_000),
+                    Total(mes: "2026-09", pedidos: 30, passos: 100, duracao: 1000, custo: 210_000, semCusto: 0),
+                    Total(mes: "2026-09", pedidos: 11, passos: 18, duracao: 80, custo: nil, semCusto: 11),
+                    Total(mes: "2026-08", pedidos: 26, passos: 73, duracao: 660, custo: 140_000, semCusto: 0),
                 ], pausado: pausado, prazo: 90, respondeu: true, falhas: falhas)
         }
 

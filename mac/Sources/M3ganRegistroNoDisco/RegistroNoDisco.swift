@@ -1,0 +1,180 @@
+import Foundation
+import M3ganNucleo
+import M3ganRegistro
+
+#if canImport(AppKit)
+    import AppKit
+#endif
+
+/// O registro neste Mac: a janela lê e manda por aqui, e quem recebe um pedido da pessoa o anota aqui.
+/// Sem conseguir abrir o arquivo, a assistente funciona do mesmo jeito, e nada é guardado.
+///
+/// Fique com um só no app inteiro. O arquivo não abre duas vezes.
+@MainActor
+public final class RegistroNoDisco: GuardaDoRegistro {
+    private let pasta: String
+    private let nomeDoApp: @Sendable (String) -> String?
+    private var aberto: Ponte.Registro?
+    private var abrindo: Task<Ponte.Registro, any Error>?
+    private var fechado = false
+
+    /// `pasta` é a pasta de dados do app e já existe. `nomeDoApp` diz como o Mac chama o app com este
+    /// identificador, ou `nil` se ele não estiver instalado.
+    public init(
+        pasta: String, nomeDoApp: @escaping @Sendable (String) -> String? = RegistroNoDisco.nome
+    ) {
+        (self.pasta, self.nomeDoApp) = (pasta, nomeDoApp)
+    }
+
+    /// Chame quando o app abre, para os pedidos já serem anotados sem ninguém abrir a janela.
+    public func inicia() async { _ = try? await abre() }
+
+    /// Chame na hora em que a pessoa faz o pedido, e passe o que voltar à tarefa ou ao comando. Não
+    /// espera o disco: se o arquivo não estiver aberto, volta `nil`, e o pedido segue sem registro.
+    public func anota(_ meio: Meio, quando: Date = Date()) -> Anotacao? {
+        try? aberto?.anotar(meio: meio, quando: quando)
+    }
+
+    /// Chame antes de o app sair, depois de cancelar as tarefas. O registro já fecha aqui, e a tarefa
+    /// que volta acaba quando o que falta está gravado, ou depois de `limite`, para o app sempre
+    /// conseguir sair. Ela não passa pela thread da tela, que pode estar esperando por ela.
+    public func fecha(limite: Duration = .seconds(5)) -> Task<Void, Never> {
+        let ultimo = aberto
+        (aberto, fechado) = (nil, true)
+        return Task.detached {
+            // Um arquivo que ainda abre não tem pedido nenhum para gravar.
+            guard let ultimo else { return }
+            let (fins, fim) = AsyncStream.makeStream(of: Void.self)
+            // Soltar o registro também espera o disco, e quem solta é esta tarefa.
+            Task.detached {
+                try? await ultimo.esvaziar()
+                fim.yield()
+            }
+            let relogio = Task {
+                try? await Task.sleep(for: limite)
+                fim.yield()
+            }
+            for await _ in fins { break }
+            relogio.cancel()
+        }
+    }
+
+    /// Só uma abertura por vez. A que falha é tentada de novo na próxima vez.
+    private func abre() async throws -> Ponte.Registro {
+        if fechado { throw ErroRegistro.SemAcesso }
+        if let aberto { return aberto }
+        let pasta = pasta
+        let abertura = abrindo ?? Task { try await Ponte.Registro.abrir(pasta: pasta) }
+        abrindo = abertura
+        defer { if abrindo == abertura { abrindo = nil } }
+        let novo = try await traduz { try await abertura.value }
+        if !fechado { aberto = novo }
+        return novo
+    }
+
+    /// Os erros que a janela distingue.
+    private func traduz<T: Sendable>(_ ordem: () async throws -> T) async throws -> T {
+        do { return try await ordem() } catch ErroRegistro.VersaoMaisNova {
+            throw VersaoMaisNova()
+        } catch ErroRegistro.Mudou {
+            throw Mudou()
+        }
+    }
+
+    public func ler() async throws -> M3ganRegistro.Registro {
+        let lido = try await abre().ler()
+        // Procurar um app instalado pode demorar, e muitos pedidos são do mesmo.
+        let nomeDoApp = nomeDoApp
+        let ids = Set(lido.interacoes.flatMap(\.dados.apps))
+        let nomes = await Task.detached {
+            Dictionary(uniqueKeysWithValues: ids.map { ($0, nomeDoApp($0) ?? $0) })
+        }.value
+        return M3ganRegistro.Registro(
+            pedidos: lido.interacoes.map { Pedido($0, nomes: nomes) },
+            totais: lido.totais.map(M3ganRegistro.Total.init),
+            pausado: lido.ajustes.pausado, pausaSoAteFechar: lido.ajustes.pausaSoAteFechar,
+            prazo: Int(lido.ajustes.prazoEmDias), respondeu: lido.ajustes.respondeu,
+            falhas: Int(clamping: lido.falhas), ilegiveis: Int(clamping: lido.ilegiveis))
+    }
+
+    public func responder(guardar: Bool) async throws { try await abre().responder(guardar: guardar) }
+    public func apagar(_ id: Int64) async throws { _ = try await abre().apagar(id: id) }
+    public func apagarTudo(vistos: [Int64]) async throws {
+        try await traduz { try await abre().apagarTudo(vistos: vistos) }
+    }
+    public func exportar() async throws -> String { try await abre().exportar() }
+    public func pausar() async throws { try await abre().pausar() }
+    public func voltarAGuardar() async throws { try await abre().voltarAGuardar() }
+    public func mudarPrazo(dias: Int, vistos: [Int64]) async throws {
+        guard let dias = UInt16(exactly: dias) else { throw ErroRegistro.Falhou }
+        try await traduz { try await abre().mudarPrazo(dias: dias, vistos: vistos) }
+    }
+
+    /// Como o Finder mostra o app.
+    public nonisolated static func nome(_ identificador: String) -> String? {
+        #if canImport(AppKit)
+            guard
+                let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: identificador)
+            else { return nil }
+            let nome = FileManager.default.displayName(atPath: app.path)
+            return nome.hasSuffix(".app") ? String(nome.dropLast(4)) : nome
+        #else
+            return nil
+        #endif
+    }
+
+    /// A pasta de dados do app, criada só para o usuário do Mac.
+    public nonisolated static func pastaDoApp() throws -> String {
+        let dados = try FileManager.default.url(
+            for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+        let pasta = dados.appendingPathComponent("M3gan OS", isDirectory: true)
+        try FileManager.default.createDirectory(
+            at: pasta, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        return pasta.path
+    }
+}
+
+extension Pedido {
+    fileprivate init(_ um: Interacao, nomes: [String: String]) {
+        self.init(
+            id: um.id, quando: um.dados.quando, origem: Origem(um.origem), texto: um.pedido,
+            apps: um.dados.apps.map { nomes[$0] ?? $0 }, passos: Int(um.dados.passos),
+            resultado: Resultado(um.dados.resultado), duracao: um.dados.duracao,
+            custo: um.dados.custoEmMicrodolares.map(Int.init), leuDeFora: um.dados.leuDeFora,
+            corrige: um.corrige, nota: um.avaliacao.map { $0 == .boa ? .boa : .ruim },
+            trabalho: um.trabalho)
+    }
+}
+
+extension Pedido.Origem {
+    fileprivate init(_ origem: Ponte.Origem) {
+        self =
+            switch origem {
+            case .voz: .voz
+            case .texto: .texto
+            case .outroPrograma: .outroPrograma
+            }
+    }
+}
+
+extension Pedido.Resultado {
+    fileprivate init(_ resultado: Ponte.Resultado) {
+        self =
+            switch resultado {
+            case .concluido: .concluido
+            case .semConfirmacao: .semConfirmacao
+            case .parado: .parado
+            case .recusado: .recusado
+            case .travou: .travou
+            }
+    }
+}
+
+extension M3ganRegistro.Total {
+    fileprivate init(_ um: Ponte.Total) {
+        self.init(
+            mes: um.mes, pedidos: Int(um.quantidade), passos: Int(um.passos),
+            duracao: TimeInterval(um.duracaoEmMs) / 1000, custo: um.custoEmMicrodolares.map(Int.init),
+            semCusto: um.semCusto.map(Int.init))
+    }
+}

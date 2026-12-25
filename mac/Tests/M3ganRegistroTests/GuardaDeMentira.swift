@@ -14,6 +14,9 @@ actor GuardaDeMentira: GuardaDoRegistro {
     private(set) var feitos: [String] = []
     /// Roda uma vez, na próxima leitura, como um pedido que entra enquanto a pessoa pensa.
     private var antesDeLer: (@Sendable (inout Registro) -> Void)?
+    /// Roda uma vez, entre a leitura e a ordem.
+    private var antesDeMudar: (@Sendable (inout Registro) -> Void)?
+    private var quebraDepois = false
     private var presa: CheckedContinuation<Void, Never>?
     private var prender = false
     private var prenderLeitura = false
@@ -24,6 +27,8 @@ actor GuardaDeMentira: GuardaDoRegistro {
     func quebra(aoLer erro: (any Error)?) { falhaAoLer = erro }
     func quebra(aoMudar: Bool) { falhaAoMudar = aoMudar }
     func naProximaLeitura(_ muda: @escaping @Sendable (inout Registro) -> Void) { antesDeLer = muda }
+    func naProximaOrdem(_ muda: @escaping @Sendable (inout Registro) -> Void) { antesDeMudar = muda }
+    func quebraDepoisDaOrdem() { quebraDepois = true }
     func prende() { prender = true }
     func prendeLeitura() { prenderLeitura = true }
     /// O que já está preso continua, e o que vier depois passa.
@@ -68,8 +73,19 @@ actor GuardaDeMentira: GuardaDoRegistro {
     func apagar(_ id: Int64) async throws {
         try await muda("apagar \(id)") { $0.pedidos.removeAll { $0.id == id } }
     }
-    func apagarTudo() async throws {
-        try await muda("apagar tudo") { ($0.pedidos, $0.totais) = ([], []) }
+    /// Como a de verdade, confere o que a pessoa viu na hora de apagar.
+    private func confere(_ vistos: [Int64], some: (Pedido) -> Bool) throws {
+        antesDeMudar?(&registro)
+        antesDeMudar = nil
+        if quebraDepois { falhaAoLer = Quebrou() }
+        let somem = registro.pedidos.filter(some).map(\.id)
+        if Set(vistos) != Set(somem) { throw Mudou() }
+    }
+    func apagarTudo(vistos: [Int64]) async throws {
+        try confere(vistos) { _ in true }
+        try await muda("apagar tudo") {
+            ($0.pedidos, $0.totais, $0.ilegiveis) = ([], [], 0)
+        }
     }
     func exportar() async throws -> String {
         if falhaAoMudar { throw Quebrou() }
@@ -77,12 +93,13 @@ actor GuardaDeMentira: GuardaDoRegistro {
     }
     /// Como a de verdade, pausa na memória mesmo quando não grava.
     func pausar() async throws {
-        defer { registro.pausado = true }
-        try await muda("pausar") { $0.pausado = true }
+        (registro.pausado, registro.pausaSoAteFechar) = (true, true)
+        try await muda("pausar") { $0.pausaSoAteFechar = false }
     }
-    func voltarAGuardar() async throws { try await muda("voltar") { $0.pausado = false } }
-    func mudarPrazo(dias: Int) async throws {
+    func voltarAGuardar() async throws { try await muda("voltar") { ($0.pausado, $0.pausaSoAteFechar) = (false, false) } }
+    func mudarPrazo(dias: Int, vistos: [Int64]) async throws {
         let limite = agora.addingTimeInterval(-86400 * Double(dias))
+        try confere(vistos) { $0.quando <= limite }
         try await muda("prazo \(dias)") {
             $0.prazo = dias
             $0.pedidos.removeAll { $0.quando <= limite }
@@ -134,9 +151,9 @@ enum Exemplo {
     ]
 
     static let totais = [
-        Total(mes: "2026-08", pedidos: 26, passos: 73, duracao: 660, custo: 140_000),
-        Total(mes: "2026-09", pedidos: 30, passos: 100, duracao: 1000, custo: 210_000),
-        Total(mes: "2026-09", pedidos: 11, passos: 18, duracao: 80, custo: nil),
+        Total(mes: "2026-08", pedidos: 26, passos: 73, duracao: 660, custo: 140_000, semCusto: 0),
+        Total(mes: "2026-09", pedidos: 30, passos: 100, duracao: 1000, custo: 210_000, semCusto: 0),
+        Total(mes: "2026-09", pedidos: 11, passos: 18, duracao: 80, custo: nil, semCusto: 11),
     ]
 
     static func registro(

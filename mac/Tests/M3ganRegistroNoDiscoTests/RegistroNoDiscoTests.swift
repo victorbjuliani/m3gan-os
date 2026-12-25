@@ -1,0 +1,216 @@
+import Foundation
+import M3ganNucleo
+import M3ganRegistro
+import Testing
+
+@testable import M3ganRegistroNoDisco
+
+@MainActor
+@Suite("A janela e o app sobre o registro de verdade")
+struct RegistroNoDiscoTests {
+    private func naPasta(_ teste: @MainActor (String) async throws -> Void) async throws {
+        let pasta = FileManager.default.temporaryDirectory
+            .appendingPathComponent("no-disco-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: pasta, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: pasta) }
+        try await teste(pasta.path)
+    }
+
+    private func registro(_ pasta: String) -> RegistroNoDisco {
+        RegistroNoDisco(pasta: pasta) { $0 == "com.exemplo.Agenda" ? "Agenda" : nil }
+    }
+
+    /// Um comando que a pessoa pediu há tantos dias.
+    private func pede(
+        _ registro: RegistroNoDisco, _ pedido: String, app: String? = nil, dias: Double = 0
+    ) throws {
+        let anotacao = registro.anota(.voz, quando: Date(timeIntervalSinceNow: -86400 * dias))
+        try #require(anotacao).comando(pedido: pedido, app: app, feito: true)
+    }
+
+    @Test("Nenhum pedido é guardado antes do sim, nem depois do não")
+    func soComOSim() async throws {
+        try await naPasta { pasta in
+            let registro = registro(pasta)
+            let janela = JanelaDoRegistro(guarda: registro)
+            // Sem abrir o arquivo, nada é anotado, e o pedido segue.
+            #expect(registro.anota(.voz) == nil)
+            await registro.inicia()
+            try pede(registro, "antes de abrir a janela")
+            await janela.atualiza()
+            #expect(janela.pergunta == .primeiraVez && janela.registro.pedidos.isEmpty)
+            let pendente = try #require(registro.anota(.texto))
+            await janela.desiste()
+            #expect(janela.registro.respondeu && janela.registro.pausado)
+            try pede(registro, "depois do não")
+            await janela.voltaAGuardar()
+            // Foi feito antes do sim.
+            try pendente.comando(pedido: "antes da resposta", app: nil, feito: true)
+            await janela.atualiza()
+            #expect(janela.registro.pedidos.isEmpty)
+            try pede(registro, "depois do sim")
+            await janela.atualiza()
+            #expect(janela.registro.pedidos.map(\.texto) == ["depois do sim"])
+        }
+    }
+
+    @Test("A janela mostra o que está no arquivo, com o nome de cada app")
+    func leitura() async throws {
+        try await naPasta { pasta in
+            let registro = registro(pasta)
+            let janela = JanelaDoRegistro(guarda: registro)
+            await janela.atualiza()
+            await janela.confirma()
+            try pede(registro, "abre a agenda", app: "com.exemplo.Agenda")
+            try pede(registro, "abre o outro", app: "com.exemplo.Sumido")
+            let antigo = try #require(
+                registro.anota(.voz, quando: Date(timeIntervalSinceNow: -86400 * 100)))
+            try await Task.sleep(for: .milliseconds(100))
+            try antigo.comando(pedido: "um antigo", app: nil, feito: true)
+            await janela.atualiza()
+            let pedidos = janela.registro.pedidos
+            #expect(pedidos.map(\.apps) == [["com.exemplo.Sumido"], ["Agenda"]])
+            #expect(pedidos.map(\.texto) == ["abre o outro", "abre a agenda"])
+            #expect(pedidos.allSatisfy { $0.origem == .voz && $0.resultado == .semConfirmacao })
+            #expect(pedidos.allSatisfy { $0.custo == 0 && $0.passos == 1 && !$0.leuDeFora })
+            let total = try #require(janela.registro.totais.first)
+            #expect(total.pedidos == 1 && total.custo == 0 && total.semCusto == 0)
+            // Em segundos.
+            #expect(total.duracao >= 0.1 && total.duracao < 60)
+            #expect(janela.registro.prazo == 90 && janela.registro.falhas == 0)
+            #expect(janela.registro.ilegiveis == 0 && janela.meses.first?.custo == "US$ 0")
+        }
+    }
+
+    @Test("Cada botão da janela chega ao arquivo")
+    func ordens() async throws {
+        try await naPasta { pasta in
+            let registro = registro(pasta)
+            let janela = JanelaDoRegistro(guarda: registro)
+            await janela.atualiza()
+            await janela.confirma()
+            for (pedido, dias) in [("de quarenta dias", 40.0), ("um", 0), ("dois", 0)] {
+                try pede(registro, pedido, dias: dias)
+            }
+            await janela.atualiza()
+            let um = try #require(janela.registro.pedidos.first { $0.texto == "um" })
+            await janela.pede(.apagar(um.id))
+            await janela.confirma()
+            #expect(janela.registro.pedidos.map(\.texto) == ["dois", "de quarenta dias"])
+            await janela.pede(.prazo(30))
+            #expect(janela.pergunta == .prazo(30))
+            await janela.confirma()
+            #expect(janela.registro.pedidos.map(\.texto) == ["dois"] && janela.registro.prazo == 30)
+            await janela.pede(.exportar)
+            #expect(await janela.confirma()?.contains("dois") == true)
+            await janela.pausa()
+            #expect(janela.registro.pausado && !janela.registro.pausaSoAteFechar)
+            try pede(registro, "na pausa")
+            await janela.pede(.apagarTudo)
+            await janela.confirma()
+            #expect(janela.registro.pedidos.isEmpty && janela.registro.totais.isEmpty)
+            #expect(janela.registro.pausado && janela.registro.prazo == 30)
+        }
+    }
+
+    @Test("Se os pedidos não são os que a pessoa viu, nada é apagado")
+    func mudou() async throws {
+        try await naPasta { pasta in
+            let registro = registro(pasta)
+            try await registro.responder(guardar: true)
+            try pede(registro, "um")
+            await #expect(throws: Mudou.self) { try await registro.apagarTudo(vistos: []) }
+            await #expect(throws: Mudou.self) { try await registro.mudarPrazo(dias: 0, vistos: []) }
+            await #expect(throws: (any Error).self) {
+                try await registro.mudarPrazo(dias: 70_000, vistos: [])
+            }
+            #expect(try await registro.ler().pedidos.count == 1)
+        }
+    }
+
+    @Test("O que foi pedido até o app fechar está lá quando ele abre de novo")
+    func fechar() async throws {
+        try await naPasta { pasta in
+            let antes = registro(pasta)
+            try await antes.responder(guardar: true)
+            for numero in 1...20 { try pede(antes, "pedido \(numero)") }
+            await antes.fecha().value
+            // Fechado, não anota nem abre de novo.
+            #expect(antes.anota(.voz) == nil)
+            await #expect(throws: (any Error).self) { try await antes.ler() }
+
+            let depois = registro(pasta)
+            #expect(try await depois.ler().pedidos.count == 20)
+        }
+    }
+
+    @Test("Com muito a gravar, o app não espera mais que o limite para sair")
+    func limite() async throws {
+        try await naPasta { pasta in
+            let registro = registro(pasta)
+            try await registro.responder(guardar: true)
+            for numero in 1...100 { try pede(registro, "pedido \(numero)") }
+            let comecou = ContinuousClock.now
+            await registro.fecha(limite: .milliseconds(1)).value
+            let levou = ContinuousClock.now - comecou
+            // Só a espera acaba. Sem limite, a mesma fila leva muito mais.
+            let resto = ContinuousClock.now
+            while (try? await Ponte.Registro.abrir(pasta: pasta)) == nil {
+                try #require(ContinuousClock.now - resto < .seconds(50))
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            #expect(levou < ContinuousClock.now - resto)
+        }
+    }
+
+    @Test("Fechar enquanto o arquivo ainda abre não o deixa aberto")
+    func fecharAbrindo() async throws {
+        try await naPasta { pasta in
+            let registro = registro(pasta)
+            let abertura = Task { await registro.inicia() }
+            await Task.yield()
+            await registro.fecha().value
+            await abertura.value
+            #expect(registro.anota(.voz) == nil)
+            let outra = self.registro(pasta)
+            let lido = try await outra.ler()
+            #expect(!lido.respondeu)
+        }
+    }
+
+    @Test("Com o arquivo em uso ou de versão mais nova, a janela diz qual, e tenta de novo depois")
+    func semAcesso() async throws {
+        try await naPasta { pasta in
+            let outra = registro(pasta)
+            await outra.inicia()
+            let registro = registro(pasta)
+            let janela = JanelaDoRegistro(guarda: registro)
+            await janela.atualiza()
+            #expect(janela.tela == .semAcesso && registro.anota(.voz) == nil)
+            await outra.fecha().value
+            await janela.atualiza()
+            #expect(janela.tela == .aberta)
+
+            // O SQLite guarda a versão do arquivo nestes quatro bytes.
+            await registro.fecha().value
+            let lugar = URL(fileURLWithPath: pasta).appendingPathComponent("interacoes.sqlite3")
+            var arquivo = try Data(contentsOf: lugar)
+            arquivo.replaceSubrange(60..<64, with: [0, 0, 3, 231])
+            try arquivo.write(to: lugar)
+            let nova = JanelaDoRegistro(guarda: self.registro(pasta))
+            await nova.atualiza()
+            #expect(nova.tela == .versaoMaisNova)
+        }
+    }
+
+    @Test("Duas leituras ao mesmo tempo abrem o arquivo uma vez só")
+    func juntas() async throws {
+        try await naPasta { pasta in
+            let registro = registro(pasta)
+            async let uma = registro.ler()
+            async let outra = registro.ler()
+            let lidos = try await [uma, outra]
+            #expect(lidos.allSatisfy { !$0.respondeu })
+        }
+    }
+}

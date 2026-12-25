@@ -32,8 +32,6 @@ public final class JanelaDoRegistro {
             }
         }
     }
-    /// A pausa que não foi gravada acaba quando o app fecha.
-    public private(set) var pausaSoAteFechar = false { didSet { aoMudar?() } }
     public var aoMudar: (() -> Void)?
 
     let calendario: Calendar
@@ -127,17 +125,13 @@ public final class JanelaDoRegistro {
     }
 
     public func pausa() async {
-        let gravou = await controla(certo: nil, errado: Textos.pausaSoNaMemoria) {
-            try await $0.pausar()
-        }
-        if let gravou { pausaSoAteFechar = !gravou }
+        await controla(certo: nil, errado: Textos.pausaSoNaMemoria) { try await $0.pausar() }
     }
 
     public func voltaAGuardar() async {
-        let gravou = await controla(certo: Textos.voltou, errado: Textos.naoVoltou) {
+        await controla(certo: Textos.voltou, errado: Textos.naoVoltou) {
             try await $0.voltarAGuardar()
         }
-        if gravou == true { pausaSoAteFechar = false }
     }
 
     /// O que aconteceu com o arquivo da cópia, que quem salva é a janela.
@@ -161,7 +155,7 @@ public final class JanelaDoRegistro {
     }
 
     private func faz(_ pergunta: Pergunta) async -> String? {
-        let errado = falha(pergunta)
+        let (errado, vistos) = (falha(pergunta), Array(contados))
         switch pergunta {
         case .apagar(let id):
             aberto = nil
@@ -171,10 +165,12 @@ public final class JanelaDoRegistro {
             if !apagou, aberto == nil { aberto = id }
         case .apagarTudo:
             (aberto, busca) = (nil, "")
-            await tenta(certo: Textos.apagouTudo, errado: errado) { try await $0.apagarTudo() }
+            await tenta(certo: Textos.apagouTudo, errado: errado, deNovo: pergunta) {
+                try await $0.apagarTudo(vistos: vistos)
+            }
         case .prazo(let dias):
-            await tenta(certo: Textos.mudou(oPrazoPara: dias), errado: errado) {
-                try await $0.mudarPrazo(dias: dias)
+            await tenta(certo: Textos.mudou(oPrazoPara: dias), errado: errado, deNovo: pergunta) {
+                try await $0.mudarPrazo(dias: dias, vistos: vistos)
             }
         case .exportar:
             do { return try await guarda.exportar() } catch { falhou(pergunta) }
@@ -205,31 +201,33 @@ public final class JanelaDoRegistro {
         }
     }
 
-    /// Se a ordem foi gravada. `nil` quando ela nem saiu.
     private func controla(
         certo: String?, errado: String, _ acao: @Sendable (any GuardaDoRegistro) async throws -> Void
-    ) async -> Bool? {
-        guard tela == .aberta, pergunta == nil else { return nil }
-        var gravou: Bool?
+    ) async {
+        guard tela == .aberta, pergunta == nil else { return }
         await ocupa {
             // O aviso de antes sai primeiro: a mesma falha de novo é um aviso novo.
             self.aviso = nil
-            gravou = await self.tenta(certo: certo, errado: errado, acao)
+            await self.tenta(certo: certo, errado: errado, acao)
         }
-        return gravou
     }
 
-    /// Faz e lê de novo, para a janela mostrar o que ficou no arquivo, e não o que ela pediu.
+    /// Faz e lê de novo, para a janela mostrar o que ficou no arquivo, e não o que ela pediu. Se os
+    /// pedidos mudaram entre a leitura e a ordem, pergunta `deNovo`, com a conta nova.
     @discardableResult
     private func tenta(
-        certo: String?, errado: String, _ acao: @Sendable (any GuardaDoRegistro) async throws -> Void
+        certo: String?, errado: String, deNovo: Pergunta? = nil,
+        _ acao: @Sendable (any GuardaDoRegistro) async throws -> Void
     ) async -> Bool {
-        var novo = certo.map { Aviso(texto: $0, falhou: false) }
-        var gravou = true
+        var (novo, gravou) = (certo.map { Aviso(texto: $0, falhou: false) }, true)
+        var mudou = false
         do { try await acao(guarda) } catch {
-            (novo, gravou) = (Aviso(texto: errado, falhou: true), false)
+            (novo, gravou, mudou) = (Aviso(texto: errado, falhou: true), false, error is Mudou)
         }
-        _ = await le()
+        if await le(), mudou, let deNovo, pergunta == nil {
+            contados = quais(deNovo)
+            (pergunta, novo) = (deNovo, nil)
+        }
         aviso = novo
         return gravou
     }

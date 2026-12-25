@@ -93,7 +93,7 @@ extension JanelaDoRegistro {
                     titulo: "Não estou guardando nada",
                     paragrafos: [
                         "O registro está vazio e pausado. "
-                            + (pausaSoAteFechar
+                            + (registro.pausaSoAteFechar
                                 ? Self.pausaQueAcaba
                                 : "Ele continua pausado até você voltar a guardar, mesmo depois de reabrir o app.")
                     ], pontos: Self.oQueFica)
@@ -168,7 +168,11 @@ extension JanelaDoRegistro {
     /// O aviso do alto. O que acabou de acontecer vem antes da falha de gravação.
     public var recado: Aviso? {
         if let aviso { return aviso }
-        guard tela == .aberta, registro.falhas > 0 else { return nil }
+        guard tela == .aberta else { return nil }
+        if registro.falhas == 0, registro.ilegiveis > 0 {
+            return Aviso(texto: Textos.ilegiveis(registro.ilegiveis), falhou: true)
+        }
+        guard registro.falhas > 0 else { return nil }
         let vezes = Textos.conta(registro.falhas, "vez", "vezes")
         return Aviso(
             texto: "Não consegui gravar no registro \(vezes) desde que o app abriu. Algum pedido pode ter ficado de fora, ou continuar aqui depois do prazo. Veja se há espaço livre neste Mac.",
@@ -179,7 +183,7 @@ extension JanelaDoRegistro {
     public var pausa: String? {
         guard quadro == nil, registro.pausado else { return nil }
         let quando =
-            pausaSoAteFechar
+            registro.pausaSoAteFechar
             ? Self.pausaQueAcaba
             : "Nada do que você pedir agora entra aqui, nem depois de reabrir o app."
         return "\(quando) O que já estava guardado continua."
@@ -296,7 +300,7 @@ extension JanelaDoRegistro {
             mes, totais in
             let custos = totais.compactMap(\.custo)
             let custo = Textos.custo(custos.isEmpty ? nil : custos.reduce(0, +))
-            let faltaCusto = !custos.isEmpty && custos.count < totais.count
+            let faltaCusto = !custos.isEmpty && totais.contains { $0.semCusto != 0 }
             return Mes(
                 nome: Textos.mes(mes), pedidos: "\(totais.map(\.pedidos).reduce(0, +))",
                 passos: "\(totais.map(\.passos).reduce(0, +))",

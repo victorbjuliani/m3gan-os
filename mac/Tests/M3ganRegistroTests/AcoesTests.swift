@@ -71,6 +71,36 @@ struct AcoesTests {
         #expect(await guarda.feitos == [])
     }
 
+    @Test("Se um pedido entra entre a leitura e a ordem, a pergunta volta com a conta nova")
+    func mudouNaHora() async {
+        for pergunta in [JanelaDoRegistro.Pergunta.apagarTudo, .prazo(30)] {
+            let (janela, guarda) = await Exemplo.janela()
+            await janela.pede(pergunta)
+            let antes = janela.somem
+            await guarda.naProximaOrdem {
+                $0.pedidos.append(
+                    Exemplo.pedido(3, Exemplo.data(2026, 10, 1, 9, 0), "um pedido que faltava"))
+            }
+            await janela.confirma()
+            #expect(await guarda.feitos == [])
+            #expect(janela.pergunta == pergunta && janela.aviso == nil)
+            #expect(janela.somem == antes + 1)
+            await janela.confirma()
+            #expect(await guarda.feitos.count == 1 && janela.pergunta == nil)
+        }
+    }
+
+    @Test("Se os pedidos mudaram e o arquivo não se lê mais, não há o que perguntar")
+    func mudouESumiu() async {
+        let (janela, guarda) = await Exemplo.janela()
+        await janela.pede(.apagarTudo)
+        await guarda.naProximaOrdem { $0.pedidos.removeAll() }
+        await guarda.quebraDepoisDaOrdem()
+        await janela.confirma()
+        #expect(janela.pergunta == nil && janela.tela == .semAcesso)
+        #expect(await guarda.feitos == [])
+    }
+
     @Test("Um não que chega enquanto o sim ainda lê o arquivo vale, e nada é apagado")
     func naoDuranteALeitura() async {
         let (janela, guarda) = await Exemplo.janela()
