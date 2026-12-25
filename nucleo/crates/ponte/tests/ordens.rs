@@ -176,16 +176,16 @@ async fn so_some_o_que_a_pessoa_viu() {
 
     let tudo = registro.clone().apagar_tudo(vistos.clone()).await;
     assert_eq!(tudo, Err(ErroRegistro::Mudou));
-    let prazo = registro.clone().mudar_prazo(30, vec![]).await;
+    let prazo = registro.clone().mudar_prazo(20, vec![]).await;
     assert_eq!(prazo, Err(ErroRegistro::Mudou));
     let lido = ler(&registro).await;
     assert_eq!((lido.interacoes.len(), lido.totais.len()), (2, 1));
     assert_eq!(lido.ajustes.prazo_em_dias, 90);
 
     // O de quarenta dias vence com o prazo novo e vai para a soma do mês dele.
-    registro.clone().mudar_prazo(30, vistos).await.unwrap();
+    registro.clone().mudar_prazo(20, vistos).await.unwrap();
     let lido = ler(&registro).await;
-    assert_eq!((lido.interacoes.len(), lido.ajustes.prazo_em_dias), (1, 30));
+    assert_eq!((lido.interacoes.len(), lido.ajustes.prazo_em_dias), (1, 20));
     let somados: i64 = lido.totais.iter().map(|total| total.quantidade).sum();
     assert_eq!(somados, 2);
 
@@ -208,6 +208,24 @@ async fn a_exportacao_traz_tudo_com_o_segredo_escondido() {
     assert!(!copia.contains("girassol"));
     // Exportar não muda nada.
     assert_eq!(pedidos(&registro).await.len(), 2);
+}
+
+#[tokio::test]
+async fn a_ordem_que_ja_saiu_vale_mesmo_solta() {
+    let pasta = Pasta::nova();
+    let registro = pasta.abrir().await;
+    registro.clone().responder(true).await.unwrap();
+    // Com a fila cheia, a ordem ainda está esperando quando é solta.
+    for _ in 0..500 {
+        pedir(&registro, "desce", 0);
+    }
+    tokio::select! {
+        biased;
+        _ = registro.clone().pausar() => panic!("esperou o disco"),
+        _ = std::future::ready(()) => {}
+    }
+    registro.clone().esvaziar().await.unwrap();
+    assert!(ler(&registro).await.ajustes.pausado);
 }
 
 #[tokio::test]

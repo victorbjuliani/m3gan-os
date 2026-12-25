@@ -2,7 +2,8 @@
 //! outros programas tem o [`RegistroDeFora`](super::RegistroDeFora), que só anota.
 //!
 //! Nada daqui roda sozinho: cada ordem vem de um botão. Todas esperam o disco fora da thread de
-//! quem chama. A ordem que já saiu vale mesmo se quem a deu parar de esperar.
+//! quem chama. A ordem que já saiu vale mesmo se quem a deu parar de esperar. Espere uma antes de
+//! dar a outra: duas juntas podem trocar de lugar.
 
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
@@ -92,7 +93,7 @@ pub struct Leitura {
     pub interacoes: Vec<Interacao>,
     pub totais: Vec<Total>,
     pub ajustes: Ajustes,
-    /// Quantas gravações falharam desde a abertura.
+    /// Quantas gravações falharam desde a abertura, contadas depois de ler o resto.
     pub falhas: u64,
 }
 
@@ -132,8 +133,8 @@ impl Registro {
         self.mandar(CanalDaPessoa::exportar).await
     }
 
-    /// Vale até [`Self::voltar_a_guardar`], mesmo depois de fechar o app. Se der erro, a pausa vale só
-    /// até o app fechar, e a leitura diz isso.
+    /// Vale quando esta função volta e até [`Self::voltar_a_guardar`], mesmo depois de fechar o app.
+    /// Se der erro, a pausa vale só até o app fechar, e a leitura diz isso.
     pub async fn pausar(self: Arc<Self>) -> Result<(), ErroRegistro> {
         self.mandar(CanalDaPessoa::pausar).await
     }
@@ -154,9 +155,13 @@ impl Registro {
             .await
     }
 
-    /// Espera a gravação do que já acabou. Chame antes de fechar o app, depois de cancelar as
-    /// tarefas.
+    /// Espera a gravação do que já acabou, das ordens dadas e das tarefas canceladas. Chame antes de
+    /// fechar o app, depois de cancelar as tarefas. Só diz que cada gravação foi tentada: as que
+    /// falharam estão em [`Self::falhas`].
     pub async fn esvaziar(self: Arc<Self>) -> Result<(), ErroRegistro> {
+        let mut em_curso = self.1.0.subscribe();
+        let vazio = em_curso.wait_for(|quantas| *quantas == 0).await.map(drop);
+        vazio.map_err(|_| ErroRegistro::Falhou)?;
         // A fila é uma só, e a resposta vem depois do que estava nela.
         self.mandar(|canal| canal.ajustes().map(drop)).await
     }
@@ -167,6 +172,11 @@ impl Registro {
         self: Arc<Self>,
         ordem: impl FnOnce(&CanalDaPessoa) -> Result<T, Erro> + Send + 'static,
     ) -> Result<T, ErroRegistro> {
-        no_disco(move || ordem(&self.0)).await
+        let falta = self.1.mais_uma();
+        let feita = no_disco(move || {
+            let _falta = falta;
+            ordem(&self.0)
+        });
+        feita.await
     }
 }

@@ -272,9 +272,11 @@ impl Controle {
             let este = este.clone();
             Self {
                 cancelamento: Cancelamento::com(move || {
-                    if let Some(este) = este.upgrade()
-                        && !*este.em_chamada()
-                    {
+                    let Some(este) = este.upgrade() else { return };
+                    let em_chamada = este.em_chamada();
+                    if *em_chamada {
+                        este.ficha.vai_acabar();
+                    } else {
                         este.ficha.acabar(Resultado::Parado);
                     }
                 }),

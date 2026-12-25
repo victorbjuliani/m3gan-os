@@ -54,10 +54,13 @@ struct RegistroTests {
             #expect(um.dados.apps == ["com.exemplo.Agenda"] && um.dados.passos == 1)
             #expect(abs(um.dados.quando.timeIntervalSince(quando)) < 0.01)
             #expect(um.dados.custoEmMicrodolares == 0 && !um.dados.leuDeFora)
+            #expect(um.dados.duracao >= 0 && um.dados.duracao < 60)
             #expect(um.corrige == nil && um.avaliacao == nil && um.trabalho == nil)
             let total = try #require(lido.totais.first)
             #expect(total.origem == .voz && total.resultado == .travou && total.mes.count == 7)
             #expect(total.quantidade == 1 && total.passos == 0 && total.semCusto == 0)
+            #expect(total.custoEmMicrodolares == 0 && (0..<60_000).contains(total.duracaoEmMs))
+            #expect(!lido.ajustes.pausaSoAteFechar)
             #expect(lido.ajustes.prazoEmDias == 90 && !lido.ajustes.pausado && lido.falhas == 0)
 
             await #expect(throws: ErroRegistro.Mudou) { try await registro.apagarTudo(vistos: []) }
