@@ -12,7 +12,7 @@ use std::time::{Instant, SystemTime};
 use interacoes::{App, CanalDaPessoa, CanalDeFora, Dados, Erro, Marca, Resultado};
 
 use crate::cerebro::RUNTIME;
-use crate::uso::{PapelDaChamada, UsoDaChamada, Usos};
+use crate::uso::{UsoDaChamada, Usos};
 
 #[cfg(test)]
 mod testes;
@@ -186,8 +186,6 @@ pub(crate) struct Ficha {
     pub usos: Usos,
     apps: Mutex<Vec<App>>,
     passos: AtomicU32,
-    viu_conteudo: AtomicBool,
-    leu_de_fora: AtomicBool,
 }
 
 impl Ficha {
@@ -198,29 +196,16 @@ impl Ficha {
             usos: Usos::default(),
             apps: Mutex::default(),
             passos: AtomicU32::new(0),
-            viu_conteudo: AtomicBool::new(false),
-            leu_de_fora: AtomicBool::new(false),
         }
     }
 
-    /// O app da tela que chegou. O que não é identificador fica de fora.
+    /// O app de uma tela aceita. O que não é identificador fica de fora.
     pub fn passou_por(&self, identidade: Option<&str>) {
         let mut apps = self.apps();
         let novo = identidade.and_then(App::novo);
         if let Some(app) = novo.filter(|app| !apps.contains(app)) {
             apps.push(app);
         }
-    }
-
-    /// Uma leitura acabou. `conteudo` diz se a tela dela tem algo de fora, e `antes`, quantas
-    /// chamadas ao modelo já havia.
-    pub fn leu(&self, conteudo: bool, antes: usize) {
-        let ja_viu = self.viu_conteudo.fetch_or(conteudo, Ordering::SeqCst);
-        // A decisão leva só esta tela. A conferência leva também o que as outras mostraram.
-        let foi =
-            |uso: &UsoDaChamada| conteudo || ja_viu && uso.papel == PapelDaChamada::Conferencia;
-        let foi = self.usos.todos().iter().skip(antes).any(foi);
-        self.leu_de_fora.fetch_or(foi, Ordering::SeqCst);
     }
 
     /// Um passo saiu para ser executado.
@@ -234,12 +219,15 @@ impl Ficha {
         let Some(anotacao) = anotacao.take() else {
             return;
         };
+        let usos = self.usos.todos();
         let acabou = Acabou {
             apps: self.apps().clone(),
             passos: self.passos.load(Ordering::SeqCst),
             resultado,
-            custo: custo(&self.usos.todos()),
-            leu_de_fora: self.leu_de_fora.load(Ordering::SeqCst),
+            custo: custo(&usos),
+            // Toda chamada leva o texto de uma janela. Até o título e o nome de um botão podem ser de
+            // quem fez a página.
+            leu_de_fora: !usos.is_empty(),
         };
         anotacao.registrar(self.pedido.clone(), acabou);
     }

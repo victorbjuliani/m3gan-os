@@ -210,7 +210,7 @@ async fn cada_fim_tem_o_seu_resultado() {
             (custo, 0),
             "{resultado:?}"
         );
-        assert!(!dados.leu_de_fora);
+        assert_eq!(dados.leu_de_fora, custo != Some(0));
         let marcado = pedido.contains("senha");
         assert_eq!(lidos[0].pedido, if marcado { "[oculto]" } else { pedido });
     }
@@ -480,79 +480,29 @@ async fn depois_de_parar_a_tarefa_nao_segue() {
     assert_eq!(pasta.lido()[0].dados.resultado, Resultado::Recusado);
 }
 
-/// Lê a tela uma vez, com uma decisão, e diz se o registro marcou conteúdo de fora.
-async fn marcou(tela: Tela) -> bool {
-    let pasta = Pasta::nova(Some(true));
-    let (tarefa, modelo) = anotada(&pasta, "lê", vec![diz(PASSO)], &[]).await;
-    tarefa.clone().proximo_ate(tela, None).await.unwrap();
-    assert_eq!(modelo.pedidos.lock().unwrap().len(), 1);
-    drop(tarefa);
-    pasta.lido()[0].dados.leu_de_fora
-}
-
 #[tokio::test]
-async fn a_marca_de_fora_segue_o_que_foi_ao_modelo() {
-    for (papel, nome, detalhe, esperado) in [
-        ("linha", "Oi, Marina", None, true),
-        ("célula", "12", None, true),
-        ("texto", "Oi", None, true),
-        ("link", "Reunião de terça", None, true),
-        ("campo", "Oi, Marina", Some("Mensagem"), true),
-        ("lista", "Brasil", Some("País"), true),
-        ("botão", "Abrir", Some("Oi, Marina"), true),
-        ("campo", "", Some("Mensagem"), false),
-        ("lista", " ", Some("País"), false),
-        ("botão", "Abrir", None, false),
-        ("item de menu", "Arquivo", None, false),
-        ("aba", "Entrada", None, false),
-    ] {
-        let mut tela = entrada("");
-        tela.elementos.push(Elemento {
-            numero: 2,
-            papel: papel.into(),
-            nome: nome.into(),
-            detalhe: detalhe.map(Into::into),
-        });
-        assert_eq!(marcou(tela).await, esperado, "{papel} {nome}");
-    }
-    assert!(marcou(entrada("Oi")).await);
-    assert!(!marcou(entrada(" \n\t")).await);
-    // Só a marca do que foi escondido chegou ao modelo.
-    assert!(!marcou(tela("Trocar senha", &["Abrir"], "Oi, Marina")).await);
-    let cortada = Tela {
-        incompleta: true,
-        ..entrada("Oi, Marina")
+async fn a_marca_de_fora_diz_se_alguma_tela_foi_ao_modelo() {
+    let cofre = Tela {
+        app: "1Password".into(),
+        ..entrada("Oi")
     };
-    assert!(!marcou(cortada).await);
-}
-
-#[tokio::test]
-async fn a_tela_que_nao_foi_ao_modelo_nao_marca() {
-    let ler = async |telas: &[&str], decisoes: Vec<Linha>, fins: &[Resposta]| {
+    let casos = [
+        // Só o título e o nome de um botão. Quem fez a página escolhe os dois.
+        (entrada(""), 1, true),
+        (entrada("Oi"), 1, true),
+        (cofre, 0, false),
+    ];
+    for (tela, chamadas, esperado) in casos {
         let pasta = Pasta::nova(Some(true));
-        let (tarefa, modelo) = anotada(&pasta, "lê a mensagem", decisoes, fins).await;
-        for texto in telas {
-            if let Agora::Agir { liberado, .. } = seguir(&tarefa, &entrada(texto)).await {
-                liberado.tirar_se(false).unwrap();
-            }
-        }
+        let (tarefa, modelo) = anotada(&pasta, "lê", vec![diz(PASSO)], &[]).await;
+        tarefa.clone().proximo_ate(tela, None).await.unwrap();
+        assert_eq!(modelo.pedidos.lock().unwrap().len(), chamadas);
         drop(tarefa);
-        let conferiu = modelo.conferencias.lock().unwrap().clone();
-        (pasta.lido()[0].dados.leu_de_fora, conferiu)
-    };
-    // A primeira leitura decide, e a segunda, com texto, só libera o passo.
-    let pasta = Pasta::nova(Some(true));
-    let (tarefa, modelo) = anotada(&pasta, "lê a mensagem", vec![diz(PASSO)], &[]).await;
-    let primeira = tarefa.clone().proximo_ate(entrada(""), None).await;
-    assert_eq!(nome(&primeira.unwrap().agora), "olhar");
-    let segunda = tarefa.clone().proximo_ate(entrada("Lida"), None).await;
-    drop((segunda, tarefa));
-    assert_eq!(modelo.pedidos.lock().unwrap().len(), 1);
-    assert!(!pasta.lido()[0].dados.leu_de_fora);
-
-    let decisoes = || [PASSO, FIM].map(diz).into();
-    assert!(ler(&["", "Lida"], decisoes(), &[Diz(0, 0.9)]).await.0);
-    assert!(!ler(&["", ""], decisoes(), &[Diz(0, 0.9)]).await.0);
+        let lida = &pasta.lido()[0];
+        assert_eq!(lida.dados.leu_de_fora, esperado);
+        // O app da tela recusada não foi usado.
+        assert_eq!(apps(lida).contains("com.apple.mail"), esperado);
+    }
 }
 
 #[tokio::test]

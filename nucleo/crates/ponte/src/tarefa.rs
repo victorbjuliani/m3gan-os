@@ -15,7 +15,7 @@ use plano::{
 use risco::{Conferencia, Fim, citar};
 
 use crate::cerebro::{Cancelamento, Cerebro, ErroCerebro, fora_da_tela};
-use crate::mascara::{Mascara, sem_marca, tem_conteudo, tem_marca};
+use crate::mascara::{Mascara, sem_marca, tem_marca};
 use crate::registro::{Anotacao, Ficha};
 use crate::uso::UsoDaChamada;
 
@@ -300,12 +300,8 @@ impl Controle {
             return Err(ErroCerebro::Cancelado);
         }
         *em_chamada = true;
-        Ok(Chamada {
-            antes: self.ficha.usos.todos().len(),
-            conteudo: false,
-            controle: self,
-            dentro,
-        })
+        let controle = self;
+        Ok(Chamada { dentro, controle })
     }
 }
 
@@ -314,16 +310,11 @@ impl Controle {
 struct Chamada<'a> {
     dentro: tokio::sync::MutexGuard<'a, Dentro>,
     controle: &'a Controle,
-    /// Se a tela desta leitura tem algo de fora.
-    conteudo: bool,
-    /// Quantas chamadas ao modelo já havia.
-    antes: usize,
 }
 
 impl Drop for Chamada<'_> {
     fn drop(&mut self) {
         let ficha = &self.controle.ficha;
-        ficha.leu(self.conteudo, self.antes);
         let mut em_chamada = self.controle.em_chamada();
         *em_chamada = false;
         if let Some(resultado) = self.dentro.acabou {
@@ -395,8 +386,7 @@ impl Cerebro {
     /// executa acha o elemento pelo número dele, para a pessoa ver o nome de verdade.
     ///
     /// Com `anotacao`, a tarefa entra no registro uma vez, quando acaba, para ou é cancelada. A que
-    /// ficou no meio entra quando este objeto é solto. O título da janela não conta como conteúdo
-    /// de fora.
+    /// ficou no meio entra quando este objeto é solto.
     #[uniffi::method(default(anotacao = None))]
     pub fn nova_tarefa(
         &self,
@@ -495,11 +485,7 @@ impl TarefaEmAndamento {
         let proximo = async move {
             let livre = self.dentro.try_lock().map_err(|_| ErroCerebro::Ocupada)?;
             let mut chamada = self.controle.entrar(livre)?;
-            let Chamada {
-                dentro, conteudo, ..
-            } = &mut chamada;
-            let identidade = tela.identidade.as_deref();
-            self.controle.ficha.passou_por(identidade);
+            let dentro = &mut *chamada.dentro;
             self.controle.liberado.store(0, Ordering::SeqCst);
             if std::mem::replace(&mut dentro.no_meio, true) {
                 return Err(ErroCerebro::Interno);
@@ -525,7 +511,8 @@ impl TarefaEmAndamento {
                     Ok(Agora::Parar { texto: motivo })
                 }
                 (None, Ok((mut tela, _))) => {
-                    *conteudo = tem_conteudo(&tela);
+                    let identidade = tela.identidade.as_deref();
+                    self.controle.ficha.passou_por(identidade);
                     rotulo_no_nome(&mut tela.elementos);
                     match dentro.tarefa.proximo(&tela, lida, resposta).await {
                         Ok(rumo) => Ok(dentro.mostrar(rumo, &tela, &self.controle).await),
