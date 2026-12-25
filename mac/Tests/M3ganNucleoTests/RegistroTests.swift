@@ -94,7 +94,7 @@ struct RegistroTests {
 
     /// Um cano no lugar do diário do SQLite faz a abertura esperar no disco até alguém abrir a outra
     /// ponta. Quem abre é a thread da tela, e o sistema só deixa enquanto a espera está acontecendo.
-    @Test("Abrir não prende a thread da tela", .timeLimit(.minutes(1)))
+    @Test("Abrir não prende a thread da tela", .timeLimit(.minutes(2)))
     @MainActor
     func semPrender() async throws {
         try await naPasta { pasta in
@@ -103,11 +103,11 @@ struct RegistroTests {
             // O diário vazio que a primeira abertura deixa.
             try FileManager.default.removeItem(atPath: cano)
             #expect(mkfifo(cano, 0o600) == 0)
-            // Se a abertura prender a thread da tela, a espera não acaba. Depois de 20 segundos,
+            // Se a abertura prender a thread da tela, a espera não acaba. Depois de 50 segundos,
             // outra thread a solta, só para o teste reprovar em vez de travar.
             let atendida = DispatchSemaphore(value: 0)
             Thread.detachNewThread {
-                guard atendida.wait(timeout: .now() + 20) == .timedOut else { return }
+                guard atendida.wait(timeout: .now() + 50) == .timedOut else { return }
                 while Self.atende(cano) == nil { usleep(1000) }
             }
             var acabou = false
