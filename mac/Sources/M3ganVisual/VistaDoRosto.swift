@@ -15,7 +15,8 @@
         /// A espera desta vista. Vem de quem cria, para o teste não esperar o tempo do app.
         private let pausa: TimeInterval
         private var ultimo = UltimoDesenho()
-        /// A nova tentativa marcada depois de um desenho que não saiu. Quem lê é o teste.
+        /// A nova tentativa marcada depois de um desenho que não saiu ou que a placa terminou com
+        /// erro. Quem lê é o teste.
         private(set) var novaTentativa: Timer?
         /// Entra no lugar da chamada ao pintor, para o teste fazer o desenho devolver `nil`.
         var tenta: (@MainActor ([Float], MTLTexture, MTLDrawable?) -> MTLCommandBuffer?)?
