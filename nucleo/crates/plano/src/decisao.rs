@@ -220,8 +220,11 @@ pub fn provou(
             match campo(*posicao, antes, depois) {
                 // "5" dentro de "(5)" ou de "15" é outro número.
                 Campo::Valor(valor) if so_numero(texto) => com_mascara(texto, valor),
-                // Um pedaço que já estava lá não prova que o texto entrou.
-                Campo::Valor(valor) if valor == lido(havia) => valor.trim() == texto,
+                // Um pedaço que já estava lá não prova que o texto entrou. Numa leitura cortada, o que
+                // havia pode ter vindo escondido.
+                Campo::Valor(valor) if antes.incompleta || valor == lido(havia) => {
+                    valor.trim() == texto
+                }
                 Campo::Valor(valor) if texto.is_empty() => valor.trim().is_empty(),
                 Campo::Valor(valor) => valor.contains(texto),
                 Campo::Duvida => false,

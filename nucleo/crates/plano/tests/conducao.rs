@@ -901,6 +901,11 @@ async fn cada_acao_provada_leva_o_que_apareceu_depois_dela() {
             tela("Entrada", &["Abrir", "Ler"], ""),
             Some(Efeito::Some("Olá".into())),
         ),
+        // Uma linha em branco não é o que sumiu nem o que apareceu.
+        (
+            tela("Entrada", &["Abrir"], "\n\nOlá"),
+            Some(Efeito::Some("botão: Ler".into())),
+        ),
         // O que apareceu diz mais do que o que sumiu.
         (
             tela("Entrada", &["Abrir"], "Olá\nEnviada"),
@@ -1846,4 +1851,20 @@ async fn o_sim_dado_a_uma_tela_inteira_nao_vale_para_a_cortada() {
     let mut cena = cena(&[clicar(2), clicar(2)]);
     cena.seguir(&entrada("")).await;
     assert_eq!(cena.sim(&cortada(&entrada(""))).await, "olhar");
+}
+
+/// Na leitura cortada, a máscara esconde o que o campo já tinha. Na seguinte, inteira, ele reaparece.
+#[tokio::test]
+async fn o_que_o_campo_ja_tinha_escondido_na_cortada_nao_prova_a_escrita() {
+    let escrever = acao("escrever", r#"{"escrever": {"item": 1, "texto": "Ana"}}"#);
+    let com = |valor: &str| tela("Entrada", &[&format!("Para | {valor}"), "Cópia"], "Oi");
+    for (valor, rumo) in [
+        ("Ana Souza", "confirmar: descer [sem efeito: escrever]"),
+        ("Ana", "agir: descer"),
+    ] {
+        let mut cena = cena(&[escrever.clone(), rolar()]);
+        cena.seguir(&cortada(&com("[oculto1]"))).await;
+        assert_eq!(cena.seguir(&com(valor)).await, rumo, "{valor}");
+        assert_eq!(cena.conducao.provados().len(), usize::from(valor == "Ana"));
+    }
 }

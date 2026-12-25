@@ -92,7 +92,8 @@ pub enum Rumo {
     /// O modelo acha que acabou, o que não prova que a tarefa terminou. Se a conferência disser
     /// que falta algo, chame de novo.
     Conferir {
-        /// Falso se o prazo da última ação acabou com a tela ainda mudando.
+        /// Falso se o prazo da última ação acabou com a tela ainda mudando, ou se esta leitura foi
+        /// cortada.
         assentou: bool,
     },
     Parar(Motivo),
@@ -596,13 +597,18 @@ fn efeito(antes: &Tela, depois: &Tela) -> Efeito {
     }
     let tudo = |tela: &Tela| {
         let itens = tela.elementos.iter().map(Elemento::descricao);
-        itens.chain(tela.texto.lines().map(Into::into)).collect()
+        itens.chain(linhas(tela).map(Into::into)).collect()
     };
     let (novo, ficou): (_, Vec<String>) = (curto(&novidade(antes, depois)), tudo(depois));
     match tudo(antes).iter().find(|um| !ficou.contains(um)) {
         Some(um) if novo.is_empty() && depois.comparavel(antes) => Efeito::Some(curto(um)),
         _ => Efeito::Aparece(novo),
     }
+}
+
+/// O texto solto, sem as linhas em branco.
+fn linhas(tela: &Tela) -> impl Iterator<Item = &str> {
+    tela.texto.lines().filter(|linha| !linha.trim().is_empty())
 }
 
 /// O título novo, o texto de um item ou as linhas novas do texto solto.
@@ -617,8 +623,8 @@ fn novidade(antes: &Tela, depois: &Tela) -> String {
     let mut descricoes = depois.elementos.iter().map(Elemento::descricao);
     let novo = descricoes.find(|item| !havia.contains(item));
     novo.unwrap_or_else(|| {
-        let havia: Vec<_> = antes.texto.lines().collect();
-        let linhas = depois.texto.lines().filter(|linha| !havia.contains(linha));
-        linhas.collect::<Vec<_>>().join("\n")
+        let havia: Vec<_> = linhas(antes).collect();
+        let novas = linhas(depois).filter(|linha| !havia.contains(linha));
+        novas.collect::<Vec<_>>().join("\n")
     })
 }
