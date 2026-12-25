@@ -1100,7 +1100,6 @@ Serial key
 Bearer
 Bearer token
 Authorization: Bearer
-Bearer margarida
 JWT
 Chave de\nrecuperação
 Chave\nde recuperação
@@ -1152,7 +1151,6 @@ Respostas secretas
 Respostas da pergunta de segurança
 Chaves do produto
 Chaves de rede
-Chave ativação
 Product keys
 Serial keys
 Registration keys
@@ -1160,7 +1158,6 @@ WPA keys
 Security answers
 Secret questions
 Minha assinatura eletrônica
-Nova assinatura eletrônica
 Confirme a assinatura eletrônica
 Insira sua assinatura eletrônica
 Informe assinatura eletrônica
@@ -1205,3 +1202,97 @@ Frase para\nRecuperação
 Chave de \n  recuperação
 输入密码
 パスワードを入力
+Passwörter
+Gespeicherte Passwörter
+Passwörter verwalten
+Kennwörter
+Kennworte
+Kennwortänderung
+Benutzerkennwort
+Kennwortverwaltung
+Wachtwoorden
+Bewaarde wachtwoorden
+Wachtwoordbeheer
+Wachtwoordzin
+Пароли
+Смена пароля
+Восстановление пароля
+Подтверждение пароля
+Менеджер паролей
+Вход по паролю
+Codici di sicurezza
+Codici di verifica
+Codice d'accesso
+Parole d'ordine
+Parola d’ordine
+パスワード
+암호
+암호를 입력하십시오
+비밀 번호
+motdepasse
+Chaves dos produtos
+Chaves de licenças
+Chaves das redes
+Chave do seu Wi-Fi
+Chave da sua rede
+Chave da minha rede
+Chave para ativação
+chavewifi
+chavedoproduto
+wifikey
+productkey
+licensekey
+activationkey
+Zugangscodes
+Aktivierungscode
+Verifizierungscode
+Bestatigungscode
+Einmalcode
+Einmalcodes
+Confirme sua assinatura eletrônica
+Para continuar, digite sua assinatura eletrônica
+Altere a assinatura eletrônica
+Cadastre a assinatura eletrônica
+Crie sua nova assinatura eletrônica
+Entre com a assinatura eletrônica
+Informe a sua assinatura eletrônica
+Recupere a assinatura eletrônica
+Redefina a assinatura eletrônica
+Repita a assinatura eletrônica
+Troque a assinatura eletrônica
+Alterar assinatura eletrônica
+Confirmar a assinatura eletrônica
+Confirmar minha assinatura eletrônica
+Criar nova assinatura eletrônica
+Digitar sua assinatura eletronica
+Recuperar assinatura eletrônica
+Redefinir assinatura eletrônica
+Trocar assinatura eletrônica
+Sua assinatura eletrônica:
+Sua assinatura eletronica
+Clave
+Ingresa la clave
+Cambiar clave
+Repetir clave
+Clave incorrecta
+Teste o código abaixo:\n\n4829
+Teste o código abaixo:\n4829.
+Teste o código abaixo:\n482.913
+Teste o código abaixo:\nG-482913
+Teste o código abaixo: G-482913
+Código\núnico
+o segundo\nfator
+Digite aqui a sua assinatura eletrônica
+Digite aqui sua assinatura eletrônica
+Preencha a assinatura eletrônica
+Desbloquear assinatura eletrônica
+Teste o código abaixo:\n482–913
+Teste o código abaixo: 482–913
+パスワード
+Chave Wi-Fi
+Teste o código abaixo... 4829
+Teste o código abaixo para entrar:4829
+2\nfatores de autenticação
+Bearer:
+Send the header Authorization: Bearer
+authorization bearer
