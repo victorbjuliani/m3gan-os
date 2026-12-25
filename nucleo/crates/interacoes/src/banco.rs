@@ -182,10 +182,15 @@ impl Banco {
             }
             apagou => apagou?,
         }
-        // O `VACUUM` escreve o arquivo de novo, só com as linhas e as tabelas que ele ainda vê. Se
-        // nem isso der certo por causa do que está no arquivo, só resta recomeçar.
-        let refez = self.conexao.execute_batch("VACUUM").map_err(Erro::from);
-        match refez.and_then(|()| self.esta_limpo()) {
+        // O `VACUUM` escreve o arquivo de novo, só com as linhas e as tabelas que ele ainda vê. Por
+        // isso, a conferência vem antes: com uma tabela a menos, o registro não abriria mais.
+        let refez = self.esta_limpo().and_then(|limpo| {
+            if limpo {
+                self.conexao.execute_batch("VACUUM")?;
+            }
+            Ok(limpo)
+        });
+        match refez {
             Ok(true) => Ok(()),
             Err(Erro::Banco(erro)) if !do_arquivo(&erro) => Err(erro.into()),
             _ => self.recomecar(PASSOS, fica),
@@ -201,7 +206,7 @@ impl Banco {
         })
     }
 
-    /// Se o arquivo ficou com o esquema de um novo, sem pedido e com uma linha de ajustes. Com a tabela
+    /// Se o arquivo ficou com o esquema de um novo, sem linha de pedido e com uma de ajustes. Com a tabela
     /// fora de ordem, o SQLite pode pular pedidos ao apagar um por um. Com o esquema danificado, duas
     /// tabelas podem dividir a mesma página, e uma mostra as linhas da outra.
     fn esta_limpo(&self) -> Result<bool, Erro> {
@@ -213,6 +218,7 @@ impl Banco {
             conexao.query_row(sql, [], |linha| linha.get::<_, String>(0))
         };
         let sql = "SELECT (SELECT count(*) FROM interacoes NOT INDEXED) = 0
+            AND (SELECT count(*) FROM estranhas) = 0
             AND (SELECT count(*) FROM ajustes) = 1";
         Ok(esquema(&self.conexao)? == esquema(&novo)?
             && self.conexao.query_row(sql, [], |linha| linha.get(0))?)
