@@ -42,25 +42,44 @@ struct RegistroTests {
         #expect(erro?.localizedDescription.hasPrefix("Não consegui abrir o registro.") == true)
     }
 
+    /// Abre a outra ponta do cano se alguém já espera nele.
+    private nonisolated static func atende(_ cano: String) -> Int32? {
+        let ponta = open(cano, O_WRONLY | O_NONBLOCK)
+        return ponta < 0 ? nil : ponta
+    }
+
+    /// Um cano no lugar do diário do SQLite faz a abertura esperar no disco até alguém abrir a outra
+    /// ponta. Quem abre é a thread da tela, e o sistema só deixa enquanto a espera está acontecendo.
     @Test("Abrir não prende a thread da tela", .timeLimit(.minutes(1)))
     @MainActor
     func semPrender() async throws {
         try await naPasta { pasta in
-            // Aberto aqui, o arquivo faz a segunda abertura esperar um segundo no disco.
-            let aberto = try await Registro.abrir(pasta: pasta)
+            _ = try await Registro.abrir(pasta: pasta)
+            let cano = pasta + "/interacoes.sqlite3-journal"
+            // O diário vazio que a primeira abertura deixa.
+            try FileManager.default.removeItem(atPath: cano)
+            #expect(mkfifo(cano, 0o600) == 0)
+            // Se a abertura prender a thread da tela, a espera não acaba. Depois de 20 segundos,
+            // outra thread a solta, só para o teste reprovar em vez de travar.
+            let atendida = DispatchSemaphore(value: 0)
+            Thread.detachNewThread {
+                guard atendida.wait(timeout: .now() + 20) == .timedOut else { return }
+                while Self.atende(cano) == nil { usleep(1000) }
+            }
             var acabou = false
-            let segunda = Task { @MainActor in
+            let abertura = Task { @MainActor in
                 defer { acabou = true }
                 _ = try await Registro.abrir(pasta: pasta)
             }
-            var voltas = 0
-            while !acabou {
-                voltas += 1
-                try await Task.sleep(for: .milliseconds(5))
+            var ponta: Int32?
+            while ponta == nil, !acabou {
+                await Task.yield()
+                ponta = Self.atende(cano)
             }
-            await #expect(throws: ErroRegistro.SemAcesso) { try await segunda.value }
-            #expect(voltas > 20)
-            withExtendedLifetime(aberto) {}
+            atendida.signal()
+            #expect(ponta != nil, "a abertura acabou sem a thread da tela atender")
+            _ = await abertura.result
+            ponta.map { _ = close($0) }
         }
     }
 }
