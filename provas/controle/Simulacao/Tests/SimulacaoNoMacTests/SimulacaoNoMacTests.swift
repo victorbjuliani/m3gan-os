@@ -41,6 +41,13 @@ final class Programa: @unchecked Sendable {
         return poll(&espera, 1, 1_000) == 0
     }
 
+    /// Com ele suspenso, como num Mac lento. O que chega nesse tempo ele só recebe depois.
+    func parada<T>(_ fazer: () -> T) -> T {
+        kill(processo.processIdentifier, SIGSTOP)
+        defer { kill(processo.processIdentifier, SIGCONT) }
+        return fazer()
+    }
+
     /// Sem o `waitUntilExit`, que já travou a suíte da leitura depois de um `await`.
     func fechar() {
         processo.terminate()
@@ -102,39 +109,79 @@ final class JanelaAberta {
 struct SimulacaoNoMacTests {
     private let pasta = FileManager.default.temporaryDirectory.appendingPathComponent("pasta-\(UUID().uuidString)")
 
-    /// No app da frente, como a pessoa, ou direto em um programa.
-    private func apertar(_ tecla: CGKeyCode, em programa: Programa? = nil) {
-        for desce in [true, false] {
-            let evento = CGEvent(keyboardEventSource: nil, virtualKey: tecla, keyDown: desce)
-            if let programa { evento?.postToPid(programa.processo.processIdentifier) } else { evento?.post(tap: .cghidEventTap) }
+    /// No app da frente, como a pessoa, ou direto em um programa. Não devolve a vez na thread da tela
+    /// entre as teclas: outras suítes a usam, e a volta pode demorar mais que os 0,6 s dos dois Esc.
+    /// Devolve o tempo entre a primeira tecla e a última.
+    @discardableResult
+    private func apertar(_ teclas: [CGKeyCode], aCada espera: useconds_t = 50_000, em programa: Programa? = nil) -> Duration {
+        ContinuousClock().measure {
+            for (vez, tecla) in teclas.enumerated() {
+                if vez > 0 { usleep(espera) }
+                for desce in [true, false] {
+                    let evento = CGEvent(keyboardEventSource: nil, virtualKey: tecla, keyDown: desce)
+                    if let programa {
+                        evento?.postToPid(programa.processo.processIdentifier)
+                    } else {
+                        evento?.post(tap: .cghidEventTap)
+                    }
+                }
+            }
         }
+    }
+
+    /// Repete enquanto o Mac não consegue apertar os dois a tempo: só um par rápido prova a parada.
+    private func parRapido(_ par: () -> Duration) -> Duration {
+        var levou = par()
+        for _ in 0..<5 where levou > .seconds(0.6) { levou = par() }
+        return levou
     }
 
     @Test("Dois Esc em outro app param a simulação, e um Esc com outra tecla no meio não")
-    func esc() async throws {
+    func esc() throws {
         let escuta = try Programa(produto("EscutaDeTeste", em: "../../"))
         defer { escuta.fechar() }
         #expect(escuta.linha() == "pronta")
-        for (teclas, para) in [([53, 124, 53, 124], false), ([53, 53], true)] as [([CGKeyCode], Bool)] {
-            for tecla in teclas {
-                apertar(tecla)
-                try await Task.sleep(for: .milliseconds(50))
-            }
-            #expect(escuta.calado() != para, "\(teclas)")
-        }
-        #expect(escuta.linha() == "parou" && escuta.calado())
+        let comOutra = parRapido { apertar([53, 124, 53, 124]) }
+        #expect(comOutra <= .seconds(0.6) && escuta.calado(), "\(comOutra) da primeira tecla à última")
+        let levou = parRapido { apertar([53, 53]) }
+        #expect(escuta.linha() == "parou" && escuta.calado(), "\(levou) entre os dois Esc")
     }
 
     @Test("Dois Esc na janela do próprio app também param")
-    func escNoProprioApp() async throws {
+    func escNoProprioApp() throws {
         let escuta = try Programa(produto("EscutaDeTeste", em: "../../"))
         defer { escuta.fechar() }
         #expect(escuta.linha() == "pronta")
-        for _ in 0..<2 {
-            apertar(53, em: escuta)
-            try await Task.sleep(for: .milliseconds(50))
+        let levou = parRapido { apertar([53, 53], em: escuta) }
+        #expect(escuta.linha() == "parou", "\(levou) entre os dois Esc")
+    }
+
+    @Test("Dois Esc rápidos param, mesmo que a escuta receba o segundo um segundo depois")
+    func escAtrasado() throws {
+        let escuta = try Programa(produto("EscutaDeTeste", em: "../../"))
+        defer { escuta.fechar() }
+        #expect(escuta.linha() == "pronta")
+        let levou = parRapido {
+            let inicio = ContinuousClock.now
+            apertar([53])
+            usleep(100_000)
+            return escuta.parada {
+                apertar([53])
+                let fim = ContinuousClock.now
+                usleep(1_000_000)
+                return fim - inicio
+            }
         }
-        #expect(escuta.linha() == "parou")
+        #expect(escuta.linha() == "parou", "\(levou) entre os dois Esc")
+    }
+
+    @Test("Dois Esc com 0,8 s entre eles não param, mesmo que a escuta receba os dois juntos")
+    func escLento() throws {
+        let escuta = try Programa(produto("EscutaDeTeste", em: "../../"))
+        defer { escuta.fechar() }
+        #expect(escuta.linha() == "pronta")
+        let levou = escuta.parada { apertar([53, 53], aCada: 800_000) }
+        #expect(escuta.calado(), "\(levou) entre os dois Esc")
     }
 
     @Test("Sem a permissão, não há escuta")
