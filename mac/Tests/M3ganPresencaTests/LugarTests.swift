@@ -999,19 +999,29 @@ struct LugarNoPedidoComBotaoTests {
                 == naBorda)
         // Um envio fora do monitor não entra na conta: com botão, o pedido é o mesmo de quando só
         // o botão é dado. Com a folga, o botão largo demais vai de 257 a 1177 e deixa 223 pt do
-        // lado mais folgado. O centro dele, em 717, manda ela para a direita. Do botão comum, à
-        // direita, ela foge para a esquerda.
+        // lado mais folgado. O centro dele, em 717, manda ela para a direita. Os números do pedido
+        // só com esse botão são os de hoje e mudam com a #190.
         let botaoLargo = CGRect(x: 262, y: 500, width: 910, height: 36)
         let soOLargo = Lugar(.pedindoConfirmacao, em: a, botao: botaoLargo, altura: doPedido)
         #expect(soOLargo.etiqueta == CGRect(x: 1012, y: 582, width: 400, height: 300))
         #expect(perto(soOLargo.cabeca.minX, 1044) && perto(soOLargo.cabeca.minY, 46))
         #expect(soOLargo.recorte == nil && soOLargo.dedo == CGPoint(x: 717, y: 518))
-        let botaoComum = CGRect(x: 1200, y: 500, width: 90, height: 32)
+        #expect(!soOLargo.botaoCoberto)
+        // O mesmo botão, 100 pt abaixo, fica atrás da etiqueta, e o aviso liga.
+        let botaoAtras = CGRect(x: 262, y: 600, width: 910, height: 36)
+        let soOAtras = Lugar(.pedindoConfirmacao, em: a, botao: botaoAtras, altura: doPedido)
+        #expect(soOAtras.botaoCoberto && soOAtras.etiqueta == soOLargo.etiqueta)
+        // Um botão comum com mais de 230 pt livres dos dois lados. O centro dele, em 845, manda
+        // ela para a esquerda.
+        let botaoComum = CGRect(x: 800, y: 500, width: 90, height: 32)
         let soOComum = Lugar(.pedindoConfirmacao, em: a, botao: botaoComum, altura: doPedido)
         #expect(soOComum.etiqueta == CGRect(x: 28, y: 582, width: 400, height: 300))
-        #expect(soOComum.recorte == nil && soOComum.dedo == CGPoint(x: 1245, y: 516))
+        #expect(soOComum.recorte == nil && soOComum.dedo == CGPoint(x: 845, y: 516))
+        #expect(!soOComum.botaoCoberto)
         for envio in fora {
-            for (botao, soOBotao) in [(botaoLargo, soOLargo), (botaoComum, soOComum)] {
+            for (botao, soOBotao) in [
+                (botaoLargo, soOLargo), (botaoAtras, soOAtras), (botaoComum, soOComum),
+            ] {
                 #expect(
                     Lugar(.pedindoConfirmacao, em: a, envio: envio, botao: botao, altura: doPedido)
                         == soOBotao, "envio \(envio), botão \(botao)")
@@ -1171,6 +1181,7 @@ struct LugarNoPedidoComBotaoTests {
         var cobertos = 0
         var largosLivres = 0
         var semEnvioCoberto = 0
+        var soComOEnvio = 0
         for (largura, alto) in telas + [(800, 600), (1920, 1080)] {
             let a = area(largura, alto)
             let envios: [CGRect?] = [
@@ -1237,11 +1248,146 @@ struct LugarNoPedidoComBotaoTests {
                                 semEnvioCoberto += 1
                                 #expect(lugar.recorte == inteiro, "\(nota)")
                             }
+                            // Com envio à vista, o botão largo demais não escolhe o lugar: ela
+                            // fica onde ficaria só com o envio.
+                            if largo, inteiro != nil {
+                                soComOEnvio += 1
+                                var soOEnvio = Lugar(
+                                    .pedindoConfirmacao, em: a, envio: envio, altura: doPedido)
+                                (soOEnvio.dedo, soOEnvio.botaoCoberto) = (lugar.dedo, cobre)
+                                #expect(lugar == soOEnvio, "\(nota)")
+                            }
                         }
                     }
                 }
             }
         }
-        #expect(cobertos > 0 && largosLivres > 0 && semEnvioCoberto > 0)
+        #expect(cobertos > 0 && largosLivres > 0 && semEnvioCoberto > 0 && soComOEnvio > 0)
+    }
+
+    @Test("Numa grade de monitores e botões, um envio fora do monitor não muda o pedido")
+    func gradeComEnvioFora() {
+        // Quantos pedidos só com o botão têm o aviso ligado pela etiqueta e pela cabeça, quantos
+        // vêm sem a etiqueta inteira e quantos põem ela de cada lado.
+        var pelaEtiqueta = 0
+        var pelaCabeca = 0
+        var semInteira = 0
+        var aEsquerda = 0
+        var aDireita = 0
+        for (largura, alto) in telas + [(800, 600), (1920, 1080), (1440, 560)] {
+            let a = area(largura, alto)
+            // À direita, encostado à direita, embaixo, à esquerda e em cima.
+            let fora = [
+                CGRect(x: largura + 60, y: 100, width: 400, height: 300),
+                CGRect(x: largura, y: 100, width: 400, height: 300),
+                CGRect(x: 200, y: alto, width: 400, height: 300),
+                CGRect(x: -400, y: 100, width: 400, height: 300),
+                CGRect(x: 200, y: -270, width: 400, height: 300),
+            ]
+            for fw in [0.08, 0.3, 0.45, 0.62, 0.9] as [CGFloat] {
+                for fx in [0, 0.5, 1] as [CGFloat] {
+                    for fy in [0.06, 0.3, 0.5, 0.7, 0.92] as [CGFloat] {
+                        let larga = (largura * fw).rounded()
+                        let botao = CGRect(
+                            x: ((largura - larga) * fx).rounded(), y: (alto * fy).rounded(),
+                            width: larga, height: 36)
+                        let soOBotao = Lugar(
+                            .pedindoConfirmacao, em: a, botao: botao, altura: doPedido)
+                        let livre = folga(botao, 5)
+                        pelaEtiqueta += cruza(soOBotao.etiqueta, livre) ? 1 : 0
+                        pelaCabeca += cruza(soOBotao.cabeca, livre) ? 1 : 0
+                        semInteira += soOBotao.formato == .inteira ? 0 : 1
+                        aEsquerda += soOBotao.etiqueta.midX < a.midX ? 1 : 0
+                        aDireita += soOBotao.etiqueta.midX > a.midX ? 1 : 0
+                        for envio in fora {
+                            #expect(
+                                Lugar(
+                                    .pedindoConfirmacao, em: a, envio: envio, botao: botao,
+                                    altura: doPedido) == soOBotao,
+                                "\(largura) por \(alto), envio \(envio), botão \(botao)")
+                        }
+                    }
+                }
+            }
+        }
+        #expect(pelaEtiqueta > 0 && pelaCabeca > 0 && semInteira > 0)
+        #expect(aEsquerda > 0 && aDireita > 0)
+    }
+
+    @Test(
+        "Numa grade de monitores e botões, só conta a parte do envio e do botão que está no monitor"
+    )
+    func gradeComOQuePassaDaBorda() throws {
+        // Quantas vezes o centro do retângulo inteiro e o da parte que está no monitor ficam de
+        // lados diferentes do meio do monitor. É onde ela mudaria de lado.
+        var ladoDoEnvio = 0
+        var ladoDoBotao = 0
+        for (largura, alto) in telas + [(800, 600), (1920, 1080), (1440, 560)] {
+            let a = area(largura, alto)
+            // Passando da borda direita, da esquerda, das duas com mais para a direita, da de
+            // cima, da de baixo e das quatro.
+            let envios = [
+                CGRect(x: largura - 300, y: 200, width: 700, height: 300),
+                CGRect(x: -400, y: 200, width: 700, height: 300),
+                CGRect(x: -100, y: 300, width: largura + 900, height: 200),
+                CGRect(x: 300, y: -200, width: 400, height: 500),
+                CGRect(x: 300, y: alto - 150, width: 400, height: 600),
+                CGRect(x: -700, y: -50, width: largura + 800, height: alto + 300),
+            ]
+            var botoes: [CGRect?] = [nil]
+            for fw in [0.08, 0.3, 0.45, 0.62, 0.9] as [CGFloat] {
+                for fx in [0, 0.5, 1] as [CGFloat] {
+                    for fy in [0.06, 0.3, 0.5, 0.7, 0.92] as [CGFloat] {
+                        let larga = (largura * fw).rounded()
+                        botoes.append(
+                            CGRect(
+                                x: ((largura - larga) * fx).rounded(), y: (alto * fy).rounded(),
+                                width: larga, height: 36))
+                    }
+                }
+            }
+            for envio in envios {
+                let visivel = try #require(noMonitor(envio, a))
+                ladoDoEnvio += (envio.midX > a.midX) != (visivel.midX > a.midX) ? 1 : 0
+                for botao in botoes {
+                    #expect(
+                        Lugar(
+                            .pedindoConfirmacao, em: a, envio: envio, botao: botao,
+                            altura: doPedido)
+                            == Lugar(
+                                .pedindoConfirmacao, em: a, envio: visivel, botao: botao,
+                                altura: doPedido),
+                        "\(largura) por \(alto), envio \(envio), botão \(String(describing: botao))"
+                    )
+                }
+            }
+            // Botões passando da borda direita, da esquerda, das duas com mais para a direita e
+            // da de baixo. O dedo continua no centro do botão inteiro.
+            let passando = [
+                CGRect(x: largura - 50, y: 400, width: 200, height: 36),
+                CGRect(x: -150, y: 400, width: 200, height: 36),
+                CGRect(x: -100, y: 400, width: largura + 900, height: 36),
+                CGRect(x: 300, y: alto - 20, width: 120, height: 36),
+            ]
+            let noMeio = CGRect(
+                x: (largura * 0.4).rounded(), y: 150, width: (largura * 0.3).rounded(), height: 200)
+            let comEnvio: [CGRect?] = [nil, noMeio] + envios.map(Optional.some)
+            for botao in passando {
+                let visivel = try #require(noMonitor(botao, a))
+                ladoDoBotao += (botao.midX > a.midX) != (visivel.midX > a.midX) ? 1 : 0
+                for envio in comEnvio {
+                    let inteiro = Lugar(
+                        .pedindoConfirmacao, em: a, envio: envio, botao: botao, altura: doPedido)
+                    var cortado = Lugar(
+                        .pedindoConfirmacao, em: a, envio: envio, botao: visivel, altura: doPedido)
+                    let nota =
+                        "\(largura) por \(alto), envio \(String(describing: envio)), botão \(botao)"
+                    #expect(inteiro.dedo == CGPoint(x: botao.midX, y: botao.midY), "\(nota)")
+                    cortado.dedo = inteiro.dedo
+                    #expect(inteiro == cortado, "\(nota)")
+                }
+            }
+        }
+        #expect(ladoDoEnvio > 0 && ladoDoBotao > 0)
     }
 }
