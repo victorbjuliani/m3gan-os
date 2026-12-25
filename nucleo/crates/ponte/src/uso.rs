@@ -1,9 +1,10 @@
 //! O que cada chamada ao modelo gastou.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use modelo::{Desfecho, Medidor, Uso};
+use modelo::{Desfecho, Falha, Medidor, Uso};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
 pub enum PapelDaChamada {
@@ -43,12 +44,15 @@ pub struct UsoDaChamada {
 
 /// As chamadas de uma tarefa, na ordem em que acabaram.
 #[derive(Clone, Default)]
-pub(crate) struct Usos(Arc<Mutex<Vec<UsoDaChamada>>>);
+pub(crate) struct Usos(Arc<Mutex<Vec<UsoDaChamada>>>, Arc<AtomicBool>);
 
 impl Usos {
     pub fn medidor(&self, conferencia: bool) -> Medidor {
         let usos = self.clone();
         Arc::new(move |uso: Uso| {
+            if !matches!(uso.desfecho, Desfecho::Falhou(Falha::SemConexao)) {
+                usos.1.store(true, Ordering::SeqCst);
+            }
             let papel = if conferencia {
                 PapelDaChamada::Conferencia
             } else {
@@ -74,6 +78,11 @@ impl Usos {
                 custo: uso.custo,
             });
         })
+    }
+
+    /// Se algum pedido pode ter saído deste computador. Só não saiu o que não abriu a conexão.
+    pub fn enviou(&self) -> bool {
+        self.1.load(Ordering::SeqCst)
     }
 
     pub fn todos(&self) -> Vec<UsoDaChamada> {

@@ -290,7 +290,7 @@ impl Controle {
         em_chamada.unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Depois de cancelar, nenhuma chamada começa.
+    /// Depois de cancelar, nenhuma leitura começa.
     fn entrar<'a>(
         &'a self,
         dentro: tokio::sync::MutexGuard<'a, Dentro>,
@@ -498,6 +498,10 @@ impl TarefaEmAndamento {
                 dentro.vista = Some((vista, hora));
             }
             let tela = dentro.esconder(tela);
+            // A máscara leva tempo. Sobra o instante entre conferir aqui e o pedido sair.
+            if self.controle.cancelamento.cancelado()? {
+                return Err(ErroCerebro::Cancelado);
+            }
             for (citado, app) in std::mem::take(&mut *self.citados()) {
                 dentro.tarefa.identificar(&citado, app);
             }
@@ -541,11 +545,16 @@ impl TarefaEmAndamento {
 
 impl Drop for TarefaEmAndamento {
     fn drop(&mut self) {
-        self.controle.ficha.acabar(if self.dentro.get_mut().falhou {
-            Resultado::Travou
-        } else {
-            Resultado::Parado
-        });
+        let dentro = self.dentro.get_mut();
+        let resultado = match () {
+            _ if dentro.parou.is_some() => Resultado::Recusado,
+            _ if dentro.falhou => Resultado::Travou,
+            _ => Resultado::Parado,
+        };
+        // O passo que ainda não saiu deixa de valer, porque não entraria no registro.
+        let _em_chamada = self.controle.em_chamada();
+        self.controle.liberado.store(0, Ordering::SeqCst);
+        self.controle.ficha.acabar(resultado);
     }
 }
 

@@ -219,15 +219,14 @@ impl Ficha {
         let Some(anotacao) = anotacao.take() else {
             return;
         };
-        let usos = self.usos.todos();
         let acabou = Acabou {
             apps: self.apps().clone(),
             passos: self.passos.load(Ordering::SeqCst),
             resultado,
-            custo: custo(&usos),
+            custo: custo(&self.usos.todos()),
             // Toda chamada leva o texto de uma janela. Até o título e o nome de um botão podem ser de
             // quem fez a página.
-            leu_de_fora: !usos.is_empty(),
+            leu_de_fora: self.usos.enviou(),
         };
         anotacao.registrar(self.pedido.clone(), acabou);
     }
