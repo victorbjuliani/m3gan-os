@@ -1096,10 +1096,11 @@ fn um_nome_enorme_nao_trava_a_avaliacao() {
         });
         tempos.min().unwrap()
     };
+    // Com um nome comum rápido demais, uma máquina ocupada só interromperia o enorme.
     let (mut enorme, mut comum) = (Duration::MAX, Duration::MAX);
     let inicio = Instant::now();
     for rodada in 1.. {
-        (enorme, comum) = (enorme.min(menor(1_000)), comum.min(menor(250)));
+        (enorme, comum) = (enorme.min(menor(8_000)), comum.min(menor(2_000)));
         let vezes = enorme.as_secs_f64() / comum.as_secs_f64();
         println!("{vezes:.1} vezes, com teto de 6");
         if rodada > 1 && vezes < 6.0 {

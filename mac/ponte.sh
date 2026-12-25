@@ -9,7 +9,7 @@
 set -eu
 mac=$(cd "$(dirname "$0")" && pwd)
 cd "$mac/../nucleo"
-# Se a máquina travar, a última linha diz onde.
+# Se um comando travar, a última linha diz qual. Se a máquina da CI travar inteira, o log se perde.
 etapa() { echo "$(date -u +%H:%M:%S) ponte.sh: $1"; }
 
 # Só a biblioteca estática: junto da `lib`, que os testes em Rust usam, o LTO não vale. A de
