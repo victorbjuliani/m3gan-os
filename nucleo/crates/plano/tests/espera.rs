@@ -197,19 +197,29 @@ async fn a_conferencia_sabe_que_a_tela_ainda_mudava_no_fim_do_prazo() {
     assert_eq!(cena.conducao.provados().len(), 1);
 }
 
-/// Dois apps com o mesmo título não somam leituras.
+/// Dois apps com o mesmo título não somam leituras, também com o mesmo nome.
 #[tokio::test]
 async fn a_conta_de_leituras_nao_passa_de_um_app_a_outro() {
-    let mut cena = depois_de(ACOES[0]).await;
-    let [mut outro, dois, tres, quatro] = ["1", "2", "3", "4"].map(|item| quadro("Entrada", item));
-    outro.app = "WhatsApp".into();
-    let leituras = [
-        (&outro, 100, "esperar"),
-        (&dois, 100, "esperar"),
-        (&tres, 100, "esperar"),
-        (&quatro, 100, "conferir true"),
-    ];
-    conferir(&mut cena, &leituras, "").await;
+    for (nome, identidade) in [
+        ("WhatsApp", "net.whatsapp"),
+        ("Mail", "com.exemplo.mail"),
+        ("WhatsApp", ""),
+    ] {
+        let mut cena = depois_de(ACOES[0]).await;
+        let telas = ["1", "2", "3", "4"].map(|item| Tela {
+            identidade: Some("com.apple.mail".into()),
+            ..quadro("Entrada", item)
+        });
+        let [mut outro, dois, tres, quatro] = telas;
+        (outro.app, outro.identidade) = (nome.into(), Some(identidade.into()));
+        let leituras = [
+            (&outro, 100, "esperar"),
+            (&dois, 100, "esperar"),
+            (&tres, 100, "esperar"),
+            (&quatro, 100, "conferir true"),
+        ];
+        conferir(&mut cena, &leituras, &format!("{nome} {identidade}")).await;
+    }
 }
 
 /// As duas janelas mostram o efeito, e a conta de leituras não passa de uma para a outra.
