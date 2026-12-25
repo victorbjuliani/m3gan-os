@@ -29,7 +29,6 @@ pub(crate) enum Reacao {
     LerDeNovo,
     Assentou,
     PrazoAcabou,
-    JanelaInesperada,
 }
 
 /// As leituras feitas depois de uma ação. O prazo corre da primeira, porque a ação também
@@ -63,15 +62,8 @@ impl Leituras {
         ultima.map_or(Duration::ZERO, |(_, hora)| agora.saturating_sub(*hora))
     }
 
-    /// `efeito` diz se a tela mostra o efeito esperado, e `outra`, se ela é de um app que não
-    /// tem a ver com o passo.
-    pub(crate) fn ler(
-        &mut self,
-        tela: &Tela,
-        agora: Duration,
-        efeito: bool,
-        outra: bool,
-    ) -> Reacao {
+    /// `efeito` diz se a tela mostra que o app reagiu.
+    pub(crate) fn ler(&mut self, tela: &Tela, agora: Duration, efeito: bool) -> Reacao {
         let ultima = self.ultima.replace((tela.clone(), agora));
         let ultima = ultima.as_ref().map(|(ultima, _)| ultima);
         let mesma_lista = ultima.is_some_and(|ultima| ultima.elementos == tela.elementos);
@@ -81,9 +73,6 @@ impl Leituras {
         self.com_efeito = if efeito { anteriores + 1 } else { 0 };
         if self.com_efeito == 3 || self.com_efeito == 2 && mesma_lista {
             return Reacao::Assentou;
-        }
-        if outra && mesma_janela && mesma_lista {
-            return Reacao::JanelaInesperada;
         }
         if agora < *self.inicio.get_or_insert(agora) + self.prazo {
             return Reacao::LerDeNovo;

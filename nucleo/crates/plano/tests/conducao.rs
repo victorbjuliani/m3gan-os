@@ -5,163 +5,13 @@ mod comum;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use comum::{Modelo, Planos, modelo, plano, sem_escolha, tela};
-use modelo::{Falha, Raciocinio};
+use comum::*;
+use modelo::Falha;
 use plano::{
-    Acao, AppAberto, Conducao, Condutor, ConfiguracaoDaConducao, Decisor, Duvida, Efeito,
-    Escolhida, Proposta, Resposta, Risco, Rumo, SemAvaliacao, Tela, provou,
+    Acao, AppAberto, Condutor, ConfiguracaoDaConducao, Decisor, Efeito, Escolhida, Proposta,
+    Resposta, Risco, Rumo, SemAvaliacao, Tela, provou,
 };
 use serde_json::Value;
-
-const PEDIDO: &str = "mandar a proposta para a Marina";
-
-/// Pede o sim para "Enviar" e recusa "Terminal". Guarda o começo e a identidade do que se abre.
-#[derive(Default)]
-struct Regras(Mutex<Vec<(Option<String>, Option<String>)>>);
-
-impl Decisor for Regras {
-    fn avaliar(&self, _: &Proposta) -> Result<Risco, SemAvaliacao> {
-        panic!("a condução usa a outra pergunta")
-    }
-
-    fn na_conducao(
-        &self,
-        proposta: &Proposta,
-        comeco: Option<&str>,
-        aberto: Option<&AppAberto>,
-    ) -> Result<Risco, SemAvaliacao> {
-        assert_eq!(proposta.pedido, PEDIDO);
-        let aberto = aberto.map(|app| format!("{} {:?}", app.identidade, app.nomes));
-        let visto = (comeco.map(Into::into), aberto);
-        self.0.lock().unwrap().push(visto);
-        let intencao = &proposta.passo.intencao;
-        let nome = proposta.elemento.map(|elemento| elemento.nome.as_str());
-        Ok(match (intencao.as_str(), nome) {
-            ("abrir Terminal", _) => Risco::Recusar("mexer no Terminal".into()),
-            ("sem resposta", _) => return Err(SemAvaliacao),
-            ("enviar", _) | (_, Some("Enviar" | "Senha")) => {
-                Risco::Confirmar("isto envia algo".into())
-            }
-            _ => Risco::Livre,
-        })
-    }
-}
-
-struct Cena {
-    modelo: Arc<Modelo>,
-    regras: Arc<Regras>,
-    conducao: Conducao,
-    agora: Duration,
-}
-
-fn acao(intencao: &str, acao: &str) -> String {
-    format!(r#"{{"intencao": "{intencao}", "acao": {acao}}}"#)
-}
-
-fn clicar(n: u32) -> String {
-    acao(&format!("clicar no {n}"), &format!(r#"{{"clicar": {n}}}"#))
-}
-
-fn rolar() -> String {
-    acao("descer", r#"{"rolar": 3}"#)
-}
-
-fn fim() -> String {
-    r#"{"fim": "pronto"}"#.into()
-}
-
-fn ligar(modelo: Arc<Modelo>, regras: Arc<dyn Decisor>, passos: u32) -> Conducao {
-    let configuracao: ConfiguracaoDaConducao = serde_json::from_value(serde_json::json!({
-        "modelo": {"provedor": "teste", "modelo": "m"},
-        "passos": passos,
-    }))
-    .unwrap();
-    let condutor = Condutor::ligar(configuracao, &[modelo], Arc::new(|_| {}), regras);
-    Conducao::nova(Arc::new(condutor.ok().unwrap()), PEDIDO.into())
-}
-
-fn cena_de(respostas: Planos, passos: u32) -> Cena {
-    let modelo = modelo(respostas, sem_escolha);
-    let regras = Arc::new(Regras::default());
-    Cena {
-        conducao: ligar(modelo.clone(), regras.clone(), passos),
-        modelo,
-        regras,
-        agora: Duration::from_secs(100),
-    }
-}
-
-fn cena(respostas: &[String]) -> Cena {
-    let respostas = respostas
-        .iter()
-        .map(|linha| plano(std::slice::from_ref(linha)));
-    cena_de(respostas.collect(), 40)
-}
-
-/// O rumo em texto. Os tipos não têm `Debug` de propósito.
-fn contar(rumo: Result<Rumo, Falha>) -> String {
-    match rumo {
-        Err(falha) => format!("falha {falha:?}"),
-        Ok(Rumo::OlharDeNovo) => "olhar".into(),
-        Ok(Rumo::Esperar) => "esperar".into(),
-        Ok(Rumo::Agir(escolhida)) => format!("agir: {}", escolhida.intencao),
-        Ok(Rumo::Confirmar(escolhida, duvida)) => {
-            let Duvida {
-                risco,
-                ja_feita,
-                sem_efeito,
-            } = duvida;
-            let parte = |nome: &str, texto: Option<String>| {
-                texto.map_or(String::new(), |texto| format!(" [{nome}: {texto}]"))
-            };
-            let porque = parte("risco", risco)
-                + &parte(
-                    "já feita",
-                    ja_feita.map(|j| j.intencao + " > " + &j.mostrou),
-                )
-                + &parte("sem efeito", sem_efeito.map(|ultima| ultima.intencao));
-            format!("confirmar: {}{porque}", escolhida.intencao)
-        }
-        Ok(Rumo::Conferir { assentou }) => format!("conferir {assentou}"),
-        Ok(Rumo::Parar(motivo)) => format!("parar: {}", motivo.texto()),
-    }
-}
-
-impl Cena {
-    /// Uma leitura só, tantos milissegundos depois da anterior.
-    async fn ler(&mut self, tela: &Tela, depois: u64, resposta: Resposta) -> String {
-        self.agora += Duration::from_millis(depois);
-        contar(self.conducao.proximo(tela, self.agora, resposta).await)
-    }
-
-    /// Lê a mesma tela até a condução pedir algo além de olhar ou esperar.
-    async fn seguir(&mut self, tela: &Tela) -> String {
-        for _ in 0..100 {
-            let rumo = self.ler(tela, 100, Resposta::Nenhuma).await;
-            if rumo != "olhar" && rumo != "esperar" {
-                return rumo;
-            }
-        }
-        panic!("a tarefa não sai do lugar")
-    }
-
-    async fn sim(&mut self, tela: &Tela) -> String {
-        self.ler(tela, 100, Resposta::Sim).await
-    }
-
-    fn pedidos(&self) -> usize {
-        self.modelo.pedidos.lock().unwrap().len()
-    }
-
-    /// O que o modelo leu em "feitos" no último pedido, e se ele pensou.
-    fn feitos(&self) -> (Vec<String>, bool) {
-        let pedidos = self.modelo.pedidos.lock().unwrap();
-        let (_, conteudo, raciocinio) = pedidos.last().unwrap();
-        let conteudo: Value = serde_json::from_str(conteudo).unwrap();
-        let feitos = serde_json::from_value(conteudo["feitos"].clone()).unwrap();
-        (feitos, *raciocinio != Raciocinio::Desligado)
-    }
-}
 
 fn entrada(texto: &str) -> Tela {
     tela("Entrada", &["Abrir", "Enviar", "Senha"], texto)
@@ -724,6 +574,8 @@ fn o_relogio_que_andou_no_maximo_o_tempo_e_a_mesma_tela() {
         ("12:59", "1:01", 60, false),
         // O tempo e a duração no mesmo item, no último segundo.
         ("1:07 de 1:08", "1:08 de 1:08", 1, false),
+        // Outra faixa: a posição andou um segundo, e a duração é outra.
+        ("0:31 de 4:00", "0:32 de 9:00", 1, true),
     ] {
         let em = |tempo: &str| toca("Pausar", &format!("Tempo | {tempo}"));
         let resposta = mudou(&em(antes), &em(depois), passou);
@@ -1100,10 +952,7 @@ async fn a_pergunta_repetida_mostra_o_que_houve_na_ultima_vez() {
 async fn o_sim_nao_vale_para_um_motivo_que_a_pessoa_nao_leu() {
     struct Muda(Mutex<u32>);
     impl Decisor for Muda {
-        fn avaliar(&self, _: &Proposta) -> Result<Risco, SemAvaliacao> {
-            Err(SemAvaliacao)
-        }
-        fn na_conducao(
+        fn avaliar(
             &self,
             _: &Proposta,
             _: Option<&str>,
@@ -1115,7 +964,7 @@ async fn o_sim_nao_vale_para_um_motivo_que_a_pessoa_nao_leu() {
         }
     }
     let mut cena = cena(&[]);
-    let modelo = modelo(vec![plano(&[clicar(1)])], sem_escolha);
+    let modelo = modelo(vec![plano(&[clicar(1)])]);
     cena.conducao = ligar(modelo, Arc::new(Muda(Mutex::default())), 40);
     let a = entrada("");
     let pergunta = |n: u32| format!("confirmar: clicar no 1 [risco: motivo {n}]");
@@ -1384,6 +1233,27 @@ async fn a_falha_do_modelo_volta_e_chamar_de_novo_tenta_outra_vez() {
     assert_eq!(cena.feitos(), (vec![], false));
 }
 
+/// Quem interrompe a espera pelo modelo não perde o que já foi feito nem ganha uma ação.
+#[tokio::test]
+async fn soltar_a_decisao_no_meio_nao_perde_nem_libera_nada() {
+    let mut cena = cena(&[clicar(1), clicar(2)]);
+    cena.seguir(&entrada("")).await;
+    let depois = mensagem("");
+    cena.ler(&depois, 100, Resposta::Nenhuma).await;
+    cena.agora += Duration::from_millis(100);
+    tokio::select! {
+        biased;
+        _ = cena.conducao.proximo(&depois, cena.agora, Resposta::Nenhuma) => panic!("não esperou"),
+        () = std::future::ready(()) => {}
+    }
+    assert_eq!(cena.pedidos(), 2);
+    assert_eq!(cena.regras.0.lock().unwrap().len(), 1);
+    assert_eq!(cena.ler(&depois, 100, Resposta::Nenhuma).await, "olhar");
+    assert_eq!(cena.feitos().0, ["clicar no 1"]);
+    let pergunta = "confirmar: clicar no 2 [risco: isto envia algo]";
+    assert_eq!(cena.ler(&depois, 100, Resposta::Nenhuma).await, pergunta);
+}
+
 #[tokio::test]
 async fn o_teto_de_acoes_so_segue_com_o_sim_da_pessoa() {
     let mut cena = cena_de(vec![plano(&[clicar(1)]); 5], 2);
@@ -1433,28 +1303,6 @@ async fn o_que_o_decisor_recusa_ou_nao_avalia_nao_segue() {
         ),
     ] {
         assert_eq!(cena(&[resposta]).seguir(&entrada("")).await, parou);
-    }
-}
-
-/// Um decisor que só conhece o plano único não libera nada na condução, nem abrir um app que a
-/// pessoa não citou.
-#[tokio::test]
-async fn o_decisor_sem_a_pergunta_nova_nao_libera_nada() {
-    struct Antigo;
-    impl Decisor for Antigo {
-        fn avaliar(&self, _: &Proposta) -> Result<Risco, SemAvaliacao> {
-            Ok(Risco::Livre)
-        }
-    }
-    for resposta in [clicar(1), acao("abrir", r#"{"abrir": "Calendário"}"#)] {
-        let mut cena = cena(&[]);
-        let modelo = modelo(vec![plano(&[resposta])], sem_escolha);
-        cena.conducao = ligar(modelo, Arc::new(Antigo), 40);
-        let rumo = cena.seguir(&entrada("")).await;
-        assert_eq!(
-            rumo,
-            "parar: Parei porque não consegui checar o risco do passo."
-        );
     }
 }
 
@@ -1559,7 +1407,7 @@ fn a_configuracao_sem_prazo_sem_passos_ou_sem_modelo_e_recusada() {
             .unwrap()
             .extend(mudanca.as_object().unwrap().clone());
         let configuracao: ConfiguracaoDaConducao = serde_json::from_value(bruta).unwrap();
-        let provedores: [Arc<dyn modelo::Provedor>; 1] = [modelo(vec![], sem_escolha)];
+        let provedores: [Arc<dyn modelo::Provedor>; 1] = [modelo(vec![])];
         let regras = Arc::new(Regras::default());
         Condutor::ligar(configuracao, &provedores, Arc::new(|_| {}), regras).err()
     };
@@ -1578,7 +1426,7 @@ fn a_configuracao_sem_prazo_sem_passos_ou_sem_modelo_e_recusada() {
 async fn preparar_repassa_a_falha_da_chave() {
     let configuracao = r#"{"modelo": {"provedor": "teste", "modelo": "m"}, "passos": 1}"#;
     let configuracao = serde_json::from_str(configuracao).unwrap();
-    let modelo = modelo(vec![], sem_escolha);
+    let modelo = modelo(vec![]);
     let regras = Arc::new(Regras::default());
     let condutor = Condutor::ligar(configuracao, &[modelo], Arc::new(|_| {}), regras);
     let preparou = condutor.ok().unwrap().preparar().await;

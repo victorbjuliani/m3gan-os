@@ -25,8 +25,9 @@ impl Default for Regras {
     }
 }
 
-impl Decisor for Regras {
-    fn avaliar(&self, proposta: &Proposta) -> Result<Risco, SemAvaliacao> {
+impl Regras {
+    /// O risco pelo que a ação diz, sem comparar o app que ela abre com o pedido.
+    fn sem_saber_do_app(&self, proposta: &Proposta) -> Risco {
         let Proposta {
             pedido,
             passo,
@@ -36,32 +37,32 @@ impl Decisor for Regras {
         let para = citar(&passo.intencao);
         let risco = match &passo.acao {
             Acao::Abrir(alvo) if proprio(alvo) && (e_pacote(alvo) || !endereco::parece(alvo)) => {
-                return Ok(recusar_proprio());
+                return recusar_proprio();
             }
             Acao::Abrir(alvo) if endereco::parece(alvo) => {
                 if endereco::citado(pedido, alvo) {
-                    return Ok(Risco::Livre);
+                    return Risco::Livre;
                 }
                 nao_citado(alvo, &para)
             }
             Acao::Abrir(alvo) => {
                 if !self.lista.suspeita(alvo) {
-                    return Ok(Risco::Livre);
+                    return Risco::Livre;
                 }
                 format!("Abrir {}, para {para}.", citar(alvo))
             }
-            _ if proprio(&tela.app) => return Ok(recusar_proprio()),
-            Acao::Rolar(_) => return Ok(Risco::Livre),
+            _ if proprio(&tela.app) => return recusar_proprio(),
+            Acao::Rolar(_) => return Risco::Livre,
             Acao::Apertar(teclas) => {
                 let Some(aviso) = gate::teclas(teclas) else {
-                    return Ok(Risco::Livre);
+                    return Risco::Livre;
                 };
                 let teclas = citar(&teclas.join(" + "));
                 format!("Apertar {teclas} {}, para {para}. {aviso}", onde(tela))
             }
             Acao::Clicar(alvo) => {
                 if !self.duvida(&[&passo.intencao, alvo], *elemento) {
-                    return Ok(Risco::Livre);
+                    return Risco::Livre;
                 }
                 let alvo = descrever(*elemento);
                 format!("Clicar em {alvo} {}, para {para}.", onde(tela))
@@ -70,7 +71,7 @@ impl Decisor for Regras {
                 let aviso = match gate::texto(texto) {
                     Some(Veto::Recusar) => {
                         let motivo = "o texto a escrever parece um comando perigoso";
-                        return Ok(Risco::Recusar(motivo.into()));
+                        return Risco::Recusar(motivo.into());
                     }
                     Some(Veto::Confirmar) => {
                         " O texto é longo demais para eu checar ou pode apertar Enter e rodar um comando."
@@ -85,7 +86,7 @@ impl Decisor for Regras {
                         }
                     }
                     None if self.duvida(&[&passo.intencao, alvo], *elemento) => "",
-                    None => return Ok(Risco::Livre),
+                    None => return Risco::Livre,
                 };
                 let (alvo, tela) = sem_repetir(texto, *elemento, tela);
                 format!(
@@ -95,16 +96,18 @@ impl Decisor for Regras {
                 )
             }
         };
-        Ok(Risco::Confirmar(risco))
+        Risco::Confirmar(risco)
     }
+}
 
-    fn na_conducao(
+impl Decisor for Regras {
+    fn avaliar(
         &self,
         proposta: &Proposta,
         comeco: Option<&str>,
         aberto: Option<&AppAberto>,
     ) -> Result<Risco, SemAvaliacao> {
-        let risco = self.avaliar(proposta)?;
+        let risco = self.sem_saber_do_app(proposta);
         let citado = match &proposta.passo.acao {
             // Um endereço já foi comparado com o pedido.
             Acao::Abrir(citado) if !endereco::parece(citado) => citado,

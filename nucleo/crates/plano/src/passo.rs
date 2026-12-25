@@ -1,11 +1,9 @@
-//! O passo que o modelo escreve, um por linha, em JSON.
+//! Uma ação, por que ela é feita e o que ela mudou na tela.
 
 use freefall_gate::keys::reported_name;
 use serde::Deserialize;
 
-use crate::tela::{palavras, sem_caixa};
-use crate::tetos::Falha;
-use crate::{Elemento, Tela};
+use crate::tela::sem_caixa;
 
 /// Não guarda o número do elemento, que muda a cada tela.
 #[derive(Clone, PartialEq, Eq, Deserialize)]
@@ -34,7 +32,7 @@ pub enum Acao {
     Rolar(i32),
 }
 
-/// O que a tela precisa mostrar depois do passo, e que ainda não mostra antes dele.
+/// O que a tela mostrou depois da ação, e que não mostrava antes dela.
 #[derive(Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Efeito {
@@ -68,35 +66,6 @@ impl Acao {
                 format!("apertar {}", teclas.join(" "))
             }
             Self::Rolar(linhas) => format!("rolar {}", linhas.signum()),
-        }
-    }
-}
-
-impl Passo {
-    pub(crate) fn ler(linha: &str) -> Option<Self> {
-        let passo: Self = serde_json::from_str(linha).ok()?;
-        let cheio = |texto: &String| !texto.trim().is_empty();
-        let acao = match &passo.acao {
-            Acao::Abrir(texto) | Acao::Clicar(texto) => cheio(texto),
-            Acao::Escrever { alvo, .. } => cheio(alvo),
-            Acao::Apertar(teclas) => !teclas.is_empty() && teclas.iter().all(cheio),
-            Acao::Rolar(linhas) => *linhas != 0,
-        };
-        let (Efeito::Janela(efeito) | Efeito::Aparece(efeito) | Efeito::Some(efeito)) =
-            &passo.efeito;
-        // Um efeito sem palavra estaria em qualquer tela.
-        let efeito = !palavras(efeito).trim().is_empty();
-        (cheio(&passo.intencao) && acao && efeito).then_some(passo)
-    }
-
-    /// O que identifica o passo que falhou em `lugar`: não entram a intenção, a caixa do alvo
-    /// nem a ordem das teclas. `achado` é o elemento em que ele foi feito.
-    pub(crate) fn falha(&self, lugar: &Tela, achado: Option<&Elemento>) -> Falha {
-        let abre = matches!(self.acao, Acao::Abrir(_));
-        Falha {
-            app: (!abre).then(|| (lugar.app.clone(), lugar.identidade.clone())),
-            escrito: self.acao.chave(None),
-            achado: achado.map(|um| (self.acao.chave(Some(&um.nome)), um.descricao())),
         }
     }
 }

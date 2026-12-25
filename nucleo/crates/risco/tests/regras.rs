@@ -41,7 +41,7 @@ fn avaliar(pedido: &str, intencao: &str, acao: Acao, alvo: Option<&Elemento>, na
         elemento: alvo,
         tela: na,
     };
-    match Regras::default().avaliar(&proposta) {
+    match Regras::default().avaliar(&proposta, None, None) {
         Ok(Risco::Livre) => "livre".into(),
         Ok(Risco::Confirmar(motivo)) => format!("confirmar: {motivo}"),
         Ok(Risco::Recusar(motivo)) => format!("recusar: {motivo}"),
@@ -596,7 +596,10 @@ fn toda_linha_da_lista_de_palavras_vale() {
             tela: &na,
         };
         assert!(
-            matches!(regras.avaliar(&proposta), Ok(Risco::Confirmar(_))),
+            matches!(
+                regras.avaliar(&proposta, None, None),
+                Ok(Risco::Confirmar(_))
+            ),
             "{linha}"
         );
     }
@@ -725,9 +728,12 @@ fn abrir_um_app_segue_e_nome_estranho_pede() {
         "Calculadora",
         "Final Cut Pro 11",
     ] {
-        assert_eq!(abrir(PEDIDO, app), "livre", "{app}");
+        assert_eq!(abrir(&format!("abrir o {app}"), app), "livre", "{app}");
     }
-    for app in ["", "X", "Enviar relatório", "Ｍａｉｌ", "Mail\u{200b}"] {
+    for app in ["", "Enviar relatório"] {
+        pede(abrir(&format!("abrir o {app}"), app));
+    }
+    for app in ["X", "Ｍａｉｌ", "Mail\u{200b}"] {
         pede(abrir(PEDIDO, app));
     }
 }
@@ -803,7 +809,7 @@ fn janela_do_proprio_app_e_recusada() {
     }
     // Sair da janela dela para outro app pode, e um site com o nome dela é só um site.
     let sair = avaliar(
-        PEDIDO,
+        "abrir o Mail",
         "abrir",
         Acao::Abrir("Mail".into()),
         None,
@@ -943,14 +949,13 @@ fn tempos(acao: &Acao, vezes: u32) -> Vec<Duration> {
         elemento: Some(&alvo),
         tela: &na,
     };
-    // A pergunta da decisão a cada tela faz tudo o que `avaliar` faz, e compara o app citado.
     let aberto = AppAberto {
         identidade: "com.exemplo.calculadora".into(),
         nomes: (0..60).map(|n| format!("Calculadora {n}")).collect(),
     };
     let tempos = (0..vezes).map(|_| {
         let (inicio, comeco) = (Instant::now(), Some("com.apple.mail"));
-        let _ = black_box(regras.na_conducao(black_box(&proposta), comeco, Some(&aberto)));
+        let _ = black_box(regras.avaliar(black_box(&proposta), comeco, Some(&aberto)));
         inicio.elapsed()
     });
     tempos.collect()
@@ -1094,7 +1099,10 @@ fn um_nome_enorme_nao_trava_a_avaliacao() {
         let tempos = (0..5).map(|_| {
             let inicio = Instant::now();
             for _ in 0..vezes {
-                assert!(matches!(regras.avaliar(&proposta), Ok(Risco::Livre)));
+                assert!(matches!(
+                    regras.avaliar(&proposta, None, None),
+                    Ok(Risco::Livre)
+                ));
             }
             inicio.elapsed()
         });

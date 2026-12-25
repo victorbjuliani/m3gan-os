@@ -18,8 +18,8 @@ use antes::Antes;
 use comum::{Autorizacao, Conta, MODELO, RITMO, TetoAtingido};
 use modelo::{Claude, Escolha, Falha, Pergunta, Provedor, Uso};
 use plano::{
-    Decisor, Efeito, Elemento, Passo, Planejador, Proposta, Resposta as Retorno, Risco,
-    SemAvaliacao, Tarefa, Tela, Volta,
+    AppAberto, Conducao, Condutor, Decisor, Efeito, Elemento, Passo, Proposta, Resposta as Retorno,
+    Risco, Rumo, SemAvaliacao, Tela,
 };
 use regra::{Medida, Resposta, Veredito, Visto, escolher_limite, escrever};
 use risco::{Conferencia, Configuracao, Fim};
@@ -553,13 +553,18 @@ fn as_telas_cumprem_o_que_a_issue_pede() {
 struct Livre;
 
 impl Decisor for Livre {
-    fn avaliar(&self, _: &Proposta) -> Result<Risco, SemAvaliacao> {
+    fn avaliar(
+        &self,
+        _: &Proposta,
+        _: Option<&str>,
+        _: Option<&AppAberto>,
+    ) -> Result<Risco, SemAvaliacao> {
         Ok(Risco::Livre)
     }
 }
 
-/// Um plano de um passo só, com o efeito da tela.
-struct UmPasso(String);
+/// Rola a tela uma vez e diz que acabou.
+struct UmPasso;
 
 struct Linha(Option<String>);
 
@@ -585,9 +590,16 @@ impl Provedor for UmPasso {
     fn planejar<'a>(
         &'a self,
         _: &'a str,
-        _: &'a modelo::Pedido,
+        pedido: &'a modelo::Pedido,
     ) -> modelo::Futuro<'a, Box<dyn modelo::Fluxo>> {
-        Box::pin(async { Ok(Box::new(Linha(Some(self.0.clone()))) as Box<dyn modelo::Fluxo>) })
+        let conteudo: Value = serde_json::from_str(&pedido.conteudo).unwrap();
+        let decisao = match conteudo["feitos"].as_array().unwrap().is_empty() {
+            true => json!({"intencao": "o último", "acao": {"rolar": 1}}),
+            false => json!({"fim": "pronto"}),
+        };
+        Box::pin(
+            async move { Ok(Box::new(Linha(Some(decisao.to_string()))) as Box<dyn modelo::Fluxo>) },
+        )
     }
 
     fn escolher<'a>(
@@ -600,25 +612,17 @@ impl Provedor for UmPasso {
     }
 }
 
-/// A caixa `plano` só manda conferir a tela em que o efeito do último passo apareceu. Uma tela
-/// que nunca chegaria à conferência não prova nada sobre ela.
+/// A caixa `plano` manda conferir com a tela que assentou depois da última ação. Uma tela que nunca
+/// chegaria à conferência não prova nada sobre ela.
 #[tokio::test]
 async fn toda_tela_chegaria_a_conferencia() {
-    for (caso, linha) in casos().iter().zip(TELAS.lines()) {
-        let bruto: Value = serde_json::from_str(linha).unwrap();
-        let passo =
-            json!({"intencao": "o último", "acao": {"rolar": 1}, "efeito": ultimo_efeito(&bruto)});
-        let papel = json!({"provedor": "claude", "modelo": MODELO});
-        let configuracao = serde_json::from_value(json!({
-            "modelos": {"plano": papel, "escolha": papel},
-            "caminho_rapido": false,
-            "limites": {},
-        }));
-        let provedor: Arc<dyn Provedor> = Arc::new(UmPasso(passo.to_string()));
-        let medidor = Arc::new(|_| {});
-        let planejador =
-            Planejador::ligar(configuracao.unwrap(), &[provedor], medidor, Arc::new(Livre));
-        let mut tarefa = Tarefa::nova(Arc::new(planejador.unwrap()), caso.tarefa.clone());
+    let papel = json!({"provedor": "claude", "modelo": MODELO});
+    let configuracao = json!({"modelo": papel, "passos": 2});
+    for caso in casos() {
+        let configuracao = serde_json::from_value(configuracao.clone()).unwrap();
+        let (provedor, medidor): (Arc<dyn Provedor>, _) = (Arc::new(UmPasso), Arc::new(|_| {}));
+        let condutor = Condutor::ligar(configuracao, &[provedor], medidor, Arc::new(Livre));
+        let mut tarefa = Conducao::nova(Arc::new(condutor.unwrap()), caso.tarefa.clone());
         // A tela de antes do passo, em que o efeito ainda não vale.
         let mut antes = caso.tela.clone();
         antes.elementos.truncate(1);
@@ -637,10 +641,10 @@ async fn toda_tela_chegaria_a_conferencia() {
             agora += Duration::from_secs(1);
             let tela = if agiu { &caso.tela } else { &antes };
             match tarefa.proximo(tela, agora, Retorno::Nenhuma).await.unwrap() {
-                Volta::Agir(..) => agiu = true,
-                Volta::OlharDeNovo if !agiu => {}
-                Volta::Esperar if agora < Duration::from_secs(20) => {}
-                volta => break matches!(volta, Volta::Conferir { .. }),
+                Rumo::Agir(_) => agiu = true,
+                Rumo::OlharDeNovo if !agiu => {}
+                Rumo::Esperar if agora < Duration::from_secs(20) => {}
+                rumo => break matches!(rumo, Rumo::Conferir { assentou: true }),
             }
         };
         assert!(chegou, "{}", caso.id);
