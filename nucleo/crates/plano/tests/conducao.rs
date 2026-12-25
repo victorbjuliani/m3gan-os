@@ -1289,6 +1289,99 @@ async fn o_teto_de_acoes_so_segue_com_o_sim_da_pessoa() {
     assert_eq!(cena.seguir(&ler).await, pergunta);
 }
 
+/// O texto é para a pessoa: as três últimas ações, com as palavras dela, e o singular.
+#[tokio::test]
+async fn o_teto_diz_o_que_foi_feito_em_palavras_comuns() {
+    let na = |n: usize| tela("Entrada", &["Abrir", &format!("Item {n}")], "");
+    let respostas = (1..=4).map(|n| plano(&[acao(&format!("a{n}"), r#"{"clicar": 1}"#)]));
+    let mut cena = cena_de(respostas.collect(), 4);
+    for n in 1..=4 {
+        assert_eq!(cena.seguir(&na(n)).await, format!("agir: a{n}"));
+    }
+    // A última não muda a tela.
+    let teto = "parar: Já fiz 4 passos, e a tarefa não terminou. Por último, fiz: a2; a3; a4, mas \
+                não vi o resultado. Quer que eu continue?";
+    assert_eq!(cena.seguir(&na(4)).await, teto);
+
+    let mut cena = cena_de(vec![plano(&[clicar(1)])], 1);
+    cena.seguir(&na(1)).await;
+    let teto = "parar: Já fiz 1 passo, e a tarefa não terminou. Por último, fiz: clicar no 1. Quer \
+                que eu continue?";
+    assert_eq!(cena.seguir(&na(2)).await, teto);
+}
+
+/// "Continuar" só responde à pergunta do teto. Fora dela, não aumenta o que a tarefa pode fazer.
+#[tokio::test]
+async fn continuar_fora_de_hora_nao_libera_nada() {
+    let telas = [entrada(""), mensagem("")];
+    let mut cena = cena_de(vec![plano(&[clicar(1)]); 3], 2);
+    let mut agiu = 0;
+    let parou = loop {
+        let rumo = cena.ler(&telas[agiu % 2], 100, Resposta::Continuar).await;
+        agiu += usize::from(rumo.starts_with("agir"));
+        assert!(agiu <= 2, "passou do teto");
+        if rumo.starts_with("parar") {
+            break rumo;
+        }
+    };
+    assert!(parou.starts_with("parar: Já fiz 2 passos"), "{parou}");
+
+    // Nem destrava uma parada por falta de avanço.
+    let mut cena = self::cena(&["x".into(), "x".into(), clicar(1)]);
+    let parou = cena.seguir(&telas[0]).await;
+    assert!(parou.starts_with("parar: Parei porque"), "{parou}");
+    let rumo = cena.ler(&telas[0], 100, Resposta::Continuar).await;
+    assert_eq!((rumo, cena.pedidos()), (parou, 2));
+}
+
+/// O decisor avalia de novo depois do sim, e pode mudar de ideia.
+#[tokio::test]
+async fn depois_do_sim_o_decisor_ainda_pode_barrar() {
+    struct Muda(fn() -> Result<Risco, SemAvaliacao>, Mutex<bool>);
+    impl Decisor for Muda {
+        fn avaliar(
+            &self,
+            _: &Proposta,
+            _: Option<&str>,
+            _: Option<&AppAberto>,
+        ) -> Result<Risco, SemAvaliacao> {
+            match std::mem::replace(&mut *self.1.lock().unwrap(), true) {
+                false => Ok(Risco::Confirmar("isto envia algo".into())),
+                true => (self.0)(),
+            }
+        }
+    }
+    let recusa = || Ok(Risco::Recusar("mexer no Terminal".into()));
+    for (depois, parou) in [
+        (
+            recusa as fn() -> _,
+            "parar: Parei porque não posso fazer isto: mexer no Terminal.",
+        ),
+        (
+            || Err(SemAvaliacao),
+            "parar: Parei porque não consegui checar o risco do passo.",
+        ),
+    ] {
+        let mut cena = cena(&[]);
+        let regras = Arc::new(Muda(depois, Mutex::default()));
+        cena.conducao = ligar(modelo(vec![plano(&[clicar(1)])]), regras, 40);
+        let pergunta = "confirmar: clicar no 1 [risco: isto envia algo]";
+        assert_eq!(cena.seguir(&entrada("")).await, pergunta);
+        assert_eq!(cena.sim(&entrada("")).await, parou);
+    }
+}
+
+/// O que a tela mostrou vai à pergunta e à conferência numa linha só.
+#[tokio::test]
+async fn o_que_apareceu_sai_numa_linha_so() {
+    let mut cena = cena(&[clicar(1), fim()]);
+    cena.seguir(&tela("Entrada", &["Abrir"], "")).await;
+    let depois = tela("Entrada", &["Abrir", "Novo\nitem |  Ana  Lima "], "");
+    cena.seguir(&depois).await;
+    let apareceu = Efeito::Aparece("botão: Novo item (Ana Lima)".into());
+    assert!(cena.conducao.provados()[0].efeito == apareceu);
+}
+
 #[tokio::test]
 async fn o_que_o_decisor_recusa_ou_nao_avalia_nao_segue() {
     let abrir = acao("abrir Terminal", r#"{"abrir": "Terminal"}"#);

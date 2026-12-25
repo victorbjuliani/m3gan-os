@@ -169,6 +169,49 @@ async fn o_prazo_vem_da_configuracao_e_o_de_abrir_nunca_encurta_a_espera() {
     }
 }
 
+/// O texto que muda também renova o prazo, e uma vez só.
+#[tokio::test]
+async fn o_texto_que_muda_sozinho_nao_faz_a_espera_durar_para_sempre() {
+    let mut cena = depois_de(ABRIR).await;
+    let leituras = [
+        (&caixa("1"), 100, "esperar"),
+        (&caixa("2"), 5000, "esperar"),
+        (&caixa("3"), 4999, "esperar"),
+        (&caixa("4"), 1, "conferir false"),
+    ];
+    conferir(&mut cena, &leituras, "").await;
+}
+
+/// A mudança só chega na última leitura do prazo já renovado. Ela prova, e a tela não assentou.
+#[tokio::test]
+async fn a_conferencia_sabe_que_a_tela_ainda_mudava_no_fim_do_prazo() {
+    let mut cena = depois_de(ACOES[0]).await;
+    let [uma, duas, tres] = ["Uma", "Duas", "Tres"].map(|janela| em(janela, &["Abrir"], ""));
+    let leituras = [
+        (&caixa(""), 100, "esperar"),
+        (&uma, 1400, "esperar"),
+        (&duas, 3600, "esperar"),
+        (&tres, 5000, "conferir false"),
+    ];
+    conferir(&mut cena, &leituras, "").await;
+    assert_eq!(cena.conducao.provados().len(), 1);
+}
+
+/// Dois apps com o mesmo título não somam leituras.
+#[tokio::test]
+async fn a_conta_de_leituras_nao_passa_de_um_app_a_outro() {
+    let mut cena = depois_de(ACOES[0]).await;
+    let [mut outro, dois, tres, quatro] = ["1", "2", "3", "4"].map(|item| quadro("Entrada", item));
+    outro.app = "WhatsApp".into();
+    let leituras = [
+        (&outro, 100, "esperar"),
+        (&dois, 100, "esperar"),
+        (&tres, 100, "esperar"),
+        (&quatro, 100, "conferir true"),
+    ];
+    conferir(&mut cena, &leituras, "").await;
+}
+
 /// As duas janelas mostram o efeito, e a conta de leituras não passa de uma para a outra.
 #[tokio::test]
 async fn cada_janela_assenta_sozinha() {

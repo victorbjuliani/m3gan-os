@@ -23,7 +23,7 @@ fn em((app, identidade): App, janela: &str, texto: &str) -> Tela {
 }
 
 /// O que a ação cita, a identidade informada, o app que ficou na frente e se é ele.
-const CITADOS: [(&str, &str, App, bool); 16] = [
+const CITADOS: [(&str, &str, App, bool); 17] = [
     // As duas são conhecidas: só elas decidem.
     ("Calendar", "com.apple.iCal", CALENDARIO, true),
     (
@@ -67,6 +67,8 @@ const CITADOS: [(&str, &str, App, bool); 16] = [
     ("Calendar", "com.apple.iCal", ("Calendário", ""), false),
     ("Mail", "", ("Proton Mail", "ch.proton"), false),
     ("Agenda Nova", "", ("Agenda", ""), false),
+    // O acento conta.
+    ("Avô", "", ("Avó", ""), false),
     // Vazia não é igual a vazia.
     ("Calendar", " ", ("Agenda", " "), false),
 ];
@@ -141,7 +143,7 @@ async fn o_app_sem_nome_e_sem_identidade_nao_guarda_a_decisao() {
     assert_eq!(cena.pedidos(), 2);
 }
 
-/// A leitura sem identidade herda a do mesmo app, também depois de um aviso de outro.
+/// A leitura sem identidade herda a da leitura anterior, do mesmo app.
 #[tokio::test]
 async fn o_sim_nao_passa_para_outro_app_depois_de_uma_leitura_sem_identidade() {
     let mut cena = cena(&[clicar(2), clicar(2)]);

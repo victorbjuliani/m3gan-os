@@ -283,7 +283,3 @@ pub fn plano(linhas: &[String]) -> Result<Linhas, Falha> {
         .map(|linha| Ok(format!("{linha}\n")))
         .collect())
 }
-
-pub fn sem_escolha(_: &Pergunta) -> Result<Escolha, Falha> {
-    panic!("não devia perguntar")
-}

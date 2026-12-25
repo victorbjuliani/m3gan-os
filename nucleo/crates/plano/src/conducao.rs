@@ -558,7 +558,7 @@ impl Conducao {
                 mostrou,
             };
             self.com_sim
-                .push((escolhida.acao.chave(None), vista.clone(), feita));
+                .push((escolhida.acao.chave(), vista.clone(), feita));
         }
         if provou {
             self.provados.push(Passo {
@@ -628,7 +628,7 @@ impl Conducao {
             Ok(Risco::Livre) => None,
         };
         let acao = &escolhida.acao;
-        let (esta, abre) = (acao.chave(None), matches!(acao, Acao::Abrir(_)));
+        let (esta, abre) = (acao.chave(), matches!(acao, Acao::Abrir(_)));
         let mut antes = self.com_sim.iter().rev();
         let ja_feita = antes.find(|(chave, onde, _)| {
             // Abrir é o mesmo em qualquer app.

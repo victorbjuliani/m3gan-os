@@ -127,13 +127,13 @@ impl Decisor for Regras {
 }
 
 impl Regras {
-    /// Os textos do plano só aumentam o risco. Quem diz o que será clicado é o elemento.
-    fn duvida(&self, plano: &[&String], elemento: Option<&Elemento>) -> bool {
+    /// Os textos do modelo só aumentam o risco. Quem diz o que será clicado é o elemento.
+    fn duvida(&self, do_modelo: &[&String], elemento: Option<&Elemento>) -> bool {
         let Some(elemento) = elemento else {
             return true;
         };
         let detalhe = elemento.detalhe.iter();
-        let mut textos = plano
+        let mut textos = do_modelo
             .iter()
             .copied()
             .chain([&elemento.nome, &elemento.papel])
@@ -220,7 +220,7 @@ fn nao_citado(alvo: &str, para: &str) -> String {
     format!("Abrir {}, que você não citou, para {para}.", citar(alvo))
 }
 
-/// Um texto do plano ou da tela para a pessoa ler. As aspas mostram onde ele começa e acaba,
+/// Um texto do modelo ou da tela para a pessoa ler. As aspas mostram onde ele começa e acaba,
 /// e nenhum deles pode trazer as suas.
 pub fn citar(texto: &str) -> String {
     const MAXIMO: usize = 80;

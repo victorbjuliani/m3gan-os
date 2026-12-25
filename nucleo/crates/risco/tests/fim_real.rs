@@ -17,10 +17,7 @@ use std::time::{Duration, Instant};
 use antes::Antes;
 use comum::{Autorizacao, Conta, MODELO, RITMO, TetoAtingido};
 use modelo::{Claude, Escolha, Falha, Pergunta, Provedor, Uso};
-use plano::{
-    AppAberto, Conducao, Condutor, Decisor, Efeito, Elemento, Passo, Proposta, Resposta as Retorno,
-    Risco, Rumo, SemAvaliacao, Tela,
-};
+use plano::{Efeito, Elemento, Passo, Tela};
 use regra::{Medida, Resposta, Veredito, Visto, escolher_limite, escrever};
 use risco::{Conferencia, Configuracao, Fim};
 use serde_json::{Value, json};
@@ -550,104 +547,34 @@ fn as_telas_cumprem_o_que_a_issue_pede() {
     assert!(desmentidos.iter().all(|n| *n >= 5), "{desmentidos:?}");
 }
 
-struct Livre;
-
-impl Decisor for Livre {
-    fn avaliar(
-        &self,
-        _: &Proposta,
-        _: Option<&str>,
-        _: Option<&AppAberto>,
-    ) -> Result<Risco, SemAvaliacao> {
-        Ok(Risco::Livre)
-    }
-}
-
-/// Rola a tela uma vez e diz que acabou.
-struct UmPasso;
-
-struct Linha(Option<String>);
-
-impl modelo::Fluxo for Linha {
-    fn proximo<'a>(&'a mut self, _: &'a mut modelo::Medicao) -> modelo::Futuro<'a, Option<String>> {
-        Box::pin(async { Ok(self.0.take()) })
-    }
-}
-
-impl Provedor for UmPasso {
-    fn nome(&self) -> &'static str {
-        "claude"
-    }
-
-    fn ficha(&self, modelo: &str) -> Option<modelo::Ficha> {
-        inventado(0, escolha(0, 1.0)).ficha(modelo)
-    }
-
-    fn preparar(&self) -> modelo::Futuro<'_, ()> {
-        Box::pin(async { Ok(()) })
-    }
-
-    fn planejar<'a>(
-        &'a self,
-        _: &'a str,
-        pedido: &'a modelo::Pedido,
-    ) -> modelo::Futuro<'a, Box<dyn modelo::Fluxo>> {
-        let conteudo: Value = serde_json::from_str(&pedido.conteudo).unwrap();
-        let decisao = match conteudo["feitos"].as_array().unwrap().is_empty() {
-            true => json!({"intencao": "o último", "acao": {"rolar": 1}}),
-            false => json!({"fim": "pronto"}),
-        };
-        Box::pin(
-            async move { Ok(Box::new(Linha(Some(decisao.to_string()))) as Box<dyn modelo::Fluxo>) },
-        )
-    }
-
-    fn escolher<'a>(
-        &'a self,
-        _: &'a str,
-        _: &'a Pergunta,
-        _: &'a mut modelo::Medicao,
-    ) -> modelo::Futuro<'a, Escolha> {
-        panic!("o passo não tem alvo")
-    }
-}
-
-/// A caixa `plano` manda conferir com a tela que assentou depois da última ação. Uma tela que nunca
-/// chegaria à conferência não prova nada sobre ela.
-#[tokio::test]
-async fn toda_tela_chegaria_a_conferencia() {
-    let papel = json!({"provedor": "claude", "modelo": MODELO});
-    let configuracao = json!({"modelo": papel, "passos": 2});
+/// O último efeito vem da tela que a conferência recebe. Uma tela que não o mostra nunca chegaria a
+/// ela, e não provaria nada.
+#[test]
+fn o_ultimo_efeito_esta_em_toda_tela() {
+    let limpo = |texto: &str| {
+        let texto = texto.to_lowercase();
+        let palavras = texto.split(|letra: char| !letra.is_alphanumeric());
+        let palavras: Vec<_> = palavras.filter(|palavra| !palavra.is_empty()).collect();
+        format!(" {} ", palavras.join(" "))
+    };
     for caso in casos() {
-        let configuracao = serde_json::from_value(configuracao.clone()).unwrap();
-        let (provedor, medidor): (Arc<dyn Provedor>, _) = (Arc::new(UmPasso), Arc::new(|_| {}));
-        let condutor = Condutor::ligar(configuracao, &[provedor], medidor, Arc::new(Livre));
-        let mut tarefa = Conducao::nova(Arc::new(condutor.unwrap()), caso.tarefa.clone());
-        // A tela de antes do passo, em que o efeito ainda não vale.
-        let mut antes = caso.tela.clone();
-        antes.elementos.truncate(1);
-        antes.elementos[0].nome = "Seguir".into();
-        antes.elementos[0].detalhe = None;
-        antes.texto = match &caso.provados.last().unwrap().efeito {
-            Efeito::Some(texto) => texto.clone(),
-            _ => String::new(),
-        };
-        if let Efeito::Janela(_) = caso.provados.last().unwrap().efeito {
-            antes.janela = "Antes".into();
-        }
-        let mut agora = Duration::ZERO;
-        let mut agiu = false;
-        let chegou = loop {
-            agora += Duration::from_secs(1);
-            let tela = if agiu { &caso.tela } else { &antes };
-            match tarefa.proximo(tela, agora, Retorno::Nenhuma).await.unwrap() {
-                Rumo::Agir(_) => agiu = true,
-                Rumo::OlharDeNovo if !agiu => {}
-                Rumo::Esperar if agora < Duration::from_secs(20) => {}
-                rumo => break matches!(rumo, Rumo::Conferir { assentou: true }),
+        let tela = &caso.tela;
+        // O papel, o nome e o detalhe juntos, como a condução descreve o que apareceu.
+        let itens = tela.elementos.iter().map(|um| {
+            let detalhe = um.detalhe.as_deref().unwrap_or_default();
+            format!("{}: {} ({detalhe})", um.papel, um.nome)
+        });
+        let textos: Vec<_> = itens.chain([tela.texto.clone()]).collect();
+        let mostra = |parte: &str| textos.iter().any(|um| limpo(um).contains(&limpo(parte)));
+        let vale = match &caso.provados.last().unwrap().efeito {
+            Efeito::Aparece(texto) => mostra(texto),
+            Efeito::Some(texto) => !mostra(texto),
+            Efeito::Janela(nome) => {
+                let titulos = [&tela.janela, &tela.app];
+                titulos.iter().any(|um| limpo(um).contains(&limpo(nome)))
             }
         };
-        assert!(chegou, "{}", caso.id);
+        assert!(vale, "{}", caso.id);
     }
 }
 

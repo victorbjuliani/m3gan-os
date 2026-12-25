@@ -50,10 +50,10 @@ impl Acao {
         }
     }
 
-    /// O que faz duas ações serem a mesma, com o alvo de nome `achado` ou o que ela cita: não entram
-    /// a caixa, a ordem das teclas nem o outro nome de uma tecla.
-    pub(crate) fn chave(&self, achado: Option<&str>) -> String {
-        let alvo = achado.or(self.alvo()).unwrap_or_default();
+    /// O que faz duas ações serem a mesma: não entram a caixa, a ordem das teclas nem o outro nome de
+    /// uma tecla.
+    pub(crate) fn chave(&self) -> String {
+        let alvo = self.alvo().unwrap_or_default();
         match self {
             Self::Abrir(nome) => format!("abrir {}", sem_caixa(nome)),
             Self::Clicar(_) => format!("clicar {}", sem_caixa(alvo)),
