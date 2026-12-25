@@ -92,7 +92,8 @@ pub enum Rumo {
     /// O modelo acha que acabou, o que não prova que a tarefa terminou. Se a conferência disser
     /// que falta algo, chame de novo.
     Conferir {
-        /// Falso se o prazo da última ação acabou com a tela ainda mudando.
+        /// Falso se o prazo da última ação acabou com a tela ainda mudando, ou se esta leitura foi
+        /// cortada.
         assentou: bool,
     },
     Parar(Motivo),
@@ -106,7 +107,7 @@ pub struct Duvida {
     /// A pessoa já disse sim a esta ação, e ela foi feita.
     pub ja_feita: Option<JaFeita>,
     /// A ação anterior, que não mudou a tela. Esta pode ser a mesma coisa por outro caminho.
-    pub sem_efeito: Option<String>,
+    pub sem_efeito: Option<Box<Escolhida>>,
 }
 
 /// Uma ação que já recebeu o sim. Ela é reconhecida pelo nome do item, e o item pode ser outro de
@@ -114,7 +115,7 @@ pub struct Duvida {
 #[derive(Clone, PartialEq, Eq)]
 pub struct JaFeita {
     pub intencao: String,
-    /// O que a tela mostrou depois. Vazio se nada de novo apareceu.
+    /// O que a tela mostrou depois. Vazio se nada de novo apareceu ou se uma das leituras foi cortada.
     pub mostrou: String,
 }
 
@@ -157,6 +158,8 @@ pub struct Conducao {
     feitos: Vec<String>,
     /// As ações feitas, para a pessoa.
     historia: Vec<String>,
+    /// As que mostraram um resultado, com ele, para a conferência do fim.
+    provados: Vec<Passo>,
     /// As ações que receberam o sim, com a chave e a tela em que foram feitas.
     com_sim: Vec<(String, Tela, JaFeita)>,
     /// A última ação, se ela não mudou a tela.
@@ -189,6 +192,7 @@ impl Conducao {
             decidida: None,
             feitos: Vec::new(),
             historia: Vec::new(),
+            provados: Vec::new(),
             com_sim: Vec::new(),
             sem_efeito: None,
             travou: None,
@@ -205,6 +209,12 @@ impl Conducao {
     /// As ações feitas, em ordem, nas palavras do modelo. Nenhuma prova que a tarefa terminou.
     pub fn historia(&self) -> &[String] {
         &self.historia
+    }
+
+    /// As ações que mudaram a tela, em ordem, cada uma com o que apareceu depois dela. É o que a
+    /// conferência do fim recebe. O efeito saiu da tela, e não do que o modelo esperava ver.
+    pub fn provados(&self) -> &[Passo] {
+        &self.provados
     }
 
     /// O app ou o endereço que a próxima ação abre, para quem chama dizer de quem ele é.
@@ -302,7 +312,7 @@ impl Conducao {
                     Decisao::Fim => {
                         self.disse_fim = true;
                         return Ok(Rumo::Conferir {
-                            assentou: self.assentou,
+                            assentou: self.assentou && !tela.incompleta,
                         });
                     }
                     Decisao::Invalida(porque) => {
@@ -322,7 +332,8 @@ impl Conducao {
             // A tela pode ter reagido depois do prazo. Vazia, ela ainda não mostrou nada.
             let parada = |ultima: &mut Decidida| {
                 let passou = agora.saturating_sub(ultima.hora);
-                let igual = tela.mesmos_itens(&ultima.vista, passou);
+                let igual =
+                    !tela.comparavel(&ultima.vista) || tela.mesmos_itens(&ultima.vista, passou);
                 tela.elementos.is_empty() || tela.mesma_janela(&ultima.vista) && igual
             };
             self.sem_efeito = self.sem_efeito.take_if(parada);
@@ -376,7 +387,8 @@ impl Conducao {
     fn notar_relogios(&mut self, tela: &Tela, agora: Duration) {
         let desde = |(vista, hora): (&Tela, Duration)| {
             let andaram = tela.relogios(vista, agora.saturating_sub(hora), cronometro_andou);
-            andaram.filter(|_| tela.mesma_janela(vista) && !tela.lista_andou(vista))
+            let igual = tela.mesma_janela(vista) && tela.comparavel(vista);
+            andaram.filter(|_| igual && !tela.lista_andou(vista))
         };
         let andaram = desde((&self.ultima, self.lida));
         let certo = desde((&self.compasso.0, self.compasso.1)).is_some();
@@ -460,6 +472,11 @@ impl Conducao {
                 .push((escolhida.acao.chave(None), vista.clone(), feita));
         }
         if provou {
+            self.provados.push(Passo {
+                intencao: intencao.clone(),
+                acao: escolhida.acao.clone(),
+                efeito: efeito(vista, tela),
+            });
             self.feitos.push(intencao.clone());
             self.historia.push(intencao);
             (self.parado, self.mudancas, self.sem_efeito, self.travou) = (0, 0, None, None);
@@ -470,14 +487,17 @@ impl Conducao {
         self.travou = Some(intencao.clone());
         self.parado += 1;
         // Um campo pode mudar o jeito do que foi escrito, como num telefone. Algo aconteceu.
-        let igual = tela.mesma_janela(vista) && tela.igual_fora_o_relogio(vista, passou);
-        if cheia && !igual {
+        if cheia && tela.mudou(vista, passou) {
             let mudou = "a tela mudou, mas não mostrou o resultado";
             self.feitos.push(format!("{intencao} ({mudou})"));
             return true;
         }
-        let como = ["ficou vazia", "não mudou"][usize::from(cheia)];
-        self.feitos.push(format!("{intencao} (a tela {como})"));
+        let como = match () {
+            _ if !cheia => "a tela ficou vazia",
+            _ if !tela.comparavel(vista) => "não deu para ler a tela até o fim",
+            _ => "a tela não mudou",
+        };
+        self.feitos.push(format!("{intencao} ({como})"));
         self.encerrada = com_sim.then_some(intencao);
         self.sem_efeito = Some(Decidida {
             escolhida: escolhida.clone(),
@@ -528,7 +548,7 @@ impl Conducao {
         let duvida = Duvida {
             risco,
             ja_feita: ja_feita.map(|(_, _, feita)| feita.clone()),
-            sem_efeito: ultima.map(|ultima| ultima.escolhida.intencao.clone()),
+            sem_efeito: ultima.map(|ultima| Box::new(ultima.escolhida.clone())),
         };
         let pede = duvida != Duvida::default();
         if pede && !inteira {
@@ -560,22 +580,51 @@ impl Decidida {
     /// Se a tela é a mesma por inteiro. O relógio que anda não conta.
     fn na_mesma_tela(&self, tela: &Tela, agora: Duration) -> bool {
         let passou = agora.saturating_sub(self.hora);
-        tela.mesma_janela(&self.vista) && tela.e_a_mesma(&self.vista, passou)
+        // Numa leitura cortada pode faltar o que a pessoa não viu.
+        let leitura = tela.incompleta == self.vista.incompleta;
+        leitura && tela.mesma_janela(&self.vista) && tela.e_a_mesma(&self.vista, passou)
     }
 }
 
-/// O que a tela de depois mostra que a de antes não mostrava: o título novo, o texto de um item
-/// ou o texto solto.
+/// Em letras. A conferência não precisa da página inteira para achar a prova.
+const EFEITO: usize = 300;
+
+/// O que a tela de depois mostra que a de antes não mostrava.
+fn efeito(antes: &Tela, depois: &Tela) -> Efeito {
+    let curto = |texto: &str| texto.chars().take(EFEITO).collect::<String>();
+    if !depois.mesma_janela(antes) {
+        return Efeito::Janela(curto(&depois.janela));
+    }
+    let tudo = |tela: &Tela| {
+        let itens = tela.elementos.iter().map(Elemento::descricao);
+        itens.chain(linhas(tela).map(Into::into)).collect()
+    };
+    let (novo, ficou): (_, Vec<String>) = (curto(&novidade(antes, depois)), tudo(depois));
+    match tudo(antes).iter().find(|um| !ficou.contains(um)) {
+        Some(um) if novo.is_empty() && depois.comparavel(antes) => Efeito::Some(curto(um)),
+        _ => Efeito::Aparece(novo),
+    }
+}
+
+/// O texto solto, sem as linhas em branco.
+fn linhas(tela: &Tela) -> impl Iterator<Item = &str> {
+    tela.texto.lines().filter(|linha| !linha.trim().is_empty())
+}
+
+/// O título novo, o texto de um item ou as linhas novas do texto solto.
 fn novidade(antes: &Tela, depois: &Tela) -> String {
     if !depois.mesma_janela(antes) {
         return depois.janela.clone();
     }
-    let havia: Vec<_> = antes.elementos.iter().map(Elemento::descricao).collect();
-    let descricoes = depois.elementos.iter().map(Elemento::descricao);
-    let novo = descricoes.into_iter().find(|item| !havia.contains(item));
-    match novo {
-        Some(item) => item,
-        None if antes.texto != depois.texto => depois.texto.clone(),
-        None => String::new(),
+    if !depois.comparavel(antes) {
+        return String::new();
     }
+    let havia: Vec<_> = antes.elementos.iter().map(Elemento::descricao).collect();
+    let mut descricoes = depois.elementos.iter().map(Elemento::descricao);
+    let novo = descricoes.find(|item| !havia.contains(item));
+    novo.unwrap_or_else(|| {
+        let havia: Vec<_> = linhas(antes).collect();
+        let novas = linhas(depois).filter(|linha| !havia.contains(linha));
+        novas.collect::<Vec<_>>().join("\n")
+    })
 }

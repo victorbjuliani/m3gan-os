@@ -20,6 +20,7 @@ fn elemento(papel: &str, nome: &str, detalhe: Option<&str>) -> Elemento {
 
 fn tela(elementos: Vec<Elemento>, texto: &str) -> Tela {
     Tela {
+        incompleta: false,
         app: "Mail".into(),
         identidade: Some("com.apple.mail".into()),
         janela: "Entrada".into(),

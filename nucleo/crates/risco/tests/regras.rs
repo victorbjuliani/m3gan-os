@@ -10,6 +10,7 @@ const PEDIDO: &str = "abrir a proposta da Marina";
 
 fn tela(app: &str, texto: &str) -> Tela {
     Tela {
+        incompleta: false,
         identidade: None,
         app: app.into(),
         janela: "Caixa de entrada".into(),

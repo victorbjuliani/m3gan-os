@@ -259,6 +259,7 @@ impl Mascara {
             janela: self.visivel(&lida.janela, sem_texto || falam[0], &do_campo),
             elementos,
             texto: textos.join("\n"),
+            incompleta: lida.incompleta,
         };
         Ok((tela, aviso))
     }

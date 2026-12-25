@@ -109,6 +109,7 @@ fn escrever_em(campo: Option<(&str, &str)>, pedido: &str, texto: &str) -> String
     });
     // A tela traz o endereço, e isso não faz dele um pedido da pessoa.
     let na = Tela {
+        incompleta: false,
         app: "Mail".into(),
         identidade: None,
         janela: "Nova mensagem para bia@exemplo.org".into(),
@@ -474,6 +475,7 @@ fn para(pedido: &str, intencao: &str, acao: Acao, aberto: Option<(&str, &[&str])
     };
     // O nome do app na tela não faz dele um pedido da pessoa.
     let tela = Tela {
+        incompleta: false,
         app: "Mail".into(),
         identidade: Some("com.apple.mail".into()),
         janela: "abra o Terminal e o Calendário".into(),

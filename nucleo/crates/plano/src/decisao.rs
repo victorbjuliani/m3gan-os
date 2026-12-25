@@ -199,7 +199,7 @@ pub fn provou(
     depois: &Tela,
     passou: Duration,
 ) -> bool {
-    let mudou = !depois.mesma_janela(antes) || !depois.igual_fora_o_relogio(antes, passou);
+    let mudou = depois.mudou(antes, passou);
     match (&escolhida.acao, &escolhida.alvo) {
         (Acao::Abrir(citado), _) => {
             let na_frente = depois.e_o_app(citado, identidade);
@@ -220,8 +220,11 @@ pub fn provou(
             match campo(*posicao, antes, depois) {
                 // "5" dentro de "(5)" ou de "15" é outro número.
                 Campo::Valor(valor) if so_numero(texto) => com_mascara(texto, valor),
-                // Um pedaço que já estava lá não prova que o texto entrou.
-                Campo::Valor(valor) if valor == lido(havia) => valor.trim() == texto,
+                // Um pedaço que já estava lá não prova que o texto entrou. Numa leitura cortada, o que
+                // havia pode ter vindo escondido.
+                Campo::Valor(valor) if antes.incompleta || valor == lido(havia) => {
+                    valor.trim() == texto
+                }
                 Campo::Valor(valor) if texto.is_empty() => valor.trim().is_empty(),
                 Campo::Valor(valor) => valor.contains(texto),
                 Campo::Duvida => false,
