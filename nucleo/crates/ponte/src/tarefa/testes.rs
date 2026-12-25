@@ -186,3 +186,14 @@ fn a_mascara_passa_adiante_que_a_leitura_foi_cortada() {
     let thread = std::thread::Builder::new().name(crate::cerebro::THREADS.into());
     thread.spawn(conferir).unwrap().join().unwrap();
 }
+
+/// O modelo pode escrever a marca com um espaço que não quebra.
+#[test]
+fn a_intencao_mostrada_nao_traz_uma_marca_escrita_de_outro_jeito() {
+    let escolhida = Escolhida {
+        intencao: "abrir o pedido [Oculto\u{a0}12] da Ana".into(),
+        ..escolhida(Acao::Clicar("x".into()), "Pedido")
+    };
+    let mostrado = PassoMostrado::from(escolhida);
+    assert_eq!(mostrado.intencao, "abrir o pedido ••• da Ana");
+}
