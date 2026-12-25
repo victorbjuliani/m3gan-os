@@ -124,6 +124,28 @@ struct ConteudoTests {
         #expect(janela.pergunta == .apagarTudo)
     }
 
+    @Test("Se o pedido fecha enquanto a pergunta dele ainda lê o arquivo, ela não abre")
+    func perguntaQueFechaAntes() async {
+        let saidas: [@MainActor (JanelaDoRegistro) -> Void] = [
+            { $0.abre(9) }, { $0.abre(12) }, { $0.busca = "excel" }, { $0.busca = "contrato" },
+        ]
+        for sai in saidas {
+            let (janela, guarda) = await Exemplo.janela()
+            janela.abre(12)
+            await guarda.prendeLeitura()
+            let pede = Task { await janela.pede(.apagar(12)) }
+            #expect(await guarda.ficaPresa())
+            sai(janela)
+            await guarda.solta()
+            await pede.value
+            #expect(janela.pergunta == nil && janela.aviso == nil)
+        }
+        // Quem pede com o pedido fechado o vê aberto, com a pergunta dentro.
+        let (janela, _) = await Exemplo.janela()
+        await janela.pede(.apagar(12))
+        #expect(janela.pergunta == .apagar(12) && janela.aberto == 12)
+    }
+
     @Test("Os detalhes de um pedido")
     func detalhes() async {
         var pedido = Exemplo.pedidos[0]
@@ -250,6 +272,24 @@ struct ConteudoTests {
         await quebrada.quebra(aoMudar: true)
         await vazia.pausa()
         #expect(vazia.quadro?.paragrafos == ["O registro está vazio e pausado. \(frase)"])
+    }
+
+    @Test("A pausa e a volta que nem saíram não mudam o que a janela diz da pausa")
+    func pausaQueNemSaiu() async {
+        let (janela, guarda) = await Exemplo.janela()
+        await janela.pede(.apagar(12))
+        await janela.pausa()
+        #expect(!janela.pausaSoAteFechar)
+        await janela.desiste()
+        await guarda.quebra(aoMudar: true)
+        await janela.pausa()
+        await guarda.quebra(aoMudar: false)
+        await janela.pede(.apagar(12))
+        await janela.pausa()
+        #expect(janela.pausaSoAteFechar)
+        await janela.voltaAGuardar()
+        #expect(janela.pausaSoAteFechar)
+        #expect(await guarda.feitos == [])
     }
 
     @Test("Vazio, ligado ou pausado, a janela diz o que fica guardado")

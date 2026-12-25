@@ -70,6 +70,7 @@ public final class JanelaDoRegistro {
         guard pergunta == nil else { return }
         aviso = nil
         await ocupa {
+            if case .apagar(let id) = nova { self.aberto = id }
             guard await self.le() else {
                 // Para quem escolheu o prazo, este já era o sim.
                 if case .prazo = nova { self.falhou(nova) }
@@ -82,6 +83,8 @@ public final class JanelaDoRegistro {
             case .prazo where self.somem == 0: _ = await self.faz(nova)
             case .apagar where self.somem == 0:
                 self.aviso = Aviso(texto: Textos.jaNaoEstava, falhou: false)
+            // O pedido fechou durante a leitura: vale como não.
+            case .apagar(let id) where self.aberto != id: break
             default: self.pergunta = nova
             }
         }
