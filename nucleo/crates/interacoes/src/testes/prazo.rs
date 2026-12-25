@@ -115,14 +115,16 @@ fn vencida_vira_so_numero_no_mes() {
     assert_eq!(primeiro[0].sem_custo, Some(1));
     registrar(2, Some(5));
     registrar(4, None);
+    // Custo zero é conhecido: é o do comando que não usa modelo.
+    registrar(16, Some(0));
     let depois = registrar(8, Some(6));
     let esperado = Total {
         mes: "2025-03".into(),
         origem: Origem::Voz,
         resultado: Resultado::Concluido,
-        quantidade: 4,
-        passos: 15,
-        duracao_em_ms: 6000,
+        quantidade: 5,
+        passos: 31,
+        duracao_em_ms: 7500,
         custo_em_microdolares: Some(11),
         sem_custo: Some(2),
     };
@@ -134,19 +136,29 @@ fn vencida_vira_so_numero_no_mes() {
 /// O fuso vale para o processo inteiro. Por isso o teste se chama de novo, um processo por fuso.
 #[test]
 fn o_mes_do_total_e_o_da_hora_local() {
-    if let Ok(mes) = std::env::var("MES_ESPERADO") {
+    if let Ok(meses) = std::env::var("MESES_ESPERADOS") {
         let pasta = Pasta::nova();
         let canal = pasta.abrir();
-        // Dia 1º de dezembro de 2025, à 1h em UTC. Em São Paulo, ainda é 30 de novembro.
-        let quando = SystemTime::UNIX_EPOCH + Duration::from_secs(1_764_550_800);
-        canal.registrar(Meio::Voz, "x".into(), Dados { quando, ..dados() });
-        assert_eq!(canal.totais().unwrap()[0].mes, mes);
+        canal.definir_prazo(u16::MAX).unwrap();
+        // Dia 1º de dezembro de 2025, à 1h e às 4h em UTC. Em São Paulo, a primeira ainda é 30
+        // de novembro. As duas vencem na mesma rodada.
+        for segundos in [1_764_550_800, 1_764_561_600] {
+            let quando = SystemTime::UNIX_EPOCH + Duration::from_secs(segundos);
+            canal.registrar(Meio::Voz, "x".into(), Dados { quando, ..dados() });
+        }
+        canal.definir_prazo(1).unwrap();
+        let totais = canal.totais().unwrap();
+        let lidos: Vec<_> = totais
+            .iter()
+            .map(|t| format!("{} {}", t.mes, t.quantidade))
+            .collect();
+        assert_eq!(lidos.join(", "), meses);
         return;
     }
-    for (fuso, mes) in [("<-03>3", "2025-11"), ("UTC0", "2025-12")] {
+    for (fuso, meses) in [("<-03>3", "2025-12 1, 2025-11 1"), ("UTC0", "2025-12 2")] {
         let saida = Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "testes::prazo::o_mes_do_total_e_o_da_hora_local"])
-            .envs([("TZ", fuso), ("MES_ESPERADO", mes)])
+            .envs([("TZ", fuso), ("MESES_ESPERADOS", meses)])
             .output()
             .unwrap();
         let texto = String::from_utf8_lossy(&saida.stdout);
@@ -167,7 +179,8 @@ fn totais_da_segunda_versao_dizem_quantos_ficaram_sem_custo_quando_da_para_saber
     antigo
         .execute_batch(
             "INSERT INTO totais VALUES ('2025-03', 'voz', 'concluido', 4, 9, 100, 11);
-             INSERT INTO totais VALUES ('2025-03', 'texto', 'concluido', 3, 5, 100, NULL);",
+             INSERT INTO totais VALUES ('2025-03', 'texto', 'concluido', 3, 5, 100, NULL);
+             INSERT INTO totais VALUES ('2025-03', 'outro_programa', 'concluido', 2, 2, 9, 0);",
         )
         .unwrap();
     drop(antigo);
@@ -180,7 +193,9 @@ fn totais_da_segunda_versao_dizem_quantos_ficaram_sem_custo_quando_da_para_saber
             .map(|t| (t.quantidade, t.custo_em_microdolares, t.sem_custo))
             .collect::<Vec<_>>()
     };
-    assert_eq!(contar(), [(4, Some(11), None), (3, None, Some(3))]);
+    let gratis = (2, Some(0), None);
+    let antes = [(4, Some(11), None), (3, None, Some(3)), gratis];
+    assert_eq!(contar(), antes);
     // O que vence depois soma nos dois. O que não dava para saber continua assim.
     let dados = Dados {
         quando: SystemTime::UNIX_EPOCH + Duration::from_secs(1_741_608_000),
@@ -188,7 +203,8 @@ fn totais_da_segunda_versao_dizem_quantos_ficaram_sem_custo_quando_da_para_saber
     };
     canal.registrar(Meio::Voz, "a".into(), dados.clone());
     canal.registrar(Meio::Texto, "b".into(), dados);
-    assert_eq!(contar(), [(5, Some(431), None), (4, Some(420), Some(3))]);
+    let depois = [(5, Some(431), None), (4, Some(420), Some(3)), gratis];
+    assert_eq!(contar(), depois);
 }
 
 #[test]
