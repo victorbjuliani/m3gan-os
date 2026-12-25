@@ -754,6 +754,7 @@ fn o_rotulo_de_um_campo_conta_com_uma_palavra_so() {
         "Clave",
         "Claves",
         "Clave bancaria",
+        "Clave de solicitud",
         "Claves bancarias",
         "Assinatura eletrônica",
         "Assinatura eletronica",

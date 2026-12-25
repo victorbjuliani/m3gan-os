@@ -1331,3 +1331,8 @@ Clave de red
 Clave de cajero
 Olvidé la clave
 Authorization:\nBearer margarida
+Usuario: ana / Clave: margarida
+Claves: ana y margarida
+Digite la clave
+Escriba la clave
+"Authorization":\n"Bearer margarida"

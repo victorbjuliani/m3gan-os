@@ -40,7 +40,7 @@ const DE_TELA: &str = "chaves? ?(?:(?:d[aeo]s?|para) ?(?:(?:minha|seu|sua) )?(?:
     \\w*(?:passw[oö]rt|kennw[oö]rt|wachtwoord)\\w*|mots? ?de ?passe|parol[ae] d.ordine|\
     codic[ei] (?:di |d.)?(?:accesso|sicurezza|verifica)|\
     \\w+(?:ier|stell|tig)ungscodes?|(?:sicherheits|zugangs|einmal)codes?|\
-    (?:cambi|confirm|ingres|introdu|olvid|recuper|rep[ei]t)\\w* (?:la )?clave|\
+    (?:cambi|confirm|digit|escrib|ingres|introdu|olvid|recuper|rep[ei]t)\\w* (?:la )?clave|\
     (?:mi|nueva|su|tu) clave|claves? (?:actual|del? (?:acceso|cajero|red|seguridad|usuario|wi ?fi)|\
     incorrecta|personal|privadas?|secretas?)|\
     (?:codigos?|codes?) (?:abaixo|below)(?:\\W*|\\b\\D*: ?)(?:[a-z] )?\\d(?:[ .–]?\\d){3,7}";
@@ -49,7 +49,7 @@ const DE_TELA: &str = "chaves? ?(?:(?:d[aeo]s?|para) ?(?:(?:minha|seu|sua) )?(?:
 const SEM_BORDA: &str = "^(?:alterar|cadastrar|confirmar|criar|desbloquear|digitar|recuperar|redefinir|trocar) \
     (?:a )?(?:minha |nova |sua )*assinatura eletr[oô]nica|\
     ^(?:minha|sua) assinatura eletr[oô]nica\\W*$|\
-    ^(?:bearer|claves?)\\W*$|authorization\\W*bearer|парол|密码|密碼|(?:パ|ハ\u{309a})スワー(?:ド|ト\u{3099})|비밀 ?번호|암호(?:[^화]|$)";
+    ^(?:bearer|claves?)\\W*$|\\bclaves?:|authorization\\W*bearer|парол|密码|密碼|(?:パ|ハ\u{309a})スワー(?:ド|ト\u{3099})|비밀 ?번호|암호(?:[^화]|$)";
 /// O começo das palavras que, na mesma linha de "duas etapas", falam de entrar numa conta.
 const ENTRAR: &str = "acess|aprov|ativ|autentic|configur|confirm|entra|prote|segur|valid|\
     approv|auth|enabl|log|secur|sign|turn|verif";
@@ -64,7 +64,7 @@ const DENTRO: &str = "card|cart(?:ao|oes)|chave|code|codigo|credential|credencia
     palavras?passe|pwd|secret|segredo|senha|token";
 /// O começo dos nomes comuns que têm uma delas dentro. Só ele sai antes da busca.
 const COMECO_COMUM: &str =
-    "clave de sol|palabras? clave|resenha|(?:re)?desenh|secretar[iy]|tokeni[sz]";
+    "clave de sol\\b|palabras? clave|resenha|(?:re)?desenh|secretar[iy]|tokeni[sz]";
 /// Os nomes comuns que saem só como palavra inteira, já sem os acentos: "ricardosenha" conta. São os
 /// mais usados em português e em inglês. Um nome raro, como "Keyse", esconde o campo.
 const COMUM_INTEIRO: &str = "ricc?ard(?:[aio]|inho|ina)?|cardo[sz][ao]|cardenas|cardea(?:l|is)|cardiff|\
@@ -152,7 +152,7 @@ static REGRAS: LazyLock<Regras> = LazyLock::new(|| {
         )),
         de_tela: regex(format!(r"\b(?:{DE_TELA})\b|{SEM_BORDA}")),
         comum_de_tela: regex(r"chaves? d[ae]s? redes? eleh?trica|palavras? chaves? d[eo]s? produto".into()),
-        partida: regex(r"(?i: (?:d[aeo]|para)|^authorization:?)\n|(?:^\P{Ll}.*|\s.*)\n\p{Ll}|\n(?:\p{L}-)?\d[\d .–-]*$".into()),
+        partida: regex(r"(?i: (?:d[aeo]|para)|^\W*authorization\W*)\n|(?:^\P{Ll}.*|\s.*)\n\p{Ll}|\n(?:\p{L}-)?\d[\d .–-]*$".into()),
         passos: regex(r"\b(?:(?:em )?(?:2|dois|duas|dos) (?:pasos|passos|etapas)|(?:2|two|multi) ?step)".into()),
         entrar: regex(format!(r"\b(?:{ENTRAR})")),
         colado: regex(r"(\p{Ll})(\p{Lu})".into()),
