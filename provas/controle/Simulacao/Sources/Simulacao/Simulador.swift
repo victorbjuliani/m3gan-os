@@ -88,7 +88,7 @@ public final class Simulador {
     private var vezDaPessoa: ContinuousClock.Instant?
 
     /// O teclado é visto de novo a cada atalho. `memoriaMB` diz o pico de memória do app até agora.
-    public init(
+    package init(
         cerebro: Cerebro, leitor: any LeitorDaSimulacao, teclado: @escaping @autoclosure () -> any Teclado,
         bloqueio: Bloqueio = Bloqueio(), envioLiberado: Bool = false,
         intervalo: Duration = .milliseconds(300), memoriaMB: @escaping () -> Int

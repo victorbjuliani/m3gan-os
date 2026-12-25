@@ -1,3 +1,4 @@
+import Foundation
 import Leitura
 import M3ganNucleo
 
@@ -38,11 +39,14 @@ public struct Quadro: Equatable, Sendable {
     public var teclas: TeclasMostradas?
     /// O primeiro é o principal. Só ele pode responder à tecla Return, e nem sempre.
     public var botoes: [Botao] = []
-    /// Falso onde o Return enviaria a tela, diria sim ou gastaria mais crédito: dois seguidos não podem.
+    /// Falso no primeiro envio, no sim e no teto de tentativas: dois Return seguidos não passam deles.
     public var aceitaReturn: Bool {
         ![.aceitarEnvio, .dizerSim, .continuar, .parar].contains(botoes.first?.acao)
     }
-    public var comEsc: Bool { botoes.contains { $0.acao == .parar || $0.acao == .dizerNao } }
+    /// Aparece onde há o que parar.
+    public var dicaDoEsc: String? {
+        botoes.contains { $0.acao == .parar || $0.acao == .dizerNao } ? "Esc duas vezes também para." : nil
+    }
 }
 
 extension Quadro {
@@ -53,10 +57,10 @@ extension Quadro {
     ]
     private static let naoLeioMais = "Não leio nem envio mais nada até você começar outro comando."
 
-    /// `nil` no começo, que é um formulário. `disseSim` é se a pessoa respondeu que sim ao passo atual, e
-    /// `disseNao` é o passo em que ela disse não.
+    /// `nil` no começo, que é um formulário. `disseSim` é o passo a que a pessoa respondeu que sim, e
+    /// `disseNao`, o que ela recusou. O sim não vale para outro passo que venha no lugar.
     public init?(
-        _ momento: Momento, app: AppDoMac, envioLiberado: Bool, disseSim: Bool = false, disseNao: String? = nil
+        _ momento: Momento, app: AppDoMac, envioLiberado: Bool, disseSim: ProximoPasso? = nil, disseNao: String? = nil
     ) {
         let nome = app.nome
         switch momento {
@@ -76,6 +80,7 @@ extension Quadro {
             self.init(sinal: .amarelo, status: "Esperando o \(nome) reagir", comPassos: true, botoes: [Self.parar])
             textos = ["A janela ainda está mudando. Vou ler de novo daqui a pouco, e você não precisa fazer nada."]
         case .passo(let passo):
+            let disseSim = disseSim.map { $0.acao == passo.acao && $0.intencao == passo.intencao } ?? false
             self.init(status: "Sua vez", comPassos: true, passo: passo)
             textos = [
                 disseSim
@@ -91,7 +96,7 @@ extension Quadro {
             textos = ["Isto é simulação. Se você disser sim, eu só mostro o passo, e nada acontece no \(nome)."]
             // Os motivos são os da assistente de verdade, que age sozinha.
             if motivos.contains(where: { $0.hasSuffix("?") }) {
-                textos.append("Nesta simulação, quem fez o passo foi você, mesmo quando o texto diz “fiz”.")
+                textos.append("Nesta simulação, quem fez o passo foi você, mesmo quando o texto diz “fiz” ou “cliquei”.")
             }
             dados = passo.dados(risco: "Pediria a sua confirmação")
             botoes = [Botao(texto: "Eu diria sim", acao: .dizerSim), Botao(texto: "Eu diria não", acao: .dizerNao)]
@@ -100,7 +105,7 @@ extension Quadro {
             titulo = teclas == nil ? "O seu teclado não tem este atalho" : "Eu apertaria estas teclas, juntas"
             textos = ["Este comando foi resolvido no Mac. Nada foi enviado ao Claude e nenhuma tecla foi apertada."]
             if let teclas {
-                dados = [Dado(nome: "Teclado", valor: teclas.teclado)]
+                dados = [Dado(nome: "Atalho", valor: teclas.pedido), Dado(nome: "Teclado", valor: teclas.teclado)]
                 let extras = teclas.acrescentadas.joined(separator: " e ")
                 if !extras.isEmpty { dados.append(Dado(nome: "Diferença", valor: "Neste teclado, o atalho também precisa de \(extras).")) }
             }
@@ -117,21 +122,28 @@ extension Quadro {
         case .semConfirmacao(let motivo):
             self.init(status: "Sem confirmação", titulo: "Os passos acabaram", comPassos: true, botoes: Self.fim)
             textos = ["Esta versão ainda não confere se a tarefa terminou, então confira no \(nome)."]
-            if let motivo { textos.append("Também houve uma falha no fim: \(Self.chaveRecusada(motivo) ?? motivo)") }
+            if let motivo { textos.append("Também houve uma falha no fim. \(Self.nesteApp(motivo))") }
         case .parou(let motivo):
             self.init(status: "Parou", titulo: "Parei a pedido seu", comPassos: true, botoes: Self.fim)
             textos = ["Se havia um pedido ao Claude em andamento, ele foi cancelado. \(Self.naoLeioMais)"]
             if let disseNao {
                 titulo = "Parei porque você diria não"
                 textos = ["O passo “\(disseNao)” ficou sem ser feito. \(Self.naoLeioMais)"]
+            } else if let motivo, motivo.hasPrefix("Fiz isto e não vi") {
+                titulo = "Não vi o resultado do passo"
+                textos = ["Você fez o passo, e eu não vi mudança na janela. Confira no \(nome) se ele deu certo antes de pedir de novo."]
             } else if let motivo {
                 titulo = "Parei antes do fim"
-                textos = [motivo, "Você pode escrever o pedido de outro jeito ou escolher outro app."]
+                textos = [Self.nesteApp(motivo)]
+                // Alguns motivos já dizem o que fazer.
+                if !["Confira", "outra vez", "Faça"].contains(where: motivo.contains) {
+                    textos.append("Você pode escrever o pedido de outro jeito ou escolher outro app.")
+                }
             }
         case .appBloqueado(let outro):
             self.init(sinal: .vermelho, status: "Falta uma coisa", titulo: "Não leio este app")
             textos = [
-                "O \(outro.nome) está na lista de apps bloqueados. Nada dele foi lido nem enviado.",
+                "O app \(outro.nome) está na lista de apps bloqueados. Nada dele foi lido nem enviado.",
                 "Escolha outro app para continuar.",
             ]
             botoes = [Botao(texto: "Escolher outro app", acao: .novoComando)]
@@ -165,19 +177,29 @@ extension Quadro {
 
     private init(falha motivo: String) {
         self.init(sinal: .vermelho, status: "Falta uma coisa", titulo: "Não consegui seguir", comPassos: true)
-        textos = [motivo, "O pedido e a chave continuam aqui."]
+        textos = [Self.nesteApp(motivo), "O pedido e a chave continuam aqui."]
         botoes = [Botao(texto: "Tentar de novo", acao: .tentarDeNovo), Self.voltar]
-        if motivo.contains("internet") { titulo = "Não consegui falar com o Claude" }
-        if Self.chaveRecusada(motivo) != nil {
+        if motivo.contains("Confira a internet") {
+            titulo = "Não consegui falar com o Claude"
+            textos = [
+                "Confira a internet deste Mac e tente de novo. O pedido e a chave continuam aqui.",
+                "Comandos simples, como voltar uma página, funcionam sem internet.",
+            ]
+        }
+        if motivo.hasPrefix(Self.chaveRecusada) {
             titulo = "A chave do Claude não foi aceita"
             textos = ["Ela pode ter sido copiada pela metade ou desativada na sua conta. Volte e cole outra. O pedido continua aqui."]
             botoes = [Self.voltar]
         }
     }
 
-    /// A parte comum manda conferir a chave nas configurações, que este app não tem.
-    private static func chaveRecusada(_ motivo: String) -> String? {
-        motivo.contains("chave de acesso") ? "a chave do Claude não foi aceita. Volte e cole outra." : nil
+    private static let chaveRecusada = "A chave de acesso ao modelo de IA não foi aceita."
+
+    /// A parte comum fala da assistente, que age sozinha e tem configurações. Aqui, quem faz é a pessoa.
+    private static func nesteApp(_ motivo: String) -> String {
+        guard !motivo.hasPrefix(chaveRecusada) else { return "A chave do Claude não foi aceita. Cole outra no próximo comando." }
+        return motivo.replacingOccurrences(of: " Confira as configurações.", with: "")
+            .replacingOccurrences(of: "Tentei de dois jeitos e não consegui avançar.", with: "Mostrei dois jeitos, e a tarefa não avançou.")
     }
 }
 
@@ -224,7 +246,7 @@ private func comMilhar(_ numero: Int) -> String {
 extension ComandoSimples {
     var emTexto: String {
         switch self {
-        case .abrirApp(let nome): "Eu abriria o \(nome)"
+        case .abrirApp(let nome): "Eu abriria o app \(nome)"
         case .rolarLinhas(let quanto), .rolarPaginas(let quanto): quanto > 0 ? "Eu desceria a página" : "Eu subiria a página"
         case .apertar(let teclas): "Eu apertaria \(teclas.joined(separator: " + "))"
         }

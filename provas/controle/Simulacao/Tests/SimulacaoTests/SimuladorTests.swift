@@ -103,6 +103,30 @@ struct SimuladorTests {
         #expect(cena.simulador.relatorio.resultado == .semConfirmacao)
     }
 
+    @Test("Um erro do macOS durante a leitura aparece em português")
+    func erroDoMac() async throws {
+        let estragado = DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "The data is not valid."))
+        for (erro, comeco) in [(estragado as any Error, "O arquivo em que anoto"), (CocoaError(.fileWriteOutOfSpace), "Não consegui usar")] {
+            let cena = try Cena([abrirMensagem], [botao("Mensagem")])
+            await cena.mac.falhar(true, com: erro)
+            cena.comecar()
+            guard case .falhou(let motivo) = try await cena.parada() else { throw Inesperado(cena.simulador.estado) }
+            #expect(motivo.hasPrefix(comeco), "\(motivo)")
+        }
+    }
+
+    @Test("Se o passo que teve o sim não muda a janela, o fim diz que quem fez foi a pessoa")
+    func semResposta() async throws {
+        let cena = try Cena([enviar, fim], [botao("Enviar")])
+        cena.comecar()
+        guard case .confirmar = try await cena.parada() else { throw Inesperado(cena.simulador.estado) }
+        cena.simulador.dizerSim()
+        guard case .passo = try await cena.parada() else { throw Inesperado(cena.simulador.estado) }
+        cena.simulador.fiz()
+        let quadro = Quadro(try await cena.parada(), app: correio, envioLiberado: true)
+        #expect(quadro?.titulo == "Não vi o resultado do passo", "\(cena.simulador.estado)")
+    }
+
     @Test("Com o envio travado, nada é lido nem enviado, seja qual for o caminho")
     func travado() async throws {
         let cena = try Cena([abrirMensagem, abrirAgenda, fim], [botao("Mensagem")], envioLiberado: false, apps: ["Agenda": agenda])

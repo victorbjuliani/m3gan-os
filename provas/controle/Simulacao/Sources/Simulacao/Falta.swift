@@ -47,7 +47,7 @@ public func emTexto(_ erro: any Error) -> String {
             """
     }
     guard !(erro as NSError).domain.hasPrefix("NS") else {
-        return "Não consegui gravar o arquivo em que anoto o que mudo em outros apps. Veja se o disco tem espaço e tente de novo."
+        return "Não consegui usar o arquivo em que anoto o que mudo em outros apps. Veja se o disco tem espaço e tente de novo."
     }
     return "\(erro)"
 }

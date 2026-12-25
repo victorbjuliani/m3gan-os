@@ -19,6 +19,8 @@ public struct Combinacao: Hashable, Sendable {
 public struct TeclasMostradas: Hashable, Sendable {
     public let teclado: String
     public let teclas: [String]
+    /// O atalho como foi pedido, sem o que este teclado acrescenta.
+    public let pedido: String
     /// As que o teclado em uso acrescentou ao atalho.
     public let acrescentadas: [String]
 
@@ -44,6 +46,7 @@ public struct TeclasMostradas: Hashable, Sendable {
         acrescentadas.removeAll { modificadoras.contains($0) }
         modificadoras.formUnion(acrescentadas)
         self.teclado = teclado.nome
+        self.pedido = atalho.map { Self.comNome[$0] ?? $0.uppercased() }.joined(separator: " + ")
         self.teclas = Self.ordem.filter(modificadoras.contains) + outras
         self.acrescentadas = acrescentadas
     }
