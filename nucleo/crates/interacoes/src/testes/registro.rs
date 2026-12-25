@@ -1,13 +1,13 @@
 use std::fs;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
 use rusqlite::Connection;
 
-use crate::banco::{ARQUIVO, Banco, PASSOS, migrar};
+use crate::banco::{ARQUIVO, Banco, PASSOS, do_arquivo, migrar};
 use crate::canal::Ordem;
 use crate::*;
 
@@ -894,11 +894,31 @@ fn pagina(pasta: &Pasta, tabela: &str) -> usize {
     (raiz as usize - 1) * 4096
 }
 
+/// Troca a primeira letra do tipo no esquema. O SQLite usa a tabela, e o `VACUUM` não a vê.
+fn trocar_o_tipo(bytes: &mut [u8], tipo_e_nome: &str) {
+    let mut trechos = bytes[..4096].windows(tipo_e_nome.len());
+    let onde = trechos.position(|trecho| trecho == tipo_e_nome.as_bytes());
+    bytes[onde.unwrap()] ^= 32;
+}
+
+/// Faz uma tabela apontar para a página da outra.
+fn dividir_a_pagina(bytes: &mut [u8], tabela: &str, outra: &str) {
+    // O número da página vem logo depois do tipo e dos dois nomes.
+    let numero = |nome: &str| {
+        let comeco = format!("table{nome}{nome}");
+        let mut trechos = bytes[..4096].windows(comeco.len());
+        let onde = trechos.position(|trecho| trecho == comeco.as_bytes());
+        onde.unwrap() + comeco.len()
+    };
+    let (de, para) = (numero(outra), numero(tabela));
+    bytes[para] = bytes[de];
+}
+
 /// Estraga o arquivo e confere que, com sucesso, nada sobra nele e a escolha da pessoa continua.
 #[test]
 fn apagar_tudo_num_arquivo_danificado_nao_deixa_texto() {
     type Estrago = fn(&Pasta, &mut Vec<u8>);
-    let estragos: [(&str, Estrago); 5] = [
+    let estragos: [(&str, Estrago); 15] = [
         ("arquivo bom", |_, _| {}),
         ("uma linha a menos na conta da página", |pasta, bytes| {
             bytes[pagina(pasta, "interacoes") + 4] -= 1;
@@ -915,15 +935,54 @@ fn apagar_tudo_num_arquivo_danificado_nao_deixa_texto() {
         ("página do índice estragada", |pasta, bytes| {
             bytes[pagina(pasta, "interacoes_corrige")] = 0;
         }),
+        ("pedidos no lugar da numeração", |pasta, bytes| {
+            let pedidos = pagina(pasta, "interacoes");
+            bytes.copy_within(pedidos..pedidos + 4096, pagina(pasta, "sqlite_sequence"));
+        }),
+        ("numeração atrasada", |pasta, bytes| {
+            let numeracao = &mut bytes[pagina(pasta, "sqlite_sequence")..][..4096];
+            // O número vem logo depois do nome, no fim da página.
+            assert!(numeracao.ends_with(b"interacoes\x03"));
+            numeracao[4095] = 1;
+        }),
+        ("tabela dos ajustes sem tipo", |_, bytes| {
+            trocar_o_tipo(bytes, "tableajustes");
+        }),
+        ("tabela das estranhas sem tipo", |_, bytes| {
+            trocar_o_tipo(bytes, "tableestranhas");
+        }),
+        ("tabela dos pedidos sem tipo", |_, bytes| {
+            trocar_o_tipo(bytes, "tableinteracoes");
+        }),
+        ("numeração na página dos ajustes", |_, bytes| {
+            dividir_a_pagina(bytes, "sqlite_sequence", "ajustes");
+        }),
+        ("numeração na página dos totais", |_, bytes| {
+            dividir_a_pagina(bytes, "sqlite_sequence", "totais");
+        }),
+        ("numeração na página das estranhas", |_, bytes| {
+            dividir_a_pagina(bytes, "sqlite_sequence", "estranhas");
+        }),
+        ("letra do esquema que não se lê", |_, bytes| {
+            let comentario = b"-- lista em JSON";
+            let mut trechos = bytes[..4096].windows(comentario.len());
+            let onde = trechos.position(|trecho| trecho == comentario).unwrap();
+            bytes[onde + 3] ^= 128;
+        }),
+        ("gatilho sem tipo", |_, bytes| {
+            trocar_o_tipo(bytes, "triggermarcas_nao_mudam");
+        }),
     ];
     for (nome, estragar) in estragos {
         for (pausado, prazo) in [(false, 90), (true, 365)] {
             let pasta = Pasta::nova();
             let canal = pasta.abrir();
             canal.definir_prazo(prazo, vec![]).unwrap();
-            for pedido in ["girassol", "tulipa", "hortelã"] {
-                canal.registrar(canal.marcar(), Meio::Voz, pedido.into(), dados());
-            }
+            // A do meio corrige a primeira, e o índice das correções as põe em outra ordem.
+            let marca = canal.marcar();
+            let primeira = canal.registrar(marca, Meio::Voz, "girassol".into(), dados());
+            canal.corrigir(primeira, marca, Meio::Voz, "tulipa".into(), dados());
+            canal.registrar(marca, Meio::Voz, "hortelã".into(), dados());
             let vistas = canal.listar().unwrap().iter().map(|um| um.id).collect();
             if pausado {
                 canal.pausar().unwrap();
@@ -962,6 +1021,12 @@ fn apagar_tudo_num_arquivo_danificado_nao_deixa_texto() {
             let id = canal.registrar(canal.marcar(), Meio::Voz, "nova".into(), dados());
             assert!(id > Id(3), "{nome}: o número de um apagado voltou");
             assert_eq!((pedidos(&canal), canal.falhas()), (vec!["nova".into()], 0));
+            drop(canal);
+            let direto = Connection::open(pasta.arquivo()).unwrap();
+            let sql =
+                "SELECT count(*) FROM sqlite_schema WHERE type IN ('table', 'index', 'trigger')";
+            let esquema: u32 = direto.query_row(sql, [], |linha| linha.get(0)).unwrap();
+            assert_eq!(esquema, 8, "{nome}");
         }
     }
 }
@@ -972,8 +1037,9 @@ fn recomeco_que_nem_esvazia_nao_muda_nada() {
     let canal = pasta.abrir();
     canal.registrar(canal.marcar(), Meio::Voz, "antes".into(), dados());
     let feito = canal.porta.pedir(|banco| {
+        let fica = banco.o_que_fica()?;
         banco.conexao.execute_batch("BEGIN")?;
-        let feito = banco.recomecar(PASSOS);
+        let feito = banco.recomecar(PASSOS, fica);
         banco.conexao.execute_batch("ROLLBACK")?;
         Ok(feito)
     });
@@ -988,7 +1054,8 @@ fn recomeco_que_nem_esvazia_nao_muda_nada() {
 fn recomeco_sem_resposta_continua_sem_resposta() {
     let pasta = Pasta::nova();
     let canal = CanalDaPessoa::abrir(&pasta.0).unwrap();
-    canal.porta.pedir(|banco| banco.recomecar(PASSOS)).unwrap();
+    let recomecar = |banco: &mut Banco| banco.recomecar(PASSOS, banco.o_que_fica()?);
+    canal.porta.pedir(recomecar).unwrap();
     assert!(!canal.ajustes().unwrap().respondeu);
     drop(canal);
     let canal = CanalDaPessoa::abrir(&pasta.0).unwrap();
@@ -1001,15 +1068,87 @@ fn arquivo_bom_nao_recomeca() {
     let pasta = Pasta::nova();
     let canal = pasta.abrir();
     canal.registrar(canal.marcar(), Meio::Voz, "girassol".into(), dados());
-    let rodar = |sql: &'static str| {
-        let feito = canal
-            .porta
-            .pedir(move |banco| Ok(banco.conexao.execute(sql, [])?));
-        feito.unwrap()
-    };
-    rodar("CREATE TABLE marca (x)");
+    drop(canal);
+    // Um arquivo começado de novo volta com zero.
+    let direto = Connection::open(pasta.arquivo()).unwrap();
+    direto.pragma_update(None, "application_id", 7).unwrap();
+    drop(direto);
+    let canal = CanalDaPessoa::abrir(&pasta.0).unwrap();
     apagar_tudo(&canal).unwrap();
-    assert_eq!(rodar("INSERT INTO marca VALUES (1)"), 1);
+    let ler = |banco: &mut Banco| {
+        let ler = |linha: &rusqlite::Row<'_>| linha.get(0);
+        Ok::<i32, _>(
+            banco
+                .conexao
+                .pragma_query_value(None, "application_id", ler)?,
+        )
+    };
+    assert_eq!(canal.porta.pedir(ler).unwrap(), 7);
+}
+
+#[test]
+fn so_a_falha_do_arquivo_faz_recomecar() {
+    use rusqlite::ffi;
+    let falha = |codigo| rusqlite::Error::SqliteFailure(ffi::Error::new(codigo), None);
+    for codigo in [
+        ffi::SQLITE_ERROR,
+        ffi::SQLITE_CORRUPT,
+        ffi::SQLITE_CONSTRAINT,
+    ] {
+        assert!(do_arquivo(&falha(codigo)), "{codigo}");
+    }
+    for codigo in [
+        ffi::SQLITE_FULL,
+        ffi::SQLITE_IOERR,
+        ffi::SQLITE_CANTOPEN,
+        ffi::SQLITE_READONLY,
+        ffi::SQLITE_NOMEM,
+        ffi::SQLITE_BUSY,
+    ] {
+        assert!(!do_arquivo(&falha(codigo)), "{codigo}");
+    }
+}
+
+/// Se o `VACUUM` para por um motivo que não é o arquivo, recomeçar arriscaria a resposta à toa.
+#[test]
+fn falha_que_nao_e_do_arquivo_nao_recomeca() {
+    use rusqlite::ffi;
+    /// Para uma vez só, no começo do primeiro `VACUUM`.
+    unsafe extern "C" fn parar(banco: *mut std::ffi::c_void) -> std::ffi::c_int {
+        static PAROU: AtomicBool = AtomicBool::new(false);
+        // SAFETY: é a conexão em que este aviso foi ligado, com um comando rodando agora. O texto dele
+        // vale enquanto ele roda, e os comandos internos do SQLite não têm texto.
+        let comando = unsafe {
+            let ultimo = ffi::sqlite3_next_stmt(banco.cast(), std::ptr::null_mut());
+            let texto = ffi::sqlite3_sql(ultimo);
+            (!texto.is_null()).then(|| std::ffi::CStr::from_ptr(texto))
+        };
+        (comando == Some(c"VACUUM") && !PAROU.swap(true, Ordering::SeqCst)).into()
+    }
+    let pasta = Pasta::nova();
+    let canal = pasta.abrir();
+    encher(&canal, &dados());
+    let vistas: Vec<_> = canal.listar().unwrap().iter().map(|um| um.id).collect();
+    drop(canal);
+    let canal = CanalDaPessoa::abrir(&pasta.0).unwrap();
+    let ligar = |banco: &mut Banco| {
+        // SAFETY: a conexão está aberta e fica na mesma thread até o fim do registro.
+        unsafe {
+            let conexao = banco.conexao.handle();
+            ffi::sqlite3_progress_handler(conexao, 1, Some(parar), conexao.cast());
+        }
+        Ok(())
+    };
+    canal.porta.pedir(ligar).unwrap();
+    let Err(Erro::Banco(erro)) = canal.apagar_tudo(vistas) else {
+        panic!("não disse que falhou");
+    };
+    let codigo = erro.sqlite_error_code();
+    assert_eq!(codigo, Some(rusqlite::ErrorCode::OperationInterrupted));
+    assert!(canal.ajustes().unwrap().respondeu);
+    // As linhas já saíram, e a nova tentativa termina.
+    canal.apagar_tudo(vec![]).unwrap();
+    assert!(!pasta.contem("girassol") && !pasta.contem("Margarida"));
 }
 
 /// Se parar depois de esvaziar, o registro fica sem resposta, e nunca com um sim.
@@ -1020,7 +1159,7 @@ fn recomeco_interrompido_fica_sem_resposta() {
     canal.registrar(canal.marcar(), Meio::Voz, "girassol".into(), dados());
     let feito = canal
         .porta
-        .pedir(|banco| Ok(banco.recomecar(&["isto não é SQL"])));
+        .pedir(|banco| Ok(banco.recomecar(&["isto não é SQL"], banco.o_que_fica()?)));
     assert!(feito.unwrap().is_err());
     canal.registrar(canal.marcar(), Meio::Voz, "tulipa".into(), dados());
     assert!(canal.ler().is_err());

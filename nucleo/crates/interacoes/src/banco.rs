@@ -166,38 +166,61 @@ impl Banco {
     /// Só dá certo se nada sobra nos bytes do arquivo. Apagar as linhas não basta: num arquivo
     /// danificado, uma delas pode ficar fora do alcance do SQLite, com o texto lá dentro.
     pub(crate) fn apagar_tudo(&mut self, vistas: Vec<Id>) -> Result<(), Erro> {
+        let fica = self.o_que_fica()?;
         let transacao = self.conexao.transaction()?;
         // O `+` ordena de fato. Num arquivo danificado, a tabela pode vir fora de ordem.
         let somem = "SELECT id FROM interacoes NOT INDEXED ORDER BY +id";
         conferir(&transacao, somem, [], vistas)?;
         let apagar = "DELETE FROM interacoes; DELETE FROM totais; DELETE FROM estranhas;";
-        let apagou = transacao.execute_batch(apagar);
-        // O `VACUUM` escreve o arquivo de novo, só com as linhas que o SQLite ainda vê.
-        let refez = apagou
-            .and_then(|()| transacao.commit())
-            .and_then(|()| self.conexao.execute_batch("VACUUM"));
-        match refez {
-            Ok(()) if self.sobrou()? => self.recomecar(PASSOS),
+        let apagou = transacao
+            .execute_batch(apagar)
+            .and_then(|()| fica.gravar(&transacao))
+            .and_then(|()| transacao.commit());
+        match apagou {
             Err(erro) if erro.sqlite_error_code() == Some(ErrorCode::DatabaseCorrupt) => {
-                self.recomecar(PASSOS)
+                return self.recomecar(PASSOS, fica);
             }
-            refez => Ok(refez?),
+            apagou => apagou?,
+        }
+        // O `VACUUM` escreve o arquivo de novo, só com as linhas e as tabelas que ele ainda vê. Se
+        // nem isso der certo por causa do que está no arquivo, só resta recomeçar.
+        let refez = self.conexao.execute_batch("VACUUM").map_err(Erro::from);
+        match refez.and_then(|()| self.esta_limpo()) {
+            Ok(true) => Ok(()),
+            Err(Erro::Banco(erro)) if !do_arquivo(&erro) => Err(erro.into()),
+            _ => self.recomecar(PASSOS, fica),
         }
     }
 
-    /// Com a tabela fora de ordem, o SQLite pode pular pedidos ao apagar um por um. As outras tabelas
-    /// ele esvazia de uma vez.
-    fn sobrou(&self) -> Result<bool, Erro> {
-        let sql = "SELECT EXISTS (SELECT 1 FROM interacoes)";
-        Ok(self.conexao.query_row(sql, [], |linha| linha.get(0))?)
+    pub(crate) fn o_que_fica(&self) -> Result<OQueFica, Erro> {
+        Ok(OQueFica {
+            pausado: self.pausado,
+            respondeu: self.respondeu,
+            prazo_em_dias: self.ajustes()?.prazo_em_dias,
+            ultimo_id: self.proximo_id()? - 1,
+        })
     }
 
-    /// Esvazia o arquivo inteiro, mesmo danificado, e o começa de novo com a resposta, a pausa e o
-    /// prazo da pessoa. Se parar no meio, ele fica sem resposta, e nada entra.
-    pub(crate) fn recomecar(&mut self, passos: &[&str]) -> Result<(), Erro> {
-        let (pausado, respondeu) = (self.pausado, self.respondeu);
-        let prazo = self.ajustes()?.prazo_em_dias;
-        let seguinte = self.proximo_id()?;
+    /// Se o arquivo ficou com o esquema de um novo, sem pedido e com uma linha de ajustes. Com a tabela
+    /// fora de ordem, o SQLite pode pular pedidos ao apagar um por um. Com o esquema danificado, duas
+    /// tabelas podem dividir a mesma página, e uma mostra as linhas da outra.
+    fn esta_limpo(&self) -> Result<bool, Erro> {
+        let mut novo = Connection::open_in_memory()?;
+        migrar(&mut novo, PASSOS)?;
+        let esquema = |conexao: &Connection| {
+            let sql = "SELECT group_concat(quote(type) || quote(name) || quote(sql) ORDER BY name)
+                FROM sqlite_schema";
+            conexao.query_row(sql, [], |linha| linha.get::<_, String>(0))
+        };
+        let sql = "SELECT (SELECT count(*) FROM interacoes NOT INDEXED) = 0
+            AND (SELECT count(*) FROM ajustes) = 1";
+        Ok(esquema(&self.conexao)? == esquema(&novo)?
+            && self.conexao.query_row(sql, [], |linha| linha.get(0))?)
+    }
+
+    /// Esvazia o arquivo inteiro, mesmo danificado, e o começa de novo com o que fica. Se parar no
+    /// meio, ele fica sem resposta, e nada entra.
+    pub(crate) fn recomecar(&mut self, passos: &[&str], fica: OQueFica) -> Result<(), Erro> {
         let zerar = DbConfig::SQLITE_DBCONFIG_RESET_DATABASE;
         self.conexao.set_db_config(zerar, true)?;
         let zerou = self.conexao.execute_batch("VACUUM");
@@ -206,12 +229,9 @@ impl Banco {
         (self.pausado, self.respondeu) = (true, false);
         migrar(&mut self.conexao, passos)?;
         let transacao = self.conexao.transaction()?;
-        let sql = "UPDATE ajustes SET pausado = ?1, prazo_em_dias = ?2, respondeu = ?3";
-        transacao.execute(sql, params![pausado, prazo, respondeu])?;
-        let sql = "INSERT INTO sqlite_sequence (name, seq) VALUES ('interacoes', ?1)";
-        transacao.execute(sql, [seguinte - 1])?;
+        fica.gravar(&transacao)?;
         transacao.commit()?;
-        (self.pausado, self.respondeu) = (pausado, respondeu);
+        (self.pausado, self.respondeu) = (fica.pausado, fica.respondeu);
         Ok(())
     }
 
@@ -267,6 +287,40 @@ impl Banco {
         trocar_por_totais(&transacao, SystemTime::now())?;
         Ok(transacao.commit()?)
     }
+}
+
+/// O que apagar tudo mantém: a escolha da pessoa e o último número usado.
+#[derive(Clone, Copy)]
+pub(crate) struct OQueFica {
+    pausado: bool,
+    respondeu: bool,
+    prazo_em_dias: u16,
+    ultimo_id: i64,
+}
+
+impl OQueFica {
+    /// Grava do zero, porque a página de uma destas tabelas também pode ter ficado com o texto de um
+    /// pedido.
+    fn gravar(self, transacao: &Transaction<'_>) -> Result<(), rusqlite::Error> {
+        transacao.execute_batch("DELETE FROM ajustes; DELETE FROM sqlite_sequence;")?;
+        let sql = "INSERT INTO ajustes (pausado, prazo_em_dias, respondeu) VALUES (?1, ?2, ?3)";
+        let valores = params![self.pausado, self.prazo_em_dias, self.respondeu];
+        transacao.execute(sql, valores)?;
+        let sql = "INSERT INTO sqlite_sequence VALUES ('interacoes', ?1)";
+        transacao.execute(sql, [self.ultimo_id])?;
+        Ok(())
+    }
+}
+
+/// Se a falha vem do que está escrito no arquivo, e não do disco: ele está corrompido, falta uma
+/// tabela, uma linha não cabe na dela ou, sem código, um valor não se lê.
+pub(crate) fn do_arquivo(erro: &rusqlite::Error) -> bool {
+    use ErrorCode::{ConstraintViolation, DatabaseCorrupt, Unknown};
+    let codigo = erro.sqlite_error_code();
+    matches!(
+        codigo,
+        None | Some(ConstraintViolation | DatabaseCorrupt | Unknown)
+    )
 }
 
 /// As que já passaram do prazo na hora dada.
