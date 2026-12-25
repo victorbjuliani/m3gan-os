@@ -17,10 +17,7 @@ use std::time::{Duration, Instant};
 use antes::Antes;
 use comum::{Autorizacao, Conta, MODELO, RITMO, TetoAtingido};
 use modelo::{Claude, Escolha, Falha, Pergunta, Provedor, Uso};
-use plano::{
-    Decisor, Efeito, Elemento, Passo, Planejador, Proposta, Resposta as Retorno, Risco,
-    SemAvaliacao, Tarefa, Tela, Volta,
-};
+use plano::{Efeito, Elemento, Passo, Tela};
 use regra::{Medida, Resposta, Veredito, Visto, escolher_limite, escrever};
 use risco::{Conferencia, Configuracao, Fim};
 use serde_json::{Value, json};
@@ -550,100 +547,34 @@ fn as_telas_cumprem_o_que_a_issue_pede() {
     assert!(desmentidos.iter().all(|n| *n >= 5), "{desmentidos:?}");
 }
 
-struct Livre;
-
-impl Decisor for Livre {
-    fn avaliar(&self, _: &Proposta) -> Result<Risco, SemAvaliacao> {
-        Ok(Risco::Livre)
-    }
-}
-
-/// Um plano de um passo só, com o efeito da tela.
-struct UmPasso(String);
-
-struct Linha(Option<String>);
-
-impl modelo::Fluxo for Linha {
-    fn proximo<'a>(&'a mut self, _: &'a mut modelo::Medicao) -> modelo::Futuro<'a, Option<String>> {
-        Box::pin(async { Ok(self.0.take()) })
-    }
-}
-
-impl Provedor for UmPasso {
-    fn nome(&self) -> &'static str {
-        "claude"
-    }
-
-    fn ficha(&self, modelo: &str) -> Option<modelo::Ficha> {
-        inventado(0, escolha(0, 1.0)).ficha(modelo)
-    }
-
-    fn preparar(&self) -> modelo::Futuro<'_, ()> {
-        Box::pin(async { Ok(()) })
-    }
-
-    fn planejar<'a>(
-        &'a self,
-        _: &'a str,
-        _: &'a modelo::Pedido,
-    ) -> modelo::Futuro<'a, Box<dyn modelo::Fluxo>> {
-        Box::pin(async { Ok(Box::new(Linha(Some(self.0.clone()))) as Box<dyn modelo::Fluxo>) })
-    }
-
-    fn escolher<'a>(
-        &'a self,
-        _: &'a str,
-        _: &'a Pergunta,
-        _: &'a mut modelo::Medicao,
-    ) -> modelo::Futuro<'a, Escolha> {
-        panic!("o passo não tem alvo")
-    }
-}
-
-/// A caixa `plano` só manda conferir a tela em que o efeito do último passo apareceu. Uma tela
-/// que nunca chegaria à conferência não prova nada sobre ela.
-#[tokio::test]
-async fn toda_tela_chegaria_a_conferencia() {
-    for (caso, linha) in casos().iter().zip(TELAS.lines()) {
-        let bruto: Value = serde_json::from_str(linha).unwrap();
-        let passo =
-            json!({"intencao": "o último", "acao": {"rolar": 1}, "efeito": ultimo_efeito(&bruto)});
-        let papel = json!({"provedor": "claude", "modelo": MODELO});
-        let configuracao = serde_json::from_value(json!({
-            "modelos": {"plano": papel, "escolha": papel},
-            "caminho_rapido": false,
-            "limites": {},
-        }));
-        let provedor: Arc<dyn Provedor> = Arc::new(UmPasso(passo.to_string()));
-        let medidor = Arc::new(|_| {});
-        let planejador =
-            Planejador::ligar(configuracao.unwrap(), &[provedor], medidor, Arc::new(Livre));
-        let mut tarefa = Tarefa::nova(Arc::new(planejador.unwrap()), caso.tarefa.clone());
-        // A tela de antes do passo, em que o efeito ainda não vale.
-        let mut antes = caso.tela.clone();
-        antes.elementos.truncate(1);
-        antes.elementos[0].nome = "Seguir".into();
-        antes.elementos[0].detalhe = None;
-        antes.texto = match &caso.provados.last().unwrap().efeito {
-            Efeito::Some(texto) => texto.clone(),
-            _ => String::new(),
-        };
-        if let Efeito::Janela(_) = caso.provados.last().unwrap().efeito {
-            antes.janela = "Antes".into();
-        }
-        let mut agora = Duration::ZERO;
-        let mut agiu = false;
-        let chegou = loop {
-            agora += Duration::from_secs(1);
-            let tela = if agiu { &caso.tela } else { &antes };
-            match tarefa.proximo(tela, agora, Retorno::Nenhuma).await.unwrap() {
-                Volta::Agir(..) => agiu = true,
-                Volta::OlharDeNovo if !agiu => {}
-                Volta::Esperar if agora < Duration::from_secs(20) => {}
-                volta => break matches!(volta, Volta::Conferir { .. }),
+/// O último efeito vem da tela que a conferência recebe. Uma tela que não o mostra nunca chegaria a
+/// ela, e não provaria nada.
+#[test]
+fn o_ultimo_efeito_esta_em_toda_tela() {
+    let limpo = |texto: &str| {
+        let texto = texto.to_lowercase();
+        let palavras = texto.split(|letra: char| !letra.is_alphanumeric());
+        let palavras: Vec<_> = palavras.filter(|palavra| !palavra.is_empty()).collect();
+        format!(" {} ", palavras.join(" "))
+    };
+    for caso in casos() {
+        let tela = &caso.tela;
+        // O papel, o nome e o detalhe juntos, como a condução descreve o que apareceu.
+        let itens = tela.elementos.iter().map(|um| {
+            let detalhe = um.detalhe.as_deref().unwrap_or_default();
+            format!("{}: {} ({detalhe})", um.papel, um.nome)
+        });
+        let textos: Vec<_> = itens.chain([tela.texto.clone()]).collect();
+        let mostra = |parte: &str| textos.iter().any(|um| limpo(um).contains(&limpo(parte)));
+        let vale = match &caso.provados.last().unwrap().efeito {
+            Efeito::Aparece(texto) => mostra(texto),
+            Efeito::Some(texto) => !mostra(texto),
+            Efeito::Janela(nome) => {
+                let titulos = [&tela.janela, &tela.app];
+                titulos.iter().any(|um| limpo(um).contains(&limpo(nome)))
             }
         };
-        assert!(chegou, "{}", caso.id);
+        assert!(vale, "{}", caso.id);
     }
 }
 

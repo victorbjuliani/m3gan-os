@@ -15,10 +15,8 @@ use crate::decisao::{Decisao, Escolhida, pedir_decisao, provou};
 use crate::espera::{Leituras, Prazos, Reacao};
 use crate::relogio::{cronometro_andou, relogio_andou_ate};
 use crate::tela::sem_caixa;
-use crate::tetos::Teto;
 use crate::{
-    Acao, AppAberto, Decisor, Efeito, Elemento, Motivo, Passo, Proposta, Resposta, Risco,
-    SemAvaliacao, Tela,
+    Acao, AppAberto, Decisor, Efeito, Elemento, Passo, Proposta, Risco, SemAvaliacao, Tela,
 };
 
 /// Respostas que não servem e ações sem efeito, seguidas, até parar.
@@ -117,6 +115,65 @@ pub struct JaFeita {
     pub intencao: String,
     /// O que a tela mostrou depois. Vazio se nada de novo apareceu ou se uma das leituras foi cortada.
     pub mostrou: String,
+}
+
+/// O que a pessoa respondeu. Se ela disse não, solte a tarefa.
+#[derive(Clone, Copy)]
+pub enum Resposta {
+    Nenhuma,
+    /// Sim ao que [`Rumo::Confirmar`] mostrou.
+    Sim,
+    /// Sim, dado pela pessoa, ao que [`Motivo::Teto`] perguntou. Libera as mesmas ações de novo.
+    Continuar,
+}
+
+pub enum Motivo {
+    /// Com a ação que travou, se houve alguma.
+    SemAvanco(Option<String>),
+    Recusado(String),
+    SemAvaliacao,
+    /// A tela mudou três vezes seguidas entre a decisão, ou o sim, e a ação.
+    TelaMudando,
+    /// A pessoa disse sim, a ação foi feita, e a tela não mudou. Não dá para saber se funcionou.
+    SemResposta(String),
+    /// A tarefa só segue com [`Resposta::Continuar`].
+    Teto {
+        passos: u32,
+        feitos: Vec<String>,
+    },
+}
+
+impl Motivo {
+    /// O texto que a pessoa lê.
+    pub fn texto(&self) -> String {
+        match self {
+            Self::SemAvanco(None) => "Parei porque não consegui planejar esta tarefa.".into(),
+            Self::SemAvanco(Some(passo)) => {
+                format!("Tentei de dois jeitos e não consegui avançar. Parei neste passo: {passo}.")
+            }
+            Self::Recusado(motivo) => format!("Parei porque não posso fazer isto: {motivo}."),
+            Self::SemResposta(feita) => {
+                format!("Fiz isto e não vi o resultado: {feita}. Confira antes de pedir de novo.")
+            }
+            Self::SemAvaliacao => "Parei porque não consegui checar o risco do passo.".into(),
+            Self::Teto { passos, feitos } => {
+                let quantos = match passos {
+                    1 => "1 passo".into(),
+                    n => format!("{n} passos"),
+                };
+                // Só os últimos, porque o texto também é falado.
+                let ultimos = &feitos[feitos.len().saturating_sub(3)..];
+                let ultimos = match ultimos {
+                    [] => String::new(),
+                    _ => format!(" Por último, fiz: {}.", ultimos.join("; ")),
+                };
+                format!("Já fiz {quantos}, e a tarefa não terminou.{ultimos} Quer que eu continue?")
+            }
+            Self::TelaMudando => "Parei porque a tela não para de mudar. \
+                Espere ela parar e peça outra vez."
+                .into(),
+        }
+    }
 }
 
 enum Espera {
@@ -325,9 +382,8 @@ impl Conducao {
             if self.passos >= self.condutor.passos {
                 self.espera = Espera::Continuar;
                 return Ok(Rumo::Parar(Motivo::Teto {
-                    teto: Teto::Passos(self.condutor.passos),
+                    passos: self.condutor.passos,
                     feitos: self.historia.clone(),
-                    travou: None,
                 }));
             }
             let Some(decidida) = self.decidida.take() else {
@@ -485,7 +541,7 @@ impl Conducao {
         // Uma janela sem elementos ainda pode estar se montando, e não prova nada.
         let cheia = !tela.elementos.is_empty();
         let provou = cheia && provou(escolhida, identidade, vista, tela, passou);
-        let reacao = leituras.ler(tela, agora, provou, false);
+        let reacao = leituras.ler(tela, agora, provou);
         if matches!(reacao, Reacao::LerDeNovo) {
             return false;
         }
@@ -502,7 +558,7 @@ impl Conducao {
                 mostrou,
             };
             self.com_sim
-                .push((escolhida.acao.chave(None), vista.clone(), feita));
+                .push((escolhida.acao.chave(), vista.clone(), feita));
         }
         if provou {
             self.provados.push(Passo {
@@ -554,7 +610,7 @@ impl Conducao {
         let passo = Passo {
             intencao: escolhida.intencao.clone(),
             acao: escolhida.acao.clone(),
-            // Aqui não há efeito esperado, e nenhuma regra olha para ele.
+            // A ação ainda não foi feita, e nenhuma regra olha para o efeito.
             efeito: Efeito::Aparece(String::new()),
         };
         let proposta = Proposta {
@@ -565,14 +621,14 @@ impl Conducao {
         };
         let comeco = self.comeco.as_ref().and_then(Option::as_deref);
         let (decisor, aberto) = (&self.condutor.decisor, self.aberto(&escolhida));
-        let risco = match decisor.na_conducao(&proposta, comeco, aberto) {
+        let risco = match decisor.avaliar(&proposta, comeco, aberto) {
             Err(SemAvaliacao) => return Some(Rumo::Parar(Motivo::SemAvaliacao)),
             Ok(Risco::Recusar(motivo)) => return Some(Rumo::Parar(Motivo::Recusado(motivo))),
             Ok(Risco::Confirmar(motivo)) => Some(motivo),
             Ok(Risco::Livre) => None,
         };
         let acao = &escolhida.acao;
-        let (esta, abre) = (acao.chave(None), matches!(acao, Acao::Abrir(_)));
+        let (esta, abre) = (acao.chave(), matches!(acao, Acao::Abrir(_)));
         let mut antes = self.com_sim.iter().rev();
         let ja_feita = antes.find(|(chave, onde, _)| {
             // Abrir é o mesmo em qualquer app.

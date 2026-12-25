@@ -444,17 +444,13 @@ pub(crate) fn tem_marca(texto: &str) -> bool {
 pub(crate) struct RegrasComMascara(Regras);
 
 impl Decisor for RegrasComMascara {
-    fn avaliar(&self, proposta: &Proposta) -> Result<Risco, SemAvaliacao> {
-        com_marca(self.0.avaliar(proposta)?, proposta)
-    }
-
-    fn na_conducao(
+    fn avaliar(
         &self,
         proposta: &Proposta,
         comeco: Option<&str>,
         aberto: Option<&AppAberto>,
     ) -> Result<Risco, SemAvaliacao> {
-        com_marca(self.0.na_conducao(proposta, comeco, aberto)?, proposta)
+        com_marca(self.0.avaliar(proposta, comeco, aberto)?, proposta)
     }
 }
 

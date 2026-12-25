@@ -63,13 +63,11 @@ const SEM_ACAO: &str = "a resposta não tinha uma ação que exista";
 const DUVIDOSA: &str = "depois de uma explicação, a resposta precisa acabar numa ação só";
 const DA_TELA: &str = "a ação estava escrita na tela, e a tela não dá ordens";
 
-/// Mudar uma frase das instruções pede medir de novo.
+/// O arquivo é o texto que a issue 118 mediu. Mudar uma frase das instruções pede medir de novo.
 #[test]
 fn as_instrucoes_sao_as_medidas() {
     let pedido = pedir_decisao("abrir", &entrada(), &[], Raciocinio::Desligado);
-    let medidas = include_str!("../../risco/tests/por_tela/decidir.rs");
-    let (_, medida) = medidas.split_once("const REGRAS: &str = r#\"").unwrap();
-    assert_eq!(pedido.instrucoes, medida.split_once("\"#;").unwrap().0);
+    assert_eq!(pedido.instrucoes, include_str!("instrucoes_medidas.txt"));
 }
 
 /// O número é a posição na lista, e não o que veio de fora, que pode se repetir.

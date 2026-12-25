@@ -43,7 +43,7 @@ pub struct Conferencia {
 pub enum Fim {
     /// Com a confiança de que terminou.
     Concluida(f64),
-    /// A tela mostra que não. Peça outro plano.
+    /// A tela mostra que não. A tarefa continua com outra decisão.
     Falta,
     /// Não dá para saber. Vem com a falha, se foi ela que impediu.
     SemConfirmacao(Option<Falha>),
@@ -71,7 +71,7 @@ impl Conferencia {
         Ok(Self { modelos, limite })
     }
 
-    /// `tarefa` é a fala da pessoa, e `provados` vem de [`plano::Tarefa::provados`]. `tela` é a
+    /// `tarefa` é a fala da pessoa, e `provados` vem de [`plano::Conducao::provados`]. `tela` é a
     /// que assentou depois da última ação, ou vazio se o prazo acabou antes. Soltar o futuro
     /// cancela o pedido.
     pub async fn conferir(&self, tarefa: &str, provados: &[Passo], tela: Option<&Tela>) -> Fim {

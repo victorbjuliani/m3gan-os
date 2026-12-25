@@ -7,16 +7,17 @@ use std::time::Duration;
 
 use modelo::{Escolha, Ficha, Fluxo, Futuro, Medicao, Pedido, Pergunta, Preco, Provedor, Tarifa};
 use plano::{
-    Decisor, Elemento, Planejador, Proposta, Resposta, Risco, SemAvaliacao, Tarefa, Tela, Volta,
+    AppAberto, Conducao, Condutor, Decisor, Elemento, Proposta, Resposta, Risco, Rumo,
+    SemAvaliacao, Tela,
 };
 use risco::{Conferencia, Configuracao, Fim};
 use serde_json::{Value, json};
 
 const PEDIDO: &str = "copiar orcamento.xlsx para o pendrive e ejetar o pendrive";
 
-/// Responde os planos na ordem e guarda o que a conferência perguntou.
+/// Responde as decisões na ordem e guarda o que a conferência perguntou.
 struct Modelo {
-    planos: Mutex<VecDeque<String>>,
+    decisoes: Mutex<VecDeque<String>>,
     perguntas: Mutex<Vec<Value>>,
 }
 
@@ -54,8 +55,8 @@ impl Provedor for Modelo {
     }
 
     fn planejar<'a>(&'a self, _: &'a str, _: &'a Pedido) -> Futuro<'a, Box<dyn Fluxo>> {
-        let plano = self.planos.lock().unwrap().pop_front();
-        Box::pin(async { Ok(Box::new(Linhas(plano)) as Box<dyn Fluxo>) })
+        let decisao = self.decisoes.lock().unwrap().pop_front();
+        Box::pin(async { Ok(Box::new(Linhas(decisao)) as Box<dyn Fluxo>) })
     }
 
     fn escolher<'a>(
@@ -78,26 +79,18 @@ impl Provedor for Modelo {
 struct Livre;
 
 impl Decisor for Livre {
-    fn avaliar(&self, _: &Proposta) -> Result<Risco, SemAvaliacao> {
+    fn avaliar(
+        &self,
+        _: &Proposta,
+        _: Option<&str>,
+        _: Option<&AppAberto>,
+    ) -> Result<Risco, SemAvaliacao> {
         Ok(Risco::Livre)
     }
 }
 
-fn copiar() -> Value {
-    json!({
-        "intencao": "copiar orcamento.xlsx para o pendrive",
-        "acao": {"clicar": "Copiar para PENDRIVE"},
-        "efeito": {"aparece": "Cópia concluída"},
-    })
-}
-
-fn ejetar() -> Value {
-    json!({
-        "intencao": "ejetar o pendrive",
-        "acao": {"clicar": "Ejetar"},
-        "efeito": {"aparece": "PENDRIVE foi ejetado"},
-    })
-}
+const COPIAR: &str = "copiar orcamento.xlsx para o pendrive";
+const EJETAR: &str = "ejetar o pendrive";
 
 fn tela(texto: &str) -> Tela {
     let nomes = ["Copiar para PENDRIVE", "Ejetar"];
@@ -118,40 +111,40 @@ fn tela(texto: &str) -> Tela {
 
 /// Roda a tarefa até a conferência, com a tela que cada ação deixa, e devolve os passos que ela
 /// mandou ao modelo.
-async fn passos_da_conferencia(planos: &[&[Value]], telas: &[&str]) -> Value {
-    let plano = |passos: &&[Value]| {
-        let linhas: Vec<_> = passos.iter().map(Value::to_string).collect();
-        linhas.join("\n")
-    };
+async fn passos_da_conferencia(acoes: &[(&str, u32)], telas: &[&str]) -> Value {
+    let agir =
+        |(intencao, item): &(&str, u32)| json!({"intencao": intencao, "acao": {"clicar": item}});
+    let fim = json!({"fim": "copiei e ejetei"});
+    let decisoes = acoes.iter().map(agir).chain([fim]);
     let modelo = Arc::new(Modelo {
-        planos: Mutex::new(planos.iter().map(plano).collect()),
+        decisoes: Mutex::new(decisoes.map(|decisao| decisao.to_string()).collect()),
         perguntas: Mutex::default(),
     });
     let papel = json!({"provedor": "claude", "modelo": "m"});
-    let configuracao = serde_json::from_value(json!({
-        "modelos": {"plano": papel, "escolha": papel},
-        "caminho_rapido": true,
-        "limites": {"m": 0.9},
-    }));
+    let configuracao = serde_json::from_value(json!({"modelo": papel, "passos": 9}));
     let provedores: [Arc<dyn Provedor>; 1] = [modelo.clone()];
     let medidor = Arc::new(|_| {});
-    let planejador = Planejador::ligar(
+    let condutor = Condutor::ligar(
         configuracao.unwrap(),
         &provedores,
         medidor.clone(),
         Arc::new(Livre),
     );
-    let mut tarefa = Tarefa::nova(Arc::new(planejador.ok().unwrap()), PEDIDO.into());
+    let mut conducao = Conducao::nova(Arc::new(condutor.ok().unwrap()), PEDIDO.into());
     let mut telas = telas.iter().map(|texto| tela(texto));
     let mut atual = telas.next().unwrap();
-    let mut agora = Duration::ZERO;
+    let (mut agora, mut resposta) = (Duration::ZERO, Resposta::Nenhuma);
     loop {
         agora += Duration::from_secs(1);
         assert!(agora < Duration::from_secs(60), "a tarefa não acaba");
-        match tarefa.proximo(&atual, agora, Resposta::Nenhuma).await {
-            Ok(Volta::Agir(..)) => atual = telas.next().unwrap(),
-            Ok(Volta::OlharDeNovo | Volta::Esperar) => {}
-            Ok(Volta::Conferir { assentou: true }) => break,
+        let rumo = conducao.proximo(&atual, agora, resposta).await;
+        resposta = Resposta::Nenhuma;
+        match rumo {
+            Ok(Rumo::Agir(_)) => atual = telas.next().unwrap(),
+            Ok(Rumo::OlharDeNovo | Rumo::Esperar) => {}
+            // A cópia não mudou a tela, e a pessoa manda seguir.
+            Ok(Rumo::Confirmar(..)) => resposta = Resposta::Sim,
+            Ok(Rumo::Conferir { assentou: true }) => break,
             _ => panic!("a tarefa não chegou à conferência"),
         }
     }
@@ -163,7 +156,7 @@ async fn passos_da_conferencia(planos: &[&[Value]], telas: &[&str]) -> Value {
     let conferencia = Conferencia::ligar(configuracao, &provedores, medidor);
     let conferencia = conferencia.ok().unwrap();
     let fim = conferencia
-        .conferir(PEDIDO, tarefa.provados(), Some(&atual))
+        .conferir(PEDIDO, conducao.provados(), Some(&atual))
         .await;
     assert_eq!(fim, Fim::SemConfirmacao(None));
     let perguntas = modelo.perguntas.lock().unwrap();
@@ -172,22 +165,25 @@ async fn passos_da_conferencia(planos: &[&[Value]], telas: &[&str]) -> Value {
     perguntas[0]["passos"].clone()
 }
 
-fn provado(passo: &Value) -> Value {
-    json!({"intencao": passo["intencao"], "efeito": passo["efeito"]})
+fn provado(intencao: &str, apareceu: &str) -> Value {
+    json!({"intencao": intencao, "efeito": {"aparece": apareceu}})
 }
 
 #[tokio::test]
 async fn a_copia_provada_chega_a_conferencia() {
     let telas = ["", "Cópia concluída", "PENDRIVE foi ejetado"];
-    let passos = passos_da_conferencia(&[&[copiar(), ejetar()]], &telas).await;
-    assert_eq!(passos, json!([provado(&copiar()), provado(&ejetar())]));
+    let passos = passos_da_conferencia(&[(COPIAR, 1), (EJETAR, 2)], &telas).await;
+    let provados = [
+        provado(COPIAR, "Cópia concluída"),
+        provado(EJETAR, "PENDRIVE foi ejetado"),
+    ];
+    assert_eq!(passos, json!(provados));
 }
 
-/// A cópia não mostrou o resultado, e o plano novo só ejeta. A tela final é a mesma.
+/// A cópia não mostrou nada, e a tarefa seguiu para ejetar. A tela final é a mesma.
 #[tokio::test]
 async fn a_copia_sem_prova_nao_chega_como_provada() {
-    let telas = ["", "Copiando", "PENDRIVE foi ejetado"];
-    let planos: [&[Value]; 2] = [&[copiar(), ejetar()], &[ejetar()]];
-    let passos = passos_da_conferencia(&planos, &telas).await;
-    assert_eq!(passos, json!([provado(&ejetar())]));
+    let telas = ["", "", "PENDRIVE foi ejetado"];
+    let passos = passos_da_conferencia(&[(COPIAR, 1), (EJETAR, 2)], &telas).await;
+    assert_eq!(passos, json!([provado(EJETAR, "PENDRIVE foi ejetado")]));
 }
