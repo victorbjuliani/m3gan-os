@@ -274,7 +274,7 @@ struct AcoesTests {
         await guarda.quebra(aoMudar: true)
         await janela.pede(.exportar)
         #expect(await janela.confirma() == nil)
-        #expect(janela.aviso?.falhou == true)
+        #expect(janela.aviso == .init(texto: Textos.naoExportou, falhou: true))
     }
 
     @Test("Sem pergunta aberta, confirmar não faz nada")
@@ -376,15 +376,22 @@ struct AcoesTests {
         #expect(janela.tela == .aberta)
     }
 
-    @Test("Se o arquivo sumir entre a pergunta e o sim, nada é apagado")
-    func sumiuNoSim() async {
+    @Test(
+        "Se o arquivo sumir entre a pergunta e o sim, nada é feito, e o aviso diz o quê",
+        arguments: [
+            (JanelaDoRegistro.Pergunta.apagar(12), Textos.naoApagouUm),
+            (.apagarTudo, Textos.naoApagouTudo), (.exportar, Textos.naoExportou),
+            (.prazo(30), Textos.naoMudouOPrazo),
+        ])
+    func sumiuNoSim(pergunta: JanelaDoRegistro.Pergunta, aviso: String) async {
         let (janela, guarda) = await Exemplo.janela()
-        await janela.pede(.apagarTudo)
+        await janela.pede(pergunta)
+        #expect(janela.pergunta == pergunta)
         await guarda.quebra(aoLer: Quebrou())
-        await janela.confirma()
+        #expect(await janela.confirma() == nil)
         #expect(janela.tela == .semAcesso && janela.pergunta == nil)
         #expect(await guarda.feitos == [])
-        #expect(janela.aviso == .init(texto: Textos.naoApagouTudo, falhou: true))
+        #expect(janela.aviso == .init(texto: aviso, falhou: true))
     }
 
     @Test("Se o arquivo sumir ao mudar o prazo, o aviso diz que ele não mudou, e só nesse caso")
