@@ -108,6 +108,10 @@ impl App {
             && !documento;
         valido.then(|| Self(identificador.into()))
     }
+
+    pub fn identificador(&self) -> &str {
+        &self.0
+    }
 }
 
 impl TryFrom<String> for App {

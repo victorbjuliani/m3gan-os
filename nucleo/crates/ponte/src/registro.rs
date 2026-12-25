@@ -14,8 +14,13 @@ use interacoes::{App, CanalDaPessoa, CanalDeFora, Dados, Erro, Marca, Resultado}
 use crate::cerebro::RUNTIME;
 use crate::uso::{UsoDaChamada, Usos};
 
+mod ordens;
+#[cfg(doctest)]
+mod so_da_pessoa;
 #[cfg(test)]
 mod testes;
+
+pub use ordens::Leitura;
 
 #[uniffi::remote(Enum)]
 pub enum Meio {
@@ -31,15 +36,30 @@ pub enum ErroRegistro {
     SemAcesso,
     #[error("Este registro é de uma versão mais nova do app.")]
     VersaoMaisNova,
+    // A pessoa não lê os dois textos seguintes. Quem escolhe o que dizer é a janela.
+    #[error("os pedidos não são mais os que a pessoa viu")]
+    Mudou,
+    #[error("a leitura ou a gravação falhou")]
+    Falhou,
 }
 
 impl From<Erro> for ErroRegistro {
     fn from(erro: Erro) -> Self {
         match erro {
             Erro::VersaoMaisNova => Self::VersaoMaisNova,
-            _ => Self::SemAcesso,
+            Erro::Mudou => Self::Mudou,
+            _ => Self::Falhou,
         }
     }
+}
+
+/// Espera o disco fora da thread de quem chama.
+async fn no_disco<T: Send + 'static>(
+    ordem: impl FnOnce() -> Result<T, Erro> + Send + 'static,
+) -> Result<T, ErroRegistro> {
+    let runtime = RUNTIME.as_ref().map_err(|_| ErroRegistro::Falhou)?;
+    let feita = runtime.spawn_blocking(ordem).await;
+    Ok(feita.map_err(|_| ErroRegistro::Falhou)??)
 }
 
 /// O registro inteiro. Só a voz e a caixa de texto do app o recebem. Ao soltar o último, o que
@@ -56,11 +76,11 @@ impl Registro {
     /// `pasta` é a pasta de dados do app e já existe. Espera o disco, fora da thread de quem chama.
     #[uniffi::constructor]
     pub async fn abrir(pasta: String) -> Result<Arc<Self>, ErroRegistro> {
-        let runtime = RUNTIME.as_ref().map_err(|_| ErroRegistro::SemAcesso)?;
-        let abrir = move || CanalDaPessoa::abrir(Path::new(&pasta));
-        let aberto = runtime.spawn_blocking(abrir).await;
-        let canal = aberto.map_err(|_| ErroRegistro::SemAcesso)??;
-        Ok(Arc::new(Self(canal)))
+        match no_disco(move || CanalDaPessoa::abrir(Path::new(&pasta))).await {
+            Ok(canal) => Ok(Arc::new(Self(canal))),
+            Err(ErroRegistro::VersaoMaisNova) => Err(ErroRegistro::VersaoMaisNova),
+            Err(_) => Err(ErroRegistro::SemAcesso),
+        }
     }
 
     /// Chame quando a pessoa faz o pedido, e não quando ele começa a ser atendido.

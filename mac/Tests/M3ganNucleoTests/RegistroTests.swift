@@ -33,6 +33,47 @@ struct RegistroTests {
         }
     }
 
+    @Test("A leitura e as ordens da pessoa chegam ao Swift com os valores certos")
+    @MainActor
+    func lerEMandar() async throws {
+        try await naPasta { pasta in
+            let registro = try await Registro.abrir(pasta: pasta)
+            #expect(try await registro.ler().ajustes.respondeu == false)
+            try await registro.responder(guardar: true)
+            let quando = Date(timeIntervalSinceNow: -3600)
+            try registro.anotar(meio: .texto, quando: quando)
+                .comando(pedido: "desce", app: "com.exemplo.Agenda", feito: true)
+            // Venceu há dez dias.
+            try registro.anotar(meio: .voz, quando: Date(timeIntervalSinceNow: -100 * 86400))
+                .comando(pedido: "sobe", app: nil, feito: false)
+
+            let lido = try await registro.ler()
+            let um = try #require(lido.interacoes.first)
+            #expect(lido.interacoes.count == 1 && um.id == 1 && um.pedido == "desce")
+            #expect(um.origem == .texto && um.dados.resultado == .semConfirmacao)
+            #expect(um.dados.apps == ["com.exemplo.Agenda"] && um.dados.passos == 1)
+            #expect(abs(um.dados.quando.timeIntervalSince(quando)) < 0.01)
+            #expect(um.dados.custoEmMicrodolares == 0 && !um.dados.leuDeFora)
+            #expect(um.corrige == nil && um.avaliacao == nil && um.trabalho == nil)
+            let total = try #require(lido.totais.first)
+            #expect(total.origem == .voz && total.resultado == .travou && total.mes.count == 7)
+            #expect(total.quantidade == 1 && total.passos == 0 && total.semCusto == 0)
+            #expect(lido.ajustes.prazoEmDias == 90 && !lido.ajustes.pausado && lido.falhas == 0)
+
+            await #expect(throws: ErroRegistro.Mudou) { try await registro.apagarTudo(vistos: []) }
+            #expect(try await registro.exportar().contains("com.exemplo.Agenda"))
+            try await registro.mudarPrazo(dias: 365, vistos: [])
+            try await registro.pausar()
+            #expect(try await registro.ler().ajustes.prazoEmDias == 365)
+            #expect(try await registro.ler().ajustes.pausado)
+            try await registro.voltarAGuardar()
+            #expect(try await registro.apagar(id: um.id))
+            try await registro.apagarTudo(vistos: [])
+            try await registro.esvaziar()
+            #expect(try await registro.ler().totais.isEmpty)
+        }
+    }
+
     @Test("O registro que não abre diz por que, em português")
     func naoAbre() async throws {
         let erro = await #expect(throws: ErroRegistro.self) {
