@@ -16,7 +16,7 @@ use crate::uso::Usos;
 pub(crate) const THREADS: &str = "m3gan-cerebro";
 
 /// Um só para o app inteiro. As threads dele esperam a rede no lugar da thread da tela.
-static RUNTIME: LazyLock<io::Result<Runtime>> = LazyLock::new(|| {
+pub(crate) static RUNTIME: LazyLock<io::Result<Runtime>> = LazyLock::new(|| {
     let mut construtor = Builder::new_multi_thread();
     construtor.worker_threads(2).thread_name(THREADS);
     construtor.enable_all().build()
@@ -67,7 +67,7 @@ const PASSOS: u32 = 40;
 
 /// Cancela um pedido em andamento. Vale para um pedido só, e não tem volta.
 #[derive(uniffi::Object)]
-pub struct Cancelamento(watch::Sender<bool>);
+pub struct Cancelamento(pub(crate) watch::Sender<bool>);
 
 #[uniffi::export]
 impl Cancelamento {

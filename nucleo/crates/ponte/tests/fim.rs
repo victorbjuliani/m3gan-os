@@ -84,7 +84,7 @@ async fn sem_limite_a_tarefa_segue_se_falta_uma_parte_e_nunca_diz_concluido() {
     let decisoes = [ABRIR, FIM, ARQUIVAR, FIM].map(diz).into();
     let fins = [Diz(1, 0.6), Diz(0, 1.0)];
     let (cerebro, modelo) = cerebro_com(decisoes, &fins, None);
-    let tarefa = cerebro.nova_tarefa("lê e arquiva".into()).unwrap();
+    let tarefa = cerebro.nova_tarefa("lê e arquiva".into(), None).unwrap();
     agir(&tarefa, &com("")).await;
     agir(&tarefa, &com("Lida")).await;
     for _ in 0..2 {

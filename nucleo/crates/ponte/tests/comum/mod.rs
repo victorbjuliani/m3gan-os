@@ -174,7 +174,7 @@ pub fn tarefa_com(
     fins: &[Resposta],
 ) -> (Arc<TarefaEmAndamento>, Modelo) {
     let (cerebro, modelo) = cerebro_com(decisoes, fins, Some(LIMITE_DE_TESTE));
-    (cerebro.nova_tarefa(pedido.into()).unwrap(), modelo)
+    (cerebro.nova_tarefa(pedido.into(), None).unwrap(), modelo)
 }
 
 /// Para a conferência do fim, que não tem limite aprovado.
