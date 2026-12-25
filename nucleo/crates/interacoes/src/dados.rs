@@ -71,7 +71,7 @@ impl From<Meio> for Origem {
 pub struct Id(pub i64);
 
 /// O momento em que a pessoa fez um pedido, sem depender do relógio. Se ela responder, pausar ou
-/// retomar depois disso, o pedido fica de fora do registro.
+/// retomar depois disso, ou se o registro for aberto de novo, o pedido fica de fora.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Marca(pub(crate) u64);
 

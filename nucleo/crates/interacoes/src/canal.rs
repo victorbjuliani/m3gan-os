@@ -282,6 +282,7 @@ pub struct CanalDeFora {
 }
 
 impl CanalDeFora {
+    /// Chamada quando o pedido chega, como em [`CanalDaPessoa::marcar`].
     pub fn marcar(&self) -> Marca {
         self.porta.marcar()
     }

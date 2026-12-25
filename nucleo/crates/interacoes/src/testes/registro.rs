@@ -156,9 +156,8 @@ fn so_o_canal_da_pessoa_grava_voz_ou_texto() {
     let canal = pasta.abrir();
     canal.registrar(canal.marcar(), Meio::Voz, "a".into(), dados());
     canal.registrar(canal.marcar(), Meio::Texto, "b".into(), dados());
-    canal
-        .canal_de_fora()
-        .registrar(canal.marcar(), "c".into(), dados());
+    let de_fora = canal.canal_de_fora();
+    de_fora.registrar(de_fora.marcar(), "c".into(), dados());
     let origens: Vec<_> = canal.listar().unwrap().iter().map(|i| i.origem).collect();
     assert_eq!(origens, [Origem::OutroPrograma, Origem::Texto, Origem::Voz]);
 }
