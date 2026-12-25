@@ -217,6 +217,35 @@ async fn cada_fim_tem_o_seu_resultado() {
 }
 
 #[tokio::test]
+async fn parar_no_passo_que_usa_um_dado_escondido_e_recusa() {
+    let pasta = Pasta::nova(Some(true));
+    let abrir = r#"{"intencao": "abrir", "acao": {"abrir": "Site [oculto1]"}}"#;
+    let (tarefa, _modelo) = anotada(&pasta, "faz isso", vec![diz(abrir)], &[]).await;
+    let agora = seguir(&tarefa, &tela("Conta 482913", &["Abrir"], "")).await;
+    assert_eq!(nome(&agora), "parar");
+    drop(tarefa);
+    let dados = &pasta.lido()[0].dados;
+    assert_eq!((dados.resultado, dados.passos), (Resultado::Recusado, 0));
+}
+
+#[tokio::test]
+async fn se_falta_uma_parte_a_tarefa_ainda_nao_acabou() {
+    let pasta = Pasta::nova(Some(true));
+    let decisoes = [PASSO, FIM, ROLAR].map(diz).into();
+    let (tarefa, _modelo) = anotada(&pasta, "lê e desce", decisoes, &[Diz(1, 0.9)]).await;
+    for texto in ["", "Lida"] {
+        let passo = liberado(&tarefa, &entrada(texto)).await;
+        passo.tirar_se(false).unwrap();
+    }
+    tarefa.cancelar().unwrap();
+    drop(tarefa);
+    let lidos = pasta.lido();
+    assert_eq!(lidos.len(), 1);
+    let dados = &lidos[0].dados;
+    assert_eq!((dados.resultado, dados.passos), (Resultado::Parado, 2));
+}
+
+#[tokio::test]
 async fn acao_feita_sem_efeito_visivel_fica_sem_confirmacao() {
     let pasta = Pasta::nova(Some(true));
     let (tarefa, _modelo) = anotada(&pasta, "lê a mensagem", vec![diz(ENVIAR)], &[]).await;

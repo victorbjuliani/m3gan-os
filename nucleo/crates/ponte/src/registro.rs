@@ -14,6 +14,9 @@ use interacoes::{App, CanalDaPessoa, CanalDeFora, Dados, Erro, Marca, Resultado}
 use crate::cerebro::RUNTIME;
 use crate::uso::{UsoDaChamada, Usos};
 
+#[cfg(test)]
+mod testes;
+
 #[uniffi::remote(Enum)]
 pub enum Meio {
     Voz,
