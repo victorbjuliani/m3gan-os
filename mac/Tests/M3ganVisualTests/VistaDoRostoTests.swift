@@ -12,6 +12,32 @@
         override var backingScaleFactor: CGFloat { escala }
     }
 
+    /// O que o teste responde no lugar da placa a cada quadro que ela termina, e quantos ela já
+    /// terminou. A placa pergunta de uma thread dela.
+    final class Placa: @unchecked Sendable {
+        private let trava = NSLock()
+        private var respostas: [Bool] = []
+        private var contados = 0
+
+        /// Quantos quadros a placa já terminou.
+        var terminados: Int { trava.withLock { contados } }
+
+        /// As respostas dos próximos quadros, na ordem em que terminam. Sem resposta combinada,
+        /// o quadro terminou bem.
+        func combina(_ novas: Bool...) { trava.withLock { respostas += novas } }
+
+        /// Conta um quadro terminado, sem responder por ele.
+        func conta() { trava.withLock { contados += 1 } }
+
+        /// Conta um quadro terminado e diz se ele terminou bem.
+        func responde() -> Bool {
+            trava.withLock {
+                contados += 1
+                return respostas.isEmpty ? true : respostas.removeFirst()
+            }
+        }
+    }
+
     @MainActor
     @Suite(
         "Vista do rosto", .serialized,
@@ -27,10 +53,12 @@
             return janela
         }
 
-        static func vista(_ expressao: Expressao = .esperando) throws -> VistaDoRosto {
+        static func vista(
+            _ expressao: Expressao = .esperando, espera: TimeInterval = VistaDoRosto.espera
+        ) throws -> VistaDoRosto {
             VistaDoRosto(
                 frame: CGRect(x: 20, y: 20, width: 250, height: 250), pintor: try Pintor(),
-                pose: Pose(expressao, semMovimento: true))
+                pose: Pose(expressao, semMovimento: true), espera: espera)
         }
 
         @Test("A camada é do Metal, com fundo transparente e os pixels da vista")
@@ -180,7 +208,8 @@
         @Test("A nova tentativa acontece sozinha, depois da espera, e as tentativas acabam")
         func tentativaSozinha() throws {
             let janela = Self.janela()
-            let vista = try Self.vista()
+            // A espera é curta para o teste não segurar a thread da tela pelo tempo do app.
+            let vista = try Self.vista(espera: 0.02)
             let conta = Conta()
             vista.tenta = { _, _, _ in
                 conta.vezes += 1
@@ -190,23 +219,47 @@
             janela.contentView?.addSubview(vista)
             let primeiras = conta.vezes
             let relogio = try #require(vista.novaTentativa)
-            // A espera é de um quarto de segundo, contado de quando o desenho falhou.
-            #expect(VistaDoRosto.espera == 0.25)
-            #expect(relogio.fireDate >= antes.addingTimeInterval(0.25))
+            // A espera é contada de quando o desenho falhou.
+            #expect(relogio.fireDate >= antes.addingTimeInterval(0.02))
             // Ninguém chama o relógio: ele está no laço principal e dispara sozinho.
             Self.roda { conta.vezes > primeiras }
             #expect(conta.vezes > primeiras)
             Self.roda { vista.novaTentativa == nil }
             // Foram quatro tentativas, e depois delas o rosto espera: não vira desenho contínuo.
             #expect(conta.vezes == 4 && vista.novaTentativa == nil)
-            Self.roda(por: 0.6)
+            // Cinco esperas depois, nenhuma tentativa a mais.
+            Self.roda(por: 0.1)
             #expect(conta.vezes == 4)
+        }
+
+        @Test("A espera da nova tentativa vem de quem cria a vista, e a do app é de 0,25 s")
+        func esperaDaVista() throws {
+            #expect(VistaDoRosto.espera == 0.25)
+            // Sem dizer a espera, como o app faz, vale a do app. Com ela dita, vale a dita.
+            let doApp = VistaDoRosto(
+                frame: CGRect(x: 20, y: 20, width: 250, height: 250), pintor: try Pintor(),
+                pose: Pose(.esperando, semMovimento: true))
+            let outra = try Self.vista(espera: 60)
+            let casos: [(VistaDoRosto, TimeInterval)] = [(doApp, 0.25), (outra, 60)]
+            for (vista, espera) in casos {
+                let janela = Self.janela()
+                vista.tenta = { _, _, _ in nil }
+                let antes = Date()
+                janela.contentView?.addSubview(vista)
+                let depois = Date()
+                let relogio = try #require(vista.novaTentativa)
+                // O relógio nasceu entre os dois instantes, e dispara a uma espera dali. O teste
+                // não espera por ele.
+                #expect(relogio.fireDate >= antes.addingTimeInterval(espera))
+                #expect(relogio.fireDate <= depois.addingTimeInterval(espera))
+                relogio.invalidate()
+            }
         }
 
         @Test("A nova tentativa dispara também com o laço principal ocupado por um menu ou arraste")
         func tentativaComOLacoOcupado() throws {
             let janela = Self.janela()
-            let vista = try Self.vista()
+            let vista = try Self.vista(espera: 0.02)
             let conta = Conta()
             vista.tenta = { _, _, _ in
                 conta.vezes += 1
@@ -242,6 +295,191 @@
             vista.pose = Pose(.ouvindo, semMovimento: true)
             #expect(vista.novaTentativa != nil)
             #expect(vista.pintor.desenhos == 1)
+        }
+
+        @Test("A pose que muda fora da janela é outro desenho, com as tentativas dele")
+        func poseMudaForaDaJanela() throws {
+            let janela = Self.janela()
+            let vista = try Self.vista()
+            let conta = Conta()
+            vista.tenta = { _, _, _ in
+                conta.vezes += 1
+                return nil
+            }
+            janela.contentView?.addSubview(vista)
+            // O desenho gasta as tentativas dele. A entrada na janela pode pedir o desenho mais
+            // de uma vez, e cada pedido que falha conta: por isso o teste não diz quantos são.
+            var disparos = 0
+            while let relogio = vista.novaTentativa, disparos < 10 {
+                relogio.fire()
+                disparos += 1
+            }
+            #expect(conta.vezes == 4)
+            #expect(vista.novaTentativa == nil)
+            // Sair da janela e voltar com a mesma pose não devolve as tentativas: a entrada tenta
+            // o desenho, e nada fica marcado.
+            vista.removeFromSuperview()
+            janela.contentView?.addSubview(vista)
+            let naVolta = conta.vezes
+            #expect(naVolta > 4)
+            #expect(vista.novaTentativa == nil)
+            // Fora da janela, a pose muda e volta. Ali o rosto não desenha nem marca tentativa.
+            vista.removeFromSuperview()
+            vista.pose = Pose(.ouvindo, semMovimento: true)
+            vista.pose = Pose(.esperando, semMovimento: true)
+            #expect(conta.vezes == naVolta)
+            #expect(vista.novaTentativa == nil)
+            // De volta à janela, o desenho falha de novo e tem nova tentativa marcada.
+            janela.contentView?.addSubview(vista)
+            #expect(conta.vezes > naVolta)
+            #expect(vista.novaTentativa != nil)
+        }
+
+        /// Espera a condição valer sem prender a thread da tela: entre uma conferência e outra,
+        /// ela atende o aviso que a placa mandou. Falso se o prazo acaba antes.
+        static func aguarda(por limite: TimeInterval = 20, _ pronto: () -> Bool) async -> Bool {
+            let fim = Date().addingTimeInterval(limite)
+            while !pronto() {
+                guard Date() < fim else { return false }
+                try? await Task.sleep(for: .milliseconds(2))
+            }
+            return true
+        }
+
+        /// Dá à thread da tela a vez de atender um aviso que a placa já tenha mandado.
+        static func assenta() async {
+            try? await Task.sleep(for: .milliseconds(30))
+        }
+
+        /// Espera a condição valer sem soltar a thread da tela: o aviso que a placa mandar para
+        /// ela fica na fila. Falso se o prazo acaba antes.
+        static func segura(por limite: TimeInterval = 20, _ pronto: () -> Bool) -> Bool {
+            let fim = Date().addingTimeInterval(limite)
+            while !pronto() {
+                guard Date() < fim else { return false }
+                Thread.sleep(forTimeInterval: 0.002)
+            }
+            return true
+        }
+
+        @Test(
+            "Com erro da placa no quadro da tela, o rosto percebe e tenta de novo três vezes",
+            .timeLimit(.minutes(1)))
+        func erroDaPlaca() async throws {
+            let janela = Self.janela()
+            // A espera é longa para o relógio não disparar sozinho: quem dispara é o teste.
+            let vista = try Self.vista(espera: 3600)
+            let placa = Placa()
+            // A placa desenha de verdade. O que o teste troca é a resposta dela sobre o comando.
+            vista.terminou = { _ in placa.responde() }
+            placa.combina(false, false, false, false)
+            janela.contentView?.addSubview(vista)
+            let pintor = vista.pintor
+            // Na entrega, o quadro conta como desenhado e nada fica marcado. A vista não espera
+            // a placa.
+            #expect(pintor.desenhos == 1 && vista.novaTentativa == nil)
+            for tentativa in 1...3 {
+                // O aviso do erro chega à thread da tela, e o rosto marca a nova tentativa.
+                let percebeu = await Self.aguarda { vista.novaTentativa != nil }
+                let relogio = try #require(percebeu ? vista.novaTentativa : nil)
+                #expect(relogio.isValid && relogio.timeInterval == 0)
+                // O quadro com erro deixou de contar como desenhado: a nova tentativa desenha.
+                relogio.fire()
+                #expect(pintor.desenhos == 1 + tentativa && vista.novaTentativa == nil)
+            }
+            // O quarto quadro também termina com erro, e depois dele o rosto espera: não vira
+            // desenho contínuo.
+            let quarto = await Self.aguarda { placa.terminados == 4 }
+            await Self.assenta()
+            #expect(quarto && vista.novaTentativa == nil)
+            #expect(pintor.desenhos == 4 && pintor.mostrados == 4)
+            // A pose seguinte é outro desenho. A placa termina bem, e ele fica contado.
+            vista.pose = Pose(.ouvindo, semMovimento: true)
+            #expect(pintor.desenhos == 5)
+            let quinto = await Self.aguarda { placa.terminados == 5 }
+            await Self.assenta()
+            #expect(quinto && vista.novaTentativa == nil)
+            vista.pose = Pose(.ouvindo, semMovimento: true)
+            #expect(pintor.desenhos == 5)
+        }
+
+        @Test(
+            "O quadro que a placa termina bem segue contado como desenhado, sem nova tentativa",
+            .timeLimit(.minutes(1)))
+        func placaTerminaBem() async throws {
+            let janela = Self.janela()
+            let vista = try Self.vista(espera: 3600)
+            let placa = Placa()
+            // A resposta é a da placa de verdade. O teste só conta os quadros terminados.
+            let daPlaca = vista.terminou
+            vista.terminou = { comandos in
+                defer { placa.conta() }
+                return daPlaca(comandos)
+            }
+            janela.contentView?.addSubview(vista)
+            let terminou = await Self.aguarda { placa.terminados == 1 }
+            await Self.assenta()
+            #expect(terminou && vista.novaTentativa == nil)
+            // O quadro continua contado: a mesma pose não pede desenho.
+            vista.pose = Pose(.esperando, semMovimento: true)
+            #expect(vista.pintor.desenhos == 1)
+        }
+
+        @Test(
+            "O erro de um quadro que já deu lugar a outro não desfaz o quadro novo",
+            .timeLimit(.minutes(1)))
+        func erroDeQuadroAntigo() async throws {
+            let janela = Self.janela()
+            let vista = try Self.vista(espera: 3600)
+            let placa = Placa()
+            vista.terminou = { _ in placa.responde() }
+            // Só o primeiro quadro termina com erro.
+            placa.combina(false)
+            janela.contentView?.addSubview(vista)
+            // A placa termina o primeiro quadro, mas a thread da tela ainda não atendeu o aviso
+            // do erro quando a pose muda e o quadro novo é entregue.
+            let primeiro = Self.segura { placa.terminados == 1 }
+            vista.pose = Pose(.ouvindo, semMovimento: true)
+            #expect(primeiro && vista.pintor.desenhos == 2)
+            let segundo = await Self.aguarda { placa.terminados == 2 }
+            await Self.assenta()
+            // O aviso antigo não marcou nova tentativa, e o quadro novo segue contado.
+            #expect(segundo && vista.novaTentativa == nil)
+            vista.pose = Pose(.ouvindo, semMovimento: true)
+            #expect(vista.pintor.desenhos == 2)
+        }
+
+        @Test(
+            "Com uma nova tentativa já marcada, o erro do quadro anterior não marca outra",
+            .timeLimit(.minutes(1)))
+        func erroComTentativaMarcada() async throws {
+            let janela = Self.janela()
+            let vista = try Self.vista(espera: 3600)
+            let placa = Placa()
+            vista.terminou = { _ in placa.responde() }
+            placa.combina(false)
+            janela.contentView?.addSubview(vista)
+            // O primeiro quadro está entregue. A pose muda, e o desenho novo não sai.
+            vista.tenta = { _, _, _ in nil }
+            vista.pose = Pose(.ouvindo, semMovimento: true)
+            let marcada = try #require(vista.novaTentativa)
+            // O aviso do erro do primeiro quadro chega depois. A tentativa marcada é a mesma e
+            // segue valendo.
+            let primeiro = await Self.aguarda { placa.terminados == 1 }
+            await Self.assenta()
+            #expect(primeiro && vista.novaTentativa === marcada && marcada.isValid)
+            // A conta é a do desenho novo, que já tinha uma falha: são três novas tentativas.
+            var disparos = 0
+            while let relogio = vista.novaTentativa, disparos < 10 {
+                relogio.fire()
+                disparos += 1
+            }
+            #expect(disparos == 3 && vista.novaTentativa == nil)
+            // O primeiro quadro deixou de contar como desenhado: de volta à pose dele, com o
+            // desenho saindo de novo, o rosto desenha.
+            vista.tenta = nil
+            vista.pose = Pose(.esperando, semMovimento: true)
+            #expect(vista.pintor.desenhos == 2)
         }
 
         @Test("Numa tela com o dobro dos pixels, o desenho tem o dobro de lado")

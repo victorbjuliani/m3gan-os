@@ -18,6 +18,18 @@
         static let fundoDaBoca = Recorte(x: 344, y: 516, largura: 9, altura: 15)
     }
 
+    /// Guarda o que o aviso de término recebeu. A placa avisa de uma thread dela.
+    final class Avisos: @unchecked Sendable {
+        private let trava = NSLock()
+        private var lista: [(comando: ObjectIdentifier, certo: Bool)] = []
+
+        var recebidos: [(comando: ObjectIdentifier, certo: Bool)] { trava.withLock { lista } }
+
+        func anota(_ comando: ObjectIdentifier, _ certo: Bool) {
+            trava.withLock { lista.append((comando: comando, certo: certo)) }
+        }
+    }
+
     /// O desenho lido de volta. A leitura fica só no teste: o `Pintor` não lê pixel.
     @MainActor
     struct Foto {
@@ -352,6 +364,25 @@
             // Um comando que nunca foi enviado não chega à placa.
             let parado = try #require(pintor.aparelho.makeCommandQueue()?.makeCommandBuffer())
             #expect(!Pintor.terminou(parado.status))
+        }
+
+        @Test("O aviso de término pedido no desenho chega com o comando, quando a placa termina")
+        func avisoDeTermino() throws {
+            let pintor = try Pintor()
+            let textura = try Self.textura(pintor)
+            let avisos = Avisos()
+            let chegou = DispatchSemaphore(value: 0)
+            let comandos = try #require(
+                pintor.desenha(Self.numeros(8, 8), em: textura) { terminado in
+                    avisos.anota(ObjectIdentifier(terminado), Pintor.terminou(terminado.status))
+                    chegou.signal()
+                })
+            // A placa avisa de uma thread dela, então esperar aqui não trava o aviso.
+            #expect(chegou.wait(timeout: .now() + 20) == .success)
+            let recebidos = avisos.recebidos
+            #expect(recebidos.count == 1)
+            #expect(recebidos.first?.comando == ObjectIdentifier(comandos))
+            #expect(recebidos.first?.certo == true)
         }
 
         @Test("O medidor desenha 300 quadros e só devolve os tempos")

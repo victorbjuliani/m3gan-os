@@ -113,7 +113,7 @@ struct UltimoDesenhoTests {
         #expect(pedido == [true])
     }
 
-    @Test("A conta das falhas recomeça quando um desenho sai ou quando a falha é de outros números")
+    @Test("A conta das falhas recomeça quando a falha é de outros números")
     func falhaRecomeca() {
         var ultimo = UltimoDesenho()
         _ = falhas(&ultimo, desenhado, 4)
@@ -123,11 +123,26 @@ struct UltimoDesenhoTests {
         // Voltar aos números de antes também recomeça.
         let deVolta = falhas(&ultimo, desenhado, 4)
         #expect(deVolta == [true, true, true, false])
-        // Depois de um desenho que saiu, a falha seguinte é a primeira de novo, sem pergunta
-        // nenhuma no meio.
+    }
+
+    @Test("O desenho entregue não zera a conta: se ele volta a falhar sem outro pedido, ela segue")
+    func entregueNaoZera() {
+        var ultimo = UltimoDesenho()
+        let antes = falhas(&ultimo, desenhado, 2)
         ultimo.desenhou(desenhado)
-        let depois = falhas(&ultimo, desenhado, 4)
-        #expect(depois == [true, true, true, false])
+        let depois = falhas(&ultimo, desenhado, 3)
+        #expect(antes == [true, true] && depois == [true, false, false])
+    }
+
+    @Test("Pedir outros números encerra a conta das falhas, mesmo sem desenho no meio")
+    func outroPedidoRecomeca() {
+        var ultimo = UltimoDesenho()
+        _ = falhas(&ultimo, desenhado, 4)
+        // Fora de uma janela a vista só pergunta: a pose muda e volta, sem desenho nem falha.
+        let perguntas = pedidos(&ultimo, outro, desenhado)
+        let deNovo = falhas(&ultimo, desenhado, 4)
+        #expect(perguntas == [true, true])
+        #expect(deNovo == [true, true, true, false])
     }
 
     @Test("O desenho que saiu depois de falhar tem as três tentativas quando volta a falhar")
@@ -184,5 +199,95 @@ struct UltimoDesenhoTests {
         let pedido = pedidos(&ultimo, outro)
         let depois = falhas(&ultimo, outro, 1)
         #expect(pedido == [true] && depois == [false])
+    }
+
+    /// O que `errou` responde a cada vez que o desenho é pedido, é entregue e a placa o termina
+    /// com erro.
+    private func erros(_ ultimo: inout UltimoDesenho, _ numeros: [Float], _ vezes: Int) -> [Bool] {
+        (0..<vezes).map { _ in
+            _ = ultimo.pede(numeros)
+            ultimo.desenhou(numeros)
+            return ultimo.errou(numeros)
+        }
+    }
+
+    @Test("O desenho que a placa termina com erro deixa de contar como feito e volta a ser pedido")
+    func erroDaPlaca() {
+        var ultimo = UltimoDesenho()
+        ultimo.desenhou(desenhado)
+        let antes = pedidos(&ultimo, desenhado)
+        let vale = ultimo.errou(desenhado)
+        let depois = pedidos(&ultimo, desenhado)
+        #expect(antes == [false] && vale && depois == [true])
+    }
+
+    @Test("Com a placa em erro a cada desenho, vale tentar de novo até três vezes")
+    func erroDaPlacaTemLimite() {
+        var ultimo = UltimoDesenho()
+        // Cada tentativa é entregue, e a entrega não zera a conta: na quarta, o rosto espera.
+        let respostas = erros(&ultimo, desenhado, 5)
+        #expect(respostas == [true, true, true, false, false])
+        // O desenho continua pedido, e outro desenho tem as três tentativas dele.
+        let pedido = pedidos(&ultimo, desenhado)
+        let doOutro = erros(&ultimo, outro, 4)
+        #expect(pedido == [true] && doOutro == [true, true, true, false])
+    }
+
+    @Test("O desenho que não sai e o erro da placa somam na mesma conta")
+    func falhaEErroNaMesmaConta() {
+        var ultimo = UltimoDesenho()
+        var respostas = falhas(&ultimo, desenhado, 1)
+        respostas += erros(&ultimo, desenhado, 1)
+        respostas += falhas(&ultimo, desenhado, 1)
+        respostas += erros(&ultimo, desenhado, 1)
+        #expect(respostas == [true, true, true, false])
+    }
+
+    @Test("Perguntar de novo pelo desenho entregue não zera a conta dos erros da placa")
+    func perguntarPeloEntregueNaoZera() {
+        var ultimo = UltimoDesenho()
+        var repetidos: [Bool] = []
+        var respostas: [Bool] = []
+        for _ in 0..<5 {
+            _ = ultimo.pede(desenhado)
+            ultimo.desenhou(desenhado)
+            // Com o desenho na placa, a vista pergunta de novo pelos mesmos números.
+            repetidos += pedidos(&ultimo, desenhado)
+            respostas.append(ultimo.errou(desenhado))
+        }
+        #expect(repetidos == [false, false, false, false, false])
+        #expect(respostas == [true, true, true, false, false])
+    }
+
+    @Test("O erro de um desenho que já deu lugar a outro não muda nada")
+    func erroDeDesenhoAntigo() {
+        var ultimo = UltimoDesenho()
+        ultimo.desenhou(desenhado)
+        let troca = pedidos(&ultimo, outro)
+        ultimo.desenhou(outro)
+        // O erro do primeiro chega depois de o segundo ser entregue.
+        let vale = ultimo.errou(desenhado)
+        let depois = pedidos(&ultimo, outro)
+        #expect(troca == [true] && !vale && depois == [false])
+        // Também não conta como falha: o segundo desenho tem as três tentativas dele.
+        let doOutro = erros(&ultimo, outro, 4)
+        #expect(doOutro == [true, true, true, false])
+    }
+
+    @Test("Com outro desenho já falhando, o erro da placa só tira o desenho antigo da conta")
+    func erroComOutroFalhando() {
+        var ultimo = UltimoDesenho()
+        ultimo.desenhou(desenhado)
+        // O rosto muda, e o desenho novo não sai.
+        let pedido = pedidos(&ultimo, outro)
+        let primeira = falhas(&ultimo, outro, 1)
+        // O erro do desenho antigo chega agora. A nova tentativa e a conta são do desenho novo.
+        let vale = ultimo.errou(desenhado)
+        let seguintes = falhas(&ultimo, outro, 3)
+        #expect(pedido == [true] && primeira == [true] && !vale)
+        #expect(seguintes == [true, true, false])
+        // O desenho antigo deixou de contar como feito.
+        let antigo = pedidos(&ultimo, desenhado)
+        #expect(antigo == [true])
     }
 }
