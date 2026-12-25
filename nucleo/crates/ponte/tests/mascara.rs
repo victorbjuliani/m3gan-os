@@ -706,7 +706,6 @@ async fn texto_acima_do_teto_nao_vai_nem_e_procurado() {
     let cabe = previa(com("Livro", &botoes, &texto(TETO))).await;
     assert_eq!((cabe.texto.len(), cabe.aviso), (TETO, None));
 
-    let inicio = Instant::now();
     // Se fosse procurado, a frase pararia a tarefa.
     let grande = format!("Frase de recuperação\n{}", texto(3_000_000));
     let mut no_campo = com("Livro", &botoes, "");
@@ -742,71 +741,98 @@ async fn texto_acima_do_teto_nao_vai_nem_e_procurado() {
         let aviso = "Parei porque esta janela tem botões e campos demais";
         assert!(previa.aviso.unwrap().starts_with(aviso));
     }
-    assert!(
-        inicio.elapsed() < Duration::from_secs(5),
-        "{:?}",
-        inicio.elapsed()
-    );
 }
 
-#[tokio::test]
-async fn um_campo_de_senha_enorme_nao_prende_o_programa() {
-    // Cinco mil abas e um campo com palavras de quatro letras, dos dois lados do teto.
-    let palavra = |mut n: usize| {
-        let letra = |_| {
-            let letra = (b'a' + (n % 26) as u8) as char;
-            n /= 26;
-            letra
-        };
-        (0..4).map(letra).collect::<String>()
+/// Quanto insistir numa proporção. O vizinho barulhento passa, e o código lento não.
+const PACIENCIA: Duration = Duration::from_secs(20);
+
+async fn tempo(tela: &Tela) -> Duration {
+    let (tarefa, tela) = (nova(), tela.clone());
+    let inicio = Instant::now();
+    tarefa.previa(tela).await.unwrap();
+    inicio.elapsed()
+}
+
+/// Quantas vezes `maior` custa mais do que `menor`. Vale o menor tempo de cada um, e eles se
+/// revezam: a máquina lenta atrasa os dois e não muda a conta.
+async fn custa_ate(teto: f64, nome: &str, maior: Tela, menor: Tela) {
+    let (mut do_maior, mut do_menor) = (Duration::MAX, Duration::MAX);
+    let inicio = Instant::now();
+    loop {
+        do_maior = do_maior.min(tempo(&maior).await);
+        for _ in 0..3 {
+            do_menor = do_menor.min(tempo(&menor).await);
+        }
+        let vezes = do_maior.as_secs_f64() / do_menor.as_secs_f64();
+        println!("{nome}: {vezes:.1} vezes, {do_maior:?} e {do_menor:?}");
+        if vezes < teto {
+            break;
+        }
+        assert!(inicio.elapsed() < PACIENCIA, "{nome}: passou de {teto}");
+    }
+}
+
+/// Palavras de quatro letras, que não se repetem.
+fn palavra(mut n: usize) -> String {
+    let letra = |_| {
+        let letra = (b'a' + (n % 26) as u8) as char;
+        n /= 26;
+        letra
     };
-    for palavras in [200, 12_000, 200_000] {
-        let valor = (0..palavras).map(|n| palavra(n) + " ").collect::<String>();
-        let nomes: Vec<_> = (0..5_000).map(|n| palavra(n * 7 + 3)).collect();
-        let mut itens = vec![("campo", "Token", valor.as_str())];
-        itens.extend(nomes.iter().map(|nome| ("aba", "", nome.as_str())));
-        // E mil campos curtos que começam com a mesma palavra.
-        let curtos: Vec<_> = nomes[..1_000]
-            .iter()
-            .map(|um| format!("aaaa {um}"))
-            .collect();
-        itens.extend(curtos.iter().map(|um| ("campo", "Nome", um.as_str())));
-        let tela = com("Conta", &itens, "");
-        let inicio = Instant::now();
-        let vista = previa(tela).await;
-        assert!(
-            inicio.elapsed() < Duration::from_secs(5),
-            "{palavras}: {:?}",
-            inicio.elapsed()
-        );
-        assert!(vista.elementos[0].nome.starts_with("[oculto"));
-    }
-    // Um rótulo comprido, com um conteúdo de muitas palavras.
-    let conteudo = "aa ".repeat(20_000);
+    (0..4).map(letra).collect()
+}
+
+/// Um campo de senha com tantas palavras, as abas e os campos curtos que começam com a mesma.
+fn um_campo_enorme(palavras: usize, abas: usize) -> Tela {
+    let valor: String = (0..palavras).map(|n| palavra(n) + " ").collect();
+    let nomes: Vec<_> = (0..abas).map(|n| palavra(n * 7 + 3)).collect();
+    let curtos: Vec<_> = nomes[..abas / 5]
+        .iter()
+        .map(|um| format!("aaaa {um}"))
+        .collect();
+    let mut itens = vec![("campo", "Token", valor.as_str())];
+    itens.extend(nomes.iter().map(|nome| ("aba", "", nome.as_str())));
+    itens.extend(curtos.iter().map(|um| ("campo", "Nome", um.as_str())));
+    com("Conta", &itens, "")
+}
+
+fn um_rotulo_comprido(rotulo: &str, repete: usize, palavras: usize) -> Tela {
+    let rotulo = rotulo.to_owned() + &"nome do campo ".repeat(repete);
+    com("Conta", &[("campo", &rotulo, &"aa ".repeat(palavras))], "")
+}
+
+/// Campos com o mesmo começo, de até tantas palavras, e um nome que o repete.
+fn muitos_campos(campos: usize, compridos: usize, no_nome: usize) -> Tela {
+    let valores: Vec<_> = (0..campos)
+        .map(|n| "aa ".repeat(1 + n % compridos) + &palavra(n))
+        .collect();
+    let campo = |um| ("campo", "Nome", um);
+    let mut itens: Vec<_> = valores.iter().map(String::as_str).map(campo).collect();
+    let nome = "aa ".repeat(no_nome);
+    itens.extend([("campo", "Senha", ""), ("botão", "", nome.as_str())]);
+    com("Conta", &itens, "")
+}
+
+/// Hoje são perto de 4 vezes, em qualquer máquina. Comparar cada campo com cada nome custaria 16.
+#[tokio::test]
+async fn quatro_vezes_mais_tela_custa_no_maximo_seis_vezes_mais() {
+    let campo = |vezes: usize| um_campo_enorme(1_000 * vezes, 500 * vezes);
+    custa_ate(6.0, "um campo enorme", campo(4), campo(1)).await;
+    let campos = |vezes: usize| muitos_campos(100 * vezes, 68 * vezes, 1_000 * vezes);
+    custa_ate(6.0, "muitos campos", campos(4), campos(1)).await;
     for rotulo in ["Código do produto ", "Chave ", "Token "] {
-        let rotulo = rotulo.to_owned() + &"nome do campo ".repeat(2_000);
-        let itens = [("campo", rotulo.as_str(), conteudo.as_str())];
-        let inicio = Instant::now();
-        previa(com("Conta", &itens, "")).await;
-        let levou = inicio.elapsed();
-        assert!(levou < Duration::from_secs(5), "{levou:?}");
+        let tela = |vezes: usize| um_rotulo_comprido(rotulo, 125 * vezes, 1_250 * vezes);
+        custa_ate(6.0, rotulo, tela(4), tela(1)).await;
     }
-    // Milhares de campos com o mesmo começo, que um nome repete até o teto dos nomes.
-    for campos in [600, 3_000, 6_000] {
-        let valores: Vec<_> = (0..campos)
-            .map(|n| "aa ".repeat(1 + n % 270) + &palavra(n))
-            .collect();
-        let mut itens: Vec<_> = valores
-            .iter()
-            .map(|um| ("campo", "Nome", um.as_str()))
-            .collect();
-        let nome = "aa ".repeat((60_000 - campos * 9) / 3);
-        itens.extend([("campo", "Senha", ""), ("botão", "", nome.as_str())]);
-        let inicio = Instant::now();
-        previa(com("Conta", &itens, "")).await;
-        let levou = inicio.elapsed();
-        assert!(levou < Duration::from_secs(5), "{campos}: {levou:?}");
-    }
+    let texto = |vezes: usize| com("Livro", &[], &"oi ".repeat(25_000 * vezes));
+    custa_ate(6.0, "um texto acima do teto", texto(4), texto(1)).await;
+}
+
+/// O que não cabe não é procurado. Hoje custa menos da metade.
+#[tokio::test]
+async fn um_campo_acima_do_teto_nao_custa_mais_do_que_um_que_cabe() {
+    let (maior, menor) = (um_campo_enorme(200_000, 200), um_campo_enorme(12_000, 200));
+    custa_ate(1.5, "um campo acima do teto", maior, menor).await;
 }
 
 fn passo_com(alvo: &str, efeito: &str, texto: &str) -> String {
