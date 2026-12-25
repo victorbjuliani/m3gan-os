@@ -170,8 +170,6 @@ riccardina
 riccardinho
 tachycardio
 taquicardio
-timecode
-timecodes
 transcode
 transcoded
 transcoder

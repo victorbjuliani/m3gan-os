@@ -756,7 +756,7 @@ fn o_rotulo_de_um_campo_conta_com_uma_palavra_so() {
                 productkey publickey qrcode resetcode serialkey servicekey signincode stripekey \
                 tokenizationkey tokenizedcard totpcode unlockcode usercredentials credencialdobanco \
                 verifycode novopin userpin userpins smsotps codsdeacesso palavraspasse chavepixatual \
-                credenciaisdobanco codpin meunovopin pindowifi mackey hmackey VPNPin PUK passwd";
+                credenciaisdobanco codpin meunovopin pindowifi mackey hmackey one_timecode VPNPin PUK passwd";
     let juntos = "backup digite mestra mfa privada master signing refresh repita acesso deacesso \
                   credito debito seguranca verificacao access activation api atual auth client confirm \
                   confirma confirmar confirmation confirme credit current da do debit id info license \

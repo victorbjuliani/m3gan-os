@@ -49,7 +49,7 @@ const COMUM_INTEIRO: &str = "ricc?ard(?:[aio]|inho|ina)?|cardo[sz][ao]|cardenas|
     (?:mio|peri|taqui|tachy)cardi[ao]|cardapios?|cardumes?|cardigans?|cardiga|cardassian(?:[ao]s?)?|\
     picard|bacardi|placards?|discard(?:s|ed|ing)?|(?:flash|post|score|wild)cards?|cardboard|\
     chavez|chave(?:iro|ta|amento|na)s?|(?:en|de|trans)code(?:[sd]|rs?)?|code(?:d|rs?|cs?|in[ae]|x)|\
-    codenames?|nicodem(?:us|os?)|sacode|(?:bar|geo|hard|post|time)codes?|unicode|xcode|psicodehlic[ao]s?|\
+    codenames?|nicodem(?:us|os?)|sacode|(?:bar|geo|hard|post)codes?|unicode|xcode|psicodehlic[ao]s?|\
     (?:mon|tur|don|joc|whis|lac)keys?|mic?key|hockey|smokey|hawkeye|hickey|sharkey|rickey|\
     h?okey|malarkey|key(?:board|note|stone|stroke|hole|pad|word|chain|frame)s?|key(?:ed|es|nes|ll?a)|\
     crikey|starkey|dickey|hotkeys?";
