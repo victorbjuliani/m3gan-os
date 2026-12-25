@@ -8,29 +8,37 @@ struct SoOlhaTests {
     static let proibidos = [
         // A ponte: só quem executa tira a ação.
         #"\btirar\w*"#,
-        // Enquanto a máscara de segredos não entra, nada aqui liga o simulador a um modelo ou a uma
-        // tela de verdade: só os testes o montam.
-        #"\b(Cerebro|Simulador)(\.init)?\("#, #"(^|[^\w)\]])\.init\("#, #"(?<!any )(?<!protocol )\bLeitorInventado\b"#,
         // Eventos e Acessibilidade.
         #"\bCGEvent"#, #"\bCGPost"#, #"\bCGWarp"#, #"\bIOHID"#, #"AXUIElementPerformAction"#,
         #"AXUIElementSet"#, #"AXUIElementPost"#, #"\.perform\b"#, #"\.set\("#, #"\.post\("#,
+        #"\bAESend"#, #"\bsendEvent\b"#, #"\bNSPerformService\b"#, #"\bNSPasteboard\b"#,
+        // O teclado da pessoa, e o ajuste de outro app sem a anotação que o desfaz.
+        #"\bTIS(Select|Set|Enable|Disable|Register)"#, #"\bmudar\b"#,
+        // Rede, voz e captura de tela.
+        #"\bURLSession"#, #"\bURLRequest\b"#, #"\bNW[A-Z]\w+"#, #"\bCFSocket"#, #"\bCFStream"#, #"\bsocket\("#,
+        #"\bAV[A-Z]\w+"#, #"\bSF[A-Z]\w+"#, #"\bSC[A-Z]\w+"#, #"CreateImage"#, #"contentsOf: (url|URL\()"#, #""https?:"#,
         // As partes do Freefall que agem ou falam com o cérebro dele.
         #"\bEventPoster\b"#, #"\bExecutor\b"#, #"\bInjectedInput\b"#, #"\bClientSession\b"#, #"\bBrain\w+"#,
         #"\bOwnWindows\b"#,
         // Abrir, fechar, esconder e trazer para a frente.
         #"\bopen\w*\("#, #"\bLSOpen"#, #"\.activate\b"#, #"\bterminate\b"#, #"\bforceTerminate\b"#, #"\.hide\b"#,
-        #"\.unhide\b"#,
+        #"\.unhide\b"#, #"\bhideOther"#, #"\blaunch[A-Z]\w*\("#, #"\bselectFile\b"#, #"\bactivateFileViewer"#,
         // Rodar outra coisa ou chegar a uma função pelo nome.
         #"\bProcess\b"#, #"AppleScript"#, #"\bOSA\w+"#, #"osascript"#, #"\bposix_spawn"#, #"\bexecv"#, #"\bpopen\b"#,
-        #"\bsystem\("#, #"\bdlopen\b"#, #"\bdlsym\b"#, #"NSClassFromString"#, #"NSSelectorFromString"#, #"#selector"#,
+        #"\bsystem\("#, #"\bkill\w*\("#, #"\bdlopen\b"#, #"\bdlsym\b"#, #"NSClassFromString"#, #"NSSelectorFromString"#, #"#selector"#,
         #"\bunsafeBitCast\b"#, #"@_silgen_name"#,
     ]
     /// Módulo novo entra aqui por decisão.
     static let modulos: Set<String> = ["Foundation", "Leitura", "M3ganNucleo"]
+    /// Os que só a parte do Mac usa.
+    static let doMac: Set<String> = [
+        "AppKit", "ApplicationServices", "Carbon", "LeituraNoMac", "M3ganApps", "Percurso", "Simulacao",
+    ]
 
     /// O que há de proibido no código. Só a linha que é toda comentário fica de fora: o que está
     /// num texto também conta.
-    static func achados(em codigo: String) -> [String] {
+    static func achados(em codigo: String, noMac: Bool = false) -> [String] {
+        let modulos = noMac ? modulos.union(doMac) : modulos
         let linhas = codigo.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
         let codigo = linhas.filter { !$0.hasPrefix("//") }
         let importados = codigo.filter { $0.contains(/\bimport\b/) }.filter { linha in
@@ -46,28 +54,25 @@ struct SoOlhaTests {
             .appendingPathComponent("../../Sources").standardizedFileURL
         let arquivos = try FileManager.default.subpathsOfDirectory(atPath: fontes.path)
             .filter { $0.hasSuffix(".swift") }
-        #expect(arquivos.contains("Simulacao/Simulador.swift"))
+        #expect(arquivos.contains("Simulacao/Simulador.swift") && arquivos.contains("SimulacaoNoMac/Sessao.swift"))
         for arquivo in arquivos {
             let codigo = try String(contentsOf: fontes.appendingPathComponent(arquivo), encoding: .utf8)
-            #expect(Self.achados(em: codigo) == [], "\(arquivo)")
+            let noMac = arquivo.hasPrefix("SimulacaoNoMac/")
+            #expect(Self.achados(em: codigo, noMac: noMac) == [], "\(arquivo)")
         }
-    }
-
-    @Test("O simulador só aceita um leitor de janelas inventadas")
-    func soInventadas() throws {
-        let fonte = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-            .appendingPathComponent("../../Sources/Simulacao/Simulador.swift").standardizedFileURL
-        let codigo = try String(contentsOf: fonte, encoding: .utf8)
-        #expect(codigo.contains("leitor: any LeitorInventado") && !codigo.contains("any LeitorDoMac"))
     }
 
     @Test(
         "A procura acha cada jeito de agir",
         arguments: [
-            "try Cerebro(chave: c, configuracao: d)", "Simulador(cerebro: c, leitor: l)",
-            "let c = try Cerebro.init(chave: c)", "let s: Simulador = .init(cerebro: c)", "Simulador.init(cerebro: c)", "let c: Cerebro = try .init(chave: k)",
-            "func f() -> Simulador { .init(cerebro: c) }",
-            "struct LeitorPorAcessibilidade: LeitorInventado {", "struct Leitor:\n    LeitorInventado {", "try Process.run(u, [])", "extension LeitorDoMacReal: LeitorInventado {}",
+            "try Process.run(u, [])",
+            "NSWorkspace.shared.launchApplication(citado)", "kill(1, SIGTERM)", "killpg(1, SIGTERM)", "TISSelectInputSource(fonte)",
+            "TISEnableInputSource(fonte)", "AcessibilidadeDoMac().mudar(pid, ligada: true)", "NSWorkspace.shared.hideOtherApplications()",
+            "AESendMessage(&a, nil, b, c)", "NSApp.sendEvent(evento)", #"NSPerformService("Buscar", nil)"#, "NSPasteboard.general",
+            "NSWorkspace.shared.selectFile(a, inFileViewerRootedAtPath: b)", "NSWorkspace.shared.activateFileViewerSelecting([url])",
+            "URLSession.shared", "URLRequest(url: u)", "NWConnection(to: a, using: .tcp)", "CFSocketCreate()", "CFStreamCreatePairWithSocket()",
+            "socket(2, 1, 0)", "AVAudioEngine()", "SFSpeechRecognizer()", "SCStream()", "CGWindowListCreateImage(a, b, c, d)",
+            "try Data(contentsOf: url)", #"let u = "https://exemplo.com""#,
             "let acao = try liberado.tirar()", "try liberado.tirarSe(cancelada: false)", "CGEvent(source: nil)",
             "evento.post(tap: .cghidEventTap)", "CGPostMouseEvent(ponto, true, 1, true)", "CGWarpMouseCursorPosition(p)",
             "IOHIDPostEvent(a, b, c, d, e, f, g)", "AXUIElementPerformAction(item, acao)",
@@ -86,6 +91,6 @@ struct SoOlhaTests {
             #"let a = "//"; app.hide()"#,
         ])
     func procura(_ codigo: String) {
-        #expect(!Self.achados(em: codigo).isEmpty)
+        #expect(!Self.achados(em: codigo, noMac: codigo != "import AppKit").isEmpty)
     }
 }

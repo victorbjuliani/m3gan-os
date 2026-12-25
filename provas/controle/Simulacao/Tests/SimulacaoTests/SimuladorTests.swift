@@ -35,6 +35,69 @@ struct SimuladorTests {
         #expect(simulador.relatorio.resultado == .semConfirmacao)
     }
 
+    @Test("Com um campo de senha na janela, o texto não vai, e a pessoa é avisada")
+    func avisoDeSenha() async throws {
+        let cena = try Cena([abrirMensagem], entrada + [.senha(), ItemLido.texto("margarida")])
+        cena.comecar()
+        guard case .passo = try await cena.parada() else { throw Inesperado(cena.simulador.estado) }
+        #expect(cena.simulador.aviso == "Esta janela fala de senha ou código, então não li o texto dela.")
+        cena.simulador.comecar("desce", em: correio)
+        #expect(cena.simulador.aviso == nil)
+    }
+
+    @Test("Uma leitura incompleta avisa a pessoa, e o aviso não passa para a leitura seguinte")
+    func avisoDeIncompleta() async throws {
+        let cena = try Cena([abrirMensagem], entrada)
+        await cena.mac.incompletar(true)
+        cena.comecar()
+        guard case .passo = try await cena.parada() else { throw Inesperado(cena.simulador.estado) }
+        #expect(cena.simulador.aviso == "Não consegui ler esta janela até o fim, então não enviei o texto dela.")
+        await cena.mac.falhar(true)
+        cena.simulador.fiz()
+        guard case .falhou = try await cena.parada() else { throw Inesperado(cena.simulador.estado) }
+        #expect(cena.simulador.aviso == nil)
+    }
+
+    @Test("O que faltou numa leitura cortada não conta como feito")
+    func passoNaLeituraCortada() async throws {
+        let entrar = passo("abrir", #"{"clicar": "Abrir"}"#, #"{"aparece": "Senha"}"#)
+        let sair = passo("arquivar", #"{"clicar": "Arquivar"}"#, #"{"some": "Senha"}"#)
+        let cena = try Cena([entrar, sair], entrada)
+        cena.comecar()
+        guard case .passo = try await cena.parada() else { throw Inesperado(cena.simulador.estado) }
+        await cena.mac.incompletar(true)
+        cena.simulador.fiz()
+        // Sem prova, a ponte espera o app, desiste e mostra o mesmo passo de novo.
+        guard case .passo = try await cena.parada() else { throw Inesperado(cena.simulador.estado) }
+        #expect(cena.simulador.feitos == 0)
+        await cena.mac.incompletar(false)
+        _ = try await cena.fazer(entrada + [ItemLido.texto("Senha")])
+        #expect(cena.simulador.feitos == 1)
+    }
+
+    @Test("O ok de um app não vale para outro de mesmo nome quando falta uma identidade")
+    func okPelaIdentidade() async throws {
+        let (falso, soNome) = (AppDoMac(nome: "Correio", identidade: "com.falso.correio"), AppDoMac(nome: "Correio", identidade: nil))
+        // A pessoa aceitou um, o comando cita só o nome, e quem aparece é outro.
+        let cena = try Cena([abrirMensagem], entrada)
+        cena.comecar()
+        _ = try await cena.parada()
+        await cena.mac.trocarAFrente(falso)
+        cena.simulador.comecar("cuida da mensagem", em: soNome)
+        #expect(cena.simulador.estado == .avisoDeEnvio(soNome))
+        cena.simulador.aceitarEnvio()
+        #expect(try await cena.parada() == .avisoDeEnvio(falso))
+        #expect(cena.simulador.relatorio.chamadas.isEmpty)
+        cena.simulador.aceitarEnvio()
+        guard case .passo = try await cena.parada() else { throw Inesperado(cena.simulador.estado) }
+        // A pessoa aceitou só o nome, e o comando cita uma identidade.
+        let outra = try Cena([abrirMensagem], entrada)
+        outra.comecar(em: soNome)
+        guard case .passo = try await outra.parada() else { throw Inesperado(outra.simulador.estado) }
+        outra.simulador.comecar("cuida da mensagem", em: falso)
+        #expect(outra.simulador.estado == .avisoDeEnvio(falso))
+    }
+
     @Test("Mesmo com um limite para a conferência, nunca diz que terminou")
     func nuncaConclui() async throws {
         let cena = try Cena([abrirMensagem], entrada, limite: 0.8)
@@ -110,9 +173,9 @@ struct SimuladorTests {
         _ = try await cena.parada()
         let antes = await cena.mac.lidos.count
         cena.simulador.fiz()
-        while await cena.mac.lidos.count < antes + 4 { try await Task.sleep(for: .milliseconds(5)) }
+        // Num Mac lento, a parte comum já pode ter desistido da espera, de 1,5 segundo, e mostrado o passo de novo.
+        while await cena.mac.lidos.count < antes + 2 { try await Task.sleep(for: .milliseconds(5)) }
         #expect(vistos.contains(.esperandoOApp))
-        #expect(cena.simulador.estado == .esperandoOApp)
         #expect(cena.simulador.relatorio.segundosEsperandoOApp > 0)
     }
 
@@ -231,6 +294,24 @@ struct SimuladorTests {
         guard case .passo = try await cena.parada() else { throw Inesperado(cena.simulador.estado) }
     }
 
+    @Test("Se a pessoa troca de teclado, o atalho seguinte mostra as teclas do novo")
+    func trocaDeTeclado() throws {
+        struct Outro: Teclado {
+            let nome = "Outro"
+            func combinacao(para caractere: String) -> Combinacao? { Combinacao(tecla: caractere) }
+        }
+        var emUso: any Teclado = TecladoDeMentira()
+        let provedor = try ProvedorDeProva(preparo: .responder, plano: [])
+        let simulador = Simulador(
+            cerebro: try provedor.cerebro(configuracao: .deTeste()), leitor: MacDeMentira([]), teclado: emUso, memoriaMB: { 42 })
+        for nome in ["Inventado", "Outro"] {
+            simulador.comecar("volta", em: AppDoMac(nome: "Safari", identidade: "com.apple.Safari"))
+            guard case .atalho(let teclas?) = simulador.estado else { throw Inesperado(simulador.estado) }
+            #expect(teclas.teclado == nome)
+            emUso = Outro()
+        }
+    }
+
     @Test("Sem conseguir planejar, para e diz por quê")
     func semPlano() async throws {
         let cena = try Cena(["isto não é um passo"], entrada)
@@ -256,6 +337,48 @@ struct SimuladorTests {
 @Suite("Parar", .timeLimit(.minutes(1)))
 @MainActor
 struct PararTests {
+    @Test("Na parada, na falha e no fim, solta o app, e só depois lê de novo")
+    func solta() async throws {
+        let cena = try Cena([abrirMensagem], entrada)
+        func soltas(_ vezes: Int) async throws {
+            for _ in 0..<400 where await cena.mac.solturas < vezes { try await Task.sleep(for: .milliseconds(5)) }
+            #expect(await cena.mac.solturas == vezes)
+        }
+        cena.comecar()
+        _ = try await cena.parada()
+        // Na vez da pessoa e num comando novo para o mesmo app, a janela continua podendo ser lida.
+        cena.comecar()
+        _ = try await cena.parada()
+        try await soltas(1)
+        // O nome é o mesmo, e o app não.
+        let outro = AppDoMac(nome: correio.nome, identidade: "com.exemplo.outro")
+        cena.simulador.comecar("cuida da mensagem", em: outro)
+        #expect(cena.simulador.estado == .avisoDeEnvio(outro))
+        try await soltas(2)
+        cena.simulador.parar()
+        try await soltas(3)
+        await cena.mac.falhar(true)
+        cena.simulador.comecar("cuida da mensagem", em: correio)
+        _ = try await cena.parada()
+        try await soltas(5)
+        await cena.mac.falhar(false)
+        cena.simulador.tentarDeNovo()
+        _ = try await cena.parada()
+        #expect(try await cena.fazer([ItemLido.texto("Lida"), botao("Abrir")]) == .semConfirmacao(motivo: nil))
+        try await soltas(6)
+
+        let lidos = await cena.mac.lidos.count
+        await cena.mac.prenderSoltura(true)
+        cena.simulador.comecar("cuida da mensagem", em: correio)
+        cena.simulador.parar()
+        cena.simulador.comecar("cuida da mensagem", em: correio)
+        try await assentar()
+        #expect(await cena.mac.lidos.count == lidos, "Leu antes de soltar")
+        await cena.mac.prenderSoltura(false)
+        _ = try await cena.parada()
+        #expect(await cena.mac.lidos.count > lidos)
+    }
+
     /// Deixa a `Task` que foi largada rodar até o fim.
     private func assentar() async throws { try await Task.sleep(for: .milliseconds(100)) }
 

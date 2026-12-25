@@ -42,6 +42,9 @@ pub struct Tela {
     /// some só ela. Sem isto, ou em outro app, some o texto da janela inteira.
     #[uniffi(default)]
     pub mensagens: Vec<Mensagem>,
+    /// Se a leitura parou no meio. O que faltou pode ser um campo de senha, e o texto não vai.
+    #[uniffi(default)]
+    pub incompleta: bool,
 }
 
 #[derive(Clone, uniffi::Record)]

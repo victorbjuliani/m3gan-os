@@ -114,7 +114,7 @@ struct LeituraNoMacTests {
             try await LeitorPorAcessibilidade().janela(de: AppDoMac(nome: "x", identidade: app.identidade))
         }
         #expect(lida.app.identidade == app.identidade && lida.titulo == "Entrar na conta")
-        #expect(!lida.monitores.isEmpty)
+        #expect(!lida.monitores.isEmpty && !lida.incompleta)
         let nomes = lida.itens.filter { !$0.nome.isEmpty }.map(\.nome)
         #expect(nomes.filter(["Bem-vinda", "Apelido", "ana-inventada", "Código", "Continuar"].contains)
             == ["Bem-vinda", "Apelido", "ana-inventada", "Código", "Continuar"], "\(lida.itens)")
@@ -148,6 +148,7 @@ struct LeituraNoMacTests {
             try await leitor.percorrer(AppAberto.achar(este)).lido
         }
         #expect(lido.itens.count == 2 && lido.parada == .itens)
+        #expect(try await comPaciencia { try await leitor.janela(de: este) }.incompleta)
     }
 
     @Test("Um app travado não prende a leitura")

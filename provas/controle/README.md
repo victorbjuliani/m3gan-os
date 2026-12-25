@@ -8,7 +8,7 @@ App de medição da [issue 24](https://github.com/victorbjuliani/m3gan-os/issues
 - `Sources/ContarJanela`: o programa que lê uma janela e grava só números.
 - `Simulacao/`: um pacote à parte, com a simulação do plano. Ela mostra o que seria feito, e quem faz os passos é a pessoa.
 
-A regra da senha ([issue 101](https://github.com/victorbjuliani/m3gan-os/issues/101)) ainda não entrou. Até lá, a simulação só aceita janelas inventadas nos testes, e nada liga uma tela de verdade a um modelo.
+Em `Simulacao/`, `SimulacaoNoMac` liga a leitura ao simulador: escuta o Esc, lê o teclado em uso e diz que app o macOS abriria. Nada a chama ainda fora dos testes, e antes do primeiro envio a pessoa vai ver o que sai do Mac ([issue 126](https://github.com/victorbjuliani/m3gan-os/issues/126)).
 
 O conteúdo de um campo de senha não tem lugar nesses tipos: o item diz só que o campo existe e onde está.
 
@@ -65,7 +65,13 @@ Para contar de 10 a 12 apps, separe uns 40 minutos. O tempo por app é estimativ
 
 Não é preciso fechar conversa nem documento: o programa não guarda texto. Durante a contagem, não mexa no app, para a janela não mudar no meio.
 
-Para remover tudo, rode o programa mais uma vez e confira que `ajustes.json` não está na pasta. Depois, apague a pasta e desligue a permissão do Terminal, que vale para tudo o que ele rodar.
+Para remover tudo, rode o programa mais uma vez e confira que `ajustes.json` não está na pasta:
+
+```sh
+ls ~/Library/"Application Support/M3gan OS Contagem"
+```
+
+Depois, apague a pasta e desligue a permissão do Terminal, que vale para tudo o que ele rodar.
 
 ## Testes
 
@@ -82,4 +88,14 @@ mac/ponte.sh
 docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD":/w -w /w/provas/controle/Simulacao swift:6.1-noble swift test
 ```
 
-No Mac, `swift test --package-path provas/controle` roda também a leitura de uma janela de teste, e precisa da permissão de Acessibilidade. As janelas, os apps, os teclados e os monitores dos testes são inventados, e nenhum teste usa a rede.
+No Mac, `swift test --package-path provas/controle` roda também a leitura de uma janela de teste, e precisa da permissão de Acessibilidade. Os da simulação, depois dele:
+
+```sh
+mac/ponte.sh
+swift build --package-path provas/controle --product JanelaDeTeste
+swift test --package-path provas/controle/Simulacao
+```
+
+**Estes mandam Esc e outras teclas para o app da frente.** Rode sem nada aberto que você não queira tocar, e não use o Mac até acabarem.
+
+As janelas, os apps, os teclados e os monitores dos testes são inventados, e nenhum teste usa a rede.

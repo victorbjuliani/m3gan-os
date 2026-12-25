@@ -53,9 +53,13 @@ public struct JanelaLida: Hashable, Sendable {
     public var titulo: String
     public var itens: [ItemLido]
     public var monitores: [Monitor]
+    /// Se a leitura parou antes do fim ou se o app não disse o que é um pedaço dela. O que faltou
+    /// pode ser um campo de senha.
+    public var incompleta: Bool
 
-    public init(app: AppDoMac, titulo: String, itens: [ItemLido], monitores: [Monitor]) {
+    public init(app: AppDoMac, titulo: String, itens: [ItemLido], monitores: [Monitor], incompleta: Bool = false) {
         (self.app, self.titulo, self.itens, self.monitores) = (app, titulo, itens, monitores)
+        self.incompleta = incompleta
     }
 }
 

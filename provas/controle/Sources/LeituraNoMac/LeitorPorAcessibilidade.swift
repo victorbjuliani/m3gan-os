@@ -58,10 +58,13 @@ public struct LeitorPorAcessibilidade: LeitorDoMac {
         (self.teto, self.permitido) = (teto, permitido)
     }
 
-    public func janela(de app: AppDoMac) async throws -> JanelaLida {
-        let aberto = try await AppAberto.achar(app)
+    public func janela(de app: AppDoMac) async throws -> JanelaLida { try await janela(de: AppAberto.achar(app)) }
+
+    public func janela(de aberto: AppAberto) async throws -> JanelaLida {
         let (titulo, lido) = try await percorrer(aberto)
-        return JanelaLida(app: aberto.app, titulo: titulo, itens: lido.itens, monitores: Self.monitores())
+        return JanelaLida(
+            app: aberto.app, titulo: titulo, itens: lido.itens, monitores: Self.monitores(),
+            incompleta: lido.incompleto)
     }
 
     /// As perguntas ao outro app podem demorar, e por isso saem da thread de quem chama.

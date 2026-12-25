@@ -21,7 +21,7 @@ let arquivar = passo("arquivar", #"{"clicar": "Arquivar"}"#, #"{"aparece": "Arqu
 let enviar = passo("enviar", #"{"clicar": "Enviar"}"#, #"{"aparece": "Enviada"}"#)
 
 /// Um Mac de mentira. Conta cada leitura e guarda de quem foi.
-actor MacDeMentira: LeitorInventado {
+actor MacDeMentira: LeitorDaSimulacao {
     private var itens: [ItemLido]
     /// O que as próximas leituras mostram, antes de voltar a `itens`.
     private var antes: [[ItemLido]] = []
@@ -30,6 +30,9 @@ actor MacDeMentira: LeitorInventado {
     private var surdo = false
     private var perguntaPresa = false
     private var falha = false
+    private var incompleta = false
+    private var solturaPresa = false
+    private(set) var solturas = 0
     private var naFrente: AppDoMac?
     private(set) var lidos: [AppDoMac] = []
     private(set) var perguntados: [String] = []
@@ -49,6 +52,8 @@ actor MacDeMentira: LeitorInventado {
     func prender(_ sim: Bool, surdo: Bool = false) { (preso, self.surdo) = (sim, surdo) }
     func prenderPergunta(_ sim: Bool) { perguntaPresa = sim }
     func falhar(_ sim: Bool) { falha = sim }
+    func incompletar(_ sim: Bool) { incompleta = sim }
+    func prenderSoltura(_ sim: Bool) { solturaPresa = sim }
     func trocarAFrente(_ app: AppDoMac) { naFrente = app }
 
     func janela(de app: AppDoMac) async throws -> JanelaLida {
@@ -58,13 +63,21 @@ actor MacDeMentira: LeitorInventado {
         }
         if falha { throw SemJanela() }
         let agora = antes.isEmpty ? itens : antes.removeFirst()
-        return JanelaLida(app: naFrente ?? app, titulo: "Entrada", itens: agora, monitores: [principal])
+        return JanelaLida(
+            app: naFrente ?? app, titulo: "Entrada", itens: agora, monitores: [principal],
+            incompleta: incompleta)
     }
 
     func quemAbre(_ citado: String) async -> AppDoMac? {
         perguntados.append(citado)
         while perguntaPresa { await Task.yield() }
         return apps[citado]
+    }
+
+    func soltar() async -> Bool {
+        solturas += 1
+        while solturaPresa { await Task.yield() }
+        return true
     }
 }
 
@@ -82,6 +95,15 @@ struct TecladoDeMentira: Teclado {
     }
 }
 
+extension ConfiguracaoDoCerebro {
+    static func deTeste(limite: Double? = nil) -> Self {
+        let modelo = "claude-haiku-5-5"
+        return Self(
+            modeloDoPlano: modelo, modeloDaEscolha: modelo, limites: [modelo: 0.9], modeloDaConferencia: modelo,
+            limiteDaConferencia: limite)
+    }
+}
+
 @MainActor
 struct Cena {
     let mac: MacDeMentira
@@ -94,11 +116,7 @@ struct Cena {
     ) throws {
         mac = MacDeMentira(itens, apps: apps)
         provedor = try ProvedorDeProva(preparo: preparo, plano: plano)
-        let modelo = "claude-haiku-5-5"
-        let cerebro = try provedor.cerebro(
-            configuracao: ConfiguracaoDoCerebro(
-                modeloDoPlano: modelo, modeloDaEscolha: modelo, limites: [modelo: 0.9],
-                modeloDaConferencia: modelo, limiteDaConferencia: limite))
+        let cerebro = try provedor.cerebro(configuracao: .deTeste(limite: limite))
         simulador = Simulador(
             cerebro: cerebro, leitor: mac, teclado: TecladoDeMentira(), bloqueio: bloqueio,
             intervalo: .milliseconds(20), memoriaMB: { 42 })

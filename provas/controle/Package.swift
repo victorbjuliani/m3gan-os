@@ -16,6 +16,10 @@ let package = Package(
 )
 
 #if os(macOS)
+    package.products += [
+        .library(name: "LeituraNoMac", targets: ["LeituraNoMac", "Percurso"]),
+        .executable(name: "JanelaDeTeste", targets: ["JanelaDeTeste"]),
+    ]
     package.targets += [
         .target(name: "LeituraNoMac", dependencies: ["Percurso"]),
         .executableTarget(name: "ContarJanela", dependencies: ["LeituraNoMac"]),

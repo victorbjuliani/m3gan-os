@@ -44,6 +44,7 @@ public struct Percurso: Sendable {
     public let parada: Parada?
     /// Os pedaços que o app não deixou ler a tempo. Eles e o que está dentro ficam de fora.
     public var semResposta = 0
+    public var incompleto: Bool { parada != nil || semResposta > 0 }
 
     /// O nome de cada papel é nosso, de uma lista fechada: o texto do app não chega ao papel.
     static let papeis = [
@@ -79,7 +80,8 @@ extension Percurso {
                 // Nada é lido de um campo de senha nem do que está dentro dele.
                 let protegido = "AXSecureTextField"
                 if try papel == protegido || pedir(no.subpapel) == protegido {
-                    achados.append(Achado(tipo: .senha, nome: "", lugar: try pedir(no.lugar)))
+                    // Sem o lugar, ele ainda conta: é ele que diz que a janela tem uma senha.
+                    achados.append(Achado(tipo: .senha, nome: "", lugar: try? pedir(no.lugar)))
                     continue
                 }
                 // A tabela da web dá cada célula pela linha e de novo pela coluna.
@@ -118,6 +120,7 @@ extension Percurso {
         var anterior: Int?
         while ContinuousClock.now - inicio < limite {
             let agora = try await contar()
+            try Task.checkCancellation()
             if let agora, agora == anterior, ContinuousClock.now - inicio >= minimo { return true }
             anterior = agora
             try await Task.sleep(for: passo)
