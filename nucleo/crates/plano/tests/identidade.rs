@@ -23,7 +23,7 @@ fn em((app, identidade): App, janela: &str, texto: &str) -> Tela {
 }
 
 /// O que a ação cita, a identidade informada, o app que ficou na frente e se é ele.
-const CITADOS: [(&str, &str, App, bool); 17] = [
+const CITADOS: [(&str, &str, App, bool); 21] = [
     // As duas são conhecidas: só elas decidem.
     ("Calendar", "com.apple.iCal", CALENDARIO, true),
     (
@@ -60,10 +60,16 @@ const CITADOS: [(&str, &str, App, bool); 17] = [
         ("zoom.us", "us.zoom"),
         true,
     ),
-    // Falta uma: só o nome igual por inteiro.
+    // Falta a do que abriu: só o nome igual por inteiro.
     ("Calendar", "", FALSO, true),
     ("Calendar", "", CALENDARIO, false),
-    ("Calendar", "com.apple.iCal", ("Calendar", ""), true),
+    // Faltam as duas: o macOS não sabe dizer qual é o app, e o nome igual é tudo o que há.
+    ("Calendar", "", ("Calendar", ""), true),
+    ("Calendar", " ", ("Calendar", ""), true),
+    // Falta a do app da frente: nem o nome igual serve, porque ele pode ser outro.
+    ("Calendar", "com.apple.iCal", ("Calendar", ""), false),
+    ("Calendar", "com.apple.iCal", ("Calendar", " "), false),
+    ("zoom.us", "us.zoom", ("zoom.us", ""), false),
     ("Calendar", "com.apple.iCal", ("Calendário", ""), false),
     ("Mail", "", ("Proton Mail", "ch.proton"), false),
     ("Agenda Nova", "", ("Agenda", ""), false),
@@ -381,6 +387,107 @@ async fn outro_app_de_mesmo_nome_nao_faz_o_endereco_passar_por_aberto() {
             };
             assert!(rumo.starts_with(espera), "{no_meio} {rumo}");
         }
+    }
+}
+
+/// O que a ação abre e com que intenção. "Enviar" pede o sim, e o endereço abre no mesmo app.
+const ABERTURAS: [(&str, &str); 4] = [
+    ("Mail", "abrir o e-mail"),
+    ("Mail", "enviar"),
+    ("exemplo.com", "ver a página"),
+    ("exemplo.com", "enviar"),
+];
+
+/// Uma cena que faz as ações de `antes` e abre o que é `citado`. O macOS diz que ele é do Mail.
+fn cena_que_abre(antes: &[String], (citado, intencao): (&str, &str)) -> Cena {
+    let abrir = acao(intencao, &format!(r#"{{"abrir": "{citado}"}}"#));
+    let mut cena = cena(&[antes, &[abrir], &vec![rolar(); 5]].concat());
+    let app = AppAberto {
+        identidade: MAIL.1.into(),
+        nomes: vec![],
+    };
+    cena.conducao.identificar(citado, Some(app));
+    cena
+}
+
+/// Segue até a abertura sair, com o sim se ela pedir.
+async fn abrir_em(cena: &mut Cena, tela: &Tela, intencao: &str) {
+    let mut rumo = cena.seguir(tela).await;
+    if rumo.starts_with("confirmar") {
+        rumo = cena.sim(tela).await;
+    }
+    assert_eq!(rumo, format!("agir: {intencao}"));
+}
+
+/// O macOS disse que app ia abrir. Se nenhuma leitura depois da ação diz de quem é a janela, a que se
+/// sabia antes não prova nada: o app da frente pode ser outro de mesmo nome.
+#[tokio::test]
+async fn abrir_so_se_prova_com_a_identidade_lida_depois_da_acao() {
+    let outro: App = ("Mail", "com.exemplo.mail");
+    let (sem, aviso): (App, App) = (("Mail", ""), ("WhatsApp", "net.whatsapp"));
+    // O app antes da ação e nas leituras depois dela, a última até a espera acabar.
+    for (antes, leituras, abriu) in [
+        (MAIL, &[sem][..], false),
+        (sem, &[sem], false),
+        (MAIL, &[outro, sem], false),
+        (MAIL, &[MAIL, sem], true),
+        (sem, &[MAIL, sem], true),
+        (MAIL, &[MAIL, outro, sem], false),
+        (MAIL, &[MAIL, aviso, sem], true),
+        (MAIL, &[aviso, sem], false),
+    ] {
+        for (citado, intencao) in ABERTURAS {
+            // O sim só sai com a identidade lida.
+            if intencao == "enviar" && antes == sem {
+                continue;
+            }
+            let caso = format!("{citado} {intencao} {antes:?} {leituras:?}");
+            let endereco = citado == "exemplo.com";
+            let texto = if endereco { "Página" } else { "" };
+            for vazia in [false, true] {
+                let mut cena = cena_que_abre(&[], (citado, intencao));
+                // A identidade de antes da ação é a que a condução já sabia.
+                cena.ler(&em(MAIL, "Entrada", ""), 100, Nenhuma).await;
+                abrir_em(&mut cena, &em(antes, "Entrada", ""), intencao).await;
+                for (n, app) in leituras.iter().enumerate() {
+                    let mut tela = em(*app, "Entrada", texto);
+                    // A janela que abre vazia já diz de quem é.
+                    if vazia && n + 1 < leituras.len() {
+                        tela.elementos.clear();
+                    }
+                    cena.ler(&tela, 100, Nenhuma).await;
+                }
+                let fim = em(sem, "Entrada", texto);
+                while cena.ler(&fim, 100, Nenhuma).await == "esperar" {}
+                let provados = cena.conducao.provados().len();
+                assert_eq!(provados, usize::from(abriu), "{caso} {vazia}");
+                if !abriu && !endereco {
+                    let espera = match intencao {
+                        "enviar" => "parar: Fiz isto e não vi o resultado",
+                        _ => "confirmar: descer [sem efeito: abrir o e-mail]",
+                    };
+                    let rumo = cena.seguir(&em(MAIL, "Entrada", "")).await;
+                    assert!(rumo.starts_with(espera), "{caso} {vazia} {rumo}");
+                }
+            }
+        }
+    }
+}
+
+/// A identidade lida depois da ação anterior também é de antes desta.
+#[tokio::test]
+async fn a_identidade_da_acao_anterior_nao_prova_a_abertura() {
+    for (citado, intencao) in ABERTURAS {
+        let mut cena = cena_que_abre(&[clicar(1)], (citado, intencao));
+        let rumo = cena.seguir(&em(MAIL, "Entrada", "")).await;
+        assert_eq!(rumo, "agir: clicar no 1");
+        let pronto = em(MAIL, "Entrada", "Pronto");
+        while cena.ler(&pronto, 100, Nenhuma).await == "esperar" {}
+        abrir_em(&mut cena, &pronto, intencao).await;
+        let depois = em(("Mail", ""), "Entrada", "Página");
+        while cena.ler(&depois, 100, Nenhuma).await == "esperar" {}
+        let provados = cena.conducao.provados().len();
+        assert_eq!(provados, 1, "{citado} {intencao}");
     }
 }
 
