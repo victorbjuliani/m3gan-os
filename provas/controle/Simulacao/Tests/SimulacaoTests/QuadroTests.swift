@@ -115,7 +115,7 @@ struct QuadroTests {
         #expect(quadro?.textos.count == 1 && quadro?.textos[0].contains("nada acontece no Outlook") == true)
         #expect(dados(quadro)["Risco"] == "Pediria a sua confirmação")
         let repetida = proximo(motivos: ["Envia.", "Já fiz isto uma vez: enviar a mensagem. Faço de novo?"])
-        #expect(Quadro(.confirmar(repetida), app: outlook)?.textos.last?.contains("feito por você") == true)
+        #expect(Quadro(.confirmar(repetida), app: outlook)?.textos.last?.contains("quem fez o passo foi você") == true)
         let depois = Quadro(.passo(proximo()), app: outlook, disseSim: true)
         #expect(depois?.textos[0].contains("acontece de verdade") == true)
         #expect(dados(depois)["Risco"] == "Pediria a sua confirmação. Você disse sim.")
@@ -144,7 +144,7 @@ struct QuadroTests {
         let quadro = Quadro(.avisoDeEnvio(outlook), app: agenda)
         let tudo = ((quadro?.textos ?? []) + (quadro?.pontos ?? [])).joined(separator: "\n")
         for parte in [
-            "Anthropic", "janela do Outlook (com.microsoft.Outlook)", "crédito da sua conta", "campo de senha", "gerenciador de senha",
+            "Anthropic", "janela do Outlook (com.microsoft.Outlook)", "crédito da sua conta", "campo de senha", "gerenciadores de senha que conheço",
             "só leio os nomes de botões, menus e campos", "não sai do Mac", "pode chegar ao Claude",
         ] { #expect(tudo.contains(parte), "\(parte)") }
         let semIdentidade = Quadro(.avisoDeEnvio(AppDoMac(nome: "Bloco", identidade: nil)), app: outlook)
@@ -180,6 +180,8 @@ struct QuadroTests {
         #expect(recusada?.textos.count == 1 && recusada?.botoes.map(\.acao) == [.novoComando])
         let noFim = Quadro(.semConfirmacao(motivo: motivo), app: outlook)?.textos.last
         #expect(noFim == "Também houve uma falha no fim: a chave do Claude não foi aceita. Volte e cole outra.")
+        let janela = "Esta janela fala de senha ou chave."
+        #expect(Quadro(.falhou(motivo: janela), app: outlook)?.textos[0] == janela)
         let semRede = Quadro(.falhou(motivo: "Não consegui me conectar ao modelo de IA. Confira a internet e tente de novo."), app: outlook)
         #expect(semRede?.titulo == "Não consegui falar com o Claude" && semRede?.botoes.first?.acao == .tentarDeNovo)
         let outra = Quadro(.falhou(motivo: "Este app não está aberto."), app: outlook)
