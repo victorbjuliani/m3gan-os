@@ -10,5 +10,4 @@ let modelo = "claude-haiku-5-5"
 _ = try await Cerebro.ligar(
     chave: "inventada",
     configuracao: ConfiguracaoDoCerebro(
-        modeloDoPlano: modelo, modeloDaEscolha: modelo, limites: [modelo: 0.9],
-        modeloDaConferencia: modelo, limiteDaConferencia: nil))
+        modeloDaDecisao: modelo, modeloDaConferencia: modelo, limiteDaConferencia: nil))

@@ -43,18 +43,17 @@ async fn a_espera_termina_com_a_hora_do_dia_andando_para_tras() {
     let antes = SystemTime::now();
     assert!(SystemTime::now() < antes, "a troca do relógio não valeu");
 
-    let clicar =
-        r#"{"intencao": "abrir", "acao": {"clicar": "Abrir"}, "efeito": {"aparece": "Lida"}}"#;
-    let (tarefa, _modelo) = tarefa("lê a mensagem", vec![plano(&[clicar]), plano(&[clicar])]);
-    let entrada = |n: u32| tela("Entrada", &["Abrir"], &format!("{n}"));
-    tarefa.clone().proximo_ate(entrada(0), None).await.unwrap();
-    let andamento = tarefa.clone().proximo_ate(entrada(0), None).await.unwrap();
+    let clicar = r#"{"intencao": "abrir", "acao": {"clicar": 1}}"#;
+    let (tarefa, _modelo) = tarefa("lê a mensagem", [clicar, clicar].map(diz).into());
+    let entrada = || tela("Entrada", &["Abrir"], "");
+    tarefa.clone().proximo_ate(entrada(), None).await.unwrap();
+    let andamento = tarefa.clone().proximo_ate(entrada(), None).await.unwrap();
     assert_eq!(nome(&andamento.agora), "agir");
 
-    // A tela muda sem parar, e o efeito não vem: só o prazo de 1,5 segundo acaba com a espera.
+    // A tela não muda: só o prazo de 1,5 segundo acaba com a espera.
     let inicio = Instant::now();
-    for n in 1.. {
-        let andamento = tarefa.clone().proximo_ate(entrada(n), None).await.unwrap();
+    loop {
+        let andamento = tarefa.clone().proximo_ate(entrada(), None).await.unwrap();
         if !matches!(andamento.agora, Agora::Esperar) {
             assert_eq!(nome(&andamento.agora), "olhar");
             break;

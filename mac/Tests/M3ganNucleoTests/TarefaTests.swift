@@ -3,8 +3,9 @@ import Testing
 
 import M3ganNucleo
 
-private let abrir = #"{"intencao": "abrir a mensagem", "acao": {"clicar": "Abrir"}, "efeito": {"aparece": "Lida"}}"#
-private let enviar = #"{"intencao": "enviar", "acao": {"clicar": "Enviar"}, "efeito": {"aparece": "Enviada"}}"#
+private let abrir = #"{"intencao": "abrir a mensagem", "acao": {"clicar": 1}}"#
+private let enviar = #"{"intencao": "enviar", "acao": {"clicar": 1}}"#
+private let fim = #"{"fim": "lida"}"#
 
 private func tela(_ botoes: [String], texto: String = "") -> Tela {
     let elementos = botoes.enumerated().map { posicao, nome in
@@ -14,8 +15,8 @@ private func tela(_ botoes: [String], texto: String = "") -> Tela {
         app: "Mail", identidade: nil, janela: "Entrada", elementos: elementos, texto: texto)
 }
 
-private func provedor(_ preparo: Preparo = .responder, _ plano: String...) throws -> ProvedorDeProva {
-    try ProvedorDeProva(preparo: preparo, plano: plano)
+private func provedor(_ preparo: Preparo = .responder, _ decisoes: String...) throws -> ProvedorDeProva {
+    try ProvedorDeProva(preparo: preparo, decisoes: decisoes)
 }
 
 /// O limite da conferência é valor de teste. Nenhum foi aprovado.
@@ -24,8 +25,7 @@ private func tarefa(
 ) throws -> TarefaEmAndamento {
     let modelo = "claude-haiku-5-5"
     let configuracao = ConfiguracaoDoCerebro(
-        modeloDoPlano: modelo, modeloDaEscolha: modelo, limites: [modelo: 0.9],
-        modeloDaConferencia: modelo, limiteDaConferencia: limiteDaConferencia)
+        modeloDaDecisao: modelo, modeloDaConferencia: modelo, limiteDaConferencia: limiteDaConferencia)
     return try provedor.cerebro(configuracao: configuracao).novaTarefa(pedido: "manda a mensagem")
 }
 
@@ -40,33 +40,44 @@ private func assentar(_ tarefa: TarefaEmAndamento, _ tela: Tela) async throws ->
 
 @Suite("Tarefa pela ponte")
 struct TarefaTests {
-    @Test("O plano chega antes, e o passo liberado vale uma vez até o fim conferido")
+    @Test("A ação chega com o alvo, e o passo liberado vale uma vez até o fim conferido")
     func caminho() async throws {
-        let tarefa = try tarefa(provedor(.responder, abrir))
+        let tarefa = try tarefa(provedor(.responder, abrir, fim))
         let entrada = tela(["Abrir"])
-        let plano = try await tarefa.proximo(tela: entrada)
-        guard case .olharDeNovo = plano.agora else { throw Inesperado() }
-        #expect(plano.faltam.map(\.intencao) == ["abrir a mensagem"])
-        #expect(plano.faltam[0].acao == .clicar("Abrir"))
+        let decidido = try await tarefa.proximo(tela: entrada)
+        guard case .olharDeNovo = decidido.agora else { throw Inesperado() }
+        #expect(decidido.feitos.isEmpty && decidido.citado == nil)
 
-        guard case .agir(let liberado, let passo, _) = try await tarefa.proximo(tela: entrada).agora
+        guard case .agir(let liberado, let passo) = try await tarefa.proximo(tela: entrada).agora
         else { throw Inesperado() }
-        #expect(passo.intencao == "abrir a mensagem")
+        #expect(passo.intencao == "abrir a mensagem" && passo.alvo?.numero == 1)
         let execucao = try liberado.tirar()
-        #expect(execucao.acao == .clicar("Abrir"))
-        #expect(execucao.alvo?.numero == 1)
+        #expect(execucao.acao == .clicar("Abrir") && execucao.alvo?.numero == 1)
         #expect(throws: ErroCerebro.PassoVencido) { try liberado.tirar() }
 
-        try tarefa.identificar(citado: "Mail", identidade: nil)
         let lida = tela(["Abrir"], texto: "Lida")
         guard case .concluido = try await assentar(tarefa, lida) else { throw Inesperado() }
+        #expect(try await tarefa.proximo(tela: lida).feitos == ["abrir a mensagem"])
+    }
+
+    @Test("O app que a ação abre é identificado pelo Mac, com os nomes dele")
+    func identificar() async throws {
+        let agenda = #"{"intencao": "ver a mensagem", "acao": {"abrir": "Calendar"}}"#
+        let app = AppAberto(identidade: "com.apple.iCal", nomes: ["Mensagem"])
+        for (quem, esperado) in [(app, true), (nil, false)] {
+            let tarefa = try tarefa(provedor(.responder, agenda))
+            #expect(try await tarefa.proximo(tela: tela(["Abrir"])).citado == "Calendar")
+            try tarefa.identificar(citado: "Calendar", app: quem)
+            let agora = try await tarefa.proximo(tela: tela(["Abrir"])).agora
+            if case .agir = agora { #expect(esperado) } else { #expect(!esperado) }
+        }
     }
 
     @Test("Sem limite para conferir o fim, a tarefa roda e nunca chega como concluída")
     func semLimite() async throws {
-        let tarefa = try tarefa(provedor(.responder, abrir), limiteDaConferencia: nil)
+        let tarefa = try tarefa(provedor(.responder, abrir, fim), limiteDaConferencia: nil)
         _ = try await tarefa.proximo(tela: tela(["Abrir"]))
-        guard case .agir(let liberado, _, _) = try await tarefa.proximo(tela: tela(["Abrir"])).agora
+        guard case .agir(let liberado, _) = try await tarefa.proximo(tela: tela(["Abrir"])).agora
         else { throw Inesperado() }
         _ = try liberado.tirar()
         let fim = try await assentar(tarefa, tela(["Abrir"], texto: "Lida"))
@@ -75,9 +86,9 @@ struct TarefaTests {
 
     @Test("Falha na conferência chega como sem confirmação, com o motivo")
     func falhaNoFim() async throws {
-        let tarefa = try tarefa(provedor(.recusarChave, abrir))
+        let tarefa = try tarefa(provedor(.recusarChave, abrir, fim))
         _ = try await tarefa.proximo(tela: tela(["Abrir"]))
-        guard case .agir(let liberado, _, _) = try await tarefa.proximo(tela: tela(["Abrir"])).agora
+        guard case .agir(let liberado, _) = try await tarefa.proximo(tela: tela(["Abrir"])).agora
         else { throw Inesperado() }
         _ = try liberado.tirar()
         guard case .semConfirmacao(let motivo) =
@@ -91,28 +102,25 @@ struct TarefaTests {
         let tarefa = try tarefa(provedor(.responder, enviar))
         let entrada = tela(["Enviar"])
         _ = try await tarefa.proximo(tela: entrada)
-        guard case .confirmar(let velha, _, _, _) = try await tarefa.proximo(tela: entrada).agora,
-            case .confirmar(let pergunta, let passo, let alvo, let motivo) =
-                try await tarefa.proximo(tela: entrada).agora
+        guard case .confirmar(let velha, _, _) = try await tarefa.proximo(tela: entrada).agora,
+            case .confirmar(let atual, let passo, let motivos) =
+                try await tarefa.proximo(tela: entrada, sim: velha + 1000).agora
         else { throw Inesperado() }
-        #expect(velha != pergunta)
-        #expect(passo.acao == .clicar("Enviar"))
-        #expect(alvo?.nome == "Enviar")
-        #expect(!motivo.isEmpty)
+        #expect(velha != atual)
+        #expect(passo.acao == .clicar("Enviar") && passo.alvo?.nome == "Enviar")
+        #expect(motivos.count == 1 && motivos[0].hasPrefix("Clicar em"))
 
-        let sim = RespostaDaPessoa(pergunta: velha, escolha: .sim)
-        guard case .confirmar(let atual, _, _, _) =
-            try await tarefa.proximo(tela: entrada, resposta: sim).agora
+        guard case .confirmar(let certa, _, _) =
+            try await tarefa.proximo(tela: entrada, sim: velha).agora
         else { throw Inesperado() }
-        let certo = RespostaDaPessoa(pergunta: atual, escolha: .sim)
-        guard case .agir = try await tarefa.proximo(tela: entrada, resposta: certo).agora
+        guard case .agir = try await tarefa.proximo(tela: entrada, sim: certa).agora
         else { throw Inesperado() }
     }
 
-    @Test("Cancelar no meio do plano fecha o pedido, sem prender a thread da tela", .timeLimit(.minutes(1)))
+    @Test("Cancelar no meio da decisão fecha o pedido, sem prender a thread da tela", .timeLimit(.minutes(1)))
     @MainActor
     func cancelar() async throws {
-        let provedor = try provedor(.prender, abrir)
+        let provedor = try provedor(.prender, abrir, fim)
         let tarefa = try tarefa(provedor)
         let espera = Task { @MainActor in try await tarefa.proximo(tela: tela(["Abrir"])) }
         while try provedor.abertos() == 0 { try await Task.sleep(for: .milliseconds(1)) }
@@ -131,9 +139,9 @@ struct TarefaTests {
 
     @Test("Passo entregue e não executado deixa de valer com o cancelamento")
     func passoCancelado() async throws {
-        let tarefa = try tarefa(provedor(.responder, abrir))
+        let tarefa = try tarefa(provedor(.responder, abrir, fim))
         _ = try await tarefa.proximo(tela: tela(["Abrir"]))
-        guard case .agir(let liberado, _, _) = try await tarefa.proximo(tela: tela(["Abrir"])).agora
+        guard case .agir(let liberado, _) = try await tarefa.proximo(tela: tela(["Abrir"])).agora
         else { throw Inesperado() }
         try tarefa.cancelar()
         #expect(throws: ErroCerebro.Cancelado) { try liberado.tirar() }
@@ -141,10 +149,10 @@ struct TarefaTests {
 
     @Test("Passo que chegou antes do cancelamento da Task não é entregue depois dele")
     func passoNaTaskCancelada() async throws {
-        let tarefa = try tarefa(provedor(.responder, abrir))
+        let tarefa = try tarefa(provedor(.responder, abrir, fim))
         let execucao = Task {
             _ = try await tarefa.proximo(tela: tela(["Abrir"]))
-            guard case .agir(let liberado, _, _) = try await tarefa.proximo(tela: tela(["Abrir"])).agora
+            guard case .agir(let liberado, _) = try await tarefa.proximo(tela: tela(["Abrir"])).agora
             else { throw Inesperado() }
             withUnsafeCurrentTask { $0?.cancel() }
             return try liberado.tirar()
@@ -159,10 +167,10 @@ struct TarefaTests {
     @Test("Cancelar com a resposta pronta e a thread da tela ocupada não entrega concluído", arguments: [true, false])
     @MainActor
     func respostaPronta(pelaTask: Bool) async throws {
-        let provedor = try provedor(.responderDepois, abrir)
+        let provedor = try provedor(.responderDepois, abrir, fim)
         let tarefa = try tarefa(provedor)
         _ = try await tarefa.proximo(tela: tela(["Abrir"]))
-        guard case .agir(let liberado, _, _) = try await tarefa.proximo(tela: tela(["Abrir"])).agora
+        guard case .agir(let liberado, _) = try await tarefa.proximo(tela: tela(["Abrir"])).agora
         else { throw Inesperado() }
         _ = try liberado.tirar()
         let lida = tela(["Abrir"], texto: "Lida")
@@ -179,11 +187,11 @@ struct TarefaTests {
 
     @Test("O uso de cada chamada chega ao Swift")
     func uso() async throws {
-        let tarefa = try tarefa(provedor(.responder, abrir))
+        let tarefa = try tarefa(provedor(.responder, abrir, fim))
         #expect(try tarefa.usos().isEmpty)
         _ = try await tarefa.proximo(tela: tela(["Abrir"]))
         let usos = try tarefa.usos()
-        #expect(usos.map(\.papel) == [.plano])
+        #expect(usos.map(\.papel) == [.decisao])
         #expect(usos.map(\.desfecho) == [.concluida])
         #expect(usos[0].modelo == "claude-haiku-5-5")
         #expect(usos[0].total > 0)
@@ -191,7 +199,7 @@ struct TarefaTests {
 
     @Test("Numa janela que fala de senha, só os nomes vão, e a prévia mostra isso sem chamar o modelo")
     func senhaNaTela() async throws {
-        let tarefa = try tarefa(provedor(.responder, abrir))
+        let tarefa = try tarefa(provedor(.responder, abrir, fim))
         var lida = tela(["Abrir"], texto: "margarida")
         lida.elementos.append(Elemento(numero: 2, papel: "campo", nome: "margarida", detalhe: "Senha"))
         let aviso = "Esta janela fala de senha ou código, então não li o texto dela."

@@ -7,10 +7,9 @@ private let haiku = "claude-haiku-5-5"
 private let chave = "sk-inventada-1234567890"
 
 /// Sem limite para conferir o fim, porque nenhum foi aprovado.
-private func configuracao(limites: [String: Double] = [haiku: 0.9]) -> ConfiguracaoDoCerebro {
+private func configuracao(limite: Double? = nil) -> ConfiguracaoDoCerebro {
     ConfiguracaoDoCerebro(
-        modeloDoPlano: haiku, modeloDaEscolha: haiku, limites: limites,
-        modeloDaConferencia: haiku, limiteDaConferencia: nil)
+        modeloDaDecisao: haiku, modeloDaConferencia: haiku, limiteDaConferencia: limite)
 }
 
 @Suite("Comando simples pela ponte")
@@ -30,14 +29,15 @@ struct ComandoTests {
 
 @Suite("Cérebro pela ponte")
 struct CerebroTests {
-    @Test("Modelo sem limite é recusado ao ligar")
-    func semLimite() async throws {
+    @Test("Limite que não serve para conferir o fim é recusado ao ligar")
+    func limiteInvalido() async throws {
         let erro = await #expect(throws: ErroCerebro.self) {
-            try await Cerebro.ligar(chave: chave, configuracao: configuracao(limites: [:]))
+            try await Cerebro.ligar(chave: chave, configuracao: configuracao(limite: 0.5))
         }
-        #expect(erro == .SemLimite(modelo: haiku))
+        #expect(erro == .LimiteDoFimInvalido(modelo: haiku))
         // O texto que a pessoa lê, e não o nome do erro.
-        let texto = "O modelo claude-haiku-5-5 está sem um limite de confiança entre 0 e 1 na configuração."
+        let texto =
+            "O limite do modelo claude-haiku-5-5 para conferir o fim precisa ser maior que 0,5 e no máximo 1."
         #expect(erro?.localizedDescription == texto)
     }
 
@@ -45,7 +45,7 @@ struct CerebroTests {
     func chaveEscondida() async throws {
         let cerebro = try await Cerebro.ligar(chave: chave, configuracao: configuracao())
         let erro = await #expect(throws: ErroCerebro.self) {
-            try await Cerebro.ligar(chave: chave + " ", configuracao: configuracao(limites: [:]))
+            try await Cerebro.ligar(chave: chave + " ", configuracao: configuracao(limite: 0.5))
         }
         let recusada = await #expect(throws: ErroCerebro.self) {
             try await Cerebro.ligar(chave: chave + " x", configuracao: configuracao())

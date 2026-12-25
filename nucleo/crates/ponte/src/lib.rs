@@ -25,8 +25,8 @@ pub use comando::{ComandoSimples, FalaReconhecida, reconhecer_fala_a_assistente}
 pub use prova::{Preparo, ProvedorDeProva};
 
 pub use tarefa::{
-    Agora, Andamento, Escolha, Execucao, Mensagem, PassoDoPlano, PassoLiberado, Previa,
-    RespostaDaPessoa, TarefaEmAndamento, Tela,
+    Agora, Andamento, Execucao, Mensagem, PassoLiberado, PassoMostrado, Previa, TarefaEmAndamento,
+    Tela,
 };
 pub use uso::{DesfechoDaChamada, PapelDaChamada, UsoDaChamada};
 

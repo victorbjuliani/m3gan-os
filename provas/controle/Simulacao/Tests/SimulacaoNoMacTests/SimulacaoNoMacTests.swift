@@ -277,12 +277,17 @@ struct SimulacaoNoMacTests {
         let janela = try JanelaAberta(electron: true)
         defer { janela.fechar() }
         let modelo = "claude-haiku-5-5"
-        let passo = #"{"intencao": "seguir", "acao": {"clicar": "Continuar"}, "efeito": {"some": "Continuar"}}"#
-        let provedor = try ProvedorDeProva(preparo: .responder, plano: [passo])
+        // O modelo de mentira escolhe pelo número do item, que depende do que o macOS mostra.
+        let antes = try LeitorDaJanela(pasta: pasta, bloqueio: Bloqueio())
+        let itens = try await antes.janela(de: janela.app).itens.filter { $0.tipo != .texto }
+        let numero = try #require(itens.firstIndex { $0.nome == "Continuar" }) + 1
+        #expect(await antes.soltar())
+        #expect(janela.programa.linha() == "ligado" && janela.programa.linha() == "desligado")
+        let decisao = #"{"intencao": "seguir", "acao": {"clicar": \#(numero)}}"#
+        let provedor = try ProvedorDeProva(preparo: .responder, decisoes: [decisao])
         let cerebro = try provedor.cerebro(
             configuracao: ConfiguracaoDoCerebro(
-                modeloDoPlano: modelo, modeloDaEscolha: modelo, limites: [modelo: 0.9], modeloDaConferencia: modelo,
-                limiteDaConferencia: nil))
+                modeloDaDecisao: modelo, modeloDaConferencia: modelo, limiteDaConferencia: nil))
         let sessao = try Sessao(cerebro, bloqueio: Bloqueio(), pasta: pasta)
         sessao.simulador.comecar("cuida desta janela", em: janela.app)
         #expect(sessao.simulador.estado == .avisoDeEnvio(janela.app))
@@ -290,14 +295,14 @@ struct SimulacaoNoMacTests {
         while [.pensando, .esperandoOApp].contains(sessao.simulador.estado) {
             try await Task.sleep(for: .milliseconds(20))
         }
-        let mostrado: PassoMostrado
+        let mostrado: ProximoPasso
         switch sessao.simulador.estado {
         case .passo(let passo), .confirmar(let passo): mostrado = passo
         default:
             Issue.record("\(sessao.simulador.estado)")
             return
         }
-        #expect(mostrado.achado?.nome == "Continuar" && mostrado.achado?.posicao != nil)
+        #expect(mostrado.alvo?.nome == "Continuar" && mostrado.alvo?.posicao != nil)
         #expect(sessao.simulador.aviso?.contains("não li o texto") == true)
         #expect(janela.programa.linha() == "ligado")
         // Parar já desfaz o ajuste, e o comando seguinte o liga de novo.
@@ -349,12 +354,11 @@ struct SimulacaoNoMacTests {
 
     @Test("Soltar a sessão sem encerrar também para")
     func semEncerrar() async throws {
-        let provedor = try ProvedorDeProva(preparo: .responder, plano: [])
+        let provedor = try ProvedorDeProva(preparo: .responder, decisoes: [])
         let modelo = "claude-haiku-5-5"
         let cerebro = try provedor.cerebro(
             configuracao: ConfiguracaoDoCerebro(
-                modeloDoPlano: modelo, modeloDaEscolha: modelo, limites: [modelo: 0.9], modeloDaConferencia: modelo,
-                limiteDaConferencia: nil))
+                modeloDaDecisao: modelo, modeloDaConferencia: modelo, limiteDaConferencia: nil))
         var sessao: Sessao? = try Sessao(cerebro, bloqueio: Bloqueio(), pasta: pasta)
         let simulador = try #require(sessao?.simulador)
         simulador.comecar("cuida desta janela", em: AppDoMac(nome: "Inventado", identidade: "com.exemplo.inventado"))
