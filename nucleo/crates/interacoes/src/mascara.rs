@@ -152,7 +152,7 @@ static REGRAS: LazyLock<Regras> = LazyLock::new(|| {
         )),
         de_tela: regex(format!(r"\b(?:{DE_TELA})\b|{SEM_BORDA}")),
         comum_de_tela: regex(r"chaves? d[ae]s? redes? eleh?trica|palavras? chaves? d[eo]s? produto".into()),
-        partida: regex(r"(?i: (?:d[aeo]|para)|^authorization)\n|(?:^\P{Ll}.*|\s.*)\n\p{Ll}|\n(?:\p{L}-)?\d[\d .–-]*$".into()),
+        partida: regex(r"(?i: (?:d[aeo]|para)|^authorization:?)\n|(?:^\P{Ll}.*|\s.*)\n\p{Ll}|\n(?:\p{L}-)?\d[\d .–-]*$".into()),
         passos: regex(r"\b(?:(?:em )?(?:2|dois|duas|dos) (?:pasos|passos|etapas)|(?:2|two|multi) ?step)".into()),
         entrar: regex(format!(r"\b(?:{ENTRAR})")),
         colado: regex(r"(\p{Ll})(\p{Lu})".into()),
