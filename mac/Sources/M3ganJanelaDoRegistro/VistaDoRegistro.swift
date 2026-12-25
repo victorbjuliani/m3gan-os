@@ -25,12 +25,15 @@
     public struct VistaDoRegistro: View {
         public enum Salvou: Sendable { case em(String), falhou, desistiu }
 
+        enum Resposta { case sim, nao }
         enum Foco: Hashable { case faixa, titulo, busca, nao, pede }
 
         @StateObject private var observada: Observada
         @FocusState private var foco: Foco?
         @AccessibilityFocusState private var lido: Foco?
         @State private var antes: JanelaDoRegistro.Pergunta?
+        /// O botão que respondeu à pergunta. `nil` se ela acabou por outro caminho.
+        @State private var resposta: Resposta?
         /// Fala com quem usa o VoiceOver, sem mexer no foco.
         private let anuncia: @MainActor (String) -> Void
         /// Pergunta à pessoa onde salvar a cópia e grava. Se ela desistir, nada aparece.
@@ -84,21 +87,33 @@
         }
 
         private func segue(_ pergunta: JanelaDoRegistro.Pergunta?) {
-            (foco, lido) = Self.focos(de: antes, para: pergunta, comPedido: janela.aberto != nil)
-            antes = pergunta
+            if let novos = Self.focos(
+                de: antes, para: pergunta, por: resposta, naBusca: foco == .busca)
+            {
+                // Só depois de a vista trocar os botões. Sem a navegação por teclado ligada no Mac,
+                // botão não recebe foco, e ele cairia no campo da busca.
+                Task { @MainActor in
+                    if NSApplication.shared.isFullKeyboardAccessEnabled { foco = novos.0 }
+                    lido = novos.1
+                }
+            }
+            (antes, resposta) = (pergunta, nil)
         }
 
-        /// Onde ficam o teclado e o VoiceOver: no não, quando a pergunta abre, e de volta ao botão
-        /// que perguntou, se ele ainda está à vista.
+        /// Para onde vão o teclado e o VoiceOver: para o não, quando a pergunta abre, e, depois do
+        /// não a apagar um pedido, para o botão que perguntou. `nil` deixa os dois onde estão: a
+        /// pessoa foi para outro pedido, para outro botão ou para a busca.
         static func focos(
             de antes: JanelaDoRegistro.Pergunta?, para nova: JanelaDoRegistro.Pergunta?,
-            comPedido: Bool
-        ) -> (Foco?, Foco?) {
-            switch (antes, nova) {
-            case (_, .apagar): (.nao, .nao)
-            case (_, .some): (.nao, .titulo)
-            case (.apagar, nil) where comPedido: (.pede, .pede)
-            default: (nil, .faixa)
+            por resposta: Resposta?, naBusca: Bool
+        ) -> (Foco?, Foco?)? {
+            switch (antes, nova, resposta) {
+            case (_, .apagar, _): (.nao, .nao)
+            case (_, .some, _): (.nao, .titulo)
+            case _ where naBusca: nil
+            case (.apagar, nil, .nao): (.pede, .pede)
+            case (_, nil, .some): (nil, .faixa)
+            default: nil
             }
         }
 
@@ -340,7 +355,10 @@
         /// Esc é o não, menos na primeira vez, em que o não é uma resposta gravada. Return não
         /// responde nada: nenhum botão é o padrão. O não vale mesmo enquanto o sim lê o arquivo.
         private func nao(_ texto: String) -> some View {
-            Button(texto) { faz { await janela.desiste() } }
+            Button(texto) {
+                resposta = .nao
+                faz { await janela.desiste() }
+            }
                 .buttonStyle(Botao())
                 .keyboardShortcut(janela.pergunta == .primeiraVez ? nil : .cancelAction)
                 .focused($foco, equals: .nao).accessibilityFocused($lido, equals: .nao)
@@ -351,6 +369,7 @@
         }
 
         private func confirma() {
+            resposta = .sim
             faz {
                 guard let copia = await janela.confirma() else { return }
                 switch salva(copia) {

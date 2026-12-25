@@ -74,6 +74,14 @@
 
         var botoes: [String] { todosOsBotoes.map(nome) }
 
+        /// O que tem o foco do teclado.
+        var comFoco: [String] {
+            nos(vista).filter {
+                $0.responds(to: NSSelectorFromString("isAccessibilityFocused"))
+                    && $0.value(forKey: "accessibilityFocused") as? Bool == true
+            }.map(nome)
+        }
+
         func ligado(_ texto: String) -> Bool? {
             let botao = todosOsBotoes.first { nome($0) == texto }
             return botao?.value(forKey: "accessibilityEnabled") as? Bool
@@ -143,6 +151,12 @@
                     windowNumber: janela.windowNumber, context: nil, characters: texto,
                     charactersIgnoringModifiers: texto, isARepeat: false, keyCode: codigo))
             if !janela.performKeyEquivalent(with: evento) { janela.sendEvent(evento) }
+            let solta = try #require(
+                NSEvent.keyEvent(
+                    with: .keyUp, location: .zero, modifierFlags: [], timestamp: 0,
+                    windowNumber: janela.windowNumber, context: nil, characters: texto,
+                    charactersIgnoringModifiers: texto, isARepeat: false, keyCode: codigo))
+            janela.sendEvent(solta)
             try await assenta()
         }
     }
@@ -370,6 +384,16 @@
             }
         }
 
+        @Test("Voltar a guardar também segue com a pergunta de apagar um aberta")
+        func voltaNoMeio() async throws {
+            let tela = try await JanelaAberta(GuardaDaVista.cheio(pausado: true))
+            tela.registro.abre(12)
+            await tela.registro.pede(.apagar(12))
+            try await tela.assenta()
+            try await tela.aperta("Voltar a guardar")
+            #expect(await tela.guarda.feitos == ["voltar"])
+        }
+
         @Test("Com a lista no fim, o aviso da falha continua à vista")
         func avisoAVista() async throws {
             let tela = try await JanelaAberta(
@@ -428,20 +452,80 @@
             #expect(tela.janela.firstResponder is NSTextView)
         }
 
-        @Test("O foco vai para o não e volta para o botão que perguntou")
+        @Test("O foco vai para o não, volta para quem perguntou e não sai de onde a pessoa foi")
         func focos() {
             typealias Foco = VistaDoRegistro.Foco
-            let casos: [(JanelaDoRegistro.Pergunta?, JanelaDoRegistro.Pergunta?, Bool, [Foco?])] = [
-                (nil, .apagar(1), true, [.nao, .nao]), (nil, .apagarTudo, false, [.nao, .titulo]),
-                (.apagar(1), .exportar, true, [.nao, .titulo]),
-                (.apagar(1), nil, true, [.pede, .pede]), (.apagar(1), nil, false, [nil, .faixa]),
-                (.apagarTudo, nil, true, [nil, .faixa]), (.primeiraVez, nil, false, [nil, .faixa]),
+            typealias Pergunta = JanelaDoRegistro.Pergunta
+            let casos: [(Pergunta?, Pergunta?, VistaDoRegistro.Resposta?, Bool, [Foco?]?)] = [
+                (nil, .apagar(1), nil, false, [.nao, .nao]),
+                (nil, .apagarTudo, nil, false, [.nao, .titulo]),
+                (.apagar(1), .exportar, nil, false, [.nao, .titulo]),
+                (.apagar(1), nil, .nao, false, [.pede, .pede]),
+                (.apagar(1), nil, .sim, false, [nil, .faixa]),
+                (.apagar(1), nil, .sim, true, nil), (.apagar(1), nil, nil, false, nil),
+                (.apagarTudo, nil, .nao, false, [nil, .faixa]),
+                (.primeiraVez, nil, .sim, false, [nil, .faixa]),
             ]
-            for (antes, nova, comPedido, esperado) in casos {
-                let (teclado, voz) = VistaDoRegistro.focos(
-                    de: antes, para: nova, comPedido: comPedido)
-                #expect([teclado, voz] == esperado, "\(String(describing: (antes, nova)))")
+            for (antes, nova, resposta, naBusca, esperado) in casos {
+                let novos = VistaDoRegistro.focos(
+                    de: antes, para: nova, por: resposta, naBusca: naBusca)
+                #expect(
+                    novos.map { [$0.0, $0.1] } == esperado,
+                    "\(String(describing: (antes, nova, resposta, naBusca)))")
             }
+        }
+
+        /// Quanto o Mac deixa o teclado alcançar. O ajuste vem desligado de fábrica: Teclado,
+        /// Navegação por teclado.
+        nonisolated static var tecladoLigado: Bool {
+            CFPreferencesCopyAppValue(
+                "AppleKeyboardUIMode" as CFString, kCFPreferencesAnyApplication) as? Int == 2
+        }
+
+        @Test("Sem a navegação por teclado, a pergunta não mexe no foco")
+        func semTeclado() async throws {
+            // Vale também no Mac em que ela está ligada: aqui o app acredita que não está.
+            let metodo = try #require(
+                class_getInstanceMethod(
+                    NSApplication.self, NSSelectorFromString("isFullKeyboardAccessEnabled")))
+            let desligada: @convention(block) (AnyObject) -> Bool = { _ in false }
+            let antigo = method_setImplementation(metodo, imp_implementationWithBlock(desligada))
+            defer { method_setImplementation(metodo, antigo) }
+            let tela = try await JanelaAberta(GuardaDaVista.cheio())
+            try await tela.aperta("08:12")
+            try await tela.aperta("Apagar este pedido…")
+            #expect(tela.registro.pergunta == .apagar(10) && tela.comFoco == [])
+            #expect(!(tela.janela.firstResponder is NSTextView))
+        }
+
+        @Test(
+            "Pelo teclado, espaço responde não, e outro pergunta de novo",
+            .enabled(if: tecladoLigado))
+        func focoDeVerdade() async throws {
+            let tela = try await JanelaAberta(GuardaDaVista.cheio())
+            tela.registro.abre(12)
+            try await tela.assenta()
+            try await tela.aperta("Apagar este pedido…")
+            #expect(tela.comFoco == ["Não apagar"])
+            try await tela.tecla(" ", 49)
+            #expect(tela.registro.pergunta == nil && tela.registro.aberto == 12)
+            #expect(tela.comFoco == ["Apagar este pedido…"])
+            try await tela.tecla(" ", 49)
+            #expect(tela.registro.pergunta == .apagar(12))
+            try await tela.aperta("Apagar tudo…")
+            #expect(tela.comFoco == ["Não apagar"])
+            #expect(await tela.guarda.feitos == [])
+        }
+
+        @Test("Com a pergunta de apagar um aberta, a busca não perde o teclado na primeira letra")
+        func buscaComPergunta() async throws {
+            let tela = try await JanelaAberta(GuardaDaVista.cheio())
+            tela.registro.abre(12)
+            await tela.registro.pede(.apagar(12))
+            try await tela.assenta()
+            try await tela.digita("e")
+            #expect(tela.registro.busca == "e" && tela.registro.pergunta == nil)
+            #expect(tela.janela.firstResponder is NSTextView)
         }
 
         @Test("O sim tem o peso do protótipo")
