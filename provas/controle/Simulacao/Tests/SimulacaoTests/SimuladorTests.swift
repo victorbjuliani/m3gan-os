@@ -633,7 +633,7 @@ struct BloqueioTests {
     @Test("Se o leitor devolve a janela de outro app, ela não vai para o modelo")
     func outraFrente() async throws {
         let cofre = AppDoMac(nome: "Cofre", identidade: "com.bitwarden.desktop")
-        let outraJanela = "O app da frente agora é Agenda. Volte para Correio e tente de novo."
+        let outraJanela = "O app da frente agora é Agenda (com.exemplo.agenda). Volte para Correio (com.exemplo.correio) e tente de novo."
         for (outro, estado) in [(cofre, Momento.appBloqueado(cofre)), (agenda, .falhou(motivo: outraJanela))] {
             let cena = try Cena([abrirMensagem], entrada)
             await cena.mac.trocarAFrente(outro)

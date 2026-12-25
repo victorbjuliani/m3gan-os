@@ -108,7 +108,7 @@ public final class Simulador {
                 tarefa = try cerebro.novaTarefa(pedido: comando)
                 seguir()
             }
-        } catch { acabar(.falhou, .parou(motivo: "\(error)")) }
+        } catch { acabar(.falhou, .parou(motivo: emTexto(error))) }
     }
 
     /// O sim da pessoa ao envio vale para este app, até este simulador ser solto. Antes de soltar,
@@ -167,7 +167,7 @@ public final class Simulador {
         pergunta = nil
         trabalhar { [self] in
             do { try await conduzir(sim) } catch {
-                if !Task.isCancelled { acabar(.falhou, .falhou(motivo: "\(error)")) }
+                if !Task.isCancelled { acabar(.falhou, .falhou(motivo: emTexto(error))) }
             }
         }
         estado = .pensando
@@ -201,7 +201,7 @@ public final class Simulador {
             // O leitor pode ter achado outro app na frente.
             guard !bloqueio.impede(lida.app) else { return acabar(.falhou, .appBloqueado(lida.app)) }
             guard lida.app.eOMesmo(que: app) else {
-                let motivo = "O app da frente agora é \(lida.app.nome). Volte para \(app.nome) e tente de novo."
+                let motivo = "O app da frente agora é \(lida.app.comIdentidade). Volte para \(app.comIdentidade) e tente de novo."
                 return acabar(.falhou, .falhou(motivo: motivo))
             }
             // Se o app veio só com o nome, só agora se sabe quem ele é.

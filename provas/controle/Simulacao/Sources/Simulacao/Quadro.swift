@@ -1,0 +1,216 @@
+import Leitura
+import M3ganNucleo
+
+/// O que a janela mostra em cada momento, já em texto. Fica fora do SwiftUI para ser testado sem abrir
+/// janela. Nenhum texto diz que ela clica, nem que a tarefa terminou.
+public struct Quadro: Equatable, Sendable {
+    /// Amarelo é trabalho dela, e vermelho é quando ela precisa da pessoa.
+    public enum Sinal: Sendable { case osso, amarelo, vermelho }
+
+    public enum Acao: Hashable, Sendable {
+        case comecar, aceitarEnvio, fizOPasso, dizerSim, dizerNao, continuar, tentarDeNovo, parar, verRelatorio, novoComando
+    }
+
+    public struct Botao: Hashable, Sendable {
+        public let texto: String
+        public let acao: Acao
+    }
+
+    /// Uma linha dos dados do passo, como "Risco" e "Não pediria confirmação".
+    public struct Dado: Hashable, Sendable {
+        public let nome, valor: String
+    }
+
+    public var sinal = Sinal.osso
+    public var status: String
+    public var titulo: String?
+    public var textos: [String] = []
+    /// O que vai em lista, com uma linha entre um e outro.
+    public var pontos: [String] = []
+    /// Se o pedido e os passos já feitos aparecem.
+    public var comPassos = false
+    /// O próximo passo, que fica em destaque.
+    public var passo: ProximoPasso?
+    /// O que ela perguntaria antes de agir, e por quê.
+    public var pergunta: String?
+    public var motivos: [String] = []
+    public var dados: [Dado] = []
+    public var teclas: TeclasMostradas?
+    /// O primeiro é o principal. Só ele pode responder à tecla Return, e nem sempre.
+    public var botoes: [Botao] = []
+    /// Falso onde o Return enviaria a tela, diria sim ou gastaria mais crédito: dois seguidos não podem.
+    public var aceitaReturn: Bool {
+        ![.aceitarEnvio, .dizerSim, .continuar, .parar].contains(botoes.first?.acao)
+    }
+    public var comEsc: Bool { botoes.contains { $0.acao == .parar || $0.acao == .dizerNao } }
+}
+
+extension Quadro {
+    private static let parar = Botao(texto: "Parar", acao: .parar)
+    private static let voltar = Botao(texto: "Voltar", acao: .novoComando)
+    private static let fim = [
+        Botao(texto: "Ver relatório", acao: .verRelatorio), Botao(texto: "Novo comando", acao: .novoComando),
+    ]
+    private static let naoLeioMais = "Não leio nem envio mais nada até você começar outro comando."
+
+    /// `nil` no começo, que é um formulário. `disseSim` é se a pessoa respondeu que sim ao passo atual, e
+    /// `disseNao` é o passo em que ela disse não.
+    public init?(_ momento: Momento, app: AppDoMac, disseSim: Bool = false, disseNao: String? = nil) {
+        let nome = app.nome
+        switch momento {
+        case .pronto: return nil
+        case .avisoDeEnvio(let outro): self.init(avisoDeEnvio: outro)
+        case .pensando:
+            self.init(sinal: .amarelo, status: "Pensando", comPassos: true, botoes: [Self.parar])
+            textos = ["Estou lendo a janela do \(nome) e escolhendo o próximo passo com o Claude."]
+        case .esperandoOApp:
+            self.init(sinal: .amarelo, status: "Esperando o \(nome) reagir", comPassos: true, botoes: [Self.parar])
+            textos = ["A janela ainda está mudando. Vou ler de novo daqui a pouco, e você não precisa fazer nada."]
+        case .passo(let passo):
+            self.init(status: "Sua vez", comPassos: true, passo: passo)
+            textos = [
+                disseSim
+                    ? "Se você fizer este passo no \(nome), ele acontece de verdade. Para não fazer, use Parar."
+                    : "Faça este passo no \(nome) e volte aqui. Depois eu leio a janela de novo e mostro o próximo."
+            ]
+            dados = passo.dados(risco: disseSim ? "Pediria a sua confirmação. Você disse sim." : "Não pediria confirmação")
+            botoes = [Botao(texto: "Eu fiz este passo, continuar", acao: .fizOPasso), Self.parar]
+        case .confirmar(let passo):
+            self.init(sinal: .vermelho, status: "Esperando a sua resposta", comPassos: true, passo: passo)
+            pergunta = "Posso \(passo.acaoEmTexto)?"
+            motivos = passo.motivos
+            textos = ["Isto é simulação. Se você disser sim, eu só mostro o passo, e nada acontece no \(nome)."]
+            // Os motivos são os da assistente de verdade, que age sozinha.
+            if motivos.contains(where: { $0.hasSuffix("?") }) {
+                textos.append("Nos motivos, o que aparece como feito por mim foi feito por você.")
+            }
+            dados = passo.dados(risco: "Pediria a sua confirmação")
+            botoes = [Botao(texto: "Eu diria sim", acao: .dizerSim), Botao(texto: "Eu diria não", acao: .dizerNao)]
+        case .atalho(let teclas):
+            self.init(status: "Comando simples", teclas: teclas, botoes: Self.fim)
+            titulo = teclas == nil ? "O seu teclado não tem este atalho" : "Eu apertaria estas teclas, juntas"
+            textos = ["Este comando foi resolvido no Mac. Nada foi enviado ao Claude e nenhuma tecla foi apertada."]
+            if let teclas {
+                dados = [Dado(nome: "Teclado", valor: teclas.teclado)]
+                let extras = teclas.acrescentadas.joined(separator: " e ")
+                if !extras.isEmpty { dados.append(Dado(nome: "Diferença", valor: "Neste teclado, o atalho também precisa de \(extras).")) }
+            }
+        case .comandoSimples(let comando):
+            self.init(status: "Comando simples", titulo: comando.emTexto, botoes: Self.fim)
+            textos = ["Este comando foi resolvido no Mac. Nada foi enviado ao Claude, e nada mudou no \(nome)."]
+        case .limite:
+            self.init(sinal: .vermelho, status: "Esperando a sua resposta", titulo: "Quer que eu continue?", comPassos: true)
+            textos = [
+                "Já mostrei muitos passos, e a tarefa não chegou ao fim.",
+                "Se continuar, faço mais pedidos ao Claude, e cada um gasta crédito da sua conta.",
+            ]
+            botoes = [Botao(texto: "Continuar", acao: .continuar), Self.parar]
+        case .semConfirmacao(let motivo):
+            self.init(status: "Sem confirmação", titulo: "Os passos acabaram", comPassos: true, botoes: Self.fim)
+            textos = ["Esta versão ainda não confere se a tarefa terminou, então confira no \(nome)."]
+            if let motivo { textos.append("Também houve uma falha no fim: \(Self.chaveRecusada(motivo) ?? motivo)") }
+        case .parou(let motivo):
+            self.init(status: "Parou", titulo: "Parei a pedido seu", comPassos: true, botoes: Self.fim)
+            textos = ["Se havia um pedido ao Claude em andamento, ele foi cancelado. \(Self.naoLeioMais)"]
+            if let disseNao {
+                titulo = "Parei porque você diria não"
+                textos = ["O passo “\(disseNao)” ficou sem ser feito. \(Self.naoLeioMais)"]
+            } else if let motivo {
+                titulo = "Parei antes do fim"
+                textos = [motivo, "Você pode escrever o pedido de outro jeito ou escolher outro app."]
+            }
+        case .appBloqueado(let outro):
+            self.init(sinal: .vermelho, status: "Falta uma coisa", titulo: "Não leio este app")
+            textos = [
+                "O \(outro.nome) está na lista de apps bloqueados. Nada dele foi lido nem enviado.",
+                "Escolha outro app para continuar.",
+            ]
+            botoes = [Botao(texto: "Escolher outro app", acao: .novoComando)]
+        case .falhou(let motivo): self.init(falha: motivo)
+        }
+    }
+
+    /// O que falta antes de a simulação existir.
+    public init(_ falta: FaltaParaSimular) {
+        self.init(sinal: .vermelho, status: "Falta uma coisa", titulo: falta.titulo, textos: falta.textos)
+        botoes = [Botao(texto: "Verificar de novo", acao: .comecar), Self.voltar]
+    }
+
+    /// A prévia da #126 pode trocar este aviso. Ele fica só aqui.
+    private init(avisoDeEnvio app: AppDoMac) {
+        self.init(sinal: .vermelho, status: "Esperando a sua resposta")
+        titulo = "Posso enviar o texto desta janela ao Claude?"
+        textos = [
+            "Vão para o Claude, da Anthropic, pela sua conta: o seu pedido e os textos da janela do \(app.comIdentidade). Nada desta janela saiu do Mac até agora.",
+            "O seu sim vale para este app, até você fechar a simulação. As chamadas usam o crédito da sua conta.",
+        ]
+        pontos = [
+            "Nunca leio campo de senha nem gerenciador de senha.",
+            "Em janela que fala de senha, código de acesso ou chave, só leio os nomes de botões, menus e campos.",
+            "Número de seis algarismos ou mais, número de cartão e chave comprida saem trocados por uma marca.",
+            "A imagem da tela não sai do Mac.",
+            "Um segredo escrito numa janela que não fala dele pode chegar ao Claude. Se houver um à vista, não envie.",
+        ]
+        botoes = [Botao(texto: "Aceitar e enviar", acao: .aceitarEnvio), Botao(texto: "Não enviar", acao: .novoComando)]
+    }
+
+    private init(falha motivo: String) {
+        self.init(sinal: .vermelho, status: "Falta uma coisa", titulo: "Não consegui seguir", comPassos: true)
+        textos = [motivo, "O pedido e a chave continuam aqui."]
+        botoes = [Botao(texto: "Tentar de novo", acao: .tentarDeNovo), Self.voltar]
+        if motivo.contains("internet") { titulo = "Não consegui falar com o Claude" }
+        if Self.chaveRecusada(motivo) != nil {
+            titulo = "A chave do Claude não foi aceita"
+            textos = ["Ela pode ter sido copiada pela metade ou desativada na sua conta. Volte e cole outra. O pedido continua aqui."]
+            botoes = [Self.voltar]
+        }
+    }
+
+    /// A parte comum manda conferir a chave nas configurações, que este app não tem.
+    private static func chaveRecusada(_ motivo: String) -> String? {
+        motivo.contains("chave de acesso") ? "a chave do Claude não foi aceita. Volte e cole outra." : nil
+    }
+}
+
+extension AppDoMac {
+    /// Dois apps podem ter o mesmo nome.
+    var comIdentidade: String { identidade.map { "\(nome) (\($0))" } ?? nome }
+}
+
+extension ProximoPasso {
+    /// Depois de "Eu iria" ou "Posso". O nome é o do item da janela: o da ação pode ter uma parte
+    /// escondida do modelo, e a pessoa precisa saber o que confirma.
+    var acaoEmTexto: String {
+        let nome = alvo.map(\.nome).flatMap { $0.isEmpty ? nil : $0 }
+        return switch acao {
+        case .abrir(let citado): "abrir “\(citado)”"
+        case .clicar(let citado): "clicar em “\(nome ?? citado)”"
+        case .escrever(let citado, let texto): "escrever “\(texto)” em “\(alvo?.detalhe ?? nome ?? citado)”"
+        case .apertar(let teclas): "apertar \(teclas.joined(separator: " + "))"
+        case .rolar(let linhas): linhas > 0 ? "descer a página" : "subir a página"
+        }
+    }
+
+    func dados(risco: String) -> [Quadro.Dado] {
+        var dados = [Quadro.Dado(nome: "Eu iria", valor: acaoEmTexto)]
+        if let alvo {
+            let nome = alvo.nome.isEmpty ? alvo.papel : "\(alvo.papel) “\(alvo.nome)”"
+            dados.append(.init(nome: "Achei", valor: [nome, alvo.detalhe].compactMap { $0 }.joined(separator: ", ")))
+        }
+        if let lugar = alvo?.posicao {
+            let valor = "\(lugar.x) pontos da esquerda e \(lugar.y) do topo, em “\(lugar.monitor)”"
+            dados.append(.init(nome: "Posição", valor: valor))
+        }
+        return dados + [.init(nome: "Risco", valor: risco)]
+    }
+}
+
+extension ComandoSimples {
+    var emTexto: String {
+        switch self {
+        case .abrirApp(let nome): "Eu abriria o \(nome)"
+        case .rolarLinhas(let quanto), .rolarPaginas(let quanto): quanto > 0 ? "Eu desceria a página" : "Eu subiria a página"
+        case .apertar(let teclas): "Eu apertaria \(teclas.joined(separator: " + "))"
+        }
+    }
+}
