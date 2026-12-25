@@ -208,6 +208,7 @@ impl CanalDaPessoa {
                 interacoes: banco.listar()?,
                 totais: banco.totais()?,
                 ajustes: banco.ajustes()?,
+                ilegiveis: banco.ilegiveis()?,
             })
         })
     }
@@ -229,9 +230,9 @@ impl CanalDaPessoa {
         self.porta.pedir(move |banco| banco.apagar(id))
     }
 
-    /// Remove do arquivo as interações e os totais. A pausa e o prazo ficam. `vistas` são as
-    /// interações que a pessoa viu que somem. Se não forem mais as mesmas, nada é apagado, e o
-    /// erro é [`Erro::Mudou`].
+    /// Remove do arquivo as interações, os totais e o que não deu para ler. A pausa e o prazo
+    /// ficam. `vistas` são as interações que a pessoa viu que somem. Se não forem mais as mesmas,
+    /// nada é apagado, e o erro é [`Erro::Mudou`].
     pub fn apagar_tudo(&self, vistas: Vec<Id>) -> Result<(), Erro> {
         self.porta.pedir(move |banco| banco.apagar_tudo(vistas))
     }

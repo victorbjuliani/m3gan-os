@@ -491,20 +491,370 @@ fn banco_mais_novo_que_o_app_nao_abre() {
     assert!(matches!(aberto, Err(Erro::VersaoMaisNova)));
 }
 
-#[test]
-fn linha_que_nao_da_para_ler_e_erro_e_nao_some() {
+/// Muda o arquivo por fora do app, sem deixar nele o que havia antes. Enquanto muda, as tabelas
+/// aceitam qualquer coisa. Depois, voltam a conferir o que é gravado.
+pub(super) fn mexer(pasta: &Pasta, sql: &str) {
+    let direto = Connection::open(pasta.arquivo()).unwrap();
+    let rodar = |sql: &str| direto.execute_batch(sql).unwrap();
+    let trocar = |por: &str| {
+        rodar(&format!(
+            "PRAGMA writable_schema = ON;
+             UPDATE sqlite_schema SET sql = {por}
+                WHERE type = 'table' AND name NOT LIKE 'sqlite_%';
+             PRAGMA writable_schema = RESET;"
+        ))
+    };
+    rodar(
+        "PRAGMA secure_delete = ON; PRAGMA foreign_keys = OFF;
+         DROP TRIGGER IF EXISTS marcas_nao_mudam;
+         CREATE TEMP TABLE esquema AS SELECT name AS nome, sql AS era FROM sqlite_schema;",
+    );
+    // O número da linha continua sendo a chave.
+    let mut solta = "replace(sql, 'INTEGER PRIMARY', '@')".to_string();
+    for tirar in [" NOT NULL", " STRICT", " INTEGER", " TEXT"] {
+        solta = format!("replace({solta}, '{tirar}', '')");
+    }
+    trocar(&format!("replace({solta}, '@', 'INTEGER PRIMARY')"));
+    rodar(sql);
+    trocar("(SELECT era FROM esquema WHERE nome = name)");
+}
+
+/// Três pedidos, com o do meio corrigido pelo último e estragado.
+fn com_uma_estragada(troca: &str) -> (Pasta, CanalDaPessoa) {
     let pasta = Pasta::nova();
     let canal = pasta.abrir();
-    canal.registrar(canal.marcar(), Meio::Voz, "x".into(), dados());
+    let marca = canal.marcar();
+    let antes = canal.registrar(marca, Meio::Voz, "antes".into(), dados());
+    let meio = canal.corrigir(antes, marca, Meio::Voz, "girassol".into(), dados());
+    canal.corrigir(meio, marca, Meio::Voz, "depois".into(), dados());
     drop(canal);
-    for troca in ["resultado = 'outro'", "resultado = 'parado', apps = 'x'"] {
-        let direto = Connection::open(pasta.arquivo()).unwrap();
-        let sql = format!("UPDATE interacoes SET {troca}");
-        direto.execute(&sql, []).unwrap();
-        drop(direto);
+    let mudar = format!("UPDATE interacoes SET {troca} WHERE pedido = 'girassol'");
+    mexer(&pasta, &mudar);
+    let canal = CanalDaPessoa::abrir(&pasta.0).unwrap();
+    (pasta, canal)
+}
+
+#[test]
+fn linha_estragada_nao_esconde_as_outras_e_some_ao_apagar_tudo() {
+    for troca in [
+        "resultado = 'outro'",
+        "origem = 'outra'",
+        "apps = 'x'",
+        "apps = '[\"Contrato da Marina.docx\"]'",
+        "avaliacao = 'média'",
+        "passos = -1",
+        "passos = 1 << 40",
+        "passos = 'x'",
+        "passos = NULL",
+        "passos = 1.5",
+        "custo_em_microdolares = -1",
+        "duracao_em_ms = -1",
+        "leu_de_fora = 'x'",
+        "leu_de_fora = -1",
+        "leu_de_fora = 7",
+        "trabalho = x'ff'",
+        "quando = -1",
+        "quando = 'ontem'",
+        "quando = 253402300800000",
+        "id = 0",
+        "id = (1 << 53) + 1",
+        "id = 9223372036854775807",
+    ] {
+        let (pasta, canal) = com_uma_estragada(troca);
+        let lido = canal.ler().unwrap();
+        assert_eq!((lido.interacoes.len(), lido.ilegiveis), (2, 1), "{troca}");
+        assert_eq!(pedidos(&canal), ["depois", "antes"], "{troca}");
+        assert!(lido.interacoes[0].corrige.is_none(), "{troca}");
+        let copia: serde_json::Value = serde_json::from_str(&canal.exportar().unwrap()).unwrap();
+        assert_eq!(copia["interacoes"][1]["pedido"], "antes");
+        assert_eq!(copia["ilegiveis"], 1, "{troca}");
+        // Ela continua guardada até a pessoa decidir ou o prazo passar.
+        assert!(pasta.contem("girassol"));
+        drop(canal);
+
+        let canal = CanalDaPessoa::abrir(&pasta.0).unwrap();
+        assert_eq!(canal.ler().unwrap().ilegiveis, 1, "{troca}");
+        canal.registrar(canal.marcar(), Meio::Voz, "nova".into(), dados());
+        assert_eq!((pedidos(&canal).len(), canal.falhas()), (3, 0), "{troca}");
+        assert!(canal.apagar(Id(1)).unwrap(), "{troca}");
+
+        // A pessoa só viu as outras duas. Se elas mudaram, nada some.
+        assert!(matches!(canal.apagar_tudo(vec![Id(3)]), Err(Erro::Mudou)));
+        assert_eq!(canal.ler().unwrap().ilegiveis, 1);
+        apagar_tudo(&canal).unwrap();
+        let lido = canal.ler().unwrap();
+        assert_eq!((lido.interacoes.len(), lido.ilegiveis), (0, 0), "{troca}");
+        assert!(!pasta.contem("girassol"), "{troca}");
+    }
+}
+
+/// Uma correção estragada seria regravada ao apagar a corrigida, e o banco recusaria.
+#[test]
+fn correcao_estragada_nao_trava_nenhuma_ordem() {
+    let (pasta, canal) = com_uma_estragada("passos = 'x', leu_de_fora = 'x', pedido = x'ff'");
+    canal.pausar().unwrap();
+    canal.retomar().unwrap();
+    canal.responder(true).unwrap();
+    canal.definir_prazo(30, vec![]).unwrap();
+    assert!(canal.apagar(Id(1)).unwrap());
+    canal.apagar_tudo(vec![Id(3)]).unwrap();
+    assert_eq!(canal.falhas(), 0);
+    assert!(!pasta.contem("girassol"));
+    // Nesta mesma abertura, apagar um pedido ainda solta a correção dele.
+    let marca = canal.marcar();
+    let um = canal.registrar(marca, Meio::Voz, "um".into(), dados());
+    canal.corrigir(um, marca, Meio::Voz, "dois".into(), dados());
+    assert!(canal.apagar(um).unwrap());
+    assert!(canal.listar().unwrap()[0].corrige.is_none());
+}
+
+#[test]
+fn corrigida_e_correcao_estragadas_saem_juntas() {
+    let pasta = Pasta::nova();
+    let canal = pasta.abrir();
+    let marca = canal.marcar();
+    let um = canal.registrar(marca, Meio::Voz, "um".into(), dados());
+    canal.corrigir(um, marca, Meio::Voz, "dois".into(), dados());
+    drop(canal);
+    mexer(&pasta, "UPDATE interacoes SET passos = 'x'");
+    let canal = CanalDaPessoa::abrir(&pasta.0).unwrap();
+    assert_eq!(canal.ler().unwrap().ilegiveis, 2);
+    assert!(pedidos(&canal).is_empty());
+}
+
+/// Nada entra nem vence até a pessoa responder de novo.
+#[test]
+fn ajustes_estragados_nao_valem_como_resposta() {
+    for troca in [
+        "DELETE FROM ajustes",
+        "UPDATE ajustes SET prazo_em_dias = -1",
+        "UPDATE ajustes SET prazo_em_dias = 65536",
+        "UPDATE ajustes SET prazo_em_dias = 1.5",
+        "UPDATE ajustes SET prazo_em_dias = NULL",
+        "UPDATE ajustes SET respondeu = 7",
+        "UPDATE ajustes SET respondeu = 1.0",
+        "UPDATE ajustes SET respondeu = '1'",
+        "UPDATE ajustes SET pausado = 0.0",
+        "UPDATE ajustes SET pausado = '0'",
+        "UPDATE ajustes SET respondeu = 'x'",
+        "UPDATE ajustes SET pausado = 7",
+        "UPDATE ajustes SET pausado = NULL",
+        "INSERT INTO ajustes (rowid, pausado, prazo_em_dias, respondeu) VALUES (0, 0, 1, 1)",
+        "INSERT INTO ajustes (pausado, prazo_em_dias, respondeu) VALUES ('x', 'x', 'x')",
+    ] {
+        let pasta = Pasta::nova();
         let canal = pasta.abrir();
-        assert!(canal.listar().is_err(), "{troca}");
-        assert!(canal.exportar().is_err(), "{troca}");
+        canal.definir_prazo(365, vec![]).unwrap();
+        let velha = Dados {
+            quando: SystemTime::now() - Duration::from_secs(200 * 24 * 60 * 60),
+            ..dados()
+        };
+        canal.registrar(canal.marcar(), Meio::Voz, "antes".into(), velha);
+        canal.pausar().unwrap();
+        drop(canal);
+        mexer(&pasta, troca);
+
+        let canal = CanalDaPessoa::abrir(&pasta.0).unwrap();
+        canal.registrar(canal.marcar(), Meio::Voz, "sem o sim".into(), dados());
+        let lido = canal.ler().unwrap();
+        let (ajustes, pedidos) = (lido.ajustes, pedidos(&canal));
+        assert!(!ajustes.respondeu && !ajustes.pausado, "{troca}");
+        assert_eq!((ajustes.prazo_em_dias, lido.ilegiveis), (90, 0), "{troca}");
+        assert_eq!(pedidos, ["antes"], "{troca}");
+        assert!(canal.exportar().is_ok(), "{troca}");
+        canal.responder(false).unwrap();
+        drop(canal);
+        let canal = CanalDaPessoa::abrir(&pasta.0).unwrap();
+        assert!(canal.ajustes().unwrap().pausado, "{troca}");
+    }
+}
+
+#[test]
+fn arquivo_bom_nao_muda_ao_abrir() {
+    let pasta = Pasta::nova();
+    let canal = pasta.abrir();
+    let marca = canal.marcar();
+    let um = canal.registrar(marca, Meio::Voz, "um".into(), dados());
+    canal.corrigir(um, marca, Meio::Texto, "dois".into(), dados());
+    canal.pausar().unwrap();
+    let antes = serde_json::to_value(canal.ler().unwrap()).unwrap();
+    drop(canal);
+    let canal = CanalDaPessoa::abrir(&pasta.0).unwrap();
+    assert_eq!(serde_json::to_value(canal.ler().unwrap()).unwrap(), antes);
+}
+
+/// O maior número que fica ainda deixa a numeração seguir.
+#[test]
+fn numero_no_teto_nao_trava_os_seguintes() {
+    let (pasta, mut canal) = com_uma_estragada("id = 1 << 53");
+    for pedido in ["um", "dois"] {
+        canal.registrar(canal.marcar(), Meio::Voz, pedido.into(), dados());
+        drop(canal);
+        canal = CanalDaPessoa::abrir(&pasta.0).unwrap();
+    }
+    assert_eq!(canal.ler().unwrap().ilegiveis, 0);
+    let esperados = ["girassol", "dois", "um", "depois", "antes"];
+    assert_eq!(pedidos(&canal), esperados);
+}
+
+/// Ela não pode se ligar a um pedido futuro que receba o número.
+#[test]
+fn correcao_de_um_pedido_que_nao_existe_perde_a_ligacao() {
+    for troca in ["corrige = -1", "corrige = 777"] {
+        let (_pasta, canal) = com_uma_estragada(troca);
+        let lido = canal.ler().unwrap();
+        assert_eq!((lido.interacoes.len(), lido.ilegiveis), (3, 0));
+        assert!(lido.interacoes[1].corrige.is_none(), "{troca}");
+        assert_eq!(lido.interacoes[0].corrige, Some(Id(2)));
+    }
+}
+
+/// O conserto é recusado, mas tudo dá para ler.
+#[test]
+fn sem_conseguir_consertar_o_que_se_le_continua_aberto() {
+    let (_pasta, canal) = com_uma_estragada(
+        "corrige = 777; CREATE TRIGGER t BEFORE UPDATE ON interacoes
+            BEGIN SELECT RAISE(ABORT, 't'); END; SELECT 1 FROM interacoes",
+    );
+    assert_eq!(canal.ler().unwrap().interacoes.len(), 3);
+    apagar_tudo(&canal).unwrap();
+}
+
+/// Em alguns estragos no índice, a conferência do SQLite devolve erro em vez de dizer o problema.
+#[test]
+fn indice_que_nem_se_confere_nao_impede_abrir() {
+    let mut falharam = 0;
+    for byte in 1..=7 {
+        for bit in 0..8 {
+            let pasta = Pasta::nova();
+            let canal = pasta.abrir();
+            canal.registrar(canal.marcar(), Meio::Voz, "nova".into(), dados());
+            drop(canal);
+            let total = "INSERT INTO totais VALUES ('2026-08', 'voz', 'parado', 5, 5, 5, 5, 0)";
+            mexer(&pasta, total);
+            let direto = Connection::open(pasta.arquivo()).unwrap();
+            let raiz = "SELECT rootpage FROM sqlite_schema WHERE name = 'totais_chave'";
+            let raiz: u32 = direto.query_row(raiz, [], |linha| linha.get(0)).unwrap();
+            let raiz = raiz as usize;
+            drop(direto);
+            // O cabeçalho da única entrada do índice fica logo antes do texto dela.
+            let mut bytes = fs::read(pasta.arquivo()).unwrap();
+            let pagina = &mut bytes[(raiz - 1) * 4096..raiz * 4096];
+            let chave = b"2026-08vozparado";
+            let texto = pagina.windows(chave.len()).position(|parte| parte == chave);
+            pagina[texto.unwrap() - byte] ^= 1 << bit;
+            fs::write(pasta.arquivo(), bytes).unwrap();
+            let direto = Connection::open(pasta.arquivo()).unwrap();
+            let conferir = "SELECT integrity_check FROM pragma_integrity_check(1)";
+            let conferido = direto.query_row(conferir, [], |linha| linha.get::<_, String>(0));
+            falharam += u32::from(conferido.is_err());
+            drop(direto);
+            // A página do índice deixou de ser uma página: nem apagá-lo o SQLite consegue.
+            if conferido.is_ok_and(|texto| texto.contains("Tree")) {
+                continue;
+            }
+
+            let canal = CanalDaPessoa::abrir(&pasta.0).unwrap();
+            let lido = canal.ler().unwrap();
+            assert_eq!((lido.totais.len(), lido.ilegiveis), (1, 0), "{byte} {bit}");
+            apagar_tudo(&canal).unwrap();
+        }
+    }
+    assert!(falharam > 0, "nenhum caso chegou à conferência que falha");
+}
+
+/// Um sim estragado não pode valer só porque o conserto falhou.
+#[test]
+fn ajustes_estragados_sem_conserto_nao_abrem() {
+    let pasta = Pasta::nova();
+    drop(pasta.abrir());
+    mexer(
+        &pasta,
+        "UPDATE ajustes SET respondeu = 7; CREATE TRIGGER t BEFORE DELETE ON ajustes
+            BEGIN SELECT RAISE(ABORT, 't'); END;",
+    );
+    let aberto = CanalDaPessoa::abrir(&pasta.0);
+    assert!(matches!(aberto, Err(Erro::Banco(_))));
+}
+
+/// Troca uma letra nos bytes do arquivo, uma ocorrência por vez: na tabela ou no índice.
+#[test]
+fn uma_letra_trocada_nos_bytes_nao_trava_nenhuma_ordem() {
+    let achar = |bytes: &[u8], de: &str| -> Vec<usize> {
+        let janelas = bytes.windows(de.len()).enumerate();
+        let iguais = janelas.filter(|(_, parte)| *parte == de.as_bytes());
+        iguais.map(|(lugar, _)| lugar).collect()
+    };
+    for (de, por) in [
+        ("2026-08vozparado", "2026-08vozparadp"),
+        ("2026-08vozparado", "2026-08voxparado"),
+        ("2026-08vozparado", "2026/08vozparado"),
+        // Fica com a mesma chave do outro total.
+        ("2026-08vozparado", "2026-09vozparado"),
+        ("2026-09vozparado", "2026-08vozparado"),
+    ] {
+        let mut sumiu = [0; 2];
+        for vez in 0..2 {
+            let pasta = Pasta::nova();
+            let canal = pasta.abrir();
+            canal.registrar(canal.marcar(), Meio::Voz, "nova".into(), dados());
+            drop(canal);
+            mexer(
+                &pasta,
+                "INSERT INTO totais VALUES ('2026-08', 'voz', 'parado', 5, 5, 5, 5, 0),
+                    ('2026-09', 'voz', 'parado', 7, 7, 7, 7, 0),
+                    ('2026-08', 'texto', 'parado', 1, 1, 1, 1, 0),
+                    ('2026-08', 'voz', 'concluido', 1, 1, 1, 1, 0)",
+            );
+            let mut bytes = fs::read(pasta.arquivo()).unwrap();
+            let lugares = achar(&bytes, de);
+            assert_eq!(lugares.len(), 2, "uma na tabela e outra no índice");
+            bytes[lugares[vez]..][..por.len()].copy_from_slice(por.as_bytes());
+            fs::write(pasta.arquivo(), bytes).unwrap();
+
+            let canal = CanalDaPessoa::abrir(&pasta.0).unwrap();
+            let lido = canal.ler().unwrap();
+            assert_eq!(pedidos(&canal), ["nova"], "{por} {vez}");
+            sumiu[vez] = lido.ilegiveis;
+            assert_eq!(lido.totais.len() as u64 + sumiu[vez], 4, "{por} {vez}");
+            // De dois com a mesma chave, fica o primeiro.
+            if sumiu[vez] == 1 && por.ends_with("vozparado") && !por.contains('/') {
+                assert!(lido.totais.iter().any(|total| total.quantidade == 5));
+            }
+            assert!(canal.exportar().is_ok());
+            canal.definir_prazo(30, vec![]).unwrap();
+            apagar_tudo(&canal).unwrap();
+            let lido = canal.ler().unwrap();
+            assert_eq!(
+                (lido.totais.len(), lido.ilegiveis, canal.falhas()),
+                (0, 0, 0)
+            );
+        }
+        // Só no índice, os dois totais continuam bons.
+        sumiu.sort_unstable();
+        assert_eq!(sumiu, [0, 1], "{por}");
+    }
+}
+
+/// Sem a numeração do SQLite, a seguinte ainda não bate nas que existem.
+#[test]
+fn numeracao_perdida_nao_perde_pedido() {
+    for troca in [
+        "DELETE FROM sqlite_sequence",
+        "UPDATE sqlite_sequence SET seq = 9223372036854775807",
+        "UPDATE sqlite_sequence SET seq = 'x'",
+        "UPDATE sqlite_sequence SET seq = 2.5",
+    ] {
+        let pasta = Pasta::nova();
+        let canal = pasta.abrir();
+        canal.registrar(canal.marcar(), Meio::Voz, "um".into(), dados());
+        canal.registrar(canal.marcar(), Meio::Voz, "dois".into(), dados());
+        drop(canal);
+        mexer(&pasta, troca);
+        let canal = CanalDaPessoa::abrir(&pasta.0).unwrap();
+        canal.registrar(canal.marcar(), Meio::Voz, "três".into(), dados());
+        assert_eq!(pedidos(&canal), ["três", "dois", "um"], "{troca}");
+        assert_eq!(canal.falhas(), 0, "{troca}");
     }
 }
 

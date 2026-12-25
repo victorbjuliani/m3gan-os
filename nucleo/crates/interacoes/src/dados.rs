@@ -187,6 +187,9 @@ pub struct Registro {
     /// O que sobrou das interações vencidas, por mês, origem e resultado.
     pub totais: Vec<Total>,
     pub ajustes: Ajustes,
+    /// Quantas interações e totais do arquivo não deu para ler. Ficam guardados à parte e somem quando
+    /// passa o prazo desde que foram achados, ou com [`crate::CanalDaPessoa::apagar_tudo`].
+    pub ilegiveis: u64,
 }
 
 pub(crate) fn em_ms(duracao: Duration) -> i64 {

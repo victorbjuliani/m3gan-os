@@ -1,9 +1,10 @@
+use std::fs;
 use std::process::Command;
 use std::time::{Duration, Instant, SystemTime};
 
 use rusqlite::Connection;
 
-use super::registro::{Pasta, apagar_tudo, dados, encher, pedidos};
+use super::registro::{Pasta, apagar_tudo, dados, encher, mexer, pedidos};
 use crate::banco::migrar;
 use crate::canal::INTERVALO;
 use crate::dados::desde_1970;
@@ -230,6 +231,11 @@ fn totais_da_segunda_versao_dizem_quantos_ficaram_sem_custo_quando_da_para_saber
     canal.registrar(canal.marcar(), Meio::Texto, "b".into(), dados);
     let depois = [(5, Some(431), None), (4, Some(420), Some(3)), gratis];
     assert_eq!(contar(), depois);
+    drop(canal);
+    let direto = Connection::open(pasta.arquivo()).unwrap();
+    let sql = "SELECT count(*) FROM sqlite_schema WHERE name = 'antigos'";
+    let sobrou: i64 = direto.query_row(sql, [], |linha| linha.get(0)).unwrap();
+    assert_eq!(sobrou, 0);
 }
 
 #[test]
@@ -475,19 +481,122 @@ fn commit_recusado_ao_definir_o_prazo_mantem_o_anterior() {
 }
 
 #[test]
-fn total_que_nao_da_para_ler_e_erro_na_lista_e_na_exportacao() {
+fn total_estragado_nao_esconde_o_resto_nem_volta_a_valer() {
+    for troca in [
+        "resultado = 'outro'",
+        "origem = 'outra'",
+        "quantidade = -1",
+        "quantidade = 0",
+        "quantidade = 9223372036854775807",
+        "passos = -1",
+        "passos = 'x'",
+        "duracao_em_ms = -1",
+        "custo_em_microdolares = -1",
+        "custo_em_microdolares = 9223372036854775807",
+        "sem_custo = -1",
+        "sem_custo = 9223372036854775807",
+        "mes = 'Contrato da Marina'",
+        "mes = ''",
+        "mes = '2026-13'",
+        "mes = '2026-00'",
+        "mes = '2026/12'",
+        "mes = '202a-12'",
+    ] {
+        let pasta = Pasta::nova();
+        let canal = pasta.abrir();
+        canal.registrar(canal.marcar(), Meio::Voz, "velha".into(), dados_de(91));
+        canal.registrar(canal.marcar(), Meio::Texto, "velha".into(), dados_de(91));
+        canal.registrar(canal.marcar(), Meio::Voz, "nova".into(), dados());
+        drop(canal);
+        mexer(
+            &pasta,
+            &format!("UPDATE totais SET {troca} WHERE origem = 'voz'"),
+        );
+        let canal = CanalDaPessoa::abrir(&pasta.0).unwrap();
+        let lido = canal.ler().unwrap();
+        assert_eq!((lido.totais.len(), lido.ilegiveis), (1, 1), "{troca}");
+        assert_eq!(lido.totais[0].origem, Origem::Texto);
+        assert_eq!(pedidos(&canal), ["nova"]);
+
+        // O total novo do mesmo mês começa do zero, sem herdar o número estragado, e é um só.
+        for _ in 0..2 {
+            canal.registrar(canal.marcar(), Meio::Voz, "velha".into(), dados_de(91));
+            canal.ler().unwrap();
+        }
+        let lido = canal.ler().unwrap();
+        let da_voz = lido.totais.iter().find(|total| total.origem == Origem::Voz);
+        assert_eq!(
+            da_voz.map(|total| (total.quantidade, total.passos)),
+            Some((2, 6))
+        );
+        assert_eq!(lido.totais.len(), 2);
+        assert_eq!((lido.ilegiveis, canal.falhas()), (1, 0), "{troca}");
+        apagar_tudo(&canal).unwrap();
+        let lido = canal.ler().unwrap();
+        assert_eq!((lido.totais.len(), lido.ilegiveis), (0, 0), "{troca}");
+    }
+}
+
+/// O prazo da linha estragada conta de quando ela foi achada. A data dela pode ser o que não se lê.
+#[test]
+fn linha_estragada_sai_com_o_prazo_sem_entrar_na_soma() {
     let pasta = Pasta::nova();
     let canal = pasta.abrir();
-    canal.registrar(canal.marcar(), Meio::Voz, "velha".into(), dados_de(91));
-    assert_eq!(canal.totais().unwrap().len(), 1);
+    for pedido in ["velha", "girassol"] {
+        canal.registrar(canal.marcar(), Meio::Voz, pedido.into(), dados_de(10));
+    }
     drop(canal);
-    let direto = Connection::open(pasta.arquivo()).unwrap();
-    let sql = "UPDATE totais SET resultado = 'outro'";
-    direto.execute(sql, []).unwrap();
-    drop(direto);
-    let canal = pasta.abrir();
-    assert!(canal.totais().is_err());
-    assert!(canal.exportar().is_err());
+    mexer(&pasta, "UPDATE interacoes SET quando = -1 WHERE id = 2");
+    let canal = CanalDaPessoa::abrir(&pasta.0).unwrap();
+    // A pessoa só viu uma.
+    assert!(matches!(canal.definir_prazo(5, vec![]), Err(Erro::Mudou)));
+    canal.definir_prazo(5, vec![Id(1)]).unwrap();
+    let lido = canal.ler().unwrap();
+    assert_eq!((lido.interacoes.len(), lido.ilegiveis), (0, 1));
+    assert_eq!((lido.totais[0].quantidade, lido.totais[0].passos), (1, 3));
+
+    for (dias, sobram) in [(4, 1), (5, 0)] {
+        let feito = canal.porta.pedir(move |banco| {
+            let achada = desde_1970(SystemTime::now() - DIA * dias);
+            let sql = "UPDATE estranhas SET achada_em = ?1";
+            Ok(banco.conexao.execute(sql, [achada])?)
+        });
+        feito.unwrap();
+        assert_eq!(canal.ler().unwrap().ilegiveis, sobram, "{dias}");
+    }
+    assert!(!pasta.contem("girassol"));
+    assert_eq!(canal.totais().unwrap().len(), 1);
+}
+
+/// Achada no futuro ou sem hora, ela nunca sairia com o prazo.
+#[test]
+fn hora_estragada_da_linha_separada_volta_para_agora() {
+    let dia = 86_400_000;
+    let ha_tres_dias = format!("unixepoch() * 1000 - 3 * {dia}");
+    for (hora, dias) in [("1 << 62", 0), ("'x'", 0), ("NULL", 0), (&ha_tres_dias, 3)] {
+        let pasta = Pasta::nova();
+        let canal = pasta.abrir();
+        canal.registrar(canal.marcar(), Meio::Voz, "girassol".into(), dados());
+        drop(canal);
+        mexer(&pasta, "UPDATE interacoes SET passos = -1");
+        drop(CanalDaPessoa::abrir(&pasta.0).unwrap());
+        mexer(&pasta, &format!("UPDATE estranhas SET achada_em = {hora}"));
+        // Com a linha recusando a troca, ele abre do mesmo jeito.
+        if dias == 0 {
+            let outra = Pasta::nova();
+            fs::copy(pasta.arquivo(), outra.arquivo()).unwrap();
+            mexer(&outra, "UPDATE estranhas SET linha = x'ff'");
+            assert!(CanalDaPessoa::abrir(&outra.0).is_ok(), "{hora}");
+        }
+        let canal = CanalDaPessoa::abrir(&pasta.0).unwrap();
+        let feito = canal.porta.pedir(|banco| {
+            let sql = "SELECT achada_em FROM estranhas";
+            Ok(banco.conexao.query_row(sql, [], |linha| linha.get(0))?)
+        });
+        let achada: i64 = feito.unwrap();
+        let faz = desde_1970(SystemTime::now()) - achada;
+        assert!((0..60_000).contains(&(faz - dias * dia)), "{hora} {faz}");
+    }
 }
 
 #[test]
