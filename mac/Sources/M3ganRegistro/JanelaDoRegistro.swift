@@ -1,0 +1,195 @@
+import Foundation
+
+/// O que a janela do registro mostra e o que cada botão faz. Quem desenha só lê e chama.
+@MainActor
+public final class JanelaDoRegistro {
+    public enum Tela: Sendable { case abrindo, semAcesso, versaoMaisNova, aberta }
+
+    /// O que espera a resposta da pessoa. Só `responde` faz o que ela pergunta.
+    public enum Pergunta: Equatable, Sendable {
+        case primeiraVez, apagar(Int64), apagarTudo, exportar, prazo(Int)
+    }
+
+    public struct Aviso: Equatable, Sendable {
+        public let texto: String
+        public let falhou: Bool
+    }
+
+    public private(set) var tela = Tela.abrindo { didSet { aoMudar?() } }
+    public private(set) var registro = Registro(
+        pedidos: [], totais: [], pausado: false, prazo: 90, respondeu: false, falhas: 0)
+    public private(set) var pergunta: Pergunta? { didSet { aoMudar?() } }
+    public private(set) var aviso: Aviso? { didSet { aoMudar?() } }
+    /// O pedido com os detalhes à vista.
+    public private(set) var aberto: Int64? { didSet { aoMudar?() } }
+    /// Uma ação espera o disco. Até ela acabar, nenhuma outra começa.
+    public private(set) var ocupada = false { didSet { aoMudar?() } }
+    public var busca = "" {
+        didSet { if busca != oldValue { (aberto, aviso) = (nil, nil) } }
+    }
+    public var aoMudar: (() -> Void)?
+
+    let agora: () -> Date
+    private let guarda: any GuardaDoRegistro
+    /// Quantos pedidos a pergunta disse que somem.
+    private(set) var somem = 0
+
+    public init(guarda: any GuardaDoRegistro, agora: @escaping () -> Date = Date.init) {
+        (self.guarda, self.agora) = (guarda, agora)
+    }
+
+    /// Ao abrir a janela, ao voltar para ela e no "Tentar de novo". Não mexe numa pergunta aberta.
+    public func atualiza() async {
+        guard pergunta == nil || pergunta == .primeiraVez else { return }
+        await ocupa { _ = await self.le() }
+    }
+
+    public func abre(_ id: Int64) {
+        (aberto, aviso) = (aberto == id ? nil : id, nil)
+    }
+
+    public func pede(_ nova: Pergunta) async {
+        guard pergunta == nil else { return }
+        aviso = nil
+        await ocupa {
+            guard await self.le(), self.pergunta == nil else { return }
+            self.somem = self.quantos(nova)
+            switch nova {
+            // Sem pedido vencido, mudar o prazo não apaga nada, e não há o que perguntar.
+            case .prazo(let dias) where self.somem == 0: await self.muda(para: dias)
+            case .apagar where self.somem == 0:
+                self.aviso = Aviso(texto: Textos.jaNaoEstava, falhou: false)
+            default: self.pergunta = nova
+            }
+        }
+    }
+
+    /// O não de qualquer pergunta. Na primeira vez, "Não guardar" também é uma resposta.
+    public func desiste() async {
+        guard pergunta == .primeiraVez else { return pergunta = nil }
+        await ocupa { await self.responde(guardar: false) }
+    }
+
+    /// O sim. Devolve o texto da cópia quando a pergunta era exportar.
+    @discardableResult
+    public func confirma() async -> String? {
+        guard let pergunta else { return nil }
+        var copia: String?
+        await ocupa {
+            if pergunta == .primeiraVez { return await self.responde(guardar: true) }
+            let ditos = self.somem
+            guard await self.le() else { return self.pergunta = nil }
+            // Um não que chegou durante a leitura ainda vale.
+            guard self.pergunta == pergunta else { return }
+            self.somem = self.quantos(pergunta)
+            if case .apagar = pergunta, self.somem == 0 {
+                self.pergunta = nil
+                return self.aviso = Aviso(texto: Textos.jaNaoEstava, falhou: false)
+            }
+            // O número mudou desde a pergunta: ela volta com o novo, e nada é apagado.
+            guard self.somem == ditos else { return }
+            self.pergunta = nil
+            copia = await self.faz(pergunta)
+        }
+        return copia
+    }
+
+    public func pausa() async {
+        await controla(certo: nil, errado: Textos.pausaSoNaMemoria) { try await $0.pausar() }
+    }
+
+    public func voltaAGuardar() async {
+        await controla(certo: Textos.voltou, errado: Textos.naoVoltou) {
+            try await $0.voltarAGuardar()
+        }
+    }
+
+    /// O que aconteceu com o arquivo da cópia, que quem salva é a janela.
+    public func salvou(_ arquivo: String?) {
+        aviso = arquivo.map { Aviso(texto: Textos.copia(salvaEm: $0), falhou: false) }
+            ?? Aviso(texto: Textos.naoExportou, falhou: true)
+    }
+
+    /// Vale a conta do registro: o pedido vence no instante em que completa o prazo.
+    func vencidos(em dias: Int) -> Int {
+        let limite = agora().addingTimeInterval(-86400 * Double(dias))
+        return registro.pedidos.filter { $0.quando <= limite }.count
+    }
+
+    private func quantos(_ pergunta: Pergunta) -> Int {
+        switch pergunta {
+        case .apagar(let id): registro.pedidos.filter { $0.id == id }.count
+        case .prazo(let dias): vencidos(em: dias)
+        case .apagarTudo, .exportar: registro.pedidos.count
+        case .primeiraVez: 0
+        }
+    }
+
+    private func faz(_ pergunta: Pergunta) async -> String? {
+        switch pergunta {
+        case .apagar(let id):
+            aberto = nil
+            await tenta(certo: Textos.apagouUm, errado: Textos.naoApagouUm) {
+                try await $0.apagar(id)
+            }
+        case .apagarTudo:
+            (aberto, busca) = (nil, "")
+            await tenta(certo: Textos.apagouTudo, errado: Textos.naoApagouTudo) {
+                try await $0.apagarTudo()
+            }
+        case .prazo(let dias): await muda(para: dias)
+        case .exportar:
+            do { return try await guarda.exportar() } catch { salvou(nil) }
+        case .primeiraVez: break
+        }
+        return nil
+    }
+
+    private func muda(para dias: Int) async {
+        await tenta(certo: Textos.mudou(oPrazoPara: dias), errado: Textos.naoMudouOPrazo) {
+            try await $0.mudarPrazo(dias: dias)
+        }
+    }
+
+    private func responde(guardar: Bool) async {
+        await tenta(certo: nil, errado: Textos.naoGravouAResposta) {
+            try await $0.responder(guardar: guardar)
+        }
+    }
+
+    private func controla(
+        certo: String?, errado: String, _ acao: @Sendable (any GuardaDoRegistro) async throws -> Void
+    ) async {
+        guard tela == .aberta, pergunta == nil else { return }
+        await ocupa { await self.tenta(certo: certo, errado: errado, acao) }
+    }
+
+    /// Faz e lê de novo, para a janela mostrar o que ficou no arquivo, e não o que ela pediu.
+    private func tenta(
+        certo: String?, errado: String, _ acao: @Sendable (any GuardaDoRegistro) async throws -> Void
+    ) async {
+        var novo = certo.map { Aviso(texto: $0, falhou: false) }
+        do { try await acao(guarda) } catch { novo = Aviso(texto: errado, falhou: true) }
+        _ = await le()
+        aviso = novo
+    }
+
+    private func le() async -> Bool {
+        do {
+            registro = try await guarda.ler()
+            pergunta = registro.respondeu ? (pergunta == .primeiraVez ? nil : pergunta) : .primeiraVez
+            tela = .aberta
+            return true
+        } catch {
+            tela = error is VersaoMaisNova ? .versaoMaisNova : .semAcesso
+            return false
+        }
+    }
+
+    private func ocupa(_ trabalho: () async -> Void) async {
+        guard !ocupada else { return }
+        ocupada = true
+        await trabalho()
+        ocupada = false
+    }
+}

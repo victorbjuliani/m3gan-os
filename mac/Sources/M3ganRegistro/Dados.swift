@@ -1,0 +1,91 @@
+import Foundation
+
+/// Um pedido guardado, já com a marca no lugar de senha, código e número de cartão.
+public struct Pedido: Equatable, Identifiable, Sendable {
+    public enum Origem: Sendable { case voz, texto, outroPrograma }
+    public enum Resultado: Sendable { case concluido, semConfirmacao, parado, recusado, travou }
+    public enum Nota: Sendable { case boa, ruim }
+
+    public let id: Int64
+    public var quando: Date
+    public var origem: Origem
+    public var texto: String
+    /// O nome que o macOS mostra ou, sem o app instalado, o identificador.
+    public var apps: [String]
+    public var passos: Int
+    public var resultado: Resultado
+    public var duracao: TimeInterval
+    /// Em milionésimos de dólar. `nil` quando não se sabe.
+    public var custo: Int?
+    public var leuDeFora: Bool
+    public var corrige: Int64?
+    public var nota: Nota?
+    public var trabalho: String?
+
+    public init(
+        id: Int64, quando: Date, origem: Origem, texto: String, apps: [String], passos: Int,
+        resultado: Resultado, duracao: TimeInterval, custo: Int?, leuDeFora: Bool,
+        corrige: Int64? = nil, nota: Nota? = nil, trabalho: String? = nil
+    ) {
+        (self.id, self.quando, self.origem, self.texto) = (id, quando, origem, texto)
+        (self.apps, self.passos, self.resultado) = (apps, passos, resultado)
+        (self.duracao, self.custo, self.leuDeFora) = (duracao, custo, leuDeFora)
+        (self.corrige, self.nota, self.trabalho) = (corrige, nota, trabalho)
+    }
+}
+
+/// O que sobra dos pedidos vencidos de um mês. O registro guarda um por origem e resultado.
+public struct Total: Equatable, Sendable {
+    /// `AAAA-MM`.
+    public var mes: String
+    public var pedidos: Int
+    public var passos: Int
+    public var duracao: TimeInterval
+    public var custo: Int?
+
+    public init(mes: String, pedidos: Int, passos: Int, duracao: TimeInterval, custo: Int?) {
+        (self.mes, self.pedidos, self.passos) = (mes, pedidos, passos)
+        (self.duracao, self.custo) = (duracao, custo)
+    }
+}
+
+/// Tudo o que está guardado, lido de uma vez.
+public struct Registro: Equatable, Sendable {
+    public var pedidos: [Pedido]
+    public var totais: [Total]
+    public var pausado: Bool
+    /// Em dias.
+    public var prazo: Int
+    /// Falso até a pessoa dizer, na primeira vez, se quer guardar os pedidos.
+    public var respondeu: Bool
+    /// Quantas gravações falharam desde que o app abriu.
+    public var falhas: Int
+
+    public init(
+        pedidos: [Pedido], totais: [Total], pausado: Bool, prazo: Int, respondeu: Bool, falhas: Int
+    ) {
+        (self.pedidos, self.totais, self.pausado) = (pedidos, totais, pausado)
+        (self.prazo, self.respondeu, self.falhas) = (prazo, respondeu, falhas)
+    }
+}
+
+public struct VersaoMaisNova: Error {
+    public init() {}
+}
+
+/// Quem fala com o disco. Toda função espera a gravação e lança erro se ela falhar. `ler` lança
+/// `VersaoMaisNova` se o arquivo for de um app mais novo.
+public protocol GuardaDoRegistro: Sendable {
+    func ler() async throws -> Registro
+    /// A resposta da primeira vez. Antes dela, nenhum pedido é guardado.
+    func responder(guardar: Bool) async throws
+    /// Apagar um pedido que já não existe não é erro.
+    func apagar(_ id: Int64) async throws
+    func apagarTudo() async throws
+    /// O registro inteiro, em JSON.
+    func exportar() async throws -> String
+    func pausar() async throws
+    func voltarAGuardar() async throws
+    /// Os pedidos vencidos com o prazo novo são apagados na hora.
+    func mudarPrazo(dias: Int) async throws
+}

@@ -9,6 +9,7 @@ let package = Package(
     products: [
         .library(name: "M3ganNucleo", targets: ["M3ganNucleo"]),
         .library(name: "M3ganApps", targets: ["M3ganApps"]),
+        .library(name: "M3ganRegistro", targets: ["M3ganRegistro"]),
         .library(name: "M3ganPresenca", targets: ["M3ganPresenca"]),
     ],
     targets: [
@@ -30,6 +31,9 @@ let package = Package(
         .testTarget(name: "M3ganNucleoTests", dependencies: ["M3ganNucleo"]),
         .target(name: "M3ganApps"),
         .testTarget(name: "M3ganAppsTests", dependencies: ["M3ganApps"]),
+        // O que a janela do registro mostra e faz, sem tela.
+        .target(name: "M3ganRegistro"),
+        .testTarget(name: "M3ganRegistroTests", dependencies: ["M3ganRegistro"]),
         // Pose, cores e contas de lugar, sem tela, para testar também no Linux.
         .target(name: "M3ganPresenca", dependencies: ["M3ganNucleo"]),
         .testTarget(name: "M3ganPresencaTests", dependencies: ["M3ganPresenca"]),
