@@ -14,7 +14,7 @@ use std::ops::Range;
 use interacoes::{
     cita_segredo, fala_de_frase, fala_de_segredo, formatos, rotula_segredo, segredos, trocar,
 };
-use plano::{Decisor, Elemento, Proposta, Risco, SemAvaliacao};
+use plano::{AppAberto, Decisor, Elemento, Proposta, Risco, SemAvaliacao};
 use risco::Regras;
 
 use crate::tarefa::Tela;
@@ -64,11 +64,15 @@ pub(crate) struct Mascara {
     numeros: HashMap<u64, usize>,
     /// O app, a identidade dele e o título de cada janela que já falou de segredo nesta tarefa.
     ligadas: HashSet<(String, String, String)>,
-    /// Se a regra já valeu em alguma leitura desta tarefa.
-    ja_escondeu: bool,
 }
 
 impl Mascara {
+    /// O resumo do título como foi lido. A mesma janela pode sair daqui com outro título. O app é
+    /// comparado à parte.
+    pub fn titulo(&self, lida: &Tela) -> u64 {
+        self.resumo.hash_one(&lida.janela)
+    }
+
     /// Vazio se o pedido não pode ir. "Revisa o código da PR" vai: numa tela, ficaria a dúvida.
     pub fn pedido(&mut self, pedido: &str) -> Option<String> {
         fora_da_tela();
@@ -80,14 +84,9 @@ impl Mascara {
 
     /// O que vai ao modelo e o que dizer à pessoa sobre o que não foi lido. Se nada pode ir, a
     /// falha diz por quê.
-    ///
-    /// `somem` traz, para cada passo do plano, o texto que ele espera ver sumir. Se um deles ainda
-    /// está na janela e foi escondido aqui, ele continua no texto que vai: sem isso, o passo valeria
-    /// como feito. Quem o escreveu foi o modelo, então nada de novo sai do Mac.
     pub fn tela(
         &mut self,
         lida: Tela,
-        somem: &[Option<String>],
     ) -> Result<(plano::Tela, Option<&'static str>), &'static str> {
         fora_da_tela();
         let app = lida.app.to_lowercase();
@@ -134,7 +133,6 @@ impl Mascara {
         let grande = conteudo > TETO;
         // Só vale nesta leitura. A seguinte, inteira, volta a mostrar o texto.
         let sem_texto = grande || lida.incompleta;
-        let lidas = frases(&elementos, &textos.join("\n"));
 
         let mut falam = vec![false; textos.len()];
         falam[0] = titulo_fala;
@@ -203,7 +201,6 @@ impl Mascara {
             let (com_nome, rotulo) = (com_nome(um), com_conteudo(um));
             // O conteúdo dele não vai em janela nenhuma. Um botão "Copiar código" continua achável.
             let segredo = !com_nome && rotulado(um);
-            self.ja_escondeu |= segredo && !um.nome.trim().is_empty();
             let mut ver = |campo: &mut String, vai: bool, segredo: bool| {
                 *campo = match parte {
                     Some(parte) if !vai => {
@@ -223,10 +220,7 @@ impl Mascara {
         for (parte, texto) in textos.iter_mut().enumerate() {
             *texto = if sem_texto || falam[parte] {
                 escondeu[parte] |= !texto.trim().is_empty();
-                // Um relógio que anda não faz a pessoa confirmar de novo.
-                let palavras = texto.split_whitespace();
-                let hora = |uma| if tem_hora(uma) { "0:00" } else { uma };
-                self.tudo(&palavras.map(hora).collect::<Vec<_>>().join(" "))
+                self.tudo(texto)
             } else {
                 let linhas = texto.split_inclusive('\n');
                 let linhas = linhas.map(|linha| self.visivel(linha, false, &do_campo));
@@ -239,24 +233,12 @@ impl Mascara {
             _ if escondeu[0] => Some(JANELA),
             _ => escondeu.contains(&true).then_some(MENSAGEM),
         };
-        let a_vista = frases(&elementos, &textos.join("\n"));
-        // Com a regra ligada numa leitura e desligada na outra, o mesmo texto ganha outra marca. Na
-        // dúvida, o que o passo atual cita com uma marca continua na janela. O dos seguintes não
-        // entra na dúvida: ele faria valer um passo que espera algo aparecer.
-        self.ja_escondeu |= sem_texto || falam.contains(&true);
-        let ficam = somem.iter().enumerate().filter_map(|(passo, um)| {
-            let duvida = passo == 0 && self.ja_escondeu;
-            let um = um.as_ref()?;
-            // Numa leitura cortada, o que falta pode só não ter sido lido.
-            let cortado = passo == 0 && lida.incompleta;
-            (cortado || duvida && cita_marca(um) || mostra(&lidas, um)).then_some(um)
-        });
-        textos.extend(ficam.filter(|um| !mostra(&a_vista, um)).cloned());
         textos.retain(|texto| !texto.is_empty());
+        let janela = self.visivel(&lida.janela, sem_texto || falam[0], &do_campo);
         let tela = plano::Tela {
             app: lida.app,
             identidade: lida.identidade,
-            janela: self.visivel(&lida.janela, sem_texto || falam[0], &do_campo),
+            janela,
             elementos,
             texto: textos.join("\n"),
             incompleta: lida.incompleta,
@@ -298,6 +280,9 @@ impl Mascara {
     }
 
     fn marca(&mut self, segredo: &str) -> String {
+        // Um relógio que anda não muda a marca: pareceria um item novo, e a pessoa teria de
+        // confirmar de novo.
+        let segredo = &sem_hora(&segredo.split_whitespace().collect::<Vec<_>>().join(" "));
         let novo = self.numeros.len() + 1;
         let numero = self
             .numeros
@@ -307,10 +292,21 @@ impl Mascara {
     }
 }
 
-/// "00:59" ou "14:32:05", com ou sem pontuação.
-fn tem_hora(palavra: &str) -> bool {
-    let miolo = palavra.trim_matches(|letra: char| !letra.is_alphanumeric());
-    miolo.contains(':') && !miolo.contains(|letra: char| letra != ':' && !letra.is_ascii_digit())
+/// O texto com "0:00" no lugar de cada hora, também colada a outro texto, como em "0:45/3:00".
+fn sem_hora(texto: &str) -> String {
+    // Ir letra a letra pesa num texto enorme.
+    if !texto.contains(':') {
+        return texto.into();
+    }
+    let da_hora = |letra: char| letra.is_ascii_digit() || letra == ':';
+    let mut trocado = String::with_capacity(texto.len());
+    for trecho in texto.split_inclusive(|letra| !da_hora(letra)) {
+        let numero = trecho.trim_end_matches(|letra| !da_hora(letra));
+        let hora = numero.trim_matches(':').contains(':');
+        trocado.push_str(if hora { "0:00" } else { numero });
+        trocado.push_str(&trecho[numero.len()..]);
+    }
+    trocado
 }
 
 fn com_nome(um: &Elemento) -> bool {
@@ -395,28 +391,6 @@ fn palavras(texto: &str) -> impl Iterator<Item = Range<usize>> {
     })
 }
 
-/// As palavras, com um espaço em volta de cada uma, como a caixa `plano` as compara.
-fn junto(texto: &str) -> String {
-    let texto = texto.to_lowercase();
-    let palavras: Vec<_> = palavras(&texto).map(|onde| &texto[onde]).collect();
-    format!(" {} ", palavras.join(" "))
-}
-
-/// Cada item da tela, com as palavras na ordem em que a caixa `plano` as lê, e o texto dela.
-fn frases(elementos: &[Elemento], texto: &str) -> Vec<String> {
-    let de_um = |um: &Elemento| {
-        let detalhe = um.detalhe.as_deref().unwrap_or_default();
-        format!("{} | {} | {detalhe}", um.papel, um.nome)
-    };
-    let itens = elementos.iter().map(de_um);
-    itens.chain([texto.into()]).collect()
-}
-
-fn mostra(frases: &[String], alvo: &str) -> bool {
-    let alvo = junto(alvo);
-    frases.iter().any(|frase| junto(frase).contains(&alvo))
-}
-
 /// As palavras com algarismo ou símbolo, fora a pontuação das pontas, o hífen, a barra e o
 /// apóstrofo.
 fn com_jeito_de_senha(texto: &str) -> Vec<Range<usize>> {
@@ -430,53 +404,78 @@ fn com_jeito_de_senha(texto: &str) -> Vec<Range<usize>> {
     onde.collect()
 }
 
-/// Com os colchetes ou sem eles, como a caixa `plano` compara.
-fn cita_marca(texto: &str) -> bool {
-    let numero = |depois: &str| depois.starts_with(char::is_numeric);
-    tem_marca(texto) || junto(texto).split(" oculto").any(numero)
+/// O texto para a pessoa, que nunca vê uma marca. O original também não volta: a pergunta pode ser
+/// falada em voz alta.
+pub(crate) fn sem_marca(texto: &str) -> String {
+    let (mut limpo, mut resto) = (String::new(), texto);
+    while let Some(inicio) = resto.find('[') {
+        limpo.push_str(&resto[..inicio]);
+        resto = &resto[inicio..];
+        // O modelo pode trocar a caixa ou pôr um espaço, e a citação pode cortar a marca no meio.
+        let dentro = resto[1..].trim_start();
+        let iguais = dentro.chars().zip(MARCA[1..].chars());
+        let iguais = iguais.take_while(|(letra, da_marca)| letra.to_ascii_lowercase() == *da_marca);
+        let depois = &dentro[iguais.count()..];
+        if depois.len() + MARCA.len() == dentro.len() + 1 {
+            let numero = depois
+                .trim_start_matches(|letra: char| letra.is_whitespace() || letra.is_ascii_digit());
+            resto = numero.strip_prefix(']').unwrap_or(numero);
+        } else if depois.starts_with('…') {
+            resto = depois;
+        } else {
+            limpo.push('[');
+            resto = &resto[1..];
+            continue;
+        }
+        limpo.push_str("•••");
+    }
+    limpo + resto
 }
 
 pub(crate) fn tem_marca(texto: &str) -> bool {
-    texto.to_lowercase().contains(MARCA)
+    let texto = texto.to_lowercase();
+    let mut depois = texto.split('[').skip(1);
+    depois.any(|depois| depois.trim_start().starts_with(&MARCA[1..]))
 }
 
 /// As regras de risco leem o nome já escondido, sem a palavra que as faria perguntar. Por isso,
-/// mexer num item com algo escondido nunca é livre, nem num que só parece o do plano.
+/// mexer num item com algo escondido nunca é livre.
 #[derive(Default)]
 pub(crate) struct RegrasComMascara(Regras);
 
 impl Decisor for RegrasComMascara {
     fn avaliar(&self, proposta: &Proposta) -> Result<Risco, SemAvaliacao> {
-        let risco = self.0.avaliar(proposta)?;
-        let Some(item) = proposta.elemento else {
-            return Ok(risco);
-        };
-        let marcado = |um: &Elemento| {
-            let campos = [&um.papel, &um.nome].into_iter();
-            campos.chain(&um.detalhe).any(|campo| tem_marca(campo))
-        };
-        let tela = proposta.tela;
-        let alvo = proposta.passo.acao.alvo().unwrap_or_default();
-        let outro = alvo.trim().to_lowercase() != item.nome.trim().to_lowercase();
-        let falta = tem_marca(alvo) || tem_marca(&tela.texto) || tela.elementos.iter().any(marcado);
-        let escondido = format!(
-            "Uma parte de “{}” foi escondida do modelo de IA, porque pode ser um segredo. Confira na \
-            tela qual item é antes de dizer sim.",
-            item.nome
-        );
-        Ok(match risco {
-            Risco::Livre if marcado(item) => Risco::Confirmar(escondido),
-            Risco::Confirmar(motivo) if marcado(item) => {
-                Risco::Confirmar(format!("{motivo} {escondido}"))
-            }
-            Risco::Livre if outro && falta => Risco::Confirmar(
-                "Escondi uma parte desta janela, e não achei um item com o nome que o plano cita. \
-                Confira na tela se é este antes de dizer sim."
-                    .into(),
-            ),
-            risco => risco,
-        })
+        com_marca(self.0.avaliar(proposta)?, proposta)
     }
+
+    fn na_conducao(
+        &self,
+        proposta: &Proposta,
+        comeco: Option<&str>,
+        aberto: Option<&AppAberto>,
+    ) -> Result<Risco, SemAvaliacao> {
+        com_marca(self.0.na_conducao(proposta, comeco, aberto)?, proposta)
+    }
+}
+
+fn com_marca(risco: Risco, proposta: &Proposta) -> Result<Risco, SemAvaliacao> {
+    let marcado = |um: &&Elemento| {
+        let campos = [&um.papel, &um.nome].into_iter();
+        campos.chain(&um.detalhe).any(|campo| tem_marca(campo))
+    };
+    let Some(item) = proposta.elemento.filter(marcado) else {
+        return Ok(risco);
+    };
+    let escondido = format!(
+        "Uma parte de “{}” foi escondida do modelo de IA, porque pode ser um segredo. Confira na \
+        tela qual item é antes de dizer sim.",
+        item.nome
+    );
+    Ok(match risco {
+        Risco::Livre => Risco::Confirmar(escondido),
+        Risco::Confirmar(motivo) => Risco::Confirmar(format!("{motivo} {escondido}")),
+        risco => risco,
+    })
 }
 
 /// Conferir uma tela grande leva tempo. Os testes caem se isso rodar na thread de quem chama.

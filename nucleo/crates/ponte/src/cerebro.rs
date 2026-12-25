@@ -1,11 +1,10 @@
 //! O cérebro ligado: a chave, os modelos e o lugar onde as chamadas de rede rodam.
 
-use std::collections::HashMap;
 use std::io;
 use std::sync::{Arc, LazyLock};
 
 use modelo::{Chave, Claude, Falha, Medidor, ModeloEscolhido, Provedor};
-use plano::{Configuracao, Planejador, Prazos, Tetos};
+use plano::{Condutor, ConfiguracaoDaConducao, Prazos};
 use risco::Conferencia;
 use tokio::runtime::{Builder, Runtime};
 use tokio::sync::watch;
@@ -27,8 +26,6 @@ static RUNTIME: LazyLock<io::Result<Runtime>> = LazyLock::new(|| {
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error, uniffi::Error)]
 #[uniffi::export(Display)]
 pub enum ErroCerebro {
-    #[error("O modelo {modelo} está sem um limite de confiança entre 0 e 1 na configuração.")]
-    SemLimite { modelo: String },
     #[error(
         "O limite do modelo {modelo} para conferir o fim precisa ser maior que 0,5 e no máximo 1."
     )]
@@ -56,19 +53,17 @@ impl From<Falha> for ErroCerebro {
 /// Os modelos do Claude em cada papel.
 #[derive(Clone, Debug, uniffi::Record)]
 pub struct ConfiguracaoDoCerebro {
-    pub modelo_do_plano: String,
-    /// Quem escolhe onde clicar.
-    pub modelo_da_escolha: String,
-    /// A menor confiança aceita na escolha, pelo nome do modelo. O de quem escolhe é
-    /// obrigatório e precisa ter sido medido.
-    pub limites: HashMap<String, f64>,
+    /// Quem decide a próxima ação, a cada tela.
+    pub modelo_da_decisao: String,
     /// Quem confere se a tarefa terminou.
     pub modelo_da_conferencia: String,
-    /// A menor confiança aceita para dizer "concluído", acima de 0,5. Não é o limite da escolha.
-    /// Vazio, a tarefa nunca termina como `Concluido`. É o que o app usa até a issue 114 aprovar
-    /// um valor.
+    /// A menor confiança aceita para dizer "concluído", acima de 0,5. Vazio, a tarefa nunca termina
+    /// como `Concluido`. É o que o app usa até a issue 114 aprovar um valor.
     pub limite_da_conferencia: Option<f64>,
 }
+
+/// Quantas ações a tarefa faz antes de perguntar à pessoa se continua.
+const PASSOS: u32 = 40;
 
 /// Cancela um pedido em andamento. Vale para um pedido só, e não tem volta.
 #[derive(uniffi::Object)]
@@ -116,7 +111,7 @@ pub(crate) async fn fora_da_tela<T: Send + 'static>(
 #[derive(uniffi::Object)]
 pub struct Cerebro {
     provedores: Vec<Arc<dyn Provedor>>,
-    configuracao: Configuracao,
+    conducao: ConfiguracaoDaConducao,
     conferencia: risco::Configuracao,
 }
 
@@ -139,8 +134,8 @@ impl Cerebro {
     /// Abre a conexão e confere a chave, sem custo. Chame quando a pessoa começar a falar. No
     /// Swift, use `preparar()`, que cancela junto com a `Task`.
     pub async fn preparar_ate(&self, cancelamento: Arc<Cancelamento>) -> Result<(), ErroCerebro> {
-        let planejador = self.planejador(Usos::default().medidor(false))?;
-        let preparar = async move { Ok(planejador.preparar().await?) };
+        let condutor = self.condutor(Usos::default().medidor(false))?;
+        let preparar = async move { Ok(condutor.preparar().await?) };
         fora_da_tela(&cancelamento, preparar).await
     }
 }
@@ -151,17 +146,10 @@ impl Cerebro {
         configuracao: ConfiguracaoDoCerebro,
     ) -> Result<Arc<Self>, ErroCerebro> {
         let ConfiguracaoDoCerebro {
-            modelo_do_plano,
-            modelo_da_escolha,
-            limites,
+            modelo_da_decisao,
             modelo_da_conferencia,
             limite_da_conferencia,
         } = configuracao;
-        let limite = limites.get(&modelo_da_escolha);
-        if !limite.is_some_and(|limite| *limite > 0.0 && *limite <= 1.0) {
-            let modelo = modelo_da_escolha;
-            return Err(ErroCerebro::SemLimite { modelo });
-        }
         let conferencia = risco::Configuracao {
             modelo: modelo_da_conferencia,
             limite: limite_da_conferencia,
@@ -171,36 +159,34 @@ impl Cerebro {
             let modelo = conferencia.modelo;
             return Err(ErroCerebro::LimiteDoFimInvalido { modelo });
         }
-        let do_claude = |modelo| ModeloEscolhido {
-            provedor: "claude".into(),
-            modelo,
-        };
-        let configuracao = Configuracao {
-            modelos: modelo::Configuracao {
-                plano: do_claude(modelo_do_plano),
-                escolha: do_claude(modelo_da_escolha),
+        let conducao = ConfiguracaoDaConducao {
+            modelo: ModeloEscolhido {
+                provedor: "claude".into(),
+                modelo: modelo_da_decisao,
             },
-            caminho_rapido: true,
-            limites: limites.into_iter().collect(),
             prazos: Prazos::default(),
-            tetos: Tetos::default(),
+            passos: PASSOS,
         };
         let cerebro = Self {
             provedores,
-            configuracao,
+            conducao,
             conferencia,
         };
-        cerebro.planejador(Usos::default().medidor(false))?;
+        cerebro.condutor(Usos::default().medidor(false))?;
         cerebro.conferencia(Usos::default().medidor(true))?;
         Ok(Arc::new(cerebro))
     }
 
     /// Um novo para cada tarefa, com o medidor dela. A conexão é a mesma.
-    pub(crate) fn planejador(&self, medidor: Medidor) -> Result<Planejador, ErroCerebro> {
+    pub(crate) fn condutor(&self, medidor: Medidor) -> Result<Condutor, ErroCerebro> {
         let regras = Arc::new(RegrasComMascara::default());
-        let configuracao = self.configuracao.clone();
-        let planejador = Planejador::ligar(configuracao, &self.provedores, medidor, regras)?;
-        Ok(planejador)
+        let conducao = self.conducao.clone();
+        Ok(Condutor::ligar(
+            conducao,
+            &self.provedores,
+            medidor,
+            regras,
+        )?)
     }
 
     pub(crate) fn conferencia(&self, medidor: Medidor) -> Result<Conferencia, ErroCerebro> {

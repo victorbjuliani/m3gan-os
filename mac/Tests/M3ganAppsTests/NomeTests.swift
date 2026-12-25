@@ -22,6 +22,19 @@ struct NomeTests {
         #expect(await busca.identidade(doApp: nome) == "teste.calendario")
     }
 
+    @Test("Os nomes de um app são o do arquivo e o mostrado, e só de um dono")
+    func nomesDaIdentidade() async throws {
+        try pasta.app("Calendar", id: "teste.calendario")
+        try pasta.app("Safari", id: "teste.safari")
+        try pasta.app("um/Alfa", id: "teste.alfa")
+        try pasta.app("dois/Beta", id: "teste.alfa")
+        let busca = pasta.busca(mostrados: ["Calendar.app": "Calendário", "Safari.app": " "])
+        #expect(await busca.nomes(daIdentidade: "TESTE.calendario") == ["calendar", "calendário"])
+        #expect(await busca.nomes(daIdentidade: "teste.safari") == ["safari"])
+        #expect(await busca.nomes(daIdentidade: "teste.alfa") == [])
+        #expect(await busca.nomes(daIdentidade: "teste.nenhum") == [])
+    }
+
     @Test(
         "Nome parecido, vazio, caminho ou identidade não servem",
         arguments: ["Calendario", "Calend", "Calendar 2", "", " ", ".app", "./Calendar", "teste.calendario"])

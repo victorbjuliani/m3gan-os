@@ -1845,6 +1845,92 @@ async fn as_acoes_provadas_vem_na_ordem_em_que_foram_feitas() {
     );
 }
 
+/// Quem esconde uma parte da tela a entrega como veio, e a que chega à condução é a mesma.
+#[tokio::test]
+async fn a_pergunta_se_perde_se_a_tela_como_veio_e_outra() {
+    let pergunta = "confirmar: clicar no 2 [risco: isto envia algo]";
+    let escondida = entrada("[oculto1]");
+    let visto = entrada("às 14:32");
+    let outra = |janela: &str, nome: &str, texto: &str| tela(janela, &[nome], texto);
+    let passou = Duration::from_secs(60);
+    let parou = "parar: Parei porque a tela não para de mudar. Espere ela parar e peça outra vez.";
+    let mut cena = cena(&vec![clicar(2); 4]);
+    // Sem uma pergunta aberta, nada muda.
+    cena.ler(&escondida, 100, Resposta::Nenhuma).await;
+    let muda = outra("Outra", "Abrir", "");
+    cena.conducao.conferir_a_pergunta(&visto, &muda, passou);
+    let mudancas = [
+        outra("Outra", "Abrir", "às 14:32"),
+        entrada("às 15:32"),
+        tela("Entrada", &["Abrir", "Enviar já", "Senha"], "às 14:32"),
+    ];
+    for (vez, depois) in (1..).zip(&mudancas) {
+        assert_eq!(cena.seguir(&escondida).await, pergunta);
+        assert_eq!(cena.pedidos(), vez);
+        cena.conducao.conferir_a_pergunta(&visto, depois, passou);
+        let rumo = cena.sim(&escondida).await;
+        assert_eq!(rumo, if vez < 3 { "olhar" } else { parou });
+    }
+
+    // Um relógio que anda no tempo certo não a desfaz.
+    let mut cena = self::cena(&[clicar(2)]);
+    assert_eq!(cena.seguir(&escondida).await, pergunta);
+    let depois = entrada("às 14:33");
+    cena.conducao.conferir_a_pergunta(&visto, &depois, passou);
+    assert_eq!(cena.sim(&escondida).await, "agir: clicar no 2");
+}
+
+/// A mesma janela chega com outro título se quem a esconde passa a esconder mais.
+#[tokio::test]
+async fn o_titulo_trocado_nao_e_uma_janela_nova() {
+    let com = |janela: &str| tela(janela, &["Abrir", "Enviar"], "");
+    let (antes, depois) = (com("Conta rosa"), com("Conta [oculto1]"));
+    for outro in [false, true] {
+        let mut cena = cena(&[clicar(1), rolar(), rolar()]);
+        cena.conducao.identificar_o_titulo(1, "Conta rosa");
+        assert_eq!(cena.seguir(&antes).await, "agir: clicar no 1");
+        let titulo = if outro { 2 } else { 1 };
+        cena.conducao
+            .identificar_o_titulo(titulo, "Conta [oculto1]");
+        // Também depois da espera, com a ação que não mudou a tela.
+        let duvida = "confirmar: descer [sem efeito: clicar no 1]";
+        let esperado = if outro { "agir: descer" } else { duvida };
+        assert_eq!(cena.seguir(&depois).await, esperado);
+        assert_eq!(cena.conducao.provados().len(), usize::from(outro));
+    }
+
+    // Entre a decisão e a ação, entre a pergunta e o sim, e depois de uma ação sem efeito.
+    let mut cena = cena(&[clicar(1), clicar(2)]);
+    cena.conducao.identificar_o_titulo(1, "Conta rosa");
+    cena.ler(&antes, 100, Resposta::Nenhuma).await;
+    cena.conducao.identificar_o_titulo(1, "Conta [oculto1]");
+    let rumo = cena.ler(&depois, 100, Resposta::Nenhuma).await;
+    assert_eq!(rumo, "agir: clicar no 1");
+    let pergunta = "confirmar: clicar no 2 [risco: isto envia algo] [sem efeito: clicar no 1]";
+    assert_eq!(cena.seguir(&depois).await, pergunta);
+    cena.conducao.identificar_o_titulo(1, "Conta [oculto2]");
+    let rumo = cena.sim(&com("Conta [oculto2]")).await;
+    assert_eq!(rumo, "agir: clicar no 2");
+}
+
+/// A dúvida da ação sem efeito fica com a janela certa, vazia no fim do prazo ou de mesmo nome à vista.
+#[tokio::test]
+async fn a_acao_sem_efeito_guarda_a_janela_em_que_ficou() {
+    let com = |janela: &str| tela(janela, &["Abrir", "Enviar"], "");
+    let duvida = "confirmar: descer [sem efeito: clicar no 1]";
+    let vazia = tela("Outra", &[], "");
+    for (fim, qual) in [(vazia, 1), (com("Conta [oculto1]"), 2)] {
+        let mut cena = cena(&[clicar(1), rolar(), rolar()]);
+        let conta = com("Conta [oculto1]");
+        cena.conducao.identificar_o_titulo(1, &conta.janela);
+        assert_eq!(cena.seguir(&conta).await, "agir: clicar no 1");
+        cena.conducao.identificar_o_titulo(2, &fim.janela);
+        while cena.ler(&fim, 100, Resposta::Nenhuma).await == "esperar" {}
+        cena.conducao.identificar_o_titulo(qual, "Conta rosa");
+        assert_eq!(cena.seguir(&com("Conta rosa")).await, duvida, "{qual}");
+    }
+}
+
 /// O que não foi lido na cortada pode ser o que a pessoa não aprovou.
 #[tokio::test]
 async fn o_sim_dado_a_uma_tela_inteira_nao_vale_para_a_cortada() {

@@ -40,6 +40,15 @@ public actor AppsDoMac {
         return donos.count == 1 ? identidade : nil
     }
 
+    /// O nome do arquivo do app, que costuma estar em inglês, e o que o Finder mostra. Vazio se
+    /// nenhum app ou mais de um tem a identidade.
+    public func nomes(daIdentidade identidade: String) -> [String] {
+        let donos = lugares.flatMap(Self.apps).filter { Self.identidade($0)?.lowercased() == identidade.lowercased() }
+        guard donos.count == 1 else { return [] }
+        let nomes = [donos[0].lastPathComponent, nomeMostrado(donos[0].path)].map(Self.comparavel)
+        return nomes.filter { !$0.isEmpty }
+    }
+
     #if canImport(AppKit)
         /// O app que o macOS abriria para este endereço, com ou sem `https://`. `nil` para
         /// endereço de tipo fora da lista de `Endereco`.

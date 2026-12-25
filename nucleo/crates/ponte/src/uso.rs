@@ -3,13 +3,12 @@
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use modelo::{Desfecho, Medidor, Papel, Uso};
+use modelo::{Desfecho, Medidor, Uso};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
 pub enum PapelDaChamada {
-    Plano,
-    /// A escolha rápida de onde clicar.
-    Escolha,
+    /// A próxima ação, a cada tela.
+    Decisao,
     /// A conferência do fim.
     Conferencia,
 }
@@ -47,14 +46,13 @@ pub struct UsoDaChamada {
 pub(crate) struct Usos(Arc<Mutex<Vec<UsoDaChamada>>>);
 
 impl Usos {
-    /// A conferência do fim usa o papel de escolha da caixa `modelo`, e aqui ele se separa.
     pub fn medidor(&self, conferencia: bool) -> Medidor {
         let usos = self.clone();
         Arc::new(move |uso: Uso| {
-            let papel = match uso.papel {
-                _ if conferencia => PapelDaChamada::Conferencia,
-                Papel::Plano => PapelDaChamada::Plano,
-                Papel::Escolha => PapelDaChamada::Escolha,
+            let papel = if conferencia {
+                PapelDaChamada::Conferencia
+            } else {
+                PapelDaChamada::Decisao
             };
             let desfecho = match uso.desfecho {
                 Desfecho::Concluida => DesfechoDaChamada::Concluida,

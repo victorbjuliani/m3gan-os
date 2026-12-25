@@ -17,17 +17,18 @@ extension Cerebro {
 extension ErroCerebro: CustomStringConvertible {}
 
 extension TarefaEmAndamento {
-    /// Diz o próximo passo com a tela que acabou de ser lida.
+    /// Diz o próximo passo com a tela que acabou de ser lida. `sim` é o número da pergunta que a
+    /// pessoa aprovou.
     ///
     /// Não prende a thread de quem chama. Cancelar a `Task` durante a chamada cancela a tarefa
     /// inteira: fecha o pedido ao modelo, e nenhum passo chega. Depois que o passo chegou, quem
     /// confere a `Task` é `tirar()`. De fora dela, quem para a tarefa é `cancelar()`.
     public func proximo(
-        tela: Tela, resposta: RespostaDaPessoa? = nil,
+        tela: Tela, sim: UInt64? = nil,
         isolation: isolated (any Actor)? = #isolation
     ) async throws -> Andamento {
         try await ateCancelar(cancelamento()) {
-            try await self.proximoAte(tela: tela, resposta: resposta)
+            try await self.proximoAte(tela: tela, sim: sim)
         }
     }
 }

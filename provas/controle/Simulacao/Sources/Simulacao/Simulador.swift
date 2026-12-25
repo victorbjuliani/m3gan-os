@@ -3,19 +3,21 @@ import M3ganNucleo
 
 /// Quem lê a janela do app escolhido para a simulação.
 public protocol LeitorDaSimulacao: LeitorDoMac {
-    /// O app que o macOS abriria para o nome ou endereço, sem abrir. `nil` se não há certeza.
-    func quemAbre(_ citado: String) async -> AppDoMac?
+    /// O app que o macOS abriria para o nome ou endereço, sem abrir, e os nomes dele em cada idioma.
+    /// `nil` se não há certeza.
+    func quemAbre(_ citado: String) async -> (app: AppDoMac, nomes: [String])?
     /// Desfaz o que a leitura mudou em outro app. Devolve se não sobrou nada.
     @discardableResult func soltar() async -> Bool
 }
 
-/// O passo atual, com o que a pessoa precisa para conferir ou fazer ela mesma.
-public struct PassoMostrado: Equatable, Sendable {
-    public let passo: PassoDoPlano
-    /// O item achado na janela. `nil` se a ação não tem alvo.
-    public let achado: ElementoMostrado?
-    /// O que ela perguntaria antes de agir. `nil` se não perguntaria nada.
-    public let motivo: String?
+/// O próximo passo, com o que a pessoa precisa para conferir ou fazer ela mesma.
+public struct ProximoPasso: Equatable, Sendable {
+    public let intencao: String
+    public let acao: Acao
+    /// O item da janela em que a ação mexe. `nil` se ela não tem alvo.
+    public let alvo: ElementoMostrado?
+    /// O que ela perguntaria antes de agir, um motivo por linha. Vazio se não perguntaria nada.
+    public let motivos: [String]
 }
 
 public enum Momento: Equatable, Sendable {
@@ -26,17 +28,16 @@ public enum Momento: Equatable, Sendable {
     /// O app ainda está reagindo. Não há nada para a pessoa fazer.
     case esperandoOApp
     /// A vez da pessoa: fazer o passo e chamar `fiz()`, ou parar.
-    case passo(PassoMostrado)
+    case passo(ProximoPasso)
     /// Ela pediria o sim antes de agir. O sim só leva ao passo seguinte da simulação.
-    case confirmar(PassoMostrado)
-    case escolher([ElementoMostrado])
+    case confirmar(ProximoPasso)
     /// Um atalho resolvido no Mac. `nil` se o teclado em uso não tem as teclas.
     case atalho(TeclasMostradas?)
     /// Outro comando simples, resolvido no Mac.
     case comandoSimples(ComandoSimples)
     /// Chegou ao teto de tentativas e pergunta se continua.
     case limite
-    /// O fim normal: os passos acabaram, e a pessoa confere se deu certo. `motivo` só vem se uma
+    /// O fim normal: o modelo acha que acabou, e a pessoa confere se deu certo. `motivo` só vem se uma
     /// falha impediu a conferência.
     case semConfirmacao(motivo: String?)
     case parou(motivo: String?)
@@ -53,9 +54,8 @@ public final class Simulador {
     public private(set) var estado = Momento.pronto {
         didSet { aoMudar?(estado) }
     }
-    /// O plano inteiro. Os `feitos` primeiros já passaram.
-    public private(set) var plano: [PassoDoPlano] = []
-    public private(set) var feitos = 0
+    /// Os passos já feitos, em ordem, para mostrar. Quantos faltam ninguém sabe.
+    public private(set) var feitos: [String] = []
     /// Diz que o texto da janela não foi lido, e por quê. Vale para a última leitura.
     public private(set) var aviso: String?
     /// Leia de novo depois de `parar()`: o uso do pedido cancelado chega um pouco depois.
@@ -97,7 +97,7 @@ public final class Simulador {
     public func comecar(_ comando: String, em app: AppDoMac) {
         trabalho?.cancel()
         if app != self.app { soltar() }
-        (plano, feitos, aviso, medido) = ([], 0, nil, Relatorio())
+        (feitos, aviso, medido) = ([], nil, Relatorio())
         (self.app, tarefa, comeco, vezDaPessoa) = (app, nil, .now, nil)
         do {
             switch try reconhecerFalaAAssistente(falaFinal: comando, appAtivo: app.nome) {
@@ -124,11 +124,11 @@ public final class Simulador {
         guard case .passo(let mostrado) = estado else { return }
         medido.passosFeitos += 1
         fecharAVez()
-        guard case .abrir(let citado) = mostrado.passo.acao else { return seguir() }
+        guard case .abrir(let citado) = mostrado.acao else { return seguir() }
         // Agora a janela que interessa é a do app que ela abriu.
         trabalhar { [self] in
             guard !Task.isCancelled else { return }
-            let aberto = await leitor.quemAbre(citado)
+            let aberto = await leitor.quemAbre(citado)?.app
             guard !Task.isCancelled else { return }
             app = aberto ?? app
             seguir()
@@ -138,14 +138,9 @@ public final class Simulador {
 
     public func dizerSim() {
         switch estado {
-        case .confirmar, .limite: seguir(.sim)
+        case .confirmar, .limite: seguir(comSim: true)
         default: break
         }
-    }
-
-    public func escolher(_ posicao: Int) {
-        guard case .escolher(let opcoes) = estado, opcoes.indices.contains(posicao) else { return }
-        seguir(.opcao(posicao: UInt32(posicao)))
     }
 
     public func tentarDeNovo() {
@@ -163,17 +158,15 @@ public final class Simulador {
         }
     }
 
-    private func seguir(_ escolha: Escolha? = nil) {
+    private func seguir(comSim: Bool = false) {
         fecharAVez()
         aviso = nil
         guard !bloqueio.impede(app) else { return acabar(.falhou, .appBloqueado(app)) }
         guard aceitou(app) else { return passarAVez(.avisoDeEnvio(app)) }
-        let resposta = escolha.flatMap { escolha in
-            pergunta.map { RespostaDaPessoa(pergunta: $0, escolha: escolha) }
-        }
+        let sim = comSim ? pergunta : nil
         pergunta = nil
         trabalhar { [self] in
-            do { try await conduzir(resposta) } catch {
+            do { try await conduzir(sim) } catch {
                 if !Task.isCancelled { acabar(.falhou, .falhou(motivo: "\(error)")) }
             }
         }
@@ -196,9 +189,9 @@ public final class Simulador {
 
     /// Lê e pergunta até chegar a vez da pessoa ou o fim. Antes de cada leitura e depois de cada
     /// espera, confere se ela parou.
-    private func conduzir(_ primeira: RespostaDaPessoa?) async throws {
+    private func conduzir(_ primeiro: UInt64?) async throws {
         guard let tarefa else { return }
-        var resposta = primeira
+        var sim = primeiro
         while true {
             try Task.checkCancellation()
             let antes = ContinuousClock.now
@@ -217,9 +210,18 @@ public final class Simulador {
                 return passarAVez(.avisoDeEnvio(app))
             }
             let montada = TelaMontada(lida)
-            let andamento = try await tarefa.proximo(tela: montada.tela, resposta: resposta)
-            resposta = nil
-            guardar(andamento)
+            let andamento = try await tarefa.proximo(tela: montada.tela, sim: sim)
+            sim = nil
+            (feitos, aviso) = (andamento.feitos, andamento.aviso)
+            // Antes da próxima leitura, para a ponte saber de quem é o app que ela abriria.
+            if let citado = andamento.citado {
+                let aberto = await leitor.quemAbre(citado)
+                try Task.checkCancellation()
+                let app = aberto.flatMap { quem in
+                    quem.app.identidade.map { AppAberto(identidade: $0, nomes: quem.nomes) }
+                }
+                try tarefa.identificar(citado: citado, app: app)
+            }
             switch andamento.agora {
             case .olharDeNovo: continue
             case .esperar:
@@ -228,17 +230,10 @@ public final class Simulador {
                 try await Task.sleep(for: intervalo)
                 try Task.checkCancellation()
                 medido.segundosEsperandoOApp += Self.desde(antes)
-            case .agir(_, let passo, let alvo):
-                try await identificar(passo, em: tarefa)
-                let achado = montada.mostrar(alvo)
-                return passarAVez(.passo(PassoMostrado(passo: passo, achado: achado, motivo: nil)))
-            case .confirmar(let pergunta, let passo, let alvo, let motivo):
+            case .agir(_, let passo): return passarAVez(.passo(montada.mostrar(passo, motivos: [])))
+            case .confirmar(let pergunta, let passo, let motivos):
                 self.pergunta = pergunta
-                let achado = montada.mostrar(alvo)
-                return passarAVez(.confirmar(PassoMostrado(passo: passo, achado: achado, motivo: motivo)))
-            case .escolher(let pergunta, let opcoes):
-                self.pergunta = pergunta
-                return passarAVez(.escolher(opcoes.compactMap(montada.mostrar)))
+                return passarAVez(.confirmar(montada.mostrar(passo, motivos: motivos)))
             case .continuar(let pergunta, _):
                 // O texto da ponte diz "já fiz", e aqui quem faz é a pessoa.
                 self.pergunta = pergunta
@@ -249,25 +244,6 @@ public final class Simulador {
             case .parar(let texto): return acabar(.parou, .parou(motivo: texto))
             }
         }
-    }
-
-    /// Diz à ponte de quem é o app que o passo cita, para ela reconhecer o certo na volta.
-    private func identificar(_ passo: PassoDoPlano, em tarefa: TarefaEmAndamento) async throws {
-        var citados: [String] = []
-        if case .abrir(let citado) = passo.acao { citados.append(citado) }
-        if case .janela(let citado) = passo.efeito { citados.append(citado) }
-        for citado in citados {
-            let app = await leitor.quemAbre(citado)
-            try Task.checkCancellation()
-            try tarefa.identificar(citado: citado, identidade: app?.identidade)
-        }
-    }
-
-    /// A ponte só devolve os passos que faltam. Os que já passaram ficam no começo, e um plano
-    /// novo entra depois deles. Sem nenhum, o plano acabou ou foi largado.
-    private func guardar(_ andamento: Andamento) {
-        (feitos, aviso) = (Int(andamento.provados), andamento.aviso)
-        if !andamento.faltam.isEmpty { plano = plano.prefix(feitos) + andamento.faltam }
     }
 
     private func passarAVez(_ novo: Momento) {

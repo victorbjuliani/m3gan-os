@@ -8,7 +8,7 @@ public struct Relatorio: Codable, Equatable, Sendable {
     }
 
     public struct Chamada: Codable, Equatable, Sendable {
-        public enum Papel: String, Codable, Sendable { case plano, escolha, conferencia }
+        public enum Papel: String, Codable, Sendable { case decisao, conferencia }
         public enum Desfecho: String, Codable, Sendable { case concluida, falhou, cancelada }
 
         public let papel: Papel
@@ -41,8 +41,7 @@ public struct Relatorio: Codable, Equatable, Sendable {
 extension Relatorio.Chamada {
     init(_ uso: UsoDaChamada) {
         switch uso.papel {
-        case .plano: papel = .plano
-        case .escolha: papel = .escolha
+        case .decisao: papel = .decisao
         case .conferencia: papel = .conferencia
         }
         switch uso.desfecho {
