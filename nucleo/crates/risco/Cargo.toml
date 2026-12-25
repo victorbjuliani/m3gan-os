@@ -9,6 +9,7 @@ publish.workspace = true
 freefall-gate.workspace = true
 modelo = { path = "../modelo" }
 plano = { path = "../plano" }
+regex.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 

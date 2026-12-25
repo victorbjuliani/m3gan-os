@@ -27,7 +27,7 @@ pub fn citado(pedido: &str, alvo: &str) -> bool {
 /// Sem `https://`, sem `www.` e sem a barra do fim do site. A caixa só não conta no nome do
 /// site. `http://` fica, porque troca uma conexão protegida por outra que não é. Com `@`, nada
 /// sai: um site passaria pelo e-mail que a pessoa citou.
-fn canonico(endereco: &str) -> String {
+pub fn canonico(endereco: &str) -> String {
     let baixo = endereco.to_ascii_lowercase();
     let mut site = baixo.as_str();
     if !site.contains('@') {

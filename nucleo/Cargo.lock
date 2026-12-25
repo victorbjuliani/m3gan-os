@@ -1264,6 +1264,7 @@ dependencies = [
  "freefall-gate",
  "modelo",
  "plano",
+ "regex",
  "serde",
  "serde_json",
  "tokio",

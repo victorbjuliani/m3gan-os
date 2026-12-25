@@ -952,8 +952,12 @@ fn tempos(acao: &Acao, vezes: u32) -> Vec<Duration> {
         acao: acao.clone(),
         efeito: Efeito::Aparece("Vendas".into()),
     };
+    let pedido = format!(
+        "{PEDIDO} e exemplo.org/relatorio {}",
+        "para a Marina ".repeat(100)
+    );
     let proposta = Proposta {
-        pedido: PEDIDO,
+        pedido: &pedido,
         passo: &passo,
         elemento: Some(&alvo),
         tela: &na,
@@ -1002,6 +1006,8 @@ fn custa_ate(teto: f64, maior: Acao, menor: Acao) {
 }
 
 const COMUM: &str = "Oi, Marina. Segue a proposta revisada. ";
+/// Só endereços que estão no pedido longo de `tempos`, que custam mais por serem todos conferidos.
+const CITADO: &str = "exemplo.org/relatorio ";
 /// O texto que o Freefall documenta como o mais lento.
 const PIOR: &str = "sh$(";
 
@@ -1038,6 +1044,7 @@ fn escrever_leva_menos_de_um_milissegundo() {
 #[cfg_attr(debug_assertions, ignore = "só vale com --release")]
 fn um_texto_longo_leva_ate_cinco_milissegundos() {
     cabe_em(5, escrever_tantas(COMUM, 2000), 50);
+    cabe_em(5, escrever_tantas(CITADO, 2000), 50);
 }
 
 /// Hoje são 9 a 10 vezes, em qualquer máquina. O teto é de 15.
