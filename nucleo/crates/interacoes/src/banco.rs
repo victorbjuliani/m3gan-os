@@ -72,8 +72,8 @@ impl Banco {
 
     /// O primeiro número que nunca foi usado, nem por interação já apagada.
     pub(crate) fn proximo_id(&self) -> Result<i64, Erro> {
-        let sql = "SELECT 1 + max(coalesce(max(id), 0), coalesce((SELECT max(seq)
-            FROM sqlite_sequence WHERE typeof(seq) = 'integer' AND seq < 1 << 62), 0))
+        let sql = "SELECT CAST(1 + max(coalesce(max(id), 0), coalesce(
+            (SELECT max(seq) FROM sqlite_sequence WHERE seq < 1 << 62), 0)) AS INTEGER)
             FROM interacoes";
         Ok(self.conexao.query_row(sql, [], |linha| linha.get(0))?)
     }
@@ -267,10 +267,10 @@ fn trocar_por_totais(transacao: &Transaction<'_>, agora: SystemTime) -> Result<(
 /// Ajustes estragados não valem como resposta. Voltam aos do começo, e nada entra nem vence até a
 /// pessoa responder de novo.
 fn separar(conexao: &mut Connection) -> Result<(), Erro> {
-    let ajustes = "SELECT count(*) = 1 AND min(
-            typeof(pausado) = 'integer' AND pausado IN (0, 1)
-            AND typeof(respondeu) = 'integer' AND respondeu IN (0, 1)
-            AND typeof(prazo_em_dias) = 'integer' AND prazo_em_dias BETWEEN 0 AND 65535)
+    let ajustes = "SELECT count(*) = 1 AND min((
+            pausado IN (0, 1) AND respondeu IN (0, 1)
+            AND typeof(prazo_em_dias) = 'integer' AND prazo_em_dias BETWEEN 0 AND 65535
+        ) IS TRUE)
         FROM ajustes";
     let ajustes_bons: bool = conexao.query_row(ajustes, [], |linha| linha.get(0))?;
     let estragadas = [

@@ -591,14 +591,27 @@ fn correcao_estragada_nao_trava_nenhuma_ordem() {
     assert!(canal.apagar(Id(1)).unwrap());
     canal.apagar_tudo(vec![Id(3)]).unwrap();
     assert_eq!(canal.falhas(), 0);
-    drop(canal);
-    // As correções continuam ligadas ao que corrigem.
-    let canal = pasta.abrir();
+    assert!(!pasta.contem("girassol"));
+    // Nesta mesma abertura, apagar um pedido ainda solta a correção dele.
     let marca = canal.marcar();
     let um = canal.registrar(marca, Meio::Voz, "um".into(), dados());
     canal.corrigir(um, marca, Meio::Voz, "dois".into(), dados());
     assert!(canal.apagar(um).unwrap());
     assert!(canal.listar().unwrap()[0].corrige.is_none());
+}
+
+#[test]
+fn corrigida_e_correcao_estragadas_saem_juntas() {
+    let pasta = Pasta::nova();
+    let canal = pasta.abrir();
+    let marca = canal.marcar();
+    let um = canal.registrar(marca, Meio::Voz, "um".into(), dados());
+    canal.corrigir(um, marca, Meio::Voz, "dois".into(), dados());
+    drop(canal);
+    mexer(&pasta, "UPDATE interacoes SET passos = 'x'");
+    let canal = CanalDaPessoa::abrir(&pasta.0).unwrap();
+    assert_eq!(canal.ler().unwrap().ilegiveis, 2);
+    assert!(pedidos(&canal).is_empty());
 }
 
 /// Nada entra nem vence até a pessoa responder de novo.
@@ -668,6 +681,7 @@ fn numeracao_perdida_nao_perde_pedido() {
         "DELETE FROM sqlite_sequence",
         "UPDATE sqlite_sequence SET seq = 9223372036854775807",
         "UPDATE sqlite_sequence SET seq = 'x'",
+        "UPDATE sqlite_sequence SET seq = 2.5",
     ] {
         let pasta = Pasta::nova();
         let canal = pasta.abrir();
