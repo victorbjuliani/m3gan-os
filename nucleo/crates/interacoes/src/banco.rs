@@ -3,12 +3,16 @@
 use std::fs;
 use std::io::ErrorKind;
 use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime};
 
-use rusqlite::{Connection, Row, Transaction, params};
+use rusqlite::{Connection, Params, Row, Transaction, params};
 
 use crate::canal::Erro;
-use crate::dados::{Ajustes, Avaliacao, Dados, Id, Interacao, Origem, Total, desde_1970, em_ms};
+use crate::dados::{
+    Ajustes, Avaliacao, Dados, Id, Interacao, Marca, Origem, Total, desde_1970, em_ms,
+};
 use crate::mascara::mascarar;
 
 pub(crate) const ARQUIVO: &str = "interacoes.sqlite3";
@@ -18,6 +22,7 @@ const PASSOS: &[&str] = &[
     include_str!("esquema_1.sql"),
     include_str!("esquema_2.sql"),
     include_str!("esquema_3.sql"),
+    include_str!("esquema_4.sql"),
 ];
 
 /// - `secure_delete` zera o que foi apagado, e `TRUNCATE` esvazia o diário, que guarda a
@@ -31,8 +36,15 @@ const MODO: &str = "PRAGMA secure_delete = ON;
 pub(crate) struct Banco {
     pub(crate) conexao: Connection,
     pub(crate) pausado: bool,
-    /// Pedido feito antes disto pode ter sido feito em pausa.
-    retomado_em: SystemTime,
+    pub(crate) respondeu: bool,
+    /// Muda a cada resposta, pausa ou retomada. O pedido com a marca de outra fica de fora.
+    pub(crate) fase: Arc<AtomicU64>,
+}
+
+/// Nenhuma fase se repete, nem ao reabrir o registro.
+fn nova_fase() -> u64 {
+    static FASES: AtomicU64 = AtomicU64::new(0);
+    FASES.fetch_add(1, Ordering::SeqCst)
 }
 
 impl Banco {
@@ -43,15 +55,14 @@ impl Banco {
         conexao.busy_timeout(Duration::from_secs(1))?;
         conexao.execute_batch(MODO)?;
         migrar(&mut conexao, PASSOS)?;
-        let sql = "SELECT pausado, retomado_em FROM ajustes";
+        let sql = "SELECT pausado, respondeu FROM ajustes";
         let ler = |linha: &Row<'_>| Ok((linha.get(0)?, linha.get(1)?));
-        let (pausado, retomado_em): (bool, i64) = conexao.query_row(sql, [], ler)?;
-        let retomado_em = Duration::from_millis(retomado_em.unsigned_abs());
+        let (pausado, respondeu) = conexao.query_row(sql, [], ler)?;
         let mut banco = Self {
             conexao,
             pausado,
-            // Se o relógio estava adiantado ao retomar, vale a hora desta abertura.
-            retomado_em: (SystemTime::UNIX_EPOCH + retomado_em).min(SystemTime::now()),
+            respondeu,
+            fase: Arc::new(nova_fase().into()),
         };
         banco.vencer()?;
         Ok(banco)
@@ -65,13 +76,14 @@ impl Banco {
 
     pub(crate) fn inserir(
         &self,
+        marca: Marca,
         id: Id,
         origem: Origem,
         pedido: &str,
         dados: &Dados,
         corrige: Option<Id>,
     ) -> Result<(), Erro> {
-        if dados.quando < self.retomado_em {
+        if marca.0 != self.fase.load(Ordering::SeqCst) {
             return Ok(());
         }
         // A corrigida pode já ter sido apagada: a correção entra sem a ligação.
@@ -129,52 +141,91 @@ impl Banco {
         Ok(self.conexao.execute(sql, [id.0])? > 0)
     }
 
-    pub(crate) fn apagar_tudo(&mut self) -> Result<(), Erro> {
+    pub(crate) fn guarda(&self) -> bool {
+        self.respondeu && !self.pausado
+    }
+
+    pub(crate) fn apagar_tudo(&mut self, vistas: Vec<Id>) -> Result<(), Erro> {
         let transacao = self.conexao.transaction()?;
+        conferir(&transacao, "SELECT id FROM interacoes", [], vistas)?;
         transacao.execute_batch("DELETE FROM interacoes; DELETE FROM totais;")?;
         Ok(transacao.commit()?)
     }
 
+    /// Uma gravação só: ou a pessoa respondeu e a resposta vale, ou nada mudou.
+    pub(crate) fn responder(&mut self, guardar: bool) -> Result<(), Erro> {
+        self.mudar_a_pausa(!guardar, true)
+    }
+
     pub(crate) fn pausar(&mut self, pausado: bool) -> Result<(), Erro> {
+        self.mudar_a_pausa(pausado, self.respondeu)
+    }
+
+    fn mudar_a_pausa(&mut self, pausado: bool, respondeu: bool) -> Result<(), Erro> {
         // Se a gravação falhar, fica valendo a pausa.
         self.pausado = true;
-        let agora = SystemTime::now();
-        // O milissegundo que começou conta como pausa.
-        let sql = "UPDATE ajustes SET pausado = ?1, retomado_em = ?2 + 1";
-        self.conexao
-            .execute(sql, params![pausado, desde_1970(agora)])?;
+        self.fase.store(nova_fase(), Ordering::SeqCst);
+        let sql = "UPDATE ajustes SET pausado = ?1, respondeu = ?2";
+        self.conexao.execute(sql, params![pausado, respondeu])?;
         self.pausado = pausado;
-        self.retomado_em = agora;
+        self.respondeu = respondeu;
         Ok(())
     }
 
     /// Grava o prazo e já o aplica. Se um dos dois falhar, nada muda.
-    pub(crate) fn definir_prazo(&mut self, dias: u16) -> Result<(), Erro> {
+    pub(crate) fn definir_prazo(&mut self, dias: u16, vistas: Vec<Id>) -> Result<(), Erro> {
         let transacao = self.conexao.transaction()?;
         transacao.execute("UPDATE ajustes SET prazo_em_dias = ?1", [dias])?;
-        trocar_por_totais(&transacao)?;
+        let agora = SystemTime::now();
+        let vencidas = format!("SELECT id FROM interacoes WHERE {VENCIDAS}");
+        conferir(&transacao, &vencidas, [desde_1970(agora)], vistas)?;
+        trocar_por_totais(&transacao, agora)?;
         Ok(transacao.commit()?)
     }
 
     pub(crate) fn ajustes(&self) -> Result<Ajustes, Erro> {
-        let sql = "SELECT prazo_em_dias FROM ajustes";
+        let sql = "SELECT prazo_em_dias, pausado FROM ajustes";
+        let ler = |linha: &Row<'_>| Ok((linha.get(0)?, linha.get(1)?));
+        let (prazo_em_dias, pausa_gravada): (u16, bool) = self.conexao.query_row(sql, [], ler)?;
         Ok(Ajustes {
             pausado: self.pausado,
-            prazo_em_dias: self.conexao.query_row(sql, [], |linha| linha.get(0))?,
+            pausa_so_ate_fechar: self.respondeu && self.pausado && !pausa_gravada,
+            respondeu: self.respondeu,
+            prazo_em_dias,
         })
     }
 
+    /// Até a pessoa responder, nada vence sozinho. Só o que ela mandar some.
     pub(crate) fn vencer(&mut self) -> Result<(), Erro> {
+        if !self.respondeu {
+            return Ok(());
+        }
         let transacao = self.conexao.transaction()?;
-        trocar_por_totais(&transacao)?;
+        trocar_por_totais(&transacao, SystemTime::now())?;
         Ok(transacao.commit()?)
     }
 }
 
+/// As que já passaram do prazo na hora dada.
+const VENCIDAS: &str = "quando <= ?1 - 86400000 * (SELECT prazo_em_dias FROM ajustes)";
+
+/// Falha se o que vai sumir não é o que a pessoa viu.
+fn conferir(
+    transacao: &Transaction<'_>,
+    sql: &str,
+    valores: impl Params,
+    mut vistas: Vec<Id>,
+) -> Result<(), Erro> {
+    let mut consulta = transacao.prepare(&format!("{sql} ORDER BY id"))?;
+    let ids = consulta.query_map(valores, |linha| linha.get(0).map(Id))?;
+    let somem = ids.collect::<Result<Vec<_>, _>>()?;
+    vistas.sort_unstable();
+    (somem == vistas).then_some(()).ok_or(Erro::Mudou)
+}
+
 /// Troca as interações vencidas pelos totais do mês.
-fn trocar_por_totais(transacao: &Transaction<'_>) -> Result<(), Erro> {
-    let vencidas = "quando <= ?1 - 86400000 * (SELECT prazo_em_dias FROM ajustes)";
-    let agora = [desde_1970(SystemTime::now())];
+fn trocar_por_totais(transacao: &Transaction<'_>, agora: SystemTime) -> Result<(), Erro> {
+    let agora = [desde_1970(agora)];
     // Cada duração entra com até 2^32 ms, cerca de 49 dias: um tempo absurdo estouraria a
     // soma, e nada mais venceria. Custo desconhecido fica vazio, e não zero.
     let somar = format!(
@@ -182,7 +233,7 @@ fn trocar_por_totais(transacao: &Transaction<'_>) -> Result<(), Erro> {
          SELECT strftime('%Y-%m', quando / 1000, 'unixepoch', 'localtime'), origem, resultado,
             count(*), sum(passos), sum(min(duracao_em_ms, 1 << 32)),
             sum(custo_em_microdolares), sum(custo_em_microdolares IS NULL)
-         FROM interacoes WHERE {vencidas} GROUP BY 1, 2, 3
+         FROM interacoes WHERE {VENCIDAS} GROUP BY 1, 2, 3
          ON CONFLICT DO UPDATE SET
             quantidade = quantidade + excluded.quantidade,
             passos = passos + excluded.passos,
@@ -193,7 +244,7 @@ fn trocar_por_totais(transacao: &Transaction<'_>) -> Result<(), Erro> {
             sem_custo = sem_custo + excluded.sem_custo"
     );
     transacao.execute(&somar, agora)?;
-    transacao.execute(&format!("DELETE FROM interacoes WHERE {vencidas}"), agora)?;
+    transacao.execute(&format!("DELETE FROM interacoes WHERE {VENCIDAS}"), agora)?;
     Ok(())
 }
 

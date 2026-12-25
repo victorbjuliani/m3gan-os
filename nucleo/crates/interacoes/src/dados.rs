@@ -67,8 +67,13 @@ impl From<Meio> for Origem {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-pub struct Id(pub(crate) i64);
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+pub struct Id(pub i64);
+
+/// O momento em que a pessoa fez um pedido, sem depender do relógio. Se ela responder, pausar ou
+/// retomar depois disso, ou se o registro for aberto de novo, o pedido fica de fora.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Marca(pub(crate) u64);
 
 /// Identificador que o sistema informa para um app, como `com.microsoft.Outlook`. Nome de
 /// arquivo e título de janela, que podem trazer texto da tela, não passam.
@@ -162,7 +167,22 @@ pub struct Total {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub struct Ajustes {
     pub pausado: bool,
+    /// A pausa não pôde ser gravada: ao reabrir o app, o registro volta a guardar. Falso até a
+    /// pessoa responder.
+    pub pausa_so_ate_fechar: bool,
     pub prazo_em_dias: u16,
+    /// Falso até a pessoa dizer se o registro pode guardar.
+    pub respondeu: bool,
+}
+
+/// Tudo o que está guardado, lido de uma vez.
+#[derive(Clone, PartialEq, Eq, Serialize)]
+pub struct Registro {
+    /// Da mais nova para a mais antiga.
+    pub interacoes: Vec<Interacao>,
+    /// O que sobrou das interações vencidas, por mês, origem e resultado.
+    pub totais: Vec<Total>,
+    pub ajustes: Ajustes,
 }
 
 pub(crate) fn em_ms(duracao: Duration) -> i64 {
