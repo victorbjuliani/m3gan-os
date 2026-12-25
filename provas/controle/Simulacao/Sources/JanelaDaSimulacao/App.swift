@@ -20,6 +20,8 @@ struct SimulacaoApp: App {
 @MainActor
 final class Ajudante: NSObject, NSApplicationDelegate {
     weak var modelo: Modelo?
+    /// Trocado nos testes, para ver quando o app responde.
+    var responder: @MainActor (NSApplication) -> Void = { $0.reply(toApplicationShouldTerminate: true) }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
@@ -27,7 +29,7 @@ final class Ajudante: NSObject, NSApplicationDelegate {
         guard let modelo else { return .terminateNow }
         Task {
             await modelo.encerrar()
-            sender.reply(toApplicationShouldTerminate: true)
+            responder(sender)
         }
         return .terminateLater
     }

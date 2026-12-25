@@ -63,13 +63,16 @@ struct Botao: View {
     let acao: () -> Void
 
     var body: some View {
-        Button(texto, action: acao).buttonStyle(Estilo(principal: principal)).focusable()
-            .onKeyPress(.space) {
+        Button(texto) { if !segurando { acao() } }.buttonStyle(Estilo(principal: principal)).focusable()
+            .onKeyPress(.space, phases: .down) { _ in
                 acao()
                 return .handled
             }
             .keyboardShortcut(comReturn ? .defaultAction : nil)
     }
+
+    /// Return segurado se repete, e cada repetição faria mais um passo.
+    private var segurando: Bool { NSApp.currentEvent.map { $0.type == .keyDown && $0.isARepeat } ?? false }
 
     private struct Estilo: ButtonStyle {
         let principal: Bool

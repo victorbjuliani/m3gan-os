@@ -68,6 +68,8 @@ struct SoOlhaTests {
                 default: []
                 }
             #expect(Self.achados(em: codigo, com: outros) == [], "\(arquivo)")
+            // Só a #126 tira a trava do envio.
+            #expect(codigo.range(of: #"envioLiberado\w*(: Bool)? *[:=] *true"#, options: .regularExpression) == nil, "\(arquivo)")
         }
     }
 

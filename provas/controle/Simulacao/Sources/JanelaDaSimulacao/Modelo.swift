@@ -29,7 +29,10 @@ final class Modelo {
     private(set) var monitores: [Leitura.Monitor] = []
     /// `nil` no começo, que é o formulário.
     private(set) var quadro: Quadro?
-    private(set) var relatorio = Relatorio()
+    /// O app da tarefa em andamento, que pode não ser mais o escolhido.
+    private(set) var appEmUso: AppDoMac?
+    /// O que aconteceu ao salvar o relatório.
+    private(set) var salvamento: (texto: String, certo: Bool)?
     /// Os passos que a pessoa já fez, em ordem.
     var feitos: [String] = []
     var aviso: String?
@@ -37,7 +40,7 @@ final class Modelo {
     private var disseNao: String?
     private var aberta: Aberta?
     private var chaveAberta = ""
-    private var abrindo = false
+    private(set) var abrindo = false
     private let abrir: Abrir
     private let abertos: @MainActor () -> [AppDoMac]
 
@@ -49,6 +52,8 @@ final class Modelo {
     }
 
     var pedido: String { caso.map { Self.comandos[$0] } ?? escrito.trimmingCharacters(in: .whitespacesAndNewlines) }
+    /// Lido a cada vez: o uso de um pedido cancelado chega um pouco depois da parada.
+    var relatorio: Relatorio { aberta?.simulador.relatorio ?? Relatorio() }
     /// `nil` se dá para começar.
     var motivoParaEsperar: String? {
         if chave.isEmpty { return "Cole a chave para começar." }
@@ -73,6 +78,8 @@ final class Modelo {
     }
 
     func fazer(_ acao: Quadro.Acao) async {
+        // Abrir leva um instante. O que a pessoa fizesse nele se perderia.
+        guard !abrindo else { return }
         let simulador = aberta?.simulador
         switch acao {
         case .comecar: await comecar()
@@ -85,21 +92,21 @@ final class Modelo {
             disseNao = quadro?.passo?.intencao
             simulador?.parar()
         case .continuar: simulador?.dizerSim()
-        case .tentarDeNovo: simulador?.tentarDeNovo()
+        case .tentarDeNovo:
+            // Sem simulação, o que falhou foi abrir.
+            if let simulador { simulador.tentarDeNovo() } else { await comecar() }
         case .parar: simulador?.parar()
-        case .verRelatorio:
-            relatorio = simulador?.relatorio ?? Relatorio()
-            vendoRelatorio = true
+        case .verRelatorio: vendoRelatorio = true
         case .novoComando:
             simulador?.parar()
-            (quadro, vendoRelatorio) = (nil, false)
+            (quadro, vendoRelatorio, salvamento) = (nil, false, nil)
             atualizarApps()
         }
     }
 
     private func comecar() async {
-        guard let app, motivoParaEsperar == nil, !abrindo else { return }
-        abrindo = true
+        guard let app, motivoParaEsperar == nil else { return }
+        (abrindo, appEmUso) = (true, app)
         defer { abrindo = false }
         do {
             if aberta == nil || chaveAberta != chave {
@@ -120,10 +127,20 @@ final class Modelo {
     func mostrar(
         _ momento: Momento, em monitores: [Leitura.Monitor] = LeitorPorAcessibilidade.monitores(), envioLiberado: Bool
     ) {
-        guard let app else { return }
+        guard let app = aberta?.simulador.app ?? app else { return }
         if let simulador = aberta?.simulador { (feitos, aviso) = (simulador.feitos, simulador.aviso) }
+        appEmUso = app
         self.monitores = monitores
         quadro = Quadro(momento, app: app, envioLiberado: envioLiberado, disseSim: disseSim, disseNao: disseNao)
+    }
+
+    func salvarRelatorio(em lugar: URL) {
+        do {
+            try relatorio.json().write(to: lugar)
+            salvamento = ("Relatório salvo como \(lugar.lastPathComponent), na pasta que você escolheu.", true)
+        } catch {
+            salvamento = ("Não consegui salvar o relatório. Escolha outra pasta ou veja se o disco tem espaço.", false)
+        }
     }
 
     /// Antes de fechar o app: para tudo e desfaz o ajuste nos outros apps.
