@@ -24,8 +24,9 @@ public enum FaltaParaSimular: Error, Equatable, CustomStringConvertible {
             ]
         case .esc:
             [
-                "O macOS não me deixou escutar a tecla Esc, e não começo sem esse jeito de parar. Nada foi lido.",
-                "Feche este app, abra de novo e tente outra vez. A chave some da memória ao fechar, e você vai colar de novo.",
+                "O macOS não me deixou escutar a tecla Esc. Não começo sem esse jeito de parar.",
+                "Feche este app. Abra de novo e tente começar outra vez.",
+                "Ao fechar o app, a chave some da memória. Você vai colar de novo.",
             ]
         case .chave: ["Cole a chave da API do Claude para começar. Ela fica só na memória."]
         case .teclado: ["O macOS não descreveu o teclado em uso. Troque o teclado na barra de menus e tente de novo."]

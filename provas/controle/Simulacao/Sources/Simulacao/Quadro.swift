@@ -131,12 +131,18 @@ extension Quadro {
                 textos = ["O passo “\(disseNao)” ficou sem ser feito. \(Self.naoLeioMais)"]
             } else if let motivo, motivo.hasPrefix("Fiz isto e não vi") {
                 titulo = "Não vi o resultado do passo"
-                textos = ["Você fez o passo, e eu não vi mudança na janela. Confira no \(nome) se ele deu certo antes de pedir de novo."]
+                textos = ["Você fez o passo, e a janela não mostrou o resultado. Confira no \(nome) se ele deu certo antes de pedir de novo."]
+            } else if let motivo, motivo.hasPrefix("Parei porque não posso fazer isto") {
+                titulo = "Parei por causa do risco"
+                textos = [
+                    motivo,
+                    "Este passo não é liberado nem com o seu sim. Se o pedido estiver certo, escreva de outro jeito e tente de novo.",
+                ]
             } else if let motivo {
                 titulo = "Parei antes do fim"
                 textos = [Self.nesteApp(motivo)]
-                // Alguns motivos já dizem o que fazer.
-                if !["Confira", "outra vez", "Faça"].contains(where: motivo.contains) {
+                // Alguns motivos já terminam dizendo o que fazer.
+                if !["outra vez.", "de novo.", "esta parte você."].contains(where: motivo.hasSuffix) {
                     textos.append("Você pode escrever o pedido de outro jeito ou escolher outro app.")
                 }
             }
@@ -199,7 +205,7 @@ extension Quadro {
     private static func nesteApp(_ motivo: String) -> String {
         guard !motivo.hasPrefix(chaveRecusada) else { return "A chave do Claude não foi aceita. Cole outra no próximo comando." }
         return motivo.replacingOccurrences(of: " Confira as configurações.", with: "")
-            .replacingOccurrences(of: "Tentei de dois jeitos e não consegui avançar.", with: "Mostrei dois jeitos, e a tarefa não avançou.")
+            .replacingOccurrences(of: "Tentei de dois jeitos e não consegui avançar.", with: "A tarefa não avançou.")
     }
 }
 
