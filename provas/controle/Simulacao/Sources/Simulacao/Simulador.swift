@@ -65,6 +65,8 @@ public final class Simulador {
         return agora
     }
     public var aoMudar: ((Momento) -> Void)?
+    /// O app da tarefa agora. Muda quando um passo abre outro.
+    public private(set) var app = AppDoMac(nome: "", identidade: nil)
 
     /// Falso até a pessoa poder ver o que sai do Mac (#126). Sem ele, nenhum app é aceito, e sem o aceite
     /// nada é lido nem enviado. Só os testes, com resposta gravada, o ligam.
@@ -79,7 +81,6 @@ public final class Simulador {
 
     private var medido = Relatorio()
     private var aceitos: [AppDoMac] = []
-    private var app = AppDoMac(nome: "", identidade: nil)
     private var tarefa: TarefaEmAndamento?
     private var trabalho: Task<Void, Never>?
     private var soltura: Task<Bool, Never>?

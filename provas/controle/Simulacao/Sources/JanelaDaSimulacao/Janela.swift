@@ -11,17 +11,23 @@ struct Janela: View {
         VStack(spacing: 0) {
             faixa
             ScrollViewReader { rolagem in
-                ScrollView { conteudo.padding(20).frame(maxWidth: .infinity, alignment: .leading) }
+                ScrollView { conteudo.padding(20).frame(maxWidth: .infinity, alignment: .leading).id("inicio") }
                     .onChange(of: modelo.quadro, initial: true) {
-                        // Com muitos passos feitos, o próximo ficaria abaixo da janela.
-                        if modelo.feitos.count > 2 { rolagem.scrollTo("proximo", anchor: .top) }
+                        // Com muitos passos feitos, o próximo fica abaixo da janela. O resto começa em cima.
+                        let noProximo = modelo.quadro?.passo != nil && modelo.feitos.count > 2
+                        rolagem.scrollTo(noProximo ? "proximo" : "inicio", anchor: .top)
                     }
             }
             Divider()
             HStack(spacing: 10) { rodape }.padding(.horizontal, 20).padding(.vertical, 12)
         }
         .font(Visual.texto).background(Visual.fundo).frame(minWidth: 560, minHeight: 480)
+        .disabled(modelo.abrindo)
         .onAppear { modelo.atualizarApps() }
+        // A pessoa pode ter aberto ou fechado um app antes de voltar para cá.
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            modelo.atualizarApps()
+        }
     }
 
     private var faixa: some View {
@@ -38,7 +44,7 @@ struct Janela: View {
 
     @ViewBuilder private var conteudo: some View {
         if modelo.vendoRelatorio {
-            VistaDoRelatorio(relatorio: modelo.relatorio)
+            VistaDoRelatorio(relatorio: modelo.relatorio, aviso: modelo.salvamento?.texto)
         } else if let quadro = modelo.quadro {
             VistaDoQuadro(quadro: quadro, modelo: modelo)
         } else {
@@ -48,8 +54,12 @@ struct Janela: View {
 
     @ViewBuilder private var rodape: some View {
         if modelo.vendoRelatorio {
+            let salvo = modelo.salvamento?.certo == true
+            let novo = Botao(texto: "Novo comando", principal: salvo) { fazer(.novoComando) }
+            let guardar = Botao(texto: salvo ? "Salvar outra cópia…" : "Salvar relatório…", principal: !salvo, acao: salvar)
             Spacer()
-            Botao(texto: "Novo comando") { fazer(.novoComando) }
+            if salvo { guardar } else { novo }
+            if salvo { novo } else { guardar }
         } else if let quadro = modelo.quadro {
             if let dica = quadro.dicaDoEsc { Text(dica).foregroundStyle(.secondary) }
             Spacer()
@@ -65,6 +75,12 @@ struct Janela: View {
             Botao(texto: "Começar", principal: true, comReturn: true) { fazer(.comecar) }
                 .disabled(modelo.motivoParaEsperar != nil)
         }
+    }
+
+    private func salvar() {
+        let painel = NSSavePanel()
+        painel.nameFieldStringValue = "simulacao.json"
+        if painel.runModal() == .OK, let lugar = painel.url { modelo.salvarRelatorio(em: lugar) }
     }
 
     private func fazer(_ acao: Quadro.Acao) {
@@ -108,9 +124,10 @@ private struct Comeco: View {
                             .pickerStyle(.radioGroup).labelsHidden().frame(maxWidth: .infinity, alignment: .leading)
                         }
                     }
-                    if modelo.caso == nil {
-                        TextField("Texto do comando", text: $modelo.escrito, axis: .vertical).lineLimit(2...4)
-                    }
+                    TextField(
+                        "Texto do comando", text: modelo.caso == nil ? $modelo.escrito : .constant(modelo.pedido), axis: .vertical
+                    )
+                    .lineLimit(2...4).disabled(modelo.caso != nil)
                 }
             }
         }

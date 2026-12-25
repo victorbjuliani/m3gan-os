@@ -93,9 +93,10 @@ No Mac, `swift test --package-path provas/controle` roda também a leitura de um
 ```sh
 mac/ponte.sh
 swift build --package-path provas/controle --product JanelaDeTeste
-swift test --package-path provas/controle/Simulacao
+swift test --package-path provas/controle/Simulacao --skip JanelaDaSimulacaoTests
+swift test --package-path provas/controle/Simulacao --filter JanelaDaSimulacaoTests
 ```
 
 **Estes mandam Esc e outras teclas para o app da frente.** Rode sem nada aberto que você não queira tocar, e não use o Mac até acabarem.
 
-As janelas, os apps, os teclados e os monitores dos testes são inventados, e nenhum teste usa a rede. Com `CAPTURAS=<pasta>` na frente do comando, a janela da simulação é salva em cada estado. A CI guarda essas imagens por sete dias.
+As janelas, os apps, os teclados e os monitores dos testes são inventados, e nenhum teste usa a rede. Os da janela rodam à parte, porque ocupam a linha principal, que os outros também esperam. Com `CAPTURAS=<pasta>` na frente do comando deles, a janela da simulação é salva em cada estado. A CI guarda essas imagens por sete dias.

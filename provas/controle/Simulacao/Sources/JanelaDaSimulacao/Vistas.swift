@@ -1,4 +1,5 @@
 import Leitura
+import M3ganNucleo
 import Simulacao
 import SwiftUI
 
@@ -39,7 +40,7 @@ struct VistaDoQuadro: View {
         VStack(alignment: .leading, spacing: 2) {
             Text("Pedido").foregroundStyle(.secondary)
             Text(modelo.pedido).font(Visual.ui(17, .semibold))
-            Text(modelo.app?.nome ?? "").foregroundStyle(.secondary)
+            Text(modelo.appEmUso?.nome ?? "").foregroundStyle(.secondary)
         }
     }
 
@@ -56,11 +57,14 @@ struct VistaDoQuadro: View {
                 .foregroundStyle(Visual.preto)
                 ForEach(quadro.motivos, id: \.self) { Text("**Motivo:** \($0)") }
             }
-            textos
+            if quadro.pergunta != nil { textos }
             HStack(alignment: .top, spacing: 24) {
                 Dados(dados: quadro.dados)
-                if let posicao = passo.alvo?.posicao { Mapa(posicao: posicao, monitores: modelo.monitores) }
+                if let posicao = passo.alvo?.posicao {
+                    Mapa(posicao: posicao, monitores: modelo.monitores, legenda: passo.acao.legenda)
+                }
             }
+            if quadro.pergunta == nil { textos }
         }
         .padding(16).frame(maxWidth: .infinity, alignment: .leading).background(Visual.campo)
         .border(quadro.sinal == .vermelho ? Visual.vermelho : Visual.amarelo, width: 3)
@@ -85,10 +89,17 @@ private struct Dados: View {
     }
 }
 
+extension Acao {
+    fileprivate var legenda: String {
+        if case .escrever = self { "Eu escreveria na marca amarela." } else { "Eu clicaria na marca amarela." }
+    }
+}
+
 /// Os monitores em miniatura, com uma marca no lugar do item. Nada é desenhado sobre o outro app.
 private struct Mapa: View {
     let posicao: Posicao
     let monitores: [Leitura.Monitor]
+    let legenda: String
 
     var body: some View {
         let todos = monitores.map { CGRect(x: $0.lugar.x, y: $0.lugar.y, width: $0.lugar.largura, height: $0.lugar.altura) }
@@ -111,7 +122,7 @@ private struct Mapa: View {
                 }
             }
             .frame(width: 270, height: max(1, inteiro.height * escala))
-            Text("A marca amarela mostra o lugar do item.").font(Visual.ui(13)).foregroundStyle(.secondary)
+            Text(legenda).font(Visual.ui(13)).foregroundStyle(.secondary)
         }
         .accessibilityElement(children: .combine)
     }
@@ -133,10 +144,11 @@ private struct VistaDasTeclas: View {
 
 struct VistaDoRelatorio: View {
     let relatorio: Relatorio
-    @State private var salvo: String?
+    let aviso: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
+            if let aviso { Text(aviso) }
             Text("Relatório desta execução").font(Visual.voz(30))
             Text("Aqui não há texto da tela, do pedido nem dos passos.")
             Dados(dados: relatorio.resumo)
@@ -159,19 +171,7 @@ struct VistaDoRelatorio: View {
             }
             .monospacedDigit()
             ForEach(relatorio.notas, id: \.self) { Text($0).foregroundStyle(.secondary) }
-            Botao(texto: "Salvar relatório…", acao: salvar)
-            if let salvo { Text(salvo) }
         }
         .textSelection(.enabled)
-    }
-
-    private func salvar() {
-        let painel = NSSavePanel()
-        painel.nameFieldStringValue = "simulacao.json"
-        guard painel.runModal() == .OK, let lugar = painel.url else { return }
-        do {
-            try relatorio.json().write(to: lugar)
-            salvo = "Relatório salvo como \(lugar.lastPathComponent), na pasta que você escolheu."
-        } catch { salvo = "Não consegui salvar o relatório. Escolha outra pasta ou veja se o disco tem espaço." }
     }
 }
