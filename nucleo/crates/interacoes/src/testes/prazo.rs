@@ -1,3 +1,4 @@
+use std::fs;
 use std::process::Command;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -230,6 +231,11 @@ fn totais_da_segunda_versao_dizem_quantos_ficaram_sem_custo_quando_da_para_saber
     canal.registrar(canal.marcar(), Meio::Texto, "b".into(), dados);
     let depois = [(5, Some(431), None), (4, Some(420), Some(3)), gratis];
     assert_eq!(contar(), depois);
+    drop(canal);
+    let direto = Connection::open(pasta.arquivo()).unwrap();
+    let sql = "SELECT count(*) FROM sqlite_schema WHERE name = 'antigos'";
+    let sobrou: i64 = direto.query_row(sql, [], |linha| linha.get(0)).unwrap();
+    assert_eq!(sobrou, 0);
 }
 
 #[test]
@@ -512,14 +518,18 @@ fn total_estragado_nao_esconde_o_resto_nem_volta_a_valer() {
         assert_eq!(lido.totais[0].origem, Origem::Texto);
         assert_eq!(pedidos(&canal), ["nova"]);
 
-        // O total novo do mesmo mês começa do zero, sem herdar o número estragado.
-        canal.registrar(canal.marcar(), Meio::Voz, "velha".into(), dados_de(91));
+        // O total novo do mesmo mês começa do zero, sem herdar o número estragado, e é um só.
+        for _ in 0..2 {
+            canal.registrar(canal.marcar(), Meio::Voz, "velha".into(), dados_de(91));
+            canal.ler().unwrap();
+        }
         let lido = canal.ler().unwrap();
         let da_voz = lido.totais.iter().find(|total| total.origem == Origem::Voz);
         assert_eq!(
             da_voz.map(|total| (total.quantidade, total.passos)),
-            Some((1, 3))
+            Some((2, 6))
         );
+        assert_eq!(lido.totais.len(), 2);
         assert_eq!((lido.ilegiveis, canal.falhas()), (1, 0), "{troca}");
         apagar_tudo(&canal).unwrap();
         let lido = canal.ler().unwrap();
@@ -571,6 +581,13 @@ fn hora_estragada_da_linha_separada_volta_para_agora() {
         mexer(&pasta, "UPDATE interacoes SET passos = -1");
         drop(CanalDaPessoa::abrir(&pasta.0).unwrap());
         mexer(&pasta, &format!("UPDATE estranhas SET achada_em = {hora}"));
+        // Com a linha recusando a troca, ele abre do mesmo jeito.
+        if dias == 0 {
+            let outra = Pasta::nova();
+            fs::copy(pasta.arquivo(), outra.arquivo()).unwrap();
+            mexer(&outra, "UPDATE estranhas SET linha = x'ff'");
+            assert!(CanalDaPessoa::abrir(&outra.0).is_ok(), "{hora}");
+        }
         let canal = CanalDaPessoa::abrir(&pasta.0).unwrap();
         let feito = canal.porta.pedir(|banco| {
             let sql = "SELECT achada_em FROM estranhas";

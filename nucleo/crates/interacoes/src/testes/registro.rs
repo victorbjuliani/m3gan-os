@@ -658,10 +658,7 @@ fn ajustes_estragados_nao_valem_como_resposta() {
         canal.registrar(canal.marcar(), Meio::Voz, "sem o sim".into(), dados());
         let lido = canal.ler().unwrap();
         let (ajustes, pedidos) = (lido.ajustes, pedidos(&canal));
-        assert!(
-            !ajustes.respondeu && !ajustes.pausa_so_ate_fechar,
-            "{troca}"
-        );
+        assert!(!ajustes.respondeu && !ajustes.pausado, "{troca}");
         assert_eq!((ajustes.prazo_em_dias, lido.ilegiveis), (90, 0), "{troca}");
         assert_eq!(pedidos, ["antes"], "{troca}");
         assert!(canal.exportar().is_ok(), "{troca}");
@@ -689,12 +686,15 @@ fn arquivo_bom_nao_muda_ao_abrir() {
 /// O maior número que fica ainda deixa a numeração seguir.
 #[test]
 fn numero_no_teto_nao_trava_os_seguintes() {
-    let (_pasta, canal) = com_uma_estragada("id = 1 << 53");
-    assert_eq!(canal.ler().unwrap().ilegiveis, 0);
+    let (pasta, mut canal) = com_uma_estragada("id = 1 << 53");
     for pedido in ["um", "dois"] {
         canal.registrar(canal.marcar(), Meio::Voz, pedido.into(), dados());
+        drop(canal);
+        canal = CanalDaPessoa::abrir(&pasta.0).unwrap();
     }
-    assert_eq!(pedidos(&canal)[..2], ["dois", "um"]);
+    assert_eq!(canal.ler().unwrap().ilegiveis, 0);
+    let esperados = ["girassol", "dois", "um", "depois", "antes"];
+    assert_eq!(pedidos(&canal), esperados);
 }
 
 /// Ela não pode se ligar a um pedido futuro que receba o número.
@@ -718,6 +718,49 @@ fn sem_conseguir_consertar_o_que_se_le_continua_aberto() {
     );
     assert_eq!(canal.ler().unwrap().interacoes.len(), 3);
     apagar_tudo(&canal).unwrap();
+}
+
+/// Em alguns estragos no índice, a conferência do SQLite devolve erro em vez de dizer o problema.
+#[test]
+fn indice_que_nem_se_confere_nao_impede_abrir() {
+    let mut falharam = 0;
+    for byte in 1..=7 {
+        for bit in 0..8 {
+            let pasta = Pasta::nova();
+            let canal = pasta.abrir();
+            canal.registrar(canal.marcar(), Meio::Voz, "nova".into(), dados());
+            drop(canal);
+            let total = "INSERT INTO totais VALUES ('2026-08', 'voz', 'parado', 5, 5, 5, 5, 0)";
+            mexer(&pasta, total);
+            let direto = Connection::open(pasta.arquivo()).unwrap();
+            let raiz = "SELECT rootpage FROM sqlite_schema WHERE name = 'totais_chave'";
+            let raiz: u32 = direto.query_row(raiz, [], |linha| linha.get(0)).unwrap();
+            let raiz = raiz as usize;
+            drop(direto);
+            // O cabeçalho da única entrada do índice fica logo antes do texto dela.
+            let mut bytes = fs::read(pasta.arquivo()).unwrap();
+            let pagina = &mut bytes[(raiz - 1) * 4096..raiz * 4096];
+            let chave = b"2026-08vozparado";
+            let texto = pagina.windows(chave.len()).position(|parte| parte == chave);
+            pagina[texto.unwrap() - byte] ^= 1 << bit;
+            fs::write(pasta.arquivo(), bytes).unwrap();
+            let direto = Connection::open(pasta.arquivo()).unwrap();
+            let conferir = "SELECT integrity_check FROM pragma_integrity_check(1)";
+            let conferido = direto.query_row(conferir, [], |linha| linha.get::<_, String>(0));
+            falharam += u32::from(conferido.is_err());
+            drop(direto);
+            // A página do índice deixou de ser uma página: nem apagá-lo o SQLite consegue.
+            if conferido.is_ok_and(|texto| texto.contains("Tree")) {
+                continue;
+            }
+
+            let canal = CanalDaPessoa::abrir(&pasta.0).unwrap();
+            let lido = canal.ler().unwrap();
+            assert_eq!((lido.totais.len(), lido.ilegiveis), (1, 0), "{byte} {bit}");
+            apagar_tudo(&canal).unwrap();
+        }
+    }
+    assert!(falharam > 0, "nenhum caso chegou à conferência que falha");
 }
 
 /// Um sim estragado não pode valer só porque o conserto falhou.
@@ -759,7 +802,9 @@ fn uma_letra_trocada_nos_bytes_nao_trava_nenhuma_ordem() {
             mexer(
                 &pasta,
                 "INSERT INTO totais VALUES ('2026-08', 'voz', 'parado', 5, 5, 5, 5, 0),
-                    ('2026-09', 'voz', 'parado', 7, 7, 7, 7, 0)",
+                    ('2026-09', 'voz', 'parado', 7, 7, 7, 7, 0),
+                    ('2026-08', 'texto', 'parado', 1, 1, 1, 1, 0),
+                    ('2026-08', 'voz', 'concluido', 1, 1, 1, 1, 0)",
             );
             let mut bytes = fs::read(pasta.arquivo()).unwrap();
             let lugares = achar(&bytes, de);
@@ -771,7 +816,11 @@ fn uma_letra_trocada_nos_bytes_nao_trava_nenhuma_ordem() {
             let lido = canal.ler().unwrap();
             assert_eq!(pedidos(&canal), ["nova"], "{por} {vez}");
             sumiu[vez] = lido.ilegiveis;
-            assert_eq!(lido.totais.len() as u64 + sumiu[vez], 2, "{por} {vez}");
+            assert_eq!(lido.totais.len() as u64 + sumiu[vez], 4, "{por} {vez}");
+            // De dois com a mesma chave, fica o primeiro.
+            if sumiu[vez] == 1 && por.ends_with("vozparado") && !por.contains('/') {
+                assert!(lido.totais.iter().any(|total| total.quantidade == 5));
+            }
             assert!(canal.exportar().is_ok());
             canal.definir_prazo(30, vec![]).unwrap();
             apagar_tudo(&canal).unwrap();

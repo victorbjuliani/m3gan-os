@@ -57,10 +57,10 @@ impl Banco {
         conexao.execute_batch(MODO)?;
         migrar(&mut conexao, PASSOS)?;
         separar(&mut conexao)?;
-        // Achada no futuro, ela nunca sairia com o prazo.
+        // Achada no futuro, ela nunca sairia com o prazo. Se falhar, ela ainda sai com apagar tudo.
         let sql = "UPDATE estranhas SET achada_em = ?1
             WHERE achada_em > ?1 OR typeof(achada_em) <> 'integer'";
-        conexao.execute(sql, [desde_1970(SystemTime::now())])?;
+        let _ = conexao.execute(sql, [desde_1970(SystemTime::now())]);
         let sql = "SELECT pausado, respondeu FROM ajustes";
         let ler = |linha: &Row<'_>| Ok((linha.get(0)?, linha.get(1)?));
         let (pausado, respondeu) = conexao.query_row(sql, [], ler)?;
@@ -76,9 +76,10 @@ impl Banco {
 
     /// O primeiro número que nunca foi usado, nem por interação já apagada.
     pub(crate) fn proximo_id(&self) -> Result<i64, Erro> {
-        let sql = "SELECT CAST(1 + max(coalesce(max(id), 0), coalesce(
-            (SELECT max(seq) FROM sqlite_sequence WHERE seq < 1 << 53), 0)) AS INTEGER)
-            FROM interacoes";
+        // Bem abaixo do `TETO`, para um número absurdo não puxar os seguintes para fora dele.
+        let sql = "SELECT CAST(1 + max(
+            coalesce((SELECT max(id) FROM interacoes WHERE id < 1 << 52), 0),
+            coalesce((SELECT max(seq) FROM sqlite_sequence WHERE seq < 1 << 52), 0)) AS INTEGER)";
         Ok(self.conexao.query_row(sql, [], |linha| linha.get(0))?)
     }
 
@@ -289,11 +290,13 @@ fn separar(conexao: &mut Connection) -> Result<(), Erro> {
         ("interacoes", estragadas(conexao, "interacoes", interacao)?),
         ("totais", estragadas(conexao, "totais", total)?),
     ];
-    // Um índice estragado esconde uma linha boa, e uma correção pode citar um pedido que não existe.
+    // Um índice estragado esconde uma linha boa, e às vezes a própria conferência falha nele. Uma
+    // correção pode citar um pedido que não existe.
     let inteiro = "SELECT integrity_check = 'ok' AND NOT EXISTS (
             SELECT 1 FROM interacoes WHERE corrige NOT IN (SELECT id FROM interacoes))
         FROM pragma_integrity_check(1)";
-    let inteiro: bool = conexao.query_row(inteiro, [], |linha| linha.get(0))?;
+    let inteiro = conexao.query_row(inteiro, [], |linha| linha.get(0));
+    let inteiro: bool = inteiro.unwrap_or(false);
     let legivel = ajustes_bons && estragadas.iter().all(|(_, linhas)| linhas.is_empty());
     if legivel && inteiro {
         return Ok(());
