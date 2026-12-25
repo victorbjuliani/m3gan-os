@@ -93,8 +93,8 @@ pub struct Leitura {
     pub interacoes: Vec<Interacao>,
     pub totais: Vec<Total>,
     pub ajustes: Ajustes,
-    /// Quantas linhas do arquivo não deu para ler. Elas não estão acima, e saem quando vencem
-    /// ou com `apagar_tudo`.
+    /// Quantos pedidos e totais do arquivo não deu para ler. Eles não estão acima, e saem quando
+    /// passa o prazo desde que foram achados, ou com `apagar_tudo`.
     pub ilegiveis: u64,
     /// Quantas gravações falharam desde a abertura, contadas depois de ler o resto.
     pub falhas: u64,
@@ -126,8 +126,9 @@ impl Registro {
         self.mandar(move |canal| canal.apagar(id)).await
     }
 
-    /// Leva junto o que não deu para ler. `vistos` são todos os pedidos que a pessoa viu. Se não forem mais os mesmos, nada é apagado,
-    /// e o erro é `Mudou`: leia de novo e pergunte com a conta nova.
+    /// Leva junto o que não deu para ler. `vistos` são todos os pedidos que a pessoa viu. Se não
+    /// forem mais os mesmos, nada é apagado, e o erro é `Mudou`: leia de novo e pergunte com a
+    /// conta nova.
     pub async fn apagar_tudo(self: Arc<Self>, vistos: Vec<Id>) -> Result<(), ErroRegistro> {
         self.mandar(move |canal| canal.apagar_tudo(vistos)).await
     }

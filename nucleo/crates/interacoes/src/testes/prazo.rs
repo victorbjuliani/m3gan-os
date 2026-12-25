@@ -475,15 +475,24 @@ fn commit_recusado_ao_definir_o_prazo_mantem_o_anterior() {
 }
 
 #[test]
-fn total_estranho_nao_esconde_o_resto_e_some_ao_apagar_tudo() {
+fn total_estragado_nao_esconde_o_resto_nem_volta_a_valer() {
     for troca in [
         "resultado = 'outro'",
         "origem = 'outra'",
         "quantidade = -1",
+        "quantidade = 0",
+        "quantidade = 9223372036854775807",
         "passos = -1",
+        "passos = 'x'",
         "duracao_em_ms = -1",
         "custo_em_microdolares = -1",
         "sem_custo = -1",
+        "mes = 'Contrato da Marina'",
+        "mes = ''",
+        "mes = '2026-13'",
+        "mes = '2026-00'",
+        "mes = '2026/12'",
+        "mes = '202a-12'",
     ] {
         let pasta = Pasta::nova();
         let canal = pasta.abrir();
@@ -495,84 +504,56 @@ fn total_estranho_nao_esconde_o_resto_e_some_ao_apagar_tudo() {
             &pasta,
             &format!("UPDATE totais SET {troca} WHERE origem = 'voz'"),
         );
-        let canal = pasta.abrir();
+        let canal = CanalDaPessoa::abrir(&pasta.0).unwrap();
         let lido = canal.ler().unwrap();
         assert_eq!((lido.totais.len(), lido.ilegiveis), (1, 1), "{troca}");
         assert_eq!(lido.totais[0].origem, Origem::Texto);
         assert_eq!(pedidos(&canal), ["nova"]);
-        assert!(canal.exportar().unwrap().contains("nova"));
+
+        // O total novo do mesmo mês começa do zero, sem herdar o número estragado.
+        canal.registrar(canal.marcar(), Meio::Voz, "velha".into(), dados_de(91));
+        let lido = canal.ler().unwrap();
+        let da_voz = lido.totais.iter().find(|total| total.origem == Origem::Voz);
+        assert_eq!(
+            da_voz.map(|total| (total.quantidade, total.passos)),
+            Some((1, 3))
+        );
+        assert_eq!((lido.ilegiveis, canal.falhas()), (1, 0), "{troca}");
         apagar_tudo(&canal).unwrap();
         let lido = canal.ler().unwrap();
         assert_eq!((lido.totais.len(), lido.ilegiveis), (0, 0), "{troca}");
     }
 }
 
+/// O prazo da linha estragada conta de quando ela foi achada. A data dela pode ser o que não se lê.
 #[test]
-fn total_absurdo_nao_impede_as_outras_de_vencer() {
-    let colunas = [
-        "quantidade",
-        "passos",
-        "duracao_em_ms",
-        "custo_em_microdolares",
-        "sem_custo",
-    ];
-    for coluna in colunas {
-        let pasta = Pasta::nova();
-        let canal = pasta.abrir();
-        let sem_custo = Dados {
-            custo_em_microdolares: None,
-            ..dados_de(91)
-        };
-        canal.registrar(canal.marcar(), Meio::Voz, "velha".into(), sem_custo.clone());
-        drop(canal);
-        mexer(
-            &pasta,
-            &format!("UPDATE totais SET {coluna} = 9223372036854775807"),
-        );
-        let canal = pasta.abrir();
-        for dados in [sem_custo, dados_de(91)] {
-            canal.registrar(canal.marcar(), Meio::Voz, "velha".into(), dados);
-        }
-        assert!(pedidos(&canal).is_empty(), "{coluna}");
-        assert_eq!(canal.falhas(), 0, "{coluna}");
-    }
-}
-
-/// Ela some sem entrar na soma e não impede as outras de vencer.
-#[test]
-fn linha_estranha_tambem_vence() {
+fn linha_estragada_sai_com_o_prazo_sem_entrar_na_soma() {
     let pasta = Pasta::nova();
     let canal = pasta.abrir();
     for pedido in ["velha", "girassol"] {
         canal.registrar(canal.marcar(), Meio::Voz, pedido.into(), dados_de(10));
     }
     drop(canal);
-    mexer(
-        &pasta,
-        "UPDATE interacoes SET passos = 1 << 62 WHERE id = 2",
-    );
-    let canal = pasta.abrir();
-    assert_eq!(canal.ler().unwrap().ilegiveis, 1);
+    mexer(&pasta, "UPDATE interacoes SET quando = -1 WHERE id = 2");
+    let canal = CanalDaPessoa::abrir(&pasta.0).unwrap();
     // A pessoa só viu uma.
     assert!(matches!(canal.definir_prazo(5, vec![]), Err(Erro::Mudou)));
     canal.definir_prazo(5, vec![Id(1)]).unwrap();
     let lido = canal.ler().unwrap();
-    assert_eq!((lido.interacoes.len(), lido.ilegiveis), (0, 0));
+    assert_eq!((lido.interacoes.len(), lido.ilegiveis), (0, 1));
     assert_eq!((lido.totais[0].quantidade, lido.totais[0].passos), (1, 3));
-    assert!(!pasta.contem("girassol"));
 
-    // Uma data antes de 1970 já venceu. Uma tão antiga que não tem mês também não prende nada.
-    canal.registrar(canal.marcar(), Meio::Voz, "tulipa".into(), dados());
-    canal.registrar(canal.marcar(), Meio::Voz, "nova".into(), dados());
-    drop(canal);
-    mexer(
-        &pasta,
-        "UPDATE interacoes SET quando = -(1 << 62) WHERE pedido = 'tulipa'",
-    );
-    let canal = pasta.abrir();
-    assert_eq!(pedidos(&canal), ["nova"]);
-    assert_eq!((canal.falhas(), canal.ler().unwrap().totais.len()), (0, 1));
-    assert!(!pasta.contem("tulipa"));
+    for (dias, sobram) in [(4, 1), (5, 0)] {
+        let feito = canal.porta.pedir(move |banco| {
+            let achada = desde_1970(SystemTime::now() - DIA * dias);
+            let sql = "UPDATE estranhas SET achada_em = ?1";
+            Ok(banco.conexao.execute(sql, [achada])?)
+        });
+        feito.unwrap();
+        assert_eq!(canal.ler().unwrap().ilegiveis, sobram, "{dias}");
+    }
+    assert!(!pasta.contem("girassol"));
+    assert_eq!(canal.totais().unwrap().len(), 1);
 }
 
 #[test]

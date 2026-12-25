@@ -491,15 +491,46 @@ fn banco_mais_novo_que_o_app_nao_abre() {
     assert!(matches!(aberto, Err(Erro::VersaoMaisNova)));
 }
 
-/// Muda o arquivo por fora do app, sem deixar nele o que havia antes.
+/// Muda o arquivo por fora do app, sem deixar nele o que havia antes. Enquanto muda, as tabelas
+/// aceitam qualquer coisa. Depois, voltam a conferir o que é gravado.
 pub(super) fn mexer(pasta: &Pasta, sql: &str) {
     let direto = Connection::open(pasta.arquivo()).unwrap();
-    direto.execute_batch("PRAGMA secure_delete = ON").unwrap();
-    direto.execute_batch(sql).unwrap();
+    let rodar = |sql: &str| direto.execute_batch(sql).unwrap();
+    let trocar = |por: &str| {
+        rodar(&format!(
+            "PRAGMA writable_schema = ON;
+             UPDATE sqlite_schema SET sql = {por}
+                WHERE type = 'table' AND name NOT LIKE 'sqlite_%';
+             PRAGMA writable_schema = RESET;"
+        ))
+    };
+    rodar(
+        "PRAGMA secure_delete = ON; PRAGMA foreign_keys = OFF;
+         DROP TRIGGER marcas_nao_mudam;
+         CREATE TEMP TABLE esquema AS SELECT name AS nome, sql AS era FROM sqlite_schema;",
+    );
+    trocar("replace(replace(sql, ' NOT NULL', ''), ') STRICT', ')')");
+    rodar(sql);
+    trocar("(SELECT era FROM esquema WHERE nome = name)");
+}
+
+/// Três pedidos, com o do meio corrigido pelo último e estragado.
+fn com_uma_estragada(troca: &str) -> (Pasta, CanalDaPessoa) {
+    let pasta = Pasta::nova();
+    let canal = pasta.abrir();
+    let marca = canal.marcar();
+    let antes = canal.registrar(marca, Meio::Voz, "antes".into(), dados());
+    let meio = canal.corrigir(antes, marca, Meio::Voz, "girassol".into(), dados());
+    canal.corrigir(meio, marca, Meio::Voz, "depois".into(), dados());
+    drop(canal);
+    let mudar = format!("UPDATE interacoes SET {troca} WHERE pedido = 'girassol'");
+    mexer(&pasta, &mudar);
+    let canal = CanalDaPessoa::abrir(&pasta.0).unwrap();
+    (pasta, canal)
 }
 
 #[test]
-fn linha_estranha_nao_esconde_as_outras_e_some_ao_apagar_tudo() {
+fn linha_estragada_nao_esconde_as_outras_e_some_ao_apagar_tudo() {
     for troca in [
         "resultado = 'outro'",
         "origem = 'outra'",
@@ -508,37 +539,40 @@ fn linha_estranha_nao_esconde_as_outras_e_some_ao_apagar_tudo() {
         "avaliacao = 'média'",
         "passos = -1",
         "passos = 1 << 40",
+        "passos = 'x'",
+        "passos = NULL",
+        "passos = 1.5",
         "custo_em_microdolares = -1",
         "duracao_em_ms = -1",
         "leu_de_fora = 'x'",
+        "trabalho = x'ff'",
+        "quando = -1",
+        "quando = 'ontem'",
+        "quando = 253402300800000",
+        "id = 0",
+        "id = 9223372036854775807",
     ] {
-        let pasta = Pasta::nova();
-        let canal = pasta.abrir();
-        for pedido in ["antes", "girassol", "depois"] {
-            canal.registrar(canal.marcar(), Meio::Voz, pedido.into(), dados());
-        }
-        drop(canal);
-        // A tabela confere o tipo. Sem isto, o texto não entra na coluna de número.
-        let solta = "PRAGMA writable_schema = ON;
-            UPDATE sqlite_schema SET sql = replace(sql, ') STRICT', ')');
-            PRAGMA writable_schema = RESET;";
-        let mudar = format!("UPDATE interacoes SET {troca} WHERE pedido = 'girassol'");
-        mexer(
-            &pasta,
-            &format!("{solta} DROP TRIGGER marcas_nao_mudam; {mudar}"),
-        );
-
-        let canal = pasta.abrir();
+        let (pasta, canal) = com_uma_estragada(troca);
         let lido = canal.ler().unwrap();
         assert_eq!((lido.interacoes.len(), lido.ilegiveis), (2, 1), "{troca}");
         assert_eq!(pedidos(&canal), ["depois", "antes"], "{troca}");
+        assert!(lido.interacoes[0].corrige.is_none(), "{troca}");
         let copia: serde_json::Value = serde_json::from_str(&canal.exportar().unwrap()).unwrap();
         assert_eq!(copia["interacoes"][1]["pedido"], "antes");
         assert_eq!(copia["ilegiveis"], 1, "{troca}");
+        // Ela continua guardada até a pessoa decidir ou o prazo passar.
         assert!(pasta.contem("girassol"));
+        drop(canal);
+
+        let canal = CanalDaPessoa::abrir(&pasta.0).unwrap();
+        assert_eq!(canal.ler().unwrap().ilegiveis, 1, "{troca}");
+        canal.registrar(canal.marcar(), Meio::Voz, "nova".into(), dados());
+        assert_eq!((pedidos(&canal).len(), canal.falhas()), (3, 0), "{troca}");
+        assert!(canal.apagar(Id(1)).unwrap(), "{troca}");
 
         // A pessoa só viu as outras duas. Se elas mudaram, nada some.
-        assert!(matches!(canal.apagar_tudo(vec![Id(1)]), Err(Erro::Mudou)));
+        assert!(matches!(canal.apagar_tudo(vec![Id(3)]), Err(Erro::Mudou)));
+        assert_eq!(canal.ler().unwrap().ilegiveis, 1);
         apagar_tudo(&canal).unwrap();
         let lido = canal.ler().unwrap();
         assert_eq!((lido.interacoes.len(), lido.ilegiveis), (0, 0), "{troca}");
@@ -546,53 +580,105 @@ fn linha_estranha_nao_esconde_as_outras_e_some_ao_apagar_tudo() {
     }
 }
 
+/// Uma correção estragada seria regravada ao apagar a corrigida, e o banco recusaria.
 #[test]
-fn so_com_linhas_estranhas_apagar_tudo_tambem_funciona() {
-    let pasta = Pasta::nova();
-    let canal = pasta.abrir();
-    canal.registrar(canal.marcar(), Meio::Voz, "girassol".into(), dados());
+fn correcao_estragada_nao_trava_nenhuma_ordem() {
+    let (pasta, canal) = com_uma_estragada("passos = 'x', leu_de_fora = 'x', pedido = x'ff'");
+    canal.pausar().unwrap();
+    canal.retomar().unwrap();
+    canal.responder(true).unwrap();
+    canal.definir_prazo(30, vec![]).unwrap();
+    assert!(canal.apagar(Id(1)).unwrap());
+    canal.apagar_tudo(vec![Id(3)]).unwrap();
+    assert_eq!(canal.falhas(), 0);
     drop(canal);
-    mexer(&pasta, "UPDATE interacoes SET passos = -1");
+    // As correções continuam ligadas ao que corrigem.
     let canal = pasta.abrir();
-    assert_eq!(canal.ler().unwrap().ilegiveis, 1);
-    canal.apagar_tudo(vec![]).unwrap();
-    assert_eq!(canal.ler().unwrap().ilegiveis, 0);
-    assert!(!pasta.contem("girassol"));
+    let marca = canal.marcar();
+    let um = canal.registrar(marca, Meio::Voz, "um".into(), dados());
+    canal.corrigir(um, marca, Meio::Voz, "dois".into(), dados());
+    assert!(canal.apagar(um).unwrap());
+    assert!(canal.listar().unwrap()[0].corrige.is_none());
 }
 
-/// Sem a linha dos ajustes, a pessoa responde de novo. Até lá, nada entra.
+/// Nada entra nem vence até a pessoa responder de novo.
 #[test]
-fn ajustes_estranhos_voltam_aos_do_comeco() {
-    for (troca, respondeu) in [
-        ("DELETE FROM ajustes", false),
-        ("UPDATE ajustes SET prazo_em_dias = -1", true),
-        ("UPDATE ajustes SET prazo_em_dias = 65536", true),
+fn ajustes_estragados_nao_valem_como_resposta() {
+    for troca in [
+        "DELETE FROM ajustes",
+        "UPDATE ajustes SET prazo_em_dias = -1",
+        "UPDATE ajustes SET prazo_em_dias = 65536",
+        "UPDATE ajustes SET prazo_em_dias = 1.5",
+        "UPDATE ajustes SET prazo_em_dias = NULL",
+        "UPDATE ajustes SET respondeu = 7",
+        "UPDATE ajustes SET respondeu = 'x'",
+        "UPDATE ajustes SET pausado = 7",
+        "UPDATE ajustes SET pausado = NULL",
+        "INSERT INTO ajustes (rowid, pausado, prazo_em_dias, respondeu) VALUES (0, 0, 1, 1)",
+        "INSERT INTO ajustes (pausado, prazo_em_dias, respondeu) VALUES ('x', 'x', 'x')",
     ] {
         let pasta = Pasta::nova();
         let canal = pasta.abrir();
-        canal.registrar(canal.marcar(), Meio::Voz, "antes".into(), dados());
+        canal.definir_prazo(365, vec![]).unwrap();
+        let velha = Dados {
+            quando: SystemTime::now() - Duration::from_secs(200 * 24 * 60 * 60),
+            ..dados()
+        };
+        canal.registrar(canal.marcar(), Meio::Voz, "antes".into(), velha);
+        canal.pausar().unwrap();
+        drop(canal);
+        mexer(&pasta, troca);
+
+        let canal = CanalDaPessoa::abrir(&pasta.0).unwrap();
+        canal.registrar(canal.marcar(), Meio::Voz, "sem o sim".into(), dados());
+        let lido = canal.ler().unwrap();
+        let (ajustes, pedidos) = (lido.ajustes, pedidos(&canal));
+        assert!(
+            !ajustes.respondeu && !ajustes.pausa_so_ate_fechar,
+            "{troca}"
+        );
+        assert_eq!((ajustes.prazo_em_dias, lido.ilegiveis), (90, 0), "{troca}");
+        assert_eq!(pedidos, ["antes"], "{troca}");
+        assert!(canal.exportar().is_ok(), "{troca}");
+        canal.responder(false).unwrap();
+        drop(canal);
+        let canal = CanalDaPessoa::abrir(&pasta.0).unwrap();
+        assert!(canal.ajustes().unwrap().pausado, "{troca}");
+    }
+}
+
+#[test]
+fn arquivo_bom_nao_muda_ao_abrir() {
+    let pasta = Pasta::nova();
+    let canal = pasta.abrir();
+    let marca = canal.marcar();
+    let um = canal.registrar(marca, Meio::Voz, "um".into(), dados());
+    canal.corrigir(um, marca, Meio::Texto, "dois".into(), dados());
+    canal.pausar().unwrap();
+    let antes = serde_json::to_value(canal.ler().unwrap()).unwrap();
+    drop(canal);
+    let canal = CanalDaPessoa::abrir(&pasta.0).unwrap();
+    assert_eq!(serde_json::to_value(canal.ler().unwrap()).unwrap(), antes);
+}
+
+/// Sem a numeração do SQLite, a seguinte ainda não bate nas que existem.
+#[test]
+fn numeracao_perdida_nao_perde_pedido() {
+    for troca in [
+        "DELETE FROM sqlite_sequence",
+        "UPDATE sqlite_sequence SET seq = 9223372036854775807",
+        "UPDATE sqlite_sequence SET seq = 'x'",
+    ] {
+        let pasta = Pasta::nova();
+        let canal = pasta.abrir();
+        canal.registrar(canal.marcar(), Meio::Voz, "um".into(), dados());
+        canal.registrar(canal.marcar(), Meio::Voz, "dois".into(), dados());
         drop(canal);
         mexer(&pasta, troca);
         let canal = CanalDaPessoa::abrir(&pasta.0).unwrap();
-        let ajustes = canal.ler().unwrap().ajustes;
-        assert_eq!(
-            (ajustes.respondeu, ajustes.prazo_em_dias),
-            (respondeu, 90),
-            "{troca}"
-        );
-        canal.registrar(canal.marcar(), Meio::Voz, "depois".into(), dados());
-        let esperados: &[_] = if respondeu {
-            &["depois", "antes"]
-        } else {
-            &["antes"]
-        };
-        assert_eq!(pedidos(&canal), esperados, "{troca}");
-        apagar_tudo(&canal).unwrap();
-        drop(canal);
-        let direto = Connection::open(pasta.arquivo()).unwrap();
-        let contar = "SELECT count(*) FROM ajustes";
-        let linhas: i64 = direto.query_row(contar, [], |linha| linha.get(0)).unwrap();
-        assert_eq!(linhas, 1);
+        canal.registrar(canal.marcar(), Meio::Voz, "três".into(), dados());
+        assert_eq!(pedidos(&canal), ["três", "dois", "um"], "{troca}");
+        assert_eq!(canal.falhas(), 0, "{troca}");
     }
 }
 

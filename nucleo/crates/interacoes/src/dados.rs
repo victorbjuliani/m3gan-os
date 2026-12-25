@@ -187,8 +187,8 @@ pub struct Registro {
     /// O que sobrou das interações vencidas, por mês, origem e resultado.
     pub totais: Vec<Total>,
     pub ajustes: Ajustes,
-    /// Quantas linhas do arquivo, entre interações e totais, não dá para ler. Elas ficam fora do
-    /// resto e somem quando vencem ou com [`crate::CanalDaPessoa::apagar_tudo`].
+    /// Quantas interações e totais do arquivo não deu para ler. Ficam guardados à parte e somem quando
+    /// passa o prazo desde que foram achados, ou com [`crate::CanalDaPessoa::apagar_tudo`].
     pub ilegiveis: u64,
 }
 

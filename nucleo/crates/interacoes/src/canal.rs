@@ -191,26 +191,24 @@ impl CanalDaPessoa {
             .gravar(move |banco| banco.indicar_trabalho(id, &trabalho));
     }
 
-    /// Da mais nova para a mais antiga, sem as que não dá para ler.
+    /// Da mais nova para a mais antiga.
     pub fn listar(&self) -> Result<Vec<Interacao>, Erro> {
-        self.porta.pedir(|banco| Ok(banco.listar()?.0))
+        self.porta.pedir(|banco| banco.listar())
     }
 
     /// O que sobrou das interações vencidas, por mês, origem e resultado.
     pub fn totais(&self) -> Result<Vec<Total>, Erro> {
-        self.porta.pedir(|banco| Ok(banco.totais()?.0))
+        self.porta.pedir(|banco| banco.totais())
     }
 
     /// Os pedidos, os totais e os ajustes de um mesmo momento.
     pub fn ler(&self) -> Result<Registro, Erro> {
         self.porta.pedir(|banco| {
-            let (interacoes, algumas) = banco.listar()?;
-            let (totais, outros) = banco.totais()?;
             Ok(Registro {
-                interacoes,
-                totais,
+                interacoes: banco.listar()?,
+                totais: banco.totais()?,
                 ajustes: banco.ajustes()?,
-                ilegiveis: algumas + outros,
+                ilegiveis: banco.ilegiveis()?,
             })
         })
     }
@@ -232,10 +230,9 @@ impl CanalDaPessoa {
         self.porta.pedir(move |banco| banco.apagar(id))
     }
 
-    /// Remove do arquivo as interações e os totais, com o que não dá para ler. A pausa e o prazo
-    /// ficam. `vistas` são as
-    /// interações que a pessoa viu que somem. Se não forem mais as mesmas, nada é apagado, e o
-    /// erro é [`Erro::Mudou`].
+    /// Remove do arquivo as interações, os totais e o que não deu para ler. A pausa e o prazo
+    /// ficam. `vistas` são as interações que a pessoa viu que somem. Se não forem mais as mesmas,
+    /// nada é apagado, e o erro é [`Erro::Mudou`].
     pub fn apagar_tudo(&self, vistas: Vec<Id>) -> Result<(), Erro> {
         self.porta.pedir(move |banco| banco.apagar_tudo(vistas))
     }
