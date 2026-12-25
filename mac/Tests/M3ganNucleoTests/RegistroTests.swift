@@ -42,27 +42,44 @@ struct RegistroTests {
         #expect(erro?.localizedDescription.hasPrefix("Não consegui abrir o registro.") == true)
     }
 
-    /// A segunda abertura só dá certo se a thread da tela soltar o primeiro registro enquanto ela
-    /// espera o disco. Se abrir prendesse a thread, ele só seria solto depois, e ela falharia sempre.
+    /// Abre a outra ponta do cano se alguém já espera nele.
+    private nonisolated static func atende(_ cano: String) -> Int32? {
+        let ponta = open(cano, O_WRONLY | O_NONBLOCK)
+        return ponta < 0 ? nil : ponta
+    }
+
+    /// Um cano no lugar do diário do SQLite faz a abertura esperar no disco até alguém abrir a outra
+    /// ponta. Quem abre é a thread da tela, e o sistema só deixa enquanto a espera está acontecendo.
     @Test("Abrir não prende a thread da tela", .timeLimit(.minutes(1)))
     @MainActor
     func semPrender() async throws {
         try await naPasta { pasta in
-            // A espera no disco é de um segundo. Outro teste pode segurar a thread da tela por mais
-            // do que isso, e aí a volta não diz nada: vale tentar de novo.
-            for _ in 0..<10 {
-                var primeiro: Registro? = try await Registro.abrir(pasta: pasta)
-                var comecou = false
-                let segunda = Task { @MainActor in
-                    comecou = true
-                    return try await Registro.abrir(pasta: pasta)
-                }
-                while !comecou { await Task.yield() }
-                withExtendedLifetime(primeiro) {}
-                primeiro = nil
-                if case .success = await segunda.result { return }
+            _ = try await Registro.abrir(pasta: pasta)
+            let cano = pasta + "/interacoes.sqlite3-journal"
+            // O diário vazio que a primeira abertura deixa.
+            try FileManager.default.removeItem(atPath: cano)
+            #expect(mkfifo(cano, 0o600) == 0)
+            // Se a abertura prender a thread da tela, a espera não acaba. Depois de 20 segundos,
+            // outra thread a solta, só para o teste reprovar em vez de travar.
+            let atendida = DispatchSemaphore(value: 0)
+            Thread.detachNewThread {
+                guard atendida.wait(timeout: .now() + 20) == .timedOut else { return }
+                while Self.atende(cano) == nil { usleep(1000) }
             }
-            Issue.record("A abertura nunca viu o primeiro registro ser solto.")
+            var acabou = false
+            let abertura = Task { @MainActor in
+                defer { acabou = true }
+                _ = try await Registro.abrir(pasta: pasta)
+            }
+            var ponta: Int32?
+            while ponta == nil, !acabou {
+                await Task.yield()
+                ponta = Self.atende(cano)
+            }
+            atendida.signal()
+            #expect(ponta != nil, "a abertura acabou sem a thread da tela atender")
+            _ = await abertura.result
+            ponta.map { _ = close($0) }
         }
     }
 }
