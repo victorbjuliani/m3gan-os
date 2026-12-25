@@ -62,8 +62,13 @@ public struct UltimoDesenho: Sendable {
 
     public init() {}
 
-    /// Sim antes do primeiro desenho e sempre que algum número mudou desde o último.
-    public func pede(_ novos: [Float]) -> Bool { novos != numeros }
+    /// Sim antes do primeiro desenho e sempre que algum número mudou desde o último. Pedir os
+    /// números já desenhados esquece a falha guardada: se o desenho que falhou for pedido de
+    /// novo, tem as tentativas dele outra vez.
+    public mutating func pede(_ novos: [Float]) -> Bool {
+        if novos == numeros { falhos = nil }
+        return novos != numeros
+    }
 
     /// Guarda os números do desenho que acabou de ser feito.
     public mutating func desenhou(_ novos: [Float]) { (numeros, falhos) = (novos, nil) }

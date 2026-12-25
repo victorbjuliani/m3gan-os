@@ -95,7 +95,7 @@
         /// sucesso, o de preparo inclusive, devolve `nil`: medição com quadro em erro não vale.
         /// `terminou` vem de fora para o teste fazer um quadro falhar.
         func mede(
-            lado: Int, terminou: (MTLCommandBuffer) -> Bool = Pintor.terminou
+            lado: Int, terminou: (MTLCommandBuffer) -> Bool = { Pintor.terminou($0.status) }
         ) -> Estatistica? {
             let descricao = MTLTextureDescriptor.texture2DDescriptor(
                 pixelFormat: Self.formato, width: lado, height: lado, mipmapped: false)
@@ -118,9 +118,9 @@
             return medidor?.estatistica
         }
 
-        /// Verdadeiro se a placa terminou o comando sem erro.
-        nonisolated static func terminou(_ comandos: MTLCommandBuffer) -> Bool {
-            comandos.status == .completed
+        /// Verdadeiro só para o estado do comando que a placa terminou sem erro.
+        nonisolated static func terminou(_ estado: MTLCommandBufferStatus) -> Bool {
+            estado == .completed
         }
     }
 #endif

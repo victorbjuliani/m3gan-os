@@ -14,8 +14,8 @@
         private var ultimo = UltimoDesenho()
         /// A nova tentativa marcada depois de um desenho que não saiu. Quem lê é o teste.
         private(set) var novaTentativa: Timer?
-        /// Entra no lugar do desenho de verdade, para o teste fazer o desenho falhar.
-        var tenta: (@MainActor ([Float]) -> Bool)?
+        /// Entra no lugar da chamada ao pintor, para o teste fazer o desenho devolver `nil`.
+        var tenta: (@MainActor ([Float], MTLTexture, MTLDrawable?) -> MTLCommandBuffer?)?
 
         var pose: Pose {
             didSet { desenha() }
@@ -75,7 +75,7 @@
             let numeros = pose.numeros(
                 tamanho: SIMD2(Float(tamanho.width), Float(tamanho.height)))
             guard ultimo.pede(numeros) else { return }
-            if tenta?(numeros) ?? sai(numeros, em: camada) {
+            if sai(numeros, em: camada) {
                 ultimo.desenhou(numeros)
             } else if ultimo.falhou(numeros) {
                 // Sem a nova tentativa, o rosto parado ficaria sem desenho até a próxima mudança.
@@ -92,7 +92,7 @@
         /// desenho não sai.
         private func sai(_ numeros: [Float], em camada: CAMetalLayer) -> Bool {
             guard let quadro = camada.nextDrawable() else { return false }
-            return pintor.desenha(numeros, em: quadro.texture, mostra: quadro) != nil
+            return (tenta ?? pintor.desenha)(numeros, quadro.texture, quadro) != nil
         }
     }
 #endif

@@ -325,23 +325,33 @@
             var conferidos = 0
             let medida = pintor.mede(lado: 64) { comandos in
                 conferidos += 1
-                return Pintor.terminou(comandos)
+                return Pintor.terminou(comandos.status)
             }
             let estatistica = try #require(medida)
             #expect(conferidos == 301)
             #expect(estatistica.quadros == 300 && estatistica.preparo > 0)
         }
 
-        @Test("Só conta como terminado o comando que a placa terminou sem erro")
-        func terminou() throws {
+        @Test("Dos estados de um comando, só o de terminado sem erro conta como terminado")
+        func terminou() {
+            // O estado de erro é o que a placa dá ao comando que ela não conseguiu terminar.
+            let estados: [MTLCommandBufferStatus] = [
+                .notEnqueued, .enqueued, .committed, .scheduled, .completed, .error,
+            ]
+            let terminados = estados.filter { Pintor.terminou($0) }
+            #expect(terminados == [MTLCommandBufferStatus.completed])
+        }
+
+        @Test("O comando que a placa terminou conta como terminado, e o que nunca foi enviado, não")
+        func terminouDeVerdade() throws {
             let pintor = try Pintor()
             let textura = try Self.textura(pintor)
             let feito = try #require(pintor.desenha(Self.numeros(8, 8), em: textura))
             feito.waitUntilCompleted()
-            #expect(Pintor.terminou(feito))
+            #expect(Pintor.terminou(feito.status))
             // Um comando que nunca foi enviado não chega à placa.
             let parado = try #require(pintor.aparelho.makeCommandQueue()?.makeCommandBuffer())
-            #expect(!Pintor.terminou(parado))
+            #expect(!Pintor.terminou(parado.status))
         }
 
         @Test("O medidor desenha 300 quadros e só devolve os tempos")

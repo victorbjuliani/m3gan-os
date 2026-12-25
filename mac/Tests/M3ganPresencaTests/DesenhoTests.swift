@@ -44,47 +44,57 @@ struct NumerosDoRostoTests {
 @Suite("Quando desenhar o rosto de novo")
 struct UltimoDesenhoTests {
     private let desenhado = Pose(.esperando).numeros(tamanho: [640, 480])
+    private let outro = Pose(.ouvindo).numeros(tamanho: [640, 480])
+
+    /// O que `pede` responde a cada um dos números, na ordem. Fica fora do `#expect` porque
+    /// `pede` muda o valor.
+    private func pedidos(_ ultimo: inout UltimoDesenho, _ numeros: [Float]...) -> [Bool] {
+        numeros.map { ultimo.pede($0) }
+    }
 
     @Test("Antes do primeiro desenho, pede o desenho")
     func primeiro() {
-        #expect(UltimoDesenho().pede(desenhado))
+        var ultimo = UltimoDesenho()
+        let respostas = pedidos(&ultimo, desenhado)
+        #expect(respostas == [true])
     }
 
     @Test("Com a mesma pose e o mesmo tamanho, não desenha de novo")
     func tudoIgual() {
         var ultimo = UltimoDesenho()
         ultimo.desenhou(desenhado)
-        #expect(!ultimo.pede(desenhado))
-        #expect(!ultimo.pede(Pose(.esperando).numeros(tamanho: [640, 480])))
+        let respostas = pedidos(&ultimo, desenhado, Pose(.esperando).numeros(tamanho: [640, 480]))
+        #expect(respostas == [false, false])
     }
 
     @Test("Um número só que muda já pede o desenho", arguments: 0..<27)
     func umNumero(_ i: Int) throws {
         var ultimo = UltimoDesenho()
         ultimo.desenhou(desenhado)
-        var outro = desenhado
-        try #require(outro.indices.contains(i))
-        outro[i] = outro[i].nextUp
-        #expect(ultimo.pede(outro))
+        var mudado = desenhado
+        try #require(mudado.indices.contains(i))
+        mudado[i] = mudado[i].nextUp
+        let respostas = pedidos(&ultimo, mudado)
+        #expect(respostas == [true])
     }
 
     @Test("Mudar o tamanho ou a expressão pede o desenho")
     func tamanhoOuExpressao() {
         var ultimo = UltimoDesenho()
         ultimo.desenhou(desenhado)
-        #expect(ultimo.pede(Pose(.esperando).numeros(tamanho: [641, 480])))
-        #expect(ultimo.pede(Pose(.esperando).numeros(tamanho: [640, 481])))
-        #expect(ultimo.pede(Pose(.ouvindo).numeros(tamanho: [640, 480])))
+        let respostas = pedidos(
+            &ultimo, Pose(.esperando).numeros(tamanho: [641, 480]),
+            Pose(.esperando).numeros(tamanho: [640, 481]), outro)
+        #expect(respostas == [true, true, true])
     }
 
     @Test("Vale o último desenho: o anterior volta a pedir")
     func troca() {
-        let outro = Pose(.ouvindo).numeros(tamanho: [640, 480])
         var ultimo = UltimoDesenho()
         ultimo.desenhou(desenhado)
         ultimo.desenhou(outro)
-        #expect(!ultimo.pede(outro))
-        #expect(ultimo.pede(desenhado))
+        let respostas = pedidos(&ultimo, outro, desenhado)
+        #expect(respostas == [false, true])
     }
 
     /// O que `falhou` responde a cada falha seguida com os mesmos números.
@@ -99,12 +109,12 @@ struct UltimoDesenhoTests {
         // Na quarta falha seguida, o rosto parado espera a próxima mudança.
         let respostas = falhas(&ultimo, desenhado, 5)
         #expect(respostas == [true, true, true, false, false])
-        #expect(ultimo.pede(desenhado))
+        let pedido = pedidos(&ultimo, desenhado)
+        #expect(pedido == [true])
     }
 
-    @Test("A conta das falhas recomeça quando um desenho sai ou quando os números mudam")
+    @Test("A conta das falhas recomeça quando um desenho sai ou quando a falha é de outros números")
     func falhaRecomeca() {
-        let outro = Pose(.ouvindo).numeros(tamanho: [640, 480])
         var ultimo = UltimoDesenho()
         _ = falhas(&ultimo, desenhado, 4)
         // Outros números são outro desenho, com as três tentativas dele.
@@ -113,10 +123,66 @@ struct UltimoDesenhoTests {
         // Voltar aos números de antes também recomeça.
         let deVolta = falhas(&ultimo, desenhado, 4)
         #expect(deVolta == [true, true, true, false])
-        // Depois de um desenho que saiu, a falha seguinte é a primeira de novo.
+        // Depois de um desenho que saiu, a falha seguinte é a primeira de novo, sem pergunta
+        // nenhuma no meio.
         ultimo.desenhou(desenhado)
-        #expect(!ultimo.pede(desenhado))
         let depois = falhas(&ultimo, desenhado, 4)
         #expect(depois == [true, true, true, false])
+    }
+
+    @Test("O desenho que saiu depois de falhar tem as três tentativas quando volta a falhar")
+    func saiuDepoisDeFalhar() {
+        var ultimo = UltimoDesenho()
+        // O desenho gasta as tentativas e depois sai. O rosto muda para outro, que também sai.
+        let gastas = falhas(&ultimo, desenhado, 4)
+        ultimo.desenhou(desenhado)
+        let troca = pedidos(&ultimo, outro)
+        ultimo.desenhou(outro)
+        #expect(gastas == [true, true, true, false] && troca == [true])
+        // De volta ao primeiro, ninguém perguntou por ele enquanto estava desenhado. A falha
+        // seguinte é a primeira de novo.
+        let volta = pedidos(&ultimo, desenhado)
+        let deNovo = falhas(&ultimo, desenhado, 4)
+        #expect(volta == [true])
+        #expect(deNovo == [true, true, true, false])
+    }
+
+    @Test("Voltar aos números já desenhados devolve as tentativas ao desenho que tinha falhado")
+    func voltaAoDesenhado() {
+        var ultimo = UltimoDesenho()
+        ultimo.desenhou(desenhado)
+        // O outro desenho é pedido e gasta as três tentativas.
+        let antes = pedidos(&ultimo, outro)
+        let gastas = falhas(&ultimo, outro, 4)
+        #expect(antes == [true] && gastas == [true, true, true, false])
+        // O rosto volta aos números já desenhados, e não há o que desenhar. Pedido de novo, o
+        // outro desenho falha e tem as três tentativas dele.
+        let volta = pedidos(&ultimo, desenhado, outro)
+        let deNovo = falhas(&ultimo, outro, 4)
+        #expect(volta == [false, true])
+        #expect(deNovo == [true, true, true, false])
+    }
+
+    @Test("Perguntar de novo pelo desenho que falhou não zera a conta das falhas")
+    func perguntarNaoZera() {
+        var ultimo = UltimoDesenho()
+        ultimo.desenhou(desenhado)
+        // A vista pergunta antes de cada tentativa, e as tentativas acabam do mesmo jeito.
+        var respostas: [[Bool]] = []
+        for _ in 0..<5 {
+            respostas.append(pedidos(&ultimo, outro) + falhas(&ultimo, outro, 1))
+        }
+        #expect(
+            respostas == [[true, true], [true, true], [true, true], [true, false], [true, false]])
+    }
+
+    @Test("Antes do primeiro desenho, perguntar pelo desenho que falhou também não zera a conta")
+    func semDesenhoNaoZera() {
+        var ultimo = UltimoDesenho()
+        _ = falhas(&ultimo, outro, 4)
+        // Sem desenho feito, os números pedidos nunca são os já desenhados.
+        let pedido = pedidos(&ultimo, outro)
+        let depois = falhas(&ultimo, outro, 1)
+        #expect(pedido == [true] && depois == [false])
     }
 }

@@ -46,15 +46,42 @@ struct ShaderDoRostoTests {
         }
     }
 
-    /// Quantas texturas o código cria e quantas linhas dele deixam uma textura só na placa, onde
-    /// ninguém a lê de volta. A linha vale inteira: num comentário ou dentro de um `if`, não conta.
+    /// Quantas texturas o código cria e quantas delas ficam só na placa, onde ninguém as lê de
+    /// volta. É uma conferência de texto: a linha `storageMode = .private` vale inteira, fora de
+    /// comentário, entre a descrição da textura e o `makeTexture` dela, e fora de bloco aberto
+    /// depois da descrição. Código que nunca roda por outro motivo, como um `#if`, passa por ela.
     static func texturas(em codigo: String) throws -> (criadas: Int, soNaPlaca: Int) {
-        func conta(_ padrao: String) throws -> Int {
-            try NSRegularExpression(pattern: padrao, options: .anchorsMatchLines)
-                .numberOfMatches(in: codigo, range: NSRange(codigo.startIndex..., in: codigo))
+        let inteiro = NSRange(codigo.startIndex..., in: codigo)
+        let semBlocos = try NSRegularExpression(
+            pattern: #"/\*.*?\*/"#, options: .dotMatchesLineSeparators
+        ).stringByReplacingMatches(in: codigo, range: inteiro, withTemplate: "")
+        let soNaPlaca = try NSRegularExpression(
+            pattern: #"^\s*\w+\.storageMode\s*=\s*\.private\s*$"#)
+        var descricoes = 0
+        var pedidos = 0
+        var privadas = 0
+        // Com a descrição aberta: quantos blocos abriram depois dela e se a linha já apareceu.
+        var aberta: (blocos: Int, privada: Bool)?
+        for comComentario in semBlocos.components(separatedBy: "\n") {
+            let linha = comComentario.components(separatedBy: "//")[0]
+            if linha.contains("MTLTextureDescriptor") {
+                descricoes += 1
+                aberta = (0, false)
+            }
+            if linha.contains("makeTexture(") {
+                pedidos += 1
+                if aberta?.privada == true { privadas += 1 }
+                aberta = nil
+            } else if let (blocos, privada) = aberta {
+                let vale =
+                    blocos == 0
+                    && soNaPlaca.firstMatch(
+                        in: linha, range: NSRange(linha.startIndex..., in: linha)) != nil
+                let abertos = linha.filter { $0 == "{" }.count - linha.filter { $0 == "}" }.count
+                aberta = (blocos + abertos, privada || vale)
+            }
         }
-        let criadas = max(try conta("MTLTextureDescriptor"), try conta(#"makeTexture\("#))
-        return (criadas, try conta(#"^\s*\w+\.storageMode\s*=\s*\.private\s*$"#))
+        return (max(descricoes, pedidos), privadas)
     }
 
     @Test(
@@ -94,20 +121,39 @@ struct ShaderDoRostoTests {
                 pixelFormat: formato, width: lado, height: lado, mipmapped: false)
             descricao.usage = .renderTarget
             """
+        let linha = "\ndescricao.storageMode = .private"
         let usa =
             "\nguard let textura = aparelho.makeTexture(descriptor: descricao) else { return }"
-        #expect(try Self.texturas(em: cria + "\ndescricao.storageMode = .private" + usa) == (1, 1))
+        #expect(try Self.texturas(em: cria + linha + usa) == (1, 1))
         // Sem a linha, a textura fica no modo padrão, que o processador lê.
         #expect(try Self.texturas(em: cria + usa) == (1, 0))
-        // Num comentário, dentro de um `if` ou com outro modo, a linha não conta.
-        for linha in [
+        // Num comentário, dentro de um bloco ou com outro modo, a linha não conta.
+        for semEfeito in [
             "// descricao.storageMode = .private", "if rapido { descricao.storageMode = .private }",
             "descricao.storageMode = .privateOuOutro", "descricao.storageMode = .shared",
+            "/*\ndescricao.storageMode = .private\n*/",
+            "if rapido {\n    descricao.storageMode = .private\n}",
+            "for _ in 0..<0 {\n    descricao.storageMode = .private\n}",
+            "let muda = {\n    descricao.storageMode = .private\n}",
         ] {
-            #expect(try Self.texturas(em: cria + "\n" + linha + usa) == (1, 0), "\(linha)")
+            #expect(try Self.texturas(em: cria + "\n" + semEfeito + usa) == (1, 0), "\(semEfeito)")
         }
-        // Duas texturas pedem duas linhas, mesmo com a descrição feita em outro lugar.
-        #expect(try Self.texturas(em: usa + usa + "\ndescricao.storageMode = .private") == (2, 1))
+        // Depois de a textura estar criada, a linha já não tem efeito.
+        #expect(try Self.texturas(em: cria + usa + linha) == (1, 0))
+        // Um bloco que abriu e fechou antes da linha não a tira da conta, nem o comentário no fim.
+        let bloco = "\nif rapido {\n    lado = 8\n}"
+        #expect(try Self.texturas(em: cria + bloco + linha + usa) == (1, 1))
+        #expect(try Self.texturas(em: cria + linha + " // fica só na placa" + usa) == (1, 1))
+        // Duas texturas pedem duas linhas, cada uma antes do `makeTexture` dela.
+        #expect(try Self.texturas(em: cria + linha + usa + "\n" + cria + usa) == (2, 1))
+        #expect(try Self.texturas(em: cria + linha + usa + "\n" + cria + linha + usa) == (2, 2))
+        // A descrição e o pedido na mesma linha são uma textura sem a linha.
+        let junto = "let textura = aparelho.makeTexture(descriptor: MTLTextureDescriptor())"
+        #expect(try Self.texturas(em: junto + linha) == (1, 0))
+        // Com a descrição feita em outro lugar, cada pedido é uma textura sem a linha.
+        #expect(try Self.texturas(em: usa + usa + linha) == (2, 0))
+        // O nome num comentário não conta como textura.
+        #expect(try Self.texturas(em: "// MTLTextureDescriptor e makeTexture(") == (0, 0))
         #expect(try Self.texturas(em: "let numeros = [Float](repeating: 0, count: 4)") == (0, 0))
     }
 
