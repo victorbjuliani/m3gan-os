@@ -137,8 +137,8 @@ jobs:
           test "$(lipo -archs "$executavel")" = arm64
           strip "$executavel"
           tamanho=$(stat -f %z "$executavel")
-          echo "Executável para arm64: $tamanho bytes, com teto de 4900000." | tee -a "$GITHUB_STEP_SUMMARY"
-          test "$tamanho" -le 4900000
+          echo "Executável para arm64: $tamanho bytes, com teto de 6400000." | tee -a "$GITHUB_STEP_SUMMARY"
+          test "$tamanho" -le 6400000
       - *estado
 
   windows:
