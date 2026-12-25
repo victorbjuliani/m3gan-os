@@ -42,7 +42,7 @@ impl Decisor for Regras {
                 if endereco::citado(pedido, alvo) {
                     return Ok(Risco::Livre);
                 }
-                format!("Abrir {}, que você não citou, para {para}.", citar(alvo))
+                nao_citado(alvo, &para)
             }
             Acao::Abrir(alvo) => {
                 if !self.lista.suspeita(alvo) {
@@ -119,10 +119,7 @@ impl Decisor for Regras {
             return Ok(risco);
         }
         let para = citar(&proposta.passo.intencao);
-        let app = citar(citado);
-        Ok(Risco::Confirmar(format!(
-            "Abrir {app}, que você não citou, para {para}."
-        )))
+        Ok(Risco::Confirmar(nao_citado(citado, &para)))
     }
 }
 
@@ -213,6 +210,10 @@ fn descrever(elemento: Option<&Elemento>) -> String {
         Some(detalhe) => format!("{nome} (tipo {papel}, detalhe {})", citar(detalhe)),
         None => format!("{nome} (tipo {papel})"),
     }
+}
+
+fn nao_citado(alvo: &str, para: &str) -> String {
+    format!("Abrir {}, que você não citou, para {para}.", citar(alvo))
 }
 
 /// Um texto do plano ou da tela para a pessoa ler. As aspas mostram onde ele começa e acaba,
