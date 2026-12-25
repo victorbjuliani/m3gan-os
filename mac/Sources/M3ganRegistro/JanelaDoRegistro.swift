@@ -29,14 +29,18 @@ public final class JanelaDoRegistro {
     }
     public var aoMudar: (() -> Void)?
 
+    let calendario: Calendar
     let agora: () -> Date
     private let guarda: any GuardaDoRegistro
     /// Os pedidos que a pergunta contou, um por um: se sai um e entra outro, ela também volta.
     private var contados: Set<Int64> = []
     var somem: Int { contados.count }
 
-    public init(guarda: any GuardaDoRegistro, agora: @escaping () -> Date = Date.init) {
-        (self.guarda, self.agora) = (guarda, agora)
+    public init(
+        guarda: any GuardaDoRegistro, calendario: Calendar = .current,
+        agora: @escaping () -> Date = Date.init
+    ) {
+        (self.guarda, self.calendario, self.agora) = (guarda, calendario, agora)
     }
 
     /// Ao abrir a janela, ao voltar para ela e no "Tentar de novo". Não mexe numa pergunta aberta.
