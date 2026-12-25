@@ -720,6 +720,20 @@ fn sem_conseguir_consertar_o_que_se_le_continua_aberto() {
     apagar_tudo(&canal).unwrap();
 }
 
+/// Um sim estragado não pode valer só porque o conserto falhou.
+#[test]
+fn ajustes_estragados_sem_conserto_nao_abrem() {
+    let pasta = Pasta::nova();
+    drop(pasta.abrir());
+    mexer(
+        &pasta,
+        "UPDATE ajustes SET respondeu = 7; CREATE TRIGGER t BEFORE DELETE ON ajustes
+            BEGIN SELECT RAISE(ABORT, 't'); END;",
+    );
+    let aberto = CanalDaPessoa::abrir(&pasta.0);
+    assert!(matches!(aberto, Err(Erro::Banco(_))));
+}
+
 /// Troca uma letra nos bytes do arquivo, uma ocorrência por vez: na tabela ou no índice.
 #[test]
 fn uma_letra_trocada_nos_bytes_nao_trava_nenhuma_ordem() {

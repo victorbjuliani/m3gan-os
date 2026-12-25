@@ -561,7 +561,9 @@ fn linha_estragada_sai_com_o_prazo_sem_entrar_na_soma() {
 /// Achada no futuro ou sem hora, ela nunca sairia com o prazo.
 #[test]
 fn hora_estragada_da_linha_separada_volta_para_agora() {
-    for hora in ["1 << 62", "'x'", "NULL"] {
+    let dia = 86_400_000;
+    let ha_tres_dias = format!("unixepoch() * 1000 - 3 * {dia}");
+    for (hora, dias) in [("1 << 62", 0), ("'x'", 0), ("NULL", 0), (&ha_tres_dias, 3)] {
         let pasta = Pasta::nova();
         let canal = pasta.abrir();
         canal.registrar(canal.marcar(), Meio::Voz, "girassol".into(), dados());
@@ -576,7 +578,7 @@ fn hora_estragada_da_linha_separada_volta_para_agora() {
         });
         let achada: i64 = feito.unwrap();
         let faz = desde_1970(SystemTime::now()) - achada;
-        assert!((0..60_000).contains(&faz), "{hora} {faz}");
+        assert!((0..60_000).contains(&(faz - dias * dia)), "{hora} {faz}");
     }
 }
 
