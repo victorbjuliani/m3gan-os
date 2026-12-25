@@ -34,6 +34,11 @@ let package = Package(
         // O que a janela do registro mostra e faz, sem tela.
         .target(name: "M3ganRegistro"),
         .testTarget(name: "M3ganRegistroTests", dependencies: ["M3ganRegistro"]),
+        // O desenho dela. No Linux, os arquivos ficam vazios.
+        .target(name: "M3ganJanelaDoRegistro", dependencies: ["M3ganRegistro", "M3ganPresenca"]),
+        .testTarget(
+            name: "M3ganJanelaDoRegistroTests",
+            dependencies: ["M3ganJanelaDoRegistro", "M3ganRegistro"]),
         // Pose, cores e contas de lugar, sem tela, para testar também no Linux.
         .target(name: "M3ganPresenca", dependencies: ["M3ganNucleo"]),
         .testTarget(name: "M3ganPresencaTests", dependencies: ["M3ganPresenca"]),
