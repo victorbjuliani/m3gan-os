@@ -731,26 +731,6 @@ fn abrir_um_app_segue_e_nome_estranho_pede() {
     }
 }
 
-/// Enquanto a regra do app não citado não estiver ligada, a decisão a cada tela não abre nada.
-#[test]
-fn na_conducao_nenhum_app_abre_sem_a_regra_do_app_nao_citado() {
-    for app in ["Calendário", "Mail"] {
-        let passo = Passo {
-            intencao: "abrir o app".into(),
-            acao: Acao::Abrir(app.into()),
-            efeito: Efeito::Aparece(String::new()),
-        };
-        let proposta = Proposta {
-            pedido: PEDIDO,
-            passo: &passo,
-            elemento: None,
-            tela: &tela("Mail", ""),
-        };
-        let resposta = Regras::default().na_conducao(&proposta, Some("com.apple.mail"), None);
-        assert!(resposta.is_err(), "{app}");
-    }
-}
-
 #[test]
 fn a_identidade_do_app_nao_muda_as_regras_nem_vai_para_o_motivo() {
     let alvo = botao("Enviar");

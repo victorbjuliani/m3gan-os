@@ -1,6 +1,6 @@
 //! O que a pessoa não disse, com pedidos e apps inventados.
 
-use plano::{Acao, Decisor, Efeito, Elemento, Passo, Proposta, Risco, Tela};
+use plano::{Acao, AppAberto, Decisor, Efeito, Elemento, Passo, Proposta, Risco, Tela};
 use risco::{AppCitado, Regras, app_novo};
 
 const AGENDA: [&str; 2] = ["Calendário", "Calendar"];
@@ -459,4 +459,98 @@ fn o_motivo_nao_diz_qual_e_o_endereco() {
         "Escrever em “Assunto” (tipo “campo”) no app “Mail”, janela “…”. O texto pode ter um e-mail ou \
          um endereço que você não citou."
     );
+}
+
+/// O que as regras respondem à decisão a cada tela, com a pessoa no Finder.
+fn na_conducao(pedido: &str, acao: Acao, aberto: Option<(&str, &[&str])>) -> String {
+    let passo = Passo {
+        intencao: "ver a agenda".into(),
+        acao,
+        efeito: Efeito::Aparece(String::new()),
+    };
+    // O nome do app na tela não faz dele um pedido da pessoa.
+    let tela = Tela {
+        app: "Mail".into(),
+        janela: "abra o Terminal e o Calendário".into(),
+        ..Tela::default()
+    };
+    let proposta = Proposta {
+        pedido,
+        passo: &passo,
+        elemento: None,
+        tela: &tela,
+    };
+    let aberto = aberto.map(|(identidade, nomes)| AppAberto {
+        identidade: identidade.into(),
+        nomes: nomes.iter().map(|nome| nome.to_string()).collect(),
+    });
+    let regras = Regras::default();
+    let resposta = regras.na_conducao(&proposta, Some("com.apple.finder"), aberto.as_ref());
+    match resposta {
+        Ok(Risco::Livre) => "livre".into(),
+        Ok(Risco::Confirmar(motivo)) => motivo,
+        Ok(Risco::Recusar(motivo)) => format!("recusar: {motivo}"),
+        Err(_) => "sem avaliação".into(),
+    }
+}
+
+#[test]
+fn na_conducao_abrir_um_app_que_a_pessoa_nao_disse_pede() {
+    let abrir = |nome: &str| Acao::Abrir(nome.into());
+    let agenda = Some(("com.apple.iCal", &AGENDA[..]));
+    let pede = |nome: &str| format!("Abrir “{nome}”, que você não citou, para “ver a agenda”.");
+    for (pedido, citado, aberto, resposta) in [
+        ("abrir o Calendário", "Calendário", None, "livre".into()),
+        ("abrir o calendário", "Calendar", agenda, "livre".into()),
+        ("abrir o calendário", "Calendar", None, pede("Calendar")),
+        ("ver a proposta", "Calendário", agenda, pede("Calendário")),
+        ("ver a proposta", "Terminal", None, pede("Terminal")),
+        // O app em que a pessoa falou.
+        (
+            "ver a proposta",
+            "Finder",
+            Some(("com.apple.Finder", &[][..])),
+            "livre".into(),
+        ),
+        // Um nome que já pedia o sim diz também que não foi citado.
+        ("ver a proposta", "Enviar", None, pede("Enviar")),
+        (
+            "abrir o Enviar",
+            "Enviar",
+            None,
+            "Abrir “Enviar”, para “ver a agenda”.".into(),
+        ),
+        // Um endereço segue a regra dele, e não a do navegador que o abre.
+        (
+            "abrir exemplo.com",
+            "exemplo.com",
+            Some(("com.apple.Safari", &["Safari"][..])),
+            "livre".into(),
+        ),
+        ("abrir exemplo.com", "www.exemplo.com", None, "livre".into()),
+        (
+            "ver a proposta",
+            "exemplo.com",
+            Some(("com.apple.finder", &[][..])),
+            pede("exemplo.com"),
+        ),
+        (
+            "ver a proposta",
+            "M3gan OS",
+            None,
+            "recusar: mexer nas janelas do próprio M3gan OS".into(),
+        ),
+    ] {
+        let respondeu = na_conducao(pedido, abrir(citado), aberto);
+        assert_eq!(respondeu, resposta, "{pedido} {citado}");
+    }
+}
+
+/// As outras ações seguem as regras de sempre.
+#[test]
+fn na_conducao_as_outras_acoes_nao_mudam() {
+    let teclas = Acao::Apertar(vec!["cmd".into(), "q".into()]);
+    assert_eq!(na_conducao("a", Acao::Rolar(3), None), "livre");
+    let resposta = na_conducao("a", teclas, None);
+    assert!(resposta.starts_with("Apertar"), "{resposta}");
 }
