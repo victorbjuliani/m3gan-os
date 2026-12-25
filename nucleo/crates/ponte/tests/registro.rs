@@ -323,7 +323,8 @@ async fn a_chamada_cancelada_entra_no_custo() {
                 tarefa.cancelar().unwrap();
             }
             assert_eq!(espera.await.unwrap(), ErroCerebro::Cancelado);
-            drop(tarefa);
+            // A tarefa continua guardada. Quem registra é a chamada, ao ser solta.
+            timeout(PRAZO, modelo.soltou.recv()).await.unwrap();
             let lidos = pasta.lido();
             assert_eq!(lidos.len(), 1);
             let dados = &lidos[0].dados;
