@@ -34,9 +34,10 @@
         @State private var antes: Momento
         /// O botão que respondeu à pergunta. `nil` se ela acabou por outro caminho.
         @State private var resposta: Resposta?
-        /// Quando a pergunta que está na tela abriu ou mudou de conta.
-        @State private var abriu = -TimeInterval.infinity
-        /// O segundo toque de um clique duplo não responde à pergunta que o primeiro abriu.
+        /// Quando os botões que estão na tela chegaram, ou a conta da pergunta mudou.
+        @State private var trocou = -TimeInterval.infinity
+        /// O segundo toque de um clique duplo não responde à pergunta que o primeiro abriu, nem volta
+        /// a guardar.
         var cliqueDuplo = NSEvent.doubleClickInterval
         /// Por onde os testes veem para onde o VoiceOver vai.
         var voz: @MainActor (Foco?) -> Foco? = { $0 }
@@ -108,7 +109,7 @@
 
         private func segue(_ novo: Momento) {
             if let novos = Self.focos(de: antes, para: novo, por: resposta) { leva(novos) }
-            if novo.pergunta != nil { abriu = agora }
+            trocou = agora
             antes = novo
         }
 
@@ -384,6 +385,8 @@
             // Um botão só, que troca de nome, para o foco ficar nele.
             let pausado = janela.registro.pausado
             Button(pausado ? "Voltar a guardar" : "Pausar o registro") {
+                if pausado, cedo { return }
+                trocou = agora
                 larga { pausado ? await janela.voltaAGuardar() : await janela.pausa() }
             }
         }
@@ -404,7 +407,7 @@
 
         /// Só avança, ao contrário da hora do dia.
         private var agora: TimeInterval { ProcessInfo.processInfo.systemUptime }
-        private var cedo: Bool { agora - abriu < cliqueDuplo }
+        private var cedo: Bool { agora - trocou < cliqueDuplo }
 
         private func sim() {
             if janela.tela == .aberta { return confirma() }
@@ -425,7 +428,7 @@
                     }
                 } else if janela.aviso == nil, janela.pergunta != nil, let quadro = janela.quadro {
                     // A conta mudou, e a pergunta voltou com outro número. Ninguém fica num sim.
-                    abriu = agora
+                    trocou = agora
                     anuncia(quadro.paragrafos[0])
                     leva((.nao, .titulo))
                 }
