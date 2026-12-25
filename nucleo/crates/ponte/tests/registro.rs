@@ -104,6 +104,13 @@ async fn liberado(tarefa: &Arc<TarefaEmAndamento>, tela: &Tela) -> Arc<PassoLibe
     }
 }
 
+/// Espera a leitura cancelada acabar. Ela só para depois da máscara.
+async fn solta(tarefa: &Arc<TarefaEmAndamento>) {
+    while Arc::strong_count(tarefa) > 1 {
+        sleep(Duration::from_micros(50)).await;
+    }
+}
+
 fn entrada(texto: &str) -> Tela {
     tela("Entrada", &["Abrir"], texto)
 }
@@ -325,6 +332,8 @@ async fn a_chamada_cancelada_entra_no_custo() {
             assert_eq!(lidos.len(), 1);
             let dados = &lidos[0].dados;
             assert_eq!((dados.resultado, dados.passos), (Resultado::Parado, passos));
+            // A tela pode ter saído antes do cancelamento.
+            assert!(dados.leu_de_fora);
             assert_eq!(
                 dados.custo_em_microdolares,
                 Some(custo),
@@ -378,7 +387,7 @@ async fn cancelar_durante_a_mascara_nao_chama_o_modelo() {
         tarefa.cancelar().unwrap();
         let ja_tinha_chamado = chamou();
         let _ = leitura.await.unwrap();
-        // A leitura registra quando acaba, e só então o arquivo abre.
+        solta(&tarefa).await;
         let dados = &pasta.lido()[0].dados;
         assert_eq!(dados.leu_de_fora, chamou(), "{espera}");
         tarde += u32::from(chamou() && !ja_tinha_chamado);
@@ -415,15 +424,12 @@ async fn cancelar_no_comeco_da_chamada_nao_perde_o_custo() {
         let tarefa = tarefa.unwrap();
         let espera = tokio::spawn(tarefa.clone().proximo_ate(entrada(""), None));
         let inicio = std::time::Instant::now();
-        while inicio.elapsed() < Duration::from_micros(volta % 120) {
+        while inicio.elapsed() < Duration::from_micros(volta * 2) {
             std::hint::spin_loop();
         }
         tarefa.cancelar().unwrap();
         assert_eq!(espera.await.unwrap().err(), Some(ErroCerebro::Cancelado));
-        // Solta pela última leitura, se ela ainda estiver acabando.
-        while Arc::strong_count(&tarefa) > 1 {
-            tokio::task::yield_now().await;
-        }
+        solta(&tarefa).await;
         com_custo += usize::from(!tarefa.usos().unwrap().is_empty());
     }
     drop(registro);

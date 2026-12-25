@@ -215,8 +215,8 @@ impl From<Escolhida> for PassoMostrado {
 }
 
 /// O único passo que pode ser executado. Só a ponte cria um, e ele vale uma vez, até a próxima
-/// leitura da tela ou o cancelamento. Quem executa recebe este tipo, e nunca uma [`Execucao`],
-/// que qualquer código pode montar.
+/// leitura da tela, o cancelamento ou a tarefa ser solta. Quem executa recebe este tipo, e nunca
+/// uma [`Execucao`], que qualquer código pode montar.
 #[derive(uniffi::Object)]
 pub struct PassoLiberado {
     numero: u64,
