@@ -66,10 +66,9 @@ struct SimuladorTests {
         cena.comecar()
         guard case .passo = try await cena.parada() else { throw Inesperado(cena.simulador.estado) }
         await cena.mac.incompletar(true)
-        let antes = await cena.mac.lidos.count
         cena.simulador.fiz()
-        // A prova pode vir só depois da primeira resposta da ponte.
-        while await cena.mac.lidos.count < antes + 6, cena.simulador.feitos == 0 { try await Task.sleep(for: .milliseconds(5)) }
+        // Sem prova, a ponte espera o app, desiste e mostra o mesmo passo de novo.
+        guard case .passo = try await cena.parada() else { throw Inesperado(cena.simulador.estado) }
         #expect(cena.simulador.feitos == 0)
         await cena.mac.incompletar(false)
         _ = try await cena.fazer(entrada + [ItemLido.texto("Senha")])
