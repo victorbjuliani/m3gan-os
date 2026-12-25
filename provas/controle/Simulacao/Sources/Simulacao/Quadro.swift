@@ -55,11 +55,20 @@ extension Quadro {
 
     /// `nil` no começo, que é um formulário. `disseSim` é se a pessoa respondeu que sim ao passo atual, e
     /// `disseNao` é o passo em que ela disse não.
-    public init?(_ momento: Momento, app: AppDoMac, disseSim: Bool = false, disseNao: String? = nil) {
+    public init?(
+        _ momento: Momento, app: AppDoMac, envioLiberado: Bool, disseSim: Bool = false, disseNao: String? = nil
+    ) {
         let nome = app.nome
         switch momento {
         case .pronto: return nil
-        case .avisoDeEnvio(let outro): self.init(avisoDeEnvio: outro)
+        case .avisoDeEnvio(let outro) where envioLiberado: self.init(avisoDeEnvio: outro)
+        case .avisoDeEnvio:
+            self.init(sinal: .vermelho, status: "Falta uma coisa", titulo: "Ainda não envio janelas ao Claude")
+            textos = [
+                "Antes do primeiro envio, preciso mostrar a você o que sai do Mac, e essa parte não está pronta. Até lá, nenhuma janela é lida nem enviada.",
+                "Comandos simples, como voltar uma página, já funcionam.",
+            ]
+            botoes = [Self.voltar]
         case .pensando:
             self.init(sinal: .amarelo, status: "Pensando", comPassos: true, botoes: [Self.parar])
             textos = ["Estou lendo a janela do \(nome) e escolhendo o próximo passo com o Claude."]

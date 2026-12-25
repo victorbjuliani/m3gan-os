@@ -103,6 +103,34 @@ struct SimuladorTests {
         #expect(cena.simulador.relatorio.resultado == .semConfirmacao)
     }
 
+    @Test("Com o envio travado, nada é lido nem enviado, seja qual for o caminho")
+    func travado() async throws {
+        let cena = try Cena([abrirMensagem, abrirAgenda, fim], [botao("Mensagem")], envioLiberado: false, apps: ["Agenda": agenda])
+        for app in [correio, AppDoMac(nome: "Correio", identidade: nil), correio] {
+            cena.simulador.comecar("cuida da mensagem", em: app)
+            for _ in 0..<2 {
+                cena.simulador.aceitarEnvio()
+                cena.simulador.fiz()
+                cena.simulador.dizerSim()
+                cena.simulador.tentarDeNovo()
+            }
+            #expect(cena.simulador.estado == .avisoDeEnvio(app))
+            try await Task.sleep(for: .milliseconds(60))
+        }
+        #expect(await cena.mac.lidos.isEmpty)
+        #expect(cena.simulador.relatorio.chamadas.isEmpty)
+        // Um comando simples não envia nada, e continua valendo.
+        cena.simulador.comecar("volta", em: AppDoMac(nome: "Safari", identidade: "com.apple.Safari"))
+        guard case .atalho = cena.simulador.estado else { throw Inesperado(cena.simulador.estado) }
+    }
+
+    @Test("Quem cria o simulador sem dizer nada o recebe travado")
+    func travadoPorPadrao() throws {
+        let cerebro = try ProvedorDeProva(preparo: .responder, decisoes: []).cerebro(configuracao: .deTeste())
+        let simulador = Simulador(cerebro: cerebro, leitor: MacDeMentira([]), teclado: TecladoDeMentira(), memoriaMB: { 1 })
+        #expect(!simulador.envioLiberado)
+    }
+
     @Test("Nada é lido nem enviado antes do ok, que vale por app")
     func aviso() async throws {
         let cena = try Cena([abrirMensagem], entrada)

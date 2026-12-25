@@ -66,6 +66,10 @@ public final class Simulador {
     }
     public var aoMudar: ((Momento) -> Void)?
 
+    /// Falso até a pessoa poder ver o que sai do Mac (#126). Sem ele, nenhum app é aceito, e sem o aceite
+    /// nada é lido nem enviado. Só os testes, com resposta gravada, o ligam.
+    public let envioLiberado: Bool
+
     private let cerebro: Cerebro
     private let leitor: any LeitorDaSimulacao
     private let teclado: () -> any Teclado
@@ -86,11 +90,12 @@ public final class Simulador {
     /// O teclado é visto de novo a cada atalho. `memoriaMB` diz o pico de memória do app até agora.
     public init(
         cerebro: Cerebro, leitor: any LeitorDaSimulacao, teclado: @escaping @autoclosure () -> any Teclado,
-        bloqueio: Bloqueio = Bloqueio(),
+        bloqueio: Bloqueio = Bloqueio(), envioLiberado: Bool = false,
         intervalo: Duration = .milliseconds(300), memoriaMB: @escaping () -> Int
     ) {
         (self.cerebro, self.leitor, self.teclado) = (cerebro, leitor, teclado)
         (self.bloqueio, self.intervalo, self.memoriaMB) = (bloqueio, intervalo, memoriaMB)
+        self.envioLiberado = envioLiberado
     }
 
     /// `comando` é o que a pessoa escreveu ou escolheu, e nunca um texto lido na tela.
@@ -175,7 +180,7 @@ public final class Simulador {
 
     /// O ok vale para uma identidade. Só o nome não basta, porque outro app pode ter o mesmo.
     private func aceitou(_ app: AppDoMac) -> Bool {
-        aceitos.contains { $0.eOMesmo(que: app) && ($0.identidade == nil) == (app.identidade == nil) }
+        envioLiberado && aceitos.contains { $0.eOMesmo(que: app) && ($0.identidade == nil) == (app.identidade == nil) }
     }
 
     /// Antes de mudar o `estado`: quem escuta a mudança pode parar, e isso cancela este trabalho.
