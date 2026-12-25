@@ -1867,4 +1867,17 @@ async fn o_que_o_campo_ja_tinha_escondido_na_cortada_nao_prova_a_escrita() {
         assert_eq!(cena.seguir(&com(valor)).await, rumo, "{valor}");
         assert_eq!(cena.conducao.provados().len(), usize::from(valor == "Ana"));
     }
+    // Na ordem contrária nada reaparece, e o que o app completou continua provando.
+    let mut cena = cena(&[escrever, rolar()]);
+    cena.seguir(&com("")).await;
+    assert_eq!(cena.seguir(&cortada(&com("Ana, "))).await, "agir: descer");
+}
+
+#[tokio::test]
+async fn uma_linha_em_branco_nao_toma_o_lugar_do_que_sumiu() {
+    let mut cena = cena(&[clicar(1), fim()]);
+    let com = |texto: &str| tela("Entrada", &["Abrir"], texto);
+    cena.seguir(&com("Olá\n  \nRascunho")).await;
+    cena.seguir(&com("Olá")).await;
+    assert!(cena.conducao.provados()[0].efeito == Efeito::Some("Rascunho".into()));
 }
