@@ -200,7 +200,7 @@ async fn cada_fim_tem_o_seu_resultado() {
         let pasta = Pasta::nova(Some(true));
         let (tarefa, _modelo) = anotada(&pasta, pedido, decisoes, &[Diz(2, 0.99)]).await;
         seguir(&tarefa, &tela).await;
-        drop(tarefa);
+        // A tarefa continua guardada: o fim entra na hora.
         let lidos = pasta.lido();
         assert_eq!(lidos.len(), 1, "{pedido}");
         let dados = &lidos[0].dados;
@@ -223,7 +223,6 @@ async fn parar_no_passo_que_usa_um_dado_escondido_e_recusa() {
     let (tarefa, _modelo) = anotada(&pasta, "faz isso", vec![diz(abrir)], &[]).await;
     let agora = seguir(&tarefa, &tela("Conta 482913", &["Abrir"], "")).await;
     assert_eq!(nome(&agora), "parar");
-    drop(tarefa);
     let dados = &pasta.lido()[0].dados;
     assert_eq!((dados.resultado, dados.passos), (Resultado::Recusado, 0));
 }
@@ -238,7 +237,6 @@ async fn se_falta_uma_parte_a_tarefa_ainda_nao_acabou() {
         passo.tirar_se(false).unwrap();
     }
     tarefa.cancelar().unwrap();
-    drop(tarefa);
     let lidos = pasta.lido();
     assert_eq!(lidos.len(), 1);
     let dados = &lidos[0].dados;
@@ -259,7 +257,6 @@ async fn acao_feita_sem_efeito_visivel_fica_sem_confirmacao() {
     };
     liberado.tirar_se(false).unwrap();
     assert_eq!(nome(&seguir(&tarefa, &enviar).await), "parar");
-    drop((liberado, tarefa));
     let dados = &pasta.lido()[0].dados;
     assert_eq!(
         (dados.resultado, dados.passos),
@@ -280,7 +277,6 @@ async fn a_pergunta_de_continuar_nao_e_o_fim() {
     assert_eq!(nome(&seguir(&tarefa, &etapa(40)).await), "continuar");
     // A pessoa diz não.
     tarefa.cancelar().unwrap();
-    drop(tarefa);
     let lidos = pasta.lido();
     assert_eq!(lidos.len(), 1);
     let dados = &lidos[0].dados;

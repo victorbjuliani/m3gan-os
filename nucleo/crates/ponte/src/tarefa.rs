@@ -290,18 +290,10 @@ impl Controle {
         em_chamada.unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Depois de cancelar, nenhuma leitura começa.
-    fn entrar<'a>(
-        &'a self,
-        dentro: tokio::sync::MutexGuard<'a, Dentro>,
-    ) -> Result<Chamada<'a>, ErroCerebro> {
-        let mut em_chamada = self.em_chamada();
-        if self.cancelamento.cancelado()? {
-            return Err(ErroCerebro::Cancelado);
-        }
-        *em_chamada = true;
+    fn entrar<'a>(&'a self, dentro: tokio::sync::MutexGuard<'a, Dentro>) -> Chamada<'a> {
+        *self.em_chamada() = true;
         let controle = self;
-        Ok(Chamada { dentro, controle })
+        Chamada { dentro, controle }
     }
 }
 
@@ -484,7 +476,7 @@ impl TarefaEmAndamento {
         let cancelamento = self.controle.cancelamento.clone();
         let proximo = async move {
             let livre = self.dentro.try_lock().map_err(|_| ErroCerebro::Ocupada)?;
-            let mut chamada = self.controle.entrar(livre)?;
+            let mut chamada = self.controle.entrar(livre);
             let dentro = &mut *chamada.dentro;
             self.controle.liberado.store(0, Ordering::SeqCst);
             if std::mem::replace(&mut dentro.no_meio, true) {
@@ -498,7 +490,7 @@ impl TarefaEmAndamento {
                 dentro.vista = Some((vista, hora));
             }
             let tela = dentro.esconder(tela);
-            // A máscara leva tempo. Sobra o instante entre conferir aqui e o pedido sair.
+            // Só aqui, porque a máscara leva tempo. Sobra o instante entre conferir e o pedido sair.
             if self.controle.cancelamento.cancelado()? {
                 return Err(ErroCerebro::Cancelado);
             }
