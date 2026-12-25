@@ -1072,7 +1072,8 @@ fn o_custo_do_pior_texto_cresce_no_maximo_com_o_quadrado_do_tamanho() {
     );
 }
 
-/// Quadruplicar o nome custa hoje perto de 4 vezes mais. Com o quadrado do tamanho seriam 16.
+/// Um nome quatro vezes maior custa hoje perto de quatro comuns. Com o quadrado do tamanho seriam
+/// quatro vezes isso. Os dois lados duram o mesmo, para uma máquina ocupada atrasar os dois por igual.
 #[test]
 fn um_nome_enorme_nao_trava_a_avaliacao() {
     let (regras, na) = (Regras::default(), tela("Mail", ""));
@@ -1081,7 +1082,7 @@ fn um_nome_enorme_nao_trava_a_avaliacao() {
         acao: Acao::Clicar("Item".into()),
         efeito: Efeito::Aparece("Pronto".into()),
     };
-    let menor = |palavras: usize| {
+    let menor = |palavras: usize, vezes: usize| {
         let alvo = botao(&"palavra ".repeat(palavras));
         let proposta = Proposta {
             pedido: PEDIDO,
@@ -1091,21 +1092,22 @@ fn um_nome_enorme_nao_trava_a_avaliacao() {
         };
         let tempos = (0..5).map(|_| {
             let inicio = Instant::now();
-            assert!(matches!(regras.avaliar(&proposta), Ok(Risco::Livre)));
+            for _ in 0..vezes {
+                assert!(matches!(regras.avaliar(&proposta), Ok(Risco::Livre)));
+            }
             inicio.elapsed()
         });
         tempos.min().unwrap()
     };
-    // Com um nome comum rápido demais, uma máquina ocupada só interromperia o enorme.
-    let (mut enorme, mut comum) = (Duration::MAX, Duration::MAX);
+    let (mut enorme, mut comuns) = (Duration::MAX, Duration::MAX);
     let inicio = Instant::now();
     for rodada in 1.. {
-        (enorme, comum) = (enorme.min(menor(8_000)), comum.min(menor(2_000)));
-        let vezes = enorme.as_secs_f64() / comum.as_secs_f64();
-        println!("{vezes:.1} vezes, com teto de 6");
-        if rodada > 1 && vezes < 6.0 {
+        (enorme, comuns) = (enorme.min(menor(1_000, 1)), comuns.min(menor(250, 4)));
+        let vezes = enorme.as_secs_f64() / comuns.as_secs_f64();
+        println!("{vezes:.2} vezes, com teto de 1,5");
+        if rodada > 1 && vezes < 1.5 {
             break;
         }
-        assert!(inicio.elapsed() < PACIENCIA, "passou de 6 vezes");
+        assert!(inicio.elapsed() < PACIENCIA, "passou de 1,5 vez");
     }
 }
