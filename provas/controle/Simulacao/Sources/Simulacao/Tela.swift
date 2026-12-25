@@ -64,7 +64,7 @@ extension JanelaLida {
         guard var linha = textos.first?.nome else { return nil }
         // Um item alto não repete a janela inteira. Cada texto entra inteiro, porque a máscara não
         // reconheceria um pedaço de um código.
-        for outro in textos.dropFirst() where linha.count + outro.nome.count < 80 { linha += ", " + outro.nome }
+        for outro in textos.dropFirst() where linha.count < 80 { linha += ", " + outro.nome }
         return linha
     }
 }

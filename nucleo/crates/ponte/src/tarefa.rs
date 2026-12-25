@@ -3,10 +3,9 @@
 //! Nada aqui clica nem abre. A execução em apps de verdade continua proibida até as outras
 //! travas da issue 4 entrarem e a issue 114 aprovar um limite para a conferência do fim.
 
-use std::hash::{BuildHasher, RandomState};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use plano::{
     Acao, AppAberto, Conducao, Condutor, Duvida, Elemento, Escolhida, JaFeita, Motivo, Resposta,
@@ -292,9 +291,8 @@ struct Dentro {
     conferencia: Conferencia,
     /// A pergunta que está na tela e o que o sim a ela quer dizer.
     pergunta: Option<(u64, Pergunta)>,
-    /// O resumo da última leitura, como ela veio.
-    vista: u64,
-    resumo: RandomState,
+    /// A última leitura, como ela veio, e a hora dela. Não sai daqui.
+    vista: (plano::Tela, Duration),
     /// O que a conferência disse, se a tarefa acabou.
     fim: Option<Fim>,
     /// Ligado durante cada chamada. Se já estava, um pânico deixou a tarefa pela metade.
@@ -324,8 +322,7 @@ impl Cerebro {
                 pedido,
                 conferencia: self.conferencia(usos.medidor(true))?,
                 pergunta: None,
-                vista: 0,
-                resumo: RandomState::new(),
+                vista: Default::default(),
                 fim: None,
                 no_meio: false,
             }),
@@ -392,7 +389,8 @@ impl TarefaEmAndamento {
 
     /// No Swift, use `proximo(tela:sim:)`, que cancela a tarefa se a `Task` for cancelada
     /// durante a chamada. `sim` é o número da pergunta que a pessoa aprovou. Se ela já saiu da
-    /// tela, ele é descartado. Se a pessoa disse não, cancele a tarefa.
+    /// tela, ele é descartado. Se a pessoa disse não, cancele a tarefa. Enquanto ela pensa, não
+    /// chame: se a tela mudar, a pergunta se perde, e na terceira vez a tarefa para.
     ///
     /// Uma falha do modelo ao decidir não acaba com a tarefa, e chamar de
     /// novo tenta outra vez. Na conferência do fim, ela vira `SemConfirmacao`. Depois de
@@ -410,7 +408,7 @@ impl TarefaEmAndamento {
             if std::mem::replace(&mut dentro.no_meio, true) {
                 return Err(ErroCerebro::Interno);
             }
-            dentro.comparar(&tela);
+            dentro.conferir_a_pergunta(&tela, agora);
             let tela = dentro.esconder(tela);
             for (citado, app) in std::mem::take(&mut *self.citados()) {
                 dentro.tarefa.identificar(&citado, app);
@@ -466,18 +464,30 @@ impl Dentro {
             self.tarefa = Conducao::nova(condutor, self.pedido.clone());
         }
         self.parou.map_or(Ok(()), Err)?;
-        self.mascara.tela(tela)
+        let tela = self.mascara.tela(tela);
+        for (antes, depois) in self.mascara.trocados.drain(..) {
+            self.tarefa.trocar_o_titulo(&antes, &depois);
+        }
+        tela
     }
 
     /// A marca não separa dois itens que só diferem na hora, e o sim dado a um não vale para o outro.
-    fn comparar(&mut self, tela: &Tela) {
-        let itens = tela.elementos.iter();
-        let itens = itens.map(|um| (um.numero, &um.papel, &um.nome, &um.detalhe));
-        let vista = (&tela.janela, itens.collect::<Vec<_>>());
-        let vista = self.resumo.hash_one(vista);
-        if std::mem::replace(&mut self.vista, vista) != vista {
-            self.tarefa.desfazer_a_pergunta();
-        }
+    /// Vale a mesma comparação de uma tela à vista, em que só o relógio do texto pode andar.
+    fn conferir_a_pergunta(&mut self, tela: &Tela, agora: Duration) {
+        let mensagens = tela.mensagens.iter().map(|uma| uma.texto.as_str());
+        let textos: Vec<_> = [tela.texto.as_str()].into_iter().chain(mensagens).collect();
+        let tela = plano::Tela {
+            app: tela.app.clone(),
+            identidade: tela.identidade.clone(),
+            janela: tela.janela.clone(),
+            elementos: tela.elementos.clone(),
+            texto: textos.join("\n"),
+            incompleta: tela.incompleta,
+        };
+        let (vista, hora) = std::mem::replace(&mut self.vista, (tela, agora));
+        let passou = agora.saturating_sub(hora);
+        self.tarefa
+            .conferir_a_pergunta(&vista, &self.vista.0, passou);
     }
 
     /// Cada pergunta vale até a próxima leitura da tela.

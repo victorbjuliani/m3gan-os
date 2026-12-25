@@ -233,12 +233,28 @@ impl Conducao {
         };
     }
 
-    /// Desfaz a pergunta à pessoa. É para quem esconde uma parte da tela e sabe que ela mudou, mesmo
-    /// que as duas leituras cheguem iguais aqui.
-    pub fn desfazer_a_pergunta(&mut self) {
-        if let Espera::Sim(..) = self.espera {
+    /// Desfaz a pergunta à pessoa se a `tela` não é a que ela viu `passou` antes. É para quem esconde
+    /// uma parte das telas, que podem chegar iguais a [`Self::proximo`]. Aqui, elas vêm como são.
+    pub fn conferir_a_pergunta(&mut self, vista: &Tela, tela: &Tela, passou: Duration) {
+        let mesma = tela.mesma_janela(vista) && tela.e_a_mesma(vista, passou);
+        if let (Espera::Sim(..), false) = (&self.espera, mesma) {
             self.espera = Espera::Nada;
             self.mudancas += 1;
+        }
+    }
+
+    /// Diz que uma janela já vista passou a chegar com outro título, porque quem a esconde escondeu
+    /// mais. Sem isto, ela pareceria outra janela.
+    pub fn trocar_o_titulo(&mut self, antes: &str, depois: &str) {
+        let feita = match &mut self.espera {
+            Espera::Efeito(feita, ..) | Espera::Sim(feita, _) => Some(feita),
+            Espera::Nada | Espera::Continuar => None,
+        };
+        let outras = self.decidida.iter_mut().chain(&mut self.sem_efeito);
+        for uma in feita.into_iter().chain(outras) {
+            if uma.vista.janela == antes {
+                uma.vista.janela = depois.into();
+            }
         }
     }
 

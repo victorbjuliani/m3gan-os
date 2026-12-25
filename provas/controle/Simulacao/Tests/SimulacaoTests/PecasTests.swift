@@ -78,9 +78,10 @@ struct PecasTests {
         // Um item alto não repete a janela toda, e nenhum texto é cortado: a máscara não reconheceria um pedaço.
         let altos = [botao("", em: na(0, 0, altura: 800)), botao("", em: na(0, 0, altura: 800))]
         let longo = String(repeating: "abacate ", count: 20) + "482913"
-        let curto = String(repeating: "a", count: 40), justo = String(repeating: "b", count: 39)
+        let curto = String(repeating: "a", count: 40), justo = String(repeating: "b", count: 38)
         for (textos, detalhe) in [
-            ([longo, "Bia"], longo), ([curto, justo, "c"], curto + ", " + justo), ([curto, justo + "b", "c"], curto + ", c"),
+            ([longo, "Bia"], longo), (["Bia", longo, "c"], "Bia, " + longo), ([curto, justo, "c"], curto + ", " + justo),
+            ([curto, String(justo.dropLast()), "c"], curto + ", " + justo.dropLast() + ", c"),
         ] {
             let lidos = textos.map { ItemLido.texto($0, lugar: na(0, 100)) }
             #expect(detalhes(altos + lidos) == [detalhe, detalhe])
