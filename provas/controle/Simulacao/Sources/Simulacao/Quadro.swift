@@ -200,11 +200,16 @@ extension ProximoPasso {
         if let lugar = alvo?.posicao {
             // O leitor chama o de cima dos menus só de "principal".
             let monitor = lugar.monitor == "principal" ? "monitor principal" : lugar.monitor
-            let valor = "\(lugar.x) pontos da esquerda e \(lugar.y) do topo, no \(monitor)"
+            let valor = "\(comMilhar(lugar.x)) pontos da esquerda e \(comMilhar(lugar.y)) do topo, no \(monitor)"
             dados.append(.init(nome: "Posição", valor: valor))
         }
         return dados + [.init(nome: "Risco", valor: risco)]
     }
+}
+
+/// "1.440", como se escreve em português.
+private func comMilhar(_ numero: Int) -> String {
+    numero < 1000 ? "\(numero)" : "\(numero / 1000).\(String(numero % 1000 + 1000).dropFirst())"
 }
 
 extension ComandoSimples {

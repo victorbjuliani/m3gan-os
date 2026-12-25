@@ -92,9 +92,9 @@ struct QuadroTests {
                 ])
         let semAlvo = Quadro(.passo(proximo(.abrir("Agenda"), nil)), app: outlook)
         #expect(semAlvo?.dados.map(\.nome) == ["Eu iria", "Risco"])
-        let noOutro = Posicao(de: Retangulo(x: 1440, y: 0, largura: 2, altura: 2), em: telas)
+        let noOutro = Posicao(de: Retangulo(x: 2444, y: 998, largura: 2, altura: 4), em: telas)
         let aoLado = ElementoMostrado(papel: "botão", nome: "Ok", detalhe: nil, posicao: noOutro)
-        #expect(dados(Quadro(.passo(proximo(.clicar("x"), aoLado)), app: outlook))["Posição"]?.hasSuffix("no monitor 2") == true)
+        #expect(dados(Quadro(.passo(proximo(.clicar("x"), aoLado)), app: outlook))["Posição"] == "1.005 pontos da esquerda e 1.000 do topo, no monitor 2")
         let semNome = ElementoMostrado(papel: "campo", nome: "", detalhe: nil, posicao: nil)
         #expect(dados(Quadro(.passo(proximo(.clicar("x"), semNome)), app: outlook))["Achei"] == "campo")
     }
