@@ -198,7 +198,9 @@ extension ProximoPasso {
             dados.append(.init(nome: "Achei", valor: [nome, alvo.detalhe].compactMap { $0 }.joined(separator: ", ")))
         }
         if let lugar = alvo?.posicao {
-            let valor = "\(lugar.x) pontos da esquerda e \(lugar.y) do topo, em “\(lugar.monitor)”"
+            // O leitor chama o de cima dos menus só de "principal".
+            let monitor = lugar.monitor == "principal" ? "monitor principal" : lugar.monitor
+            let valor = "\(lugar.x) pontos da esquerda e \(lugar.y) do topo, no \(monitor)"
             dados.append(.init(nome: "Posição", valor: valor))
         }
         return dados + [.init(nome: "Risco", valor: risco)]
