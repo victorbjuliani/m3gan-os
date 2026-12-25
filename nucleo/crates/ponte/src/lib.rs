@@ -25,7 +25,7 @@ pub use comando::{ComandoSimples, FalaReconhecida, reconhecer_fala_a_assistente}
 #[cfg(feature = "prova")]
 pub use prova::{Preparo, ProvedorDeProva};
 
-pub use registro::{Anotacao, ErroRegistro, Registro, RegistroDeFora};
+pub use registro::{Anotacao, ErroRegistro, Leitura, Registro, RegistroDeFora};
 pub use tarefa::{
     Agora, Andamento, Execucao, Mensagem, PassoLiberado, PassoMostrado, Previa, TarefaEmAndamento,
     Tela,

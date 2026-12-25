@@ -396,6 +396,40 @@ async fn cancelar_durante_a_mascara_nao_chama_o_modelo() {
     assert!(tarde <= 5, "{tarde}");
 }
 
+/// Quem fecha o app cancela a tarefa e espera isto.
+#[tokio::test]
+async fn esvaziar_espera_a_tarefa_cancelada_que_ainda_esta_acabando() {
+    let pasta = Pasta::nova(Some(true));
+    // Só a tentativa de gravar é contada, na hora em que ela acontece.
+    pasta.sql(
+        "CREATE TRIGGER t BEFORE INSERT ON interacoes BEGIN SELECT RAISE(ABORT, 'cheio'); END",
+    );
+    let registro = pasta.abrir().await.unwrap();
+    let grande = entrada(&"palavra comum ".repeat(4000));
+    for vez in 1..=20 {
+        let (cerebro, _modelo) = cerebro_com(vec![diz(PASSO)], &[], None);
+        let anotacao = if vez % 2 == 0 {
+            registro.clone().anotar(Meio::Voz, SystemTime::now())
+        } else {
+            registro.de_fora().unwrap().anotar(SystemTime::now())
+        };
+        // Quem fez o pedido ainda a guarda, e isso não pode prender a espera.
+        let anotacao = anotacao.unwrap();
+        let tarefa = cerebro.nova_tarefa("lê".into(), Some(anotacao.clone()));
+        let tarefa = tarefa.unwrap();
+        let leitura = tokio::spawn(tarefa.clone().proximo_ate(grande.clone(), None));
+        sleep(Duration::from_millis(vez)).await;
+        tarefa.cancelar().unwrap();
+        tarefa.cancelar().unwrap();
+        // Numa máquina rápida, a leitura pode ter acabado antes do cancelamento.
+        let _ = leitura.await.unwrap();
+        let esvaziou = timeout(PRAZO, registro.clone().esvaziar()).await;
+        esvaziou.unwrap().unwrap();
+        assert_eq!(registro.falhas(), Ok(vez));
+        drop(anotacao);
+    }
+}
+
 #[tokio::test]
 async fn cancelar_durante_a_previa_registra_na_hora() {
     let grande = entrada(&"palavra comum ".repeat(4000));

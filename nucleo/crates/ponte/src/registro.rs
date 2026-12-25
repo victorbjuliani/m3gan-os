@@ -10,12 +10,18 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Instant, SystemTime};
 
 use interacoes::{App, CanalDaPessoa, CanalDeFora, Dados, Erro, Marca, Resultado};
+use tokio::sync::watch;
 
 use crate::cerebro::RUNTIME;
 use crate::uso::{UsoDaChamada, Usos};
 
+mod ordens;
+#[cfg(doctest)]
+mod so_da_pessoa;
 #[cfg(test)]
 mod testes;
+
+pub use ordens::Leitura;
 
 #[uniffi::remote(Enum)]
 pub enum Meio {
@@ -31,36 +37,74 @@ pub enum ErroRegistro {
     SemAcesso,
     #[error("Este registro é de uma versão mais nova do app.")]
     VersaoMaisNova,
+    // A pessoa não lê os dois textos seguintes. Quem escolhe o que dizer é a janela.
+    #[error("os pedidos não são mais os que a pessoa viu")]
+    Mudou,
+    #[error("a leitura ou a gravação falhou")]
+    Falhou,
 }
 
 impl From<Erro> for ErroRegistro {
     fn from(erro: Erro) -> Self {
         match erro {
             Erro::VersaoMaisNova => Self::VersaoMaisNova,
-            _ => Self::SemAcesso,
+            Erro::Mudou => Self::Mudou,
+            _ => Self::Falhou,
         }
+    }
+}
+
+/// Espera o disco fora da thread de quem chama.
+async fn no_disco<T: Send + 'static>(
+    ordem: impl FnOnce() -> Result<T, Erro> + Send + 'static,
+) -> Result<T, ErroRegistro> {
+    let runtime = RUNTIME.as_ref().map_err(|_| ErroRegistro::Falhou)?;
+    let feita = runtime.spawn_blocking(ordem).await;
+    Ok(feita.map_err(|_| ErroRegistro::Falhou)??)
+}
+
+/// Quantas ordens dadas e tarefas canceladas ainda não acabaram.
+#[derive(Clone)]
+struct EmCurso(Arc<watch::Sender<usize>>);
+
+impl EmCurso {
+    fn mais_uma(&self) -> Falta {
+        self.0.send_modify(|quantas| *quantas += 1);
+        Falta(self.clone())
+    }
+}
+
+/// Uma delas. Ao ser solta, sai da conta.
+struct Falta(EmCurso);
+
+impl Drop for Falta {
+    fn drop(&mut self) {
+        self.0.0.send_modify(|quantas| *quantas -= 1);
     }
 }
 
 /// O registro inteiro. Só a voz e a caixa de texto do app o recebem. Ao soltar o último, o que
 /// estava na fila é gravado: solte-o antes de fechar o app.
 #[derive(uniffi::Object)]
-pub struct Registro(CanalDaPessoa);
+pub struct Registro(CanalDaPessoa, EmCurso);
 
 /// Para os pedidos de outros programas. Só anota, e a origem sai sempre como outro programa.
 #[derive(uniffi::Object)]
-pub struct RegistroDeFora(CanalDeFora);
+pub struct RegistroDeFora(CanalDeFora, EmCurso);
 
 #[uniffi::export]
 impl Registro {
     /// `pasta` é a pasta de dados do app e já existe. Espera o disco, fora da thread de quem chama.
     #[uniffi::constructor]
     pub async fn abrir(pasta: String) -> Result<Arc<Self>, ErroRegistro> {
-        let runtime = RUNTIME.as_ref().map_err(|_| ErroRegistro::SemAcesso)?;
-        let abrir = move || CanalDaPessoa::abrir(Path::new(&pasta));
-        let aberto = runtime.spawn_blocking(abrir).await;
-        let canal = aberto.map_err(|_| ErroRegistro::SemAcesso)??;
-        Ok(Arc::new(Self(canal)))
+        match no_disco(move || CanalDaPessoa::abrir(Path::new(&pasta))).await {
+            Ok(canal) => {
+                let em_curso = EmCurso(Arc::new(watch::Sender::new(0)));
+                Ok(Arc::new(Self(canal, em_curso)))
+            }
+            Err(ErroRegistro::VersaoMaisNova) => Err(ErroRegistro::VersaoMaisNova),
+            Err(_) => Err(ErroRegistro::SemAcesso),
+        }
     }
 
     /// Chame quando a pessoa faz o pedido, e não quando ele começa a ser atendido.
@@ -70,11 +114,14 @@ impl Registro {
         quando: SystemTime,
     ) -> Result<Arc<Anotacao>, ErroRegistro> {
         let marca = self.0.marcar();
-        Ok(Anotacao::nova(Canal::DaPessoa(self, meio), marca, quando))
+        let em_curso = self.1.clone();
+        let canal = Canal::DaPessoa(self, meio);
+        Ok(Anotacao::nova(canal, marca, quando, em_curso))
     }
 
     pub fn de_fora(&self) -> Result<Arc<RegistroDeFora>, ErroRegistro> {
-        Ok(Arc::new(RegistroDeFora(self.0.canal_de_fora())))
+        let canal = self.0.canal_de_fora();
+        Ok(Arc::new(RegistroDeFora(canal, self.1.clone())))
     }
 
     /// Quantas gravações falharam desde a abertura.
@@ -88,7 +135,8 @@ impl RegistroDeFora {
     pub fn anotar(&self, quando: SystemTime) -> Result<Arc<Anotacao>, ErroRegistro> {
         let canal = self.0.clone();
         let marca = canal.marcar();
-        Ok(Anotacao::nova(Canal::DeFora(canal), marca, quando))
+        let canal = Canal::DeFora(canal);
+        Ok(Anotacao::nova(canal, marca, quando, self.1.clone()))
     }
 }
 
@@ -105,6 +153,9 @@ pub struct Anotacao {
     quando: SystemTime,
     inicio: Instant,
     feita: AtomicBool,
+    em_curso: EmCurso,
+    /// Cheia entre o cancelamento e o registro, se há uma leitura no meio.
+    falta: Mutex<Option<Falta>>,
 }
 
 #[uniffi::export]
@@ -135,18 +186,26 @@ impl Anotacao {
 }
 
 impl Anotacao {
-    fn nova(canal: Canal, marca: Marca, quando: SystemTime) -> Arc<Self> {
+    fn nova(canal: Canal, marca: Marca, quando: SystemTime, em_curso: EmCurso) -> Arc<Self> {
         Arc::new(Self {
             canal,
             marca,
             quando,
             inicio: Instant::now(),
             feita: AtomicBool::new(false),
+            em_curso,
+            falta: Mutex::default(),
         })
+    }
+
+    fn falta(&self) -> MutexGuard<'_, Option<Falta>> {
+        self.falta.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Só a primeira vez conta. Não espera o disco.
     fn registrar(&self, pedido: String, acabou: Acabou) {
+        // Solta no fim, com a gravação já na fila.
+        let _falta = self.falta().take();
         if self.feita.swap(true, Ordering::SeqCst) {
             return;
         }
@@ -211,6 +270,15 @@ impl Ficha {
     /// Um passo saiu para ser executado.
     pub fn agiu(&self) {
         self.passos.fetch_add(1, Ordering::SeqCst);
+    }
+
+    /// A tarefa foi cancelada no meio de uma leitura, e quem registra é a leitura, quando acabar.
+    pub fn vai_acabar(&self) {
+        let anotacao = self.anotacao.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(anotacao) = &*anotacao {
+            let mut falta = anotacao.falta();
+            falta.get_or_insert_with(|| anotacao.em_curso.mais_uma());
+        }
     }
 
     /// Chame só depois que a última chamada ao modelo contou o próprio uso.
