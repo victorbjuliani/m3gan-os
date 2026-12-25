@@ -9,7 +9,7 @@ use modelo::{Pedido, Raciocinio};
 use serde::Deserialize;
 use serde_json::{Deserializer, Value, json};
 
-use crate::tela::sem_caixa;
+use crate::tela::{conhecida, sem_caixa};
 use crate::{Acao, Elemento, Tela};
 
 /// A redação escolhida na medição da issue 118. Mudar uma frase pede medir de novo.
@@ -202,13 +202,16 @@ pub fn provou(
     let mudou = depois.mudou(antes, passou);
     match (&escolhida.acao, &escolhida.alvo) {
         (Acao::Abrir(citado), _) => {
-            let na_frente = depois.e_o_app(citado, identidade);
+            // Se o macOS disse que app abriu, o nome igual não basta: ele pode ser de outro.
+            let nao_disse = conhecida(identidade).is_none();
+            let sabe = nao_disse || depois.sabe_o_app();
+            let na_frente = sabe && depois.e_o_app(citado, identidade);
             if endereco(citado) {
                 return mudou && (na_frente || identidade.is_none());
             }
             // Uma pasta não é um app, e abre com o nome dela no título.
             let titulo = |tela: &Tela| sem_caixa(&tela.janela) == sem_caixa(citado);
-            na_frente || titulo(depois) && !titulo(antes)
+            na_frente || nao_disse && titulo(depois) && !titulo(antes)
         }
         (Acao::Escrever { texto, .. }, Some((posicao, alvo))) => {
             let texto = texto.trim();

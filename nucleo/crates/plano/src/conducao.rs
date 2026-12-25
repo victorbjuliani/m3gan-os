@@ -200,6 +200,8 @@ pub struct Conducao {
     condutor: Arc<Condutor>,
     pedido: String,
     ultima: Tela,
+    /// A última leitura de cada app depois da ação entregue, com a identidade que só elas deram.
+    frente: BTreeMap<String, Tela>,
     /// O resumo do título desta leitura. Zero se quem chama não esconde nada.
     titulo: u64,
     /// A hora da `ultima` leitura.
@@ -246,6 +248,7 @@ impl Conducao {
             condutor,
             pedido,
             ultima: Tela::default(),
+            frente: BTreeMap::new(),
             titulo: 0,
             lida: Duration::ZERO,
             compasso: Default::default(),
@@ -553,11 +556,15 @@ impl Conducao {
             leituras.alongar(self.condutor.prazos.abrir);
         }
         let passou = agora.saturating_sub(*hora);
+        let nome = sem_caixa(&tela.app);
+        let antes = self.frente.get(&nome);
+        let frente = antes.map_or_else(|| tela.clone(), |antes| tela.lembrando(antes));
+        self.frente.insert(nome, frente.clone());
         let identidade = self.aberto(escolhida).map(|app| app.identidade.as_str());
         // Uma janela sem elementos ainda pode estar se montando, e não prova nada.
         let cheia = !tela.elementos.is_empty();
         // Um app abriu com a identidade que o macOS deu, mesmo que ela falte na última leitura.
-        let depois = identidade.map_or(tela, |_| &self.ultima);
+        let depois = identidade.map_or(tela, |_| &frente);
         let provou = cheia && provou(escolhida, identidade, vista, depois, passou);
         let reacao = leituras.ler(tela, agora, provou);
         if matches!(reacao, Reacao::LerDeNovo) {
@@ -675,6 +682,7 @@ impl Conducao {
             return Some(Rumo::Confirmar(agir, duvida));
         }
         self.passos += 1;
+        self.frente.clear();
         let prazos = self.condutor.prazos;
         let leituras = Leituras::nova(match agir.acao {
             Acao::Abrir(_) => prazos.abrir,

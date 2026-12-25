@@ -364,6 +364,14 @@ fn uma_pasta_se_prova_pelo_titulo_novo() {
     let (mesa, projetos) = (em("Finder", "Mesa", ""), em("Finder", "Projetos", ""));
     assert!(abriu("projetos ", None, &mesa, &projetos));
     assert!(!abriu("Recibos", None, &mesa, &projetos));
+    // Com um app de mesmo nome para abrir, a janela de outro não serve.
+    assert!(!abriu(
+        "Projetos",
+        Some("com.exemplo.projetos"),
+        &mesa,
+        &projetos
+    ));
+    assert!(abriu("Projetos", Some(" "), &mesa, &projetos));
     let aviso = em("Finder", "Projetos", "Bateria fraca");
     assert!(!abriu("Projetos", None, &projetos, &aviso));
 }
