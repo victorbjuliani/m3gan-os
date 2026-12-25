@@ -749,15 +749,22 @@ fn o_rotulo_de_um_campo_conta_com_uma_palavra_so() {
         "Dados\nCartão",
         "Dados\ndo cartão\nde crédito",
     ];
-    let juntos = "backup cvc cvv digite mestra mfa privada master signing refresh repita acesso deacesso credito debito seguranca verificacao access activation api atual \
-                  auth client confirm confirma confirmar confirmation confirme credit current da do \
-                  debit id info license login meu minha my new nova novo num number numero número old otp pin \
-                  pix private recovery repetir security session sms ssh sua user usuario \
-                  verification wifi";
-    let colados: Vec<_> = juntos.split(' ').map(|um| format!("{um}code")).collect();
-    let rotulos = rotulos
-        .into_iter()
-        .chain(colados.iter().map(String::as_str));
+    // Os nomes todos colados que passavam até a #205.
+    let furo = "2facode bankcard cardexpiry cardholdernumber chavealeatoria chavenfe chavepixdestino \
+                chavepublica consumerkey cvcatual cvvnumber dbpwd deploykey emailcode encryptionkey \
+                giftcard giftcode invitecode keyphrase otpvalue passcodeconfirm phonecode \
+                productkey publickey qrcode resetcode serialkey servicekey signincode stripekey \
+                tokenizationkey tokenizedcard totpcode unlockcode usercredentials credencialdobanco \
+                verifycode novopin userpin userpins smsotps codsdeacesso palavraspasse chavepixatual \
+                credenciaisdobanco codpin meunovopin pindowifi VPNPin PUK passwd";
+    let juntos = "backup digite mestra mfa privada master signing refresh repita acesso deacesso \
+                  credito debito seguranca verificacao access activation api atual auth client confirm \
+                  confirma confirmar confirmation confirme credit current da do debit id info license \
+                  login meu minha my new nova novo num number numero número old pix private recovery \
+                  repetir security session sms ssh sua user usuario valor value verification wifi";
+    let colados: Vec<_> = juntos.split(' ').map(|um| format!("{um}cod")).collect();
+    let rotulos = rotulos.into_iter().chain(furo.split_whitespace());
+    let rotulos = rotulos.chain(colados.iter().map(String::as_str));
     let calados: Vec<_> = rotulos.filter(|um| !rotula_segredo(um)).collect();
     assert!(calados.is_empty(), "{calados:?}");
     let comuns = [
@@ -795,6 +802,7 @@ fn o_rotulo_de_um_campo_conta_com_uma_palavra_so() {
         "Cartaz",
         "Carteira",
         "Passeio",
+        "Spin",
         "Scc nota",
         "Scc num",
         "Descart.",
@@ -839,6 +847,20 @@ fn o_rotulo_de_um_campo_conta_com_uma_palavra_so() {
     ];
     let ligados: Vec<_> = comuns.iter().filter(|um| rotula_segredo(um)).collect();
     assert!(ligados.is_empty(), "{ligados:?}");
+}
+
+#[test]
+fn uma_palavra_comum_so_fica_de_fora_inteira() {
+    for palavra in include_str!("palavras-comuns.txt").lines() {
+        for rotulo in [palavra.to_string(), format!("Nome: {palavra}1")] {
+            assert!(!rotula_segredo(&rotulo), "{rotulo}");
+        }
+        for segredo in ["senha", "card", "chave", "code", "key"] {
+            for colado in [format!("{palavra}{segredo}"), format!("{segredo}{palavra}")] {
+                assert!(rotula_segredo(&colado), "{colado}");
+            }
+        }
+    }
 }
 
 #[test]
