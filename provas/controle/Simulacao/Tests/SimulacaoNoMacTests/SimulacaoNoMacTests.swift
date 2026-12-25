@@ -109,11 +109,11 @@ final class JanelaAberta {
 struct SimulacaoNoMacTests {
     private let pasta = FileManager.default.temporaryDirectory.appendingPathComponent("pasta-\(UUID().uuidString)")
 
-    /// No app da frente, como a pessoa, ou direto em um programa. Não devolve a vez na thread da tela
-    /// entre as teclas: outras suítes a usam, e a volta pode demorar mais que os 0,6 s dos dois Esc.
+    /// No app da frente, como a pessoa, ou direto em um programa. Fica fora da thread da tela, que
+    /// outras suítes usam: esperar a vez nela pode levar mais que os 0,6 s dos dois Esc.
     /// Devolve o tempo entre a primeira tecla e a última.
     @discardableResult
-    private func apertar(_ teclas: [CGKeyCode], aCada espera: useconds_t = 50_000, em programa: Programa? = nil) -> Duration {
+    nonisolated private func apertar(_ teclas: [CGKeyCode], aCada espera: useconds_t = 50_000, em programa: Programa? = nil) -> Duration {
         ContinuousClock().measure {
             for (vez, tecla) in teclas.enumerated() {
                 if vez > 0 { usleep(espera) }
@@ -130,38 +130,43 @@ struct SimulacaoNoMacTests {
     }
 
     /// Repete enquanto o Mac não consegue apertar os dois a tempo: só um par rápido prova a parada.
-    private func parRapido(_ par: () -> Duration) -> Duration {
+    nonisolated private func parRapido(_ par: () -> Duration) -> Duration {
         var levou = par()
         for _ in 0..<5 where levou > .seconds(0.6) { levou = par() }
         return levou
     }
 
     @Test("Dois Esc em outro app param a simulação, e um Esc com outra tecla no meio não")
-    func esc() throws {
+    nonisolated func esc() throws {
         let escuta = try Programa(produto("EscutaDeTeste", em: "../../"))
         defer { escuta.fechar() }
         #expect(escuta.linha() == "pronta")
         let comOutra = parRapido { apertar([53, 124, 53, 124]) }
         #expect(comOutra <= .seconds(0.6) && escuta.calado(), "\(comOutra) da primeira tecla à última")
         let levou = parRapido { apertar([53, 53]) }
-        #expect(escuta.linha() == "parou" && escuta.calado(), "\(levou) entre os dois Esc")
+        // A parada vem em até um segundo.
+        #expect(!escuta.calado(), "\(levou) entre os dois Esc")
+        #expect(escuta.linha() == "parou" && escuta.calado())
     }
 
     @Test("Dois Esc na janela do próprio app também param")
-    func escNoProprioApp() throws {
+    nonisolated func escNoProprioApp() throws {
         let escuta = try Programa(produto("EscutaDeTeste", em: "../../"))
         defer { escuta.fechar() }
         #expect(escuta.linha() == "pronta")
         let levou = parRapido { apertar([53, 53], em: escuta) }
-        #expect(escuta.linha() == "parou", "\(levou) entre os dois Esc")
+        #expect(!escuta.calado(), "\(levou) entre os dois Esc")
+        #expect(escuta.linha() == "parou")
     }
 
     @Test("Dois Esc rápidos param, mesmo que a escuta receba o segundo um segundo depois")
-    func escAtrasado() throws {
+    nonisolated func escAtrasado() throws {
         let escuta = try Programa(produto("EscutaDeTeste", em: "../../"))
         defer { escuta.fechar() }
         #expect(escuta.linha() == "pronta")
         let levou = parRapido {
+            // Desfaz o par com o último Esc da vez anterior.
+            apertar([124])
             let inicio = ContinuousClock.now
             apertar([53])
             usleep(100_000)
@@ -176,12 +181,16 @@ struct SimulacaoNoMacTests {
     }
 
     @Test("Dois Esc com 0,8 s entre eles não param, mesmo que a escuta receba os dois juntos")
-    func escLento() throws {
+    nonisolated func escLento() throws {
         let escuta = try Programa(produto("EscutaDeTeste", em: "../../"))
         defer { escuta.fechar() }
         #expect(escuta.linha() == "pronta")
         let levou = escuta.parada { apertar([53, 53], aCada: 800_000) }
         #expect(escuta.calado(), "\(levou) entre os dois Esc")
+        // Ela estava recebendo as teclas: dois rápidos param.
+        let rapido = parRapido { apertar([124, 53, 53]) }
+        #expect(!escuta.calado(), "\(rapido) da primeira tecla à última")
+        #expect(escuta.linha() == "parou")
     }
 
     @Test("Sem a permissão, não há escuta")
