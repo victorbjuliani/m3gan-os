@@ -12,7 +12,7 @@ private func tela(_ botoes: [String], texto: String = "") -> Tela {
         Elemento(numero: UInt32(posicao + 1), papel: "botão", nome: nome, detalhe: nil)
     }
     return Tela(
-        app: "Mail", identidade: nil, janela: "Entrada", elementos: elementos, texto: texto)
+        app: "Mail", identidade: "com.apple.mail", janela: "Entrada", elementos: elementos, texto: texto)
 }
 
 private func provedor(_ preparo: Preparo = .responder, _ decisoes: String...) throws -> ProvedorDeProva {

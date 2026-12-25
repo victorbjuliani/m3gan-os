@@ -37,7 +37,8 @@ pub struct Elemento {
 #[derive(Clone, uniffi::Record)]
 pub struct Tela {
     pub app: String,
-    /// A do app da frente, como `com.apple.iCal`. Vazia (`nil`) se não se sabe.
+    /// A do app da frente, como `com.apple.iCal`. Vazia (`nil`) se não se sabe. Sem ela, nada que
+    /// peça o sim é feito, e a tarefa para na terceira tentativa.
     pub identidade: Option<String>,
     pub janela: String,
     pub elementos: Vec<Elemento>,

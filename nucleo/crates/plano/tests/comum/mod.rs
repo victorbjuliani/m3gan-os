@@ -268,7 +268,7 @@ pub fn tela(janela: &str, nomes: &[&str], texto: &str) -> Tela {
     });
     Tela {
         incompleta: false,
-        identidade: None,
+        identidade: Some("com.apple.mail".into()),
         app: "Mail".into(),
         janela: janela.into(),
         elementos: elementos.collect(),
