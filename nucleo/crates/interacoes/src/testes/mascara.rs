@@ -523,6 +523,11 @@ fn um_pedido_so_cita_o_codigo_que_e_um_segredo() {
         "manda o código por e-mail",
         "codificado de backup",
         "abre o código de loginterno",
+        "acha a chave do produto no meu e-mail",
+        "troca a chave do Wi-Fi",
+        "faz uma lista de perguntas de segurança para o fornecedor",
+        "manda o contrato com a minha assinatura eletrônica",
+        "explica o que é JWT",
     ] {
         assert!(!cita_segredo(pedido), "{pedido}");
     }
@@ -746,6 +751,10 @@ fn o_rotulo_de_um_campo_conta_com_uma_palavra_so() {
         "Nova palavra-chave",
         "Confirmar palavra-chave",
         "Barcode e código",
+        "Clave",
+        "Claves",
+        "Assinatura eletrônica",
+        "Assinatura eletronica",
         "Dados\nCartão",
         "Dados\ndo cartão\nde crédito",
     ];
@@ -844,6 +853,13 @@ fn o_rotulo_de_um_campo_conta_com_uma_palavra_so() {
         "Keyword2",
         "Keyboard2",
         "Postcode 1",
+        "Palabra clave",
+        "Palabras clave",
+        "Clave de sol",
+        "Clavelina",
+        "Enclave",
+        "Autoclaves",
+        "Assinatura",
     ];
     let ligados: Vec<_> = comuns.iter().filter(|um| rotula_segredo(um)).collect();
     assert!(ligados.is_empty(), "{ligados:?}");

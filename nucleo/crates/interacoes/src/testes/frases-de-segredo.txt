@@ -1060,3 +1060,148 @@ Source code was emailed
 Enter the resource code
 Reenviamos o código
 Enviaremos seu código do cliente
+Digite sua assinatura eletrônica
+Informe a assinatura eletrônica para confirmar a compra
+Esqueci minha assinatura eletrônica
+Cadastrar assinatura eletrônica
+Pergunta de segurança
+Perguntas de segurança
+Pergunta secreta
+Resposta secreta
+Resposta de segurança
+Resposta da pergunta de segurança
+Security question
+Security questions
+Secret question
+Secret answer
+Security answer
+Chave do Wi-Fi
+Chave do WiFi
+Chave da rede
+Chave de rede
+Chave WPA
+Wi-Fi key
+WiFi key
+Network key
+WPA key
+WPA2 key
+Chave de licença
+Chave da licença
+Chaves de licença
+Chave do produto
+Chave de ativação
+License key
+License keys
+Licence key
+Product key
+Activation key
+Registration key
+Serial key
+Bearer
+Bearer token
+Authorization: Bearer
+Bearer margarida
+JWT
+Chave de\nrecuperação
+Chave\nde recuperação
+Teste o código\nque enviamos por SMS
+Revise o código\nque enviamos
+Copiar código\nque enviamos por SMS
+Teste o código abaixo: 4829
+Test the code below: 4829
+Execute o código abaixo 4829
+Código do produto\nque enviamos por SMS
+Autenticação em\nduas etapas
+Verificação em duas\netapas
+Segundo\nfator
+Palavra\nsecreta
+Frase de\nrecuperação
+Recovery\nphrase
+Private\nkey
+Clave de acceso
+Clave de seguridad
+Su clave
+Clave secreta
+Mot de passe
+Mots de passe
+Mot de passe oublié ?
+Passwort
+Passwort vergessen?
+Kennwort
+WLAN-Passwort
+Einmalpasswort
+Bestätigungscode
+Sicherheitscode
+Codice di sicurezza
+Codice di verifica
+Parola d'ordine
+Wachtwoord
+Пароль
+密码
+密碼
+パスワード
+비밀번호
+Code d'accès
+Code de vérification
+Teste o código abaixo:\n4829
+Teste o código abaixo:\n482 913
+Test the code below\n482-913
+Teste o código abaixo para entrar: 482913
+Pergunta de segurança 1
+Respostas secretas
+Respostas da pergunta de segurança
+Chaves do produto
+Chaves de rede
+Chave ativação
+Product keys
+Serial keys
+Registration keys
+WPA keys
+Security answers
+Secret questions
+Minha assinatura eletrônica
+Nova assinatura eletrônica
+Confirme a assinatura eletrônica
+Insira sua assinatura eletrônica
+Informe assinatura eletrônica
+Claves de acceso
+Clave privada
+Claves secretas
+Tu clave
+Mi clave
+Nueva clave
+Codice sicurezza
+Codice accesso
+Zugangscode
+Códigos abaixo: 482913
+Codes below: 482913
+Teste o código abaixo: 482 913
+Teste o código abaixo:\n48291305
+Entre com a chave de\nRede
+Senha\nWi-Fi key
+Sua chave da\nRede
+Digite a chave do\nWi-Fi
+Digite sua\nassinatura eletrônica
+Your license\nkey
+Digite a assinatura eletrônica
+Digite a assinatura eletronica
+Esqueci a assinatura eletrônica
+Insira a assinatura eletrônica
+Confirme assinatura eletrônica
+Sua assinatura eletrônica
+chave do wifi
+Chave WPA2
+wifi key
+Passwortänderung
+Claves privadas
+Testar códigos abaixo: 482913
+Test the codes below: 482913
+Teste o código abaixo: 48291305
+Chave de\nRecuperação
+CHAVE DE\nRECUPERAÇÃO
+Chave da\nLicença
+Chave do\nProduto
+Frase para\nRecuperação
+Chave de \n  recuperação
+输入密码
+パスワードを入力
