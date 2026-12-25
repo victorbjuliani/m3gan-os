@@ -588,6 +588,11 @@ fn ajustes_estranhos_voltam_aos_do_comeco() {
         };
         assert_eq!(pedidos(&canal), esperados, "{troca}");
         apagar_tudo(&canal).unwrap();
+        drop(canal);
+        let direto = Connection::open(pasta.arquivo()).unwrap();
+        let contar = "SELECT count(*) FROM ajustes";
+        let linhas: i64 = direto.query_row(contar, [], |linha| linha.get(0)).unwrap();
+        assert_eq!(linhas, 1);
     }
 }
 
