@@ -7,7 +7,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime};
 
-use rusqlite::{Connection, Params, Row, Transaction, params};
+use rusqlite::config::DbConfig;
+use rusqlite::{Connection, ErrorCode, Params, Row, Transaction, params};
 
 use crate::canal::Erro;
 use crate::dados::{
@@ -18,7 +19,7 @@ use crate::mascara::mascarar;
 pub(crate) const ARQUIVO: &str = "interacoes.sqlite3";
 
 /// Um passo por versão do esquema. Passo publicado não muda: a mudança é um passo novo.
-const PASSOS: &[&str] = &[
+pub(crate) const PASSOS: &[&str] = &[
     include_str!("esquema_1.sql"),
     include_str!("esquema_2.sql"),
     include_str!("esquema_3.sql"),
@@ -162,12 +163,56 @@ impl Banco {
         self.respondeu && !self.pausado
     }
 
+    /// Só dá certo se nada sobra nos bytes do arquivo. Apagar as linhas não basta: num arquivo
+    /// danificado, uma delas pode ficar fora do alcance do SQLite, com o texto lá dentro.
     pub(crate) fn apagar_tudo(&mut self, vistas: Vec<Id>) -> Result<(), Erro> {
         let transacao = self.conexao.transaction()?;
-        conferir(&transacao, "SELECT id FROM interacoes", [], vistas)?;
-        transacao
-            .execute_batch("DELETE FROM interacoes; DELETE FROM totais; DELETE FROM estranhas;")?;
-        Ok(transacao.commit()?)
+        // O `+` ordena de fato. Num arquivo danificado, a tabela pode vir fora de ordem.
+        let somem = "SELECT id FROM interacoes NOT INDEXED ORDER BY +id";
+        conferir(&transacao, somem, [], vistas)?;
+        let apagar = "DELETE FROM interacoes; DELETE FROM totais; DELETE FROM estranhas;";
+        let apagou = transacao.execute_batch(apagar);
+        // O `VACUUM` escreve o arquivo de novo, só com as linhas que o SQLite ainda vê.
+        let refez = apagou
+            .and_then(|()| transacao.commit())
+            .and_then(|()| self.conexao.execute_batch("VACUUM"));
+        match refez {
+            Ok(()) if self.sobrou()? => self.recomecar(PASSOS),
+            Err(erro) if erro.sqlite_error_code() == Some(ErrorCode::DatabaseCorrupt) => {
+                self.recomecar(PASSOS)
+            }
+            refez => Ok(refez?),
+        }
+    }
+
+    /// Com a tabela fora de ordem, o SQLite pode pular pedidos ao apagar um por um. As outras tabelas
+    /// ele esvazia de uma vez.
+    fn sobrou(&self) -> Result<bool, Erro> {
+        let sql = "SELECT EXISTS (SELECT 1 FROM interacoes)";
+        Ok(self.conexao.query_row(sql, [], |linha| linha.get(0))?)
+    }
+
+    /// Esvazia o arquivo inteiro, mesmo danificado, e o começa de novo com a resposta, a pausa e o
+    /// prazo da pessoa. Se parar no meio, ele fica sem resposta, e nada entra.
+    pub(crate) fn recomecar(&mut self, passos: &[&str]) -> Result<(), Erro> {
+        let (pausado, respondeu) = (self.pausado, self.respondeu);
+        let prazo = self.ajustes()?.prazo_em_dias;
+        let seguinte = self.proximo_id()?;
+        let zerar = DbConfig::SQLITE_DBCONFIG_RESET_DATABASE;
+        self.conexao.set_db_config(zerar, true)?;
+        let zerou = self.conexao.execute_batch("VACUUM");
+        self.conexao.set_db_config(zerar, false)?;
+        zerou?;
+        (self.pausado, self.respondeu) = (true, false);
+        migrar(&mut self.conexao, passos)?;
+        let transacao = self.conexao.transaction()?;
+        let sql = "UPDATE ajustes SET pausado = ?1, prazo_em_dias = ?2, respondeu = ?3";
+        transacao.execute(sql, params![pausado, prazo, respondeu])?;
+        let sql = "INSERT INTO sqlite_sequence (name, seq) VALUES ('interacoes', ?1)";
+        transacao.execute(sql, [seguinte - 1])?;
+        transacao.commit()?;
+        (self.pausado, self.respondeu) = (pausado, respondeu);
+        Ok(())
     }
 
     /// Uma gravação só: ou a pessoa respondeu e a resposta vale, ou nada mudou.
@@ -195,7 +240,7 @@ impl Banco {
         let transacao = self.conexao.transaction()?;
         transacao.execute("UPDATE ajustes SET prazo_em_dias = ?1", [dias])?;
         let agora = SystemTime::now();
-        let vencidas = format!("SELECT id FROM interacoes WHERE {VENCIDAS}");
+        let vencidas = format!("SELECT id FROM interacoes WHERE {VENCIDAS} ORDER BY id");
         conferir(&transacao, &vencidas, [desde_1970(agora)], vistas)?;
         trocar_por_totais(&transacao, agora)?;
         Ok(transacao.commit()?)
@@ -227,14 +272,14 @@ impl Banco {
 /// As que já passaram do prazo na hora dada.
 const VENCIDAS: &str = "quando <= ?1 - 86400000 * (SELECT prazo_em_dias FROM ajustes)";
 
-/// Falha se o que vai sumir não é o que a pessoa viu.
+/// Falha se o que vai sumir, na ordem dos números, não é o que a pessoa viu.
 fn conferir(
     transacao: &Transaction<'_>,
     sql: &str,
     valores: impl Params,
     mut vistas: Vec<Id>,
 ) -> Result<(), Erro> {
-    let mut consulta = transacao.prepare(&format!("{sql} ORDER BY id"))?;
+    let mut consulta = transacao.prepare(sql)?;
     let ids = consulta.query_map(valores, |linha| linha.get(0).map(Id))?;
     let somem = ids.collect::<Result<Vec<_>, _>>()?;
     vistas.sort_unstable();
