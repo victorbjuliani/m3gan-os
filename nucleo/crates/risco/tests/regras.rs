@@ -3,7 +3,7 @@
 use std::hint::black_box;
 use std::time::{Duration, Instant};
 
-use plano::{Acao, Decisor, Efeito, Elemento, Passo, Proposta, Risco, Tela};
+use plano::{Acao, AppAberto, Decisor, Efeito, Elemento, Passo, Proposta, Risco, Tela};
 use risco::Regras;
 
 const PEDIDO: &str = "abrir a proposta da Marina";
@@ -731,26 +731,6 @@ fn abrir_um_app_segue_e_nome_estranho_pede() {
     }
 }
 
-/// Enquanto a regra do app não citado não estiver ligada, a decisão a cada tela não abre nada.
-#[test]
-fn na_conducao_nenhum_app_abre_sem_a_regra_do_app_nao_citado() {
-    for app in ["Calendário", "Mail"] {
-        let passo = Passo {
-            intencao: "abrir o app".into(),
-            acao: Acao::Abrir(app.into()),
-            efeito: Efeito::Aparece(String::new()),
-        };
-        let proposta = Proposta {
-            pedido: PEDIDO,
-            passo: &passo,
-            elemento: None,
-            tela: &tela("Mail", ""),
-        };
-        let resposta = Regras::default().na_conducao(&proposta, Some("com.apple.mail"), None);
-        assert!(resposta.is_err(), "{app}");
-    }
-}
-
 #[test]
 fn a_identidade_do_app_nao_muda_as_regras_nem_vai_para_o_motivo() {
     let alvo = botao("Enviar");
@@ -962,9 +942,14 @@ fn tempos(acao: &Acao, vezes: u32) -> Vec<Duration> {
         elemento: Some(&alvo),
         tela: &na,
     };
+    // A pergunta da decisão a cada tela faz tudo o que `avaliar` faz, e compara o app citado.
+    let aberto = AppAberto {
+        identidade: "com.exemplo.calculadora".into(),
+        nomes: (0..60).map(|n| format!("Calculadora {n}")).collect(),
+    };
     let tempos = (0..vezes).map(|_| {
-        let inicio = Instant::now();
-        let _ = black_box(regras.avaliar(black_box(&proposta)));
+        let (inicio, comeco) = (Instant::now(), Some("com.apple.mail"));
+        let _ = black_box(regras.na_conducao(black_box(&proposta), comeco, Some(&aberto)));
         inicio.elapsed()
     });
     tempos.collect()
@@ -1025,6 +1010,7 @@ fn clicar_apertar_abrir_e_rolar_levam_menos_de_um_milissegundo() {
         Acao::Clicar("Relatório de vendas do terceiro trimestre".into()),
         Acao::Apertar(vec!["cmd".into(), "q".into()]),
         Acao::Abrir("https://exemplo.org/relatorio".into()),
+        Acao::Abrir("Calculadora".into()),
         Acao::Rolar(3),
     ] {
         cabe_em(1, acao, 50);

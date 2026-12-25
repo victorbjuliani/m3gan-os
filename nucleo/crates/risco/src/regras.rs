@@ -1,10 +1,10 @@
 //! O risco de cada passo.
 
-use plano::{Acao, Decisor, Elemento, Proposta, Risco, SemAvaliacao, Tela};
+use plano::{Acao, AppAberto, Decisor, Elemento, Proposta, Risco, SemAvaliacao, Tela};
 
 use crate::gate::Veto;
 use crate::texto::{Lista, conhecido, nossa, palavras};
-use crate::{dito, endereco, gate};
+use crate::{AppCitado, app_novo, dito, endereco, gate};
 
 /// Está no nome do app e no do pacote de teste.
 const PROPRIO_APP: &str = "m3gan";
@@ -42,7 +42,7 @@ impl Decisor for Regras {
                 if endereco::citado(pedido, alvo) {
                     return Ok(Risco::Livre);
                 }
-                format!("Abrir {}, que você não citou, para {para}.", citar(alvo))
+                nao_citado(alvo, &para)
             }
             Acao::Abrir(alvo) => {
                 if !self.lista.suspeita(alvo) {
@@ -96,6 +96,30 @@ impl Decisor for Regras {
             }
         };
         Ok(Risco::Confirmar(risco))
+    }
+
+    fn na_conducao(
+        &self,
+        proposta: &Proposta,
+        comeco: Option<&str>,
+        aberto: Option<&AppAberto>,
+    ) -> Result<Risco, SemAvaliacao> {
+        let risco = self.avaliar(proposta)?;
+        let citado = match &proposta.passo.acao {
+            // Um endereço já foi comparado com o pedido.
+            Acao::Abrir(citado) if !endereco::parece(citado) => citado,
+            _ => return Ok(risco),
+        };
+        let app = AppCitado {
+            citado,
+            identidade: aberto.map(|app| app.identidade.as_str()),
+            nomes: aberto.map_or(&[], |app| &app.nomes),
+        };
+        if matches!(risco, Risco::Recusar(_)) || !app_novo(proposta.pedido, &app, comeco) {
+            return Ok(risco);
+        }
+        let para = citar(&proposta.passo.intencao);
+        Ok(Risco::Confirmar(nao_citado(citado, &para)))
     }
 }
 
@@ -186,6 +210,10 @@ fn descrever(elemento: Option<&Elemento>) -> String {
         Some(detalhe) => format!("{nome} (tipo {papel}, detalhe {})", citar(detalhe)),
         None => format!("{nome} (tipo {papel})"),
     }
+}
+
+fn nao_citado(alvo: &str, para: &str) -> String {
+    format!("Abrir {}, que você não citou, para {para}.", citar(alvo))
 }
 
 /// Um texto do plano ou da tela para a pessoa ler. As aspas mostram onde ele começa e acaba,
