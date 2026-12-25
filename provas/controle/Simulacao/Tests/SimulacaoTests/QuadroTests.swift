@@ -36,7 +36,7 @@ struct QuadroTests {
     private func todos() -> [Quadro] {
         let respostas: [(Bool, String?)] = [(false, nil), (true, nil), (false, "enviar")]
         let quadros = Self.momentos.flatMap { momento in
-            respostas.compactMap { Quadro(momento, app: outlook, disseSim: $0.0, disseNao: $0.1) }
+            respostas.compactMap { Quadro(momento, app: outlook, envioLiberado: true, disseSim: $0.0, disseNao: $0.1) }
         }
         return quadros + Self.faltas.map { Quadro($0) }
     }
@@ -44,7 +44,7 @@ struct QuadroTests {
     @Test("Todo momento tem status, texto e uma saída, e nenhum diz que ela agiu ou terminou")
     func saidas() {
         #expect(todos().count == Self.momentos.count * 3 + Self.faltas.count)
-        #expect(Quadro(.pronto, app: outlook) == nil)
+        #expect(Quadro(.pronto, app: outlook, envioLiberado: true) == nil)
         for quadro in todos() {
             #expect(!quadro.status.isEmpty && !quadro.botoes.isEmpty && !quadro.textos.isEmpty)
             #expect(quadro.titulo != nil || quadro.passo != nil || quadro.sinal == .amarelo)
@@ -70,7 +70,7 @@ struct QuadroTests {
 
     @Test("Vermelho é quando ela precisa da pessoa, e o Esc aparece onde há o que parar")
     func sinais() {
-        let quadros = Self.momentos.compactMap { Quadro($0, app: outlook) }
+        let quadros = Self.momentos.compactMap { Quadro($0, app: outlook, envioLiberado: true) }
         #expect(
             quadros.map(\.sinal) == [
                 .vermelho, .amarelo, .amarelo, .osso, .vermelho, .osso, .osso, .vermelho, .osso, .osso, .vermelho, .vermelho,
@@ -82,7 +82,7 @@ struct QuadroTests {
 
     @Test("O próximo passo traz a ação, o item, o lugar e o risco")
     func passo() {
-        let quadro = Quadro(.passo(proximo()), app: outlook)
+        let quadro = Quadro(.passo(proximo()), app: outlook, envioLiberado: true)
         #expect(quadro?.passo?.intencao == "enviar a resposta" && quadro?.pergunta == nil)
         #expect(
             quadro?.dados.map(\.nome) == ["Eu iria", "Achei", "Posição", "Risco"]
@@ -90,13 +90,13 @@ struct QuadroTests {
                     "clicar em “Enviar”", "botão “Enviar”, Barra da mensagem",
                     "110 pontos da esquerda e 55 do topo, no monitor principal", "Não pediria confirmação",
                 ])
-        let semAlvo = Quadro(.passo(proximo(.abrir("Agenda"), nil)), app: outlook)
+        let semAlvo = Quadro(.passo(proximo(.abrir("Agenda"), nil)), app: outlook, envioLiberado: true)
         #expect(semAlvo?.dados.map(\.nome) == ["Eu iria", "Risco"])
         let noOutro = Posicao(de: Retangulo(x: 2444, y: 998, largura: 2, altura: 4), em: telas)
         let aoLado = ElementoMostrado(papel: "botão", nome: "Ok", detalhe: nil, posicao: noOutro)
-        #expect(dados(Quadro(.passo(proximo(.clicar("x"), aoLado)), app: outlook))["Posição"] == "1.005 pontos da esquerda e 1.000 do topo, no monitor 2")
+        #expect(dados(Quadro(.passo(proximo(.clicar("x"), aoLado)), app: outlook, envioLiberado: true))["Posição"] == "1.005 pontos da esquerda e 1.000 do topo, no monitor 2")
         let semNome = ElementoMostrado(papel: "campo", nome: "", detalhe: nil, posicao: nil)
-        #expect(dados(Quadro(.passo(proximo(.clicar("x"), semNome)), app: outlook))["Achei"] == "campo")
+        #expect(dados(Quadro(.passo(proximo(.clicar("x"), semNome)), app: outlook, envioLiberado: true))["Achei"] == "campo")
     }
 
     @Test("A ação usa o nome de verdade do item, e não a marca que o modelo viu")
@@ -117,61 +117,69 @@ struct QuadroTests {
 
     @Test("A pergunta vem com os motivos, e o sim avisa que o passo é de verdade")
     func pergunta() {
-        let quadro = Quadro(.confirmar(proximo(motivos: ["Envia a mensagem."])), app: outlook)
+        let quadro = Quadro(.confirmar(proximo(motivos: ["Envia a mensagem."])), app: outlook, envioLiberado: true)
         #expect(quadro?.pergunta == "Posso clicar em “Enviar”?" && quadro?.motivos == ["Envia a mensagem."])
         #expect(quadro?.textos.count == 1 && quadro?.textos[0].contains("nada acontece no Outlook") == true)
         #expect(dados(quadro)["Risco"] == "Pediria a sua confirmação")
         let repetida = proximo(motivos: ["Envia.", "Já fiz isto uma vez: enviar a mensagem. Faço de novo?"])
-        #expect(Quadro(.confirmar(repetida), app: outlook)?.textos.last?.contains("quem fez o passo foi você") == true)
-        let depois = Quadro(.passo(proximo()), app: outlook, disseSim: true)
+        #expect(Quadro(.confirmar(repetida), app: outlook, envioLiberado: true)?.textos.last?.contains("quem fez o passo foi você") == true)
+        let depois = Quadro(.passo(proximo()), app: outlook, envioLiberado: true, disseSim: true)
         #expect(depois?.textos[0].contains("acontece de verdade") == true)
         #expect(dados(depois)["Risco"] == "Pediria a sua confirmação. Você disse sim.")
-        #expect(Quadro(.passo(proximo()), app: outlook)?.textos[0].contains("Faça este passo no Outlook") == true)
+        #expect(Quadro(.passo(proximo()), app: outlook, envioLiberado: true)?.textos[0].contains("Faça este passo no Outlook") == true)
     }
 
     @Test("Cada fim diz o que aconteceu e o que conferir")
     func fins() {
-        let nao = Quadro(.parou(motivo: nil), app: outlook, disseNao: "enviar a resposta")
+        let nao = Quadro(.parou(motivo: nil), app: outlook, envioLiberado: true, disseNao: "enviar a resposta")
         #expect(nao?.textos[0].hasPrefix("O passo “enviar a resposta” ficou sem ser feito.") == true)
-        #expect(Quadro(.parou(motivo: nil), app: outlook)?.titulo == "Parei a pedido seu")
-        let risco = Quadro(.parou(motivo: "Parei porque sim."), app: outlook)
+        #expect(Quadro(.parou(motivo: nil), app: outlook, envioLiberado: true)?.titulo == "Parei a pedido seu")
+        let risco = Quadro(.parou(motivo: "Parei porque sim."), app: outlook, envioLiberado: true)
         #expect(risco?.titulo == "Parei antes do fim" && risco?.textos[0] == "Parei porque sim.")
-        let fim = Quadro(.semConfirmacao(motivo: nil), app: outlook)
+        let fim = Quadro(.semConfirmacao(motivo: nil), app: outlook, envioLiberado: true)
         #expect(fim?.titulo == "Os passos acabaram")
         #expect(fim?.textos == ["Esta versão ainda não confere se a tarefa terminou, então confira no Outlook."])
-        let caiu = Quadro(.semConfirmacao(motivo: "A conexão caiu."), app: outlook)?.textos
+        let caiu = Quadro(.semConfirmacao(motivo: "A conexão caiu."), app: outlook, envioLiberado: true)?.textos
         #expect(caiu?.count == 2 && caiu?[1].hasSuffix("A conexão caiu.") == true)
-        #expect(Quadro(.pensando, app: outlook)?.textos[0].contains("janela do Outlook") == true)
-        #expect(Quadro(.esperandoOApp, app: outlook)?.status == "Esperando o Outlook reagir")
-        #expect(Quadro(.appBloqueado(agenda), app: outlook)?.textos[0].hasPrefix("O Agenda está") == true)
+        #expect(Quadro(.pensando, app: outlook, envioLiberado: true)?.textos[0].contains("janela do Outlook") == true)
+        #expect(Quadro(.esperandoOApp, app: outlook, envioLiberado: true)?.status == "Esperando o Outlook reagir")
+        #expect(Quadro(.appBloqueado(agenda), app: outlook, envioLiberado: true)?.textos[0].hasPrefix("O Agenda está") == true)
     }
 
     @Test("O aviso de envio diz para onde vai, de que app, o que não vai e o limite")
     func aviso() {
-        let quadro = Quadro(.avisoDeEnvio(outlook), app: agenda)
+        let quadro = Quadro(.avisoDeEnvio(outlook), app: agenda, envioLiberado: true)
         let tudo = ((quadro?.textos ?? []) + (quadro?.pontos ?? [])).joined(separator: "\n")
         for parte in [
             "Anthropic", "janela do Outlook (com.microsoft.Outlook)", "crédito da sua conta", "campo de senha", "gerenciadores de senha que conheço",
             "só leio os nomes de botões, menus e campos", "não sai do Mac", "pode chegar ao Claude",
         ] { #expect(tudo.contains(parte), "\(parte)") }
-        let semIdentidade = Quadro(.avisoDeEnvio(AppDoMac(nome: "Bloco", identidade: nil)), app: outlook)
+        let semIdentidade = Quadro(.avisoDeEnvio(AppDoMac(nome: "Bloco", identidade: nil)), app: outlook, envioLiberado: true)
         #expect(semIdentidade?.textos[0].contains("janela do Bloco. ") == true)
         #expect(quadro?.botoes.map(\.acao) == [.aceitarEnvio, .novoComando])
     }
 
+    @Test("Com o envio travado, o aviso não tem como enviar")
+    func travado() {
+        let quadro = Quadro(.avisoDeEnvio(outlook), app: outlook, envioLiberado: false)
+        #expect(quadro?.titulo == "Ainda não envio janelas ao Claude" && quadro?.botoes.map(\.acao) == [.novoComando])
+        #expect(quadro?.pontos.isEmpty == true && quadro?.textos[0].contains("nenhuma janela é lida nem enviada") == true)
+        #expect(Quadro(.pensando, app: outlook, envioLiberado: false) == Quadro(.pensando, app: outlook, envioLiberado: true))
+    }
+
     @Test("Um comando simples diz o que ela faria, e as teclas a mais do teclado")
     func simples() {
-        let comum = Quadro(.atalho(TeclasMostradas(["cmd", "c"], em: TecladoDeMentira())), app: outlook)
+        let comum = Quadro(.atalho(TeclasMostradas(["cmd", "c"], em: TecladoDeMentira())), app: outlook, envioLiberado: true)
         #expect(comum?.titulo == "Eu apertaria estas teclas, juntas" && comum?.dados.map(\.valor) == ["Inventado"])
-        let comOption = Quadro(.atalho(TeclasMostradas(["cmd", "["], em: TecladoDeMentira())), app: outlook)
+        let comOption = Quadro(.atalho(TeclasMostradas(["cmd", "["], em: TecladoDeMentira())), app: outlook, envioLiberado: true)
         #expect(comOption?.teclas?.teclas == ["Option", "Command", "5"])
         #expect(comOption?.dados.last?.valor == "Neste teclado, o atalho também precisa de Option.")
-        #expect(Quadro(.atalho(nil), app: outlook)?.titulo == "O seu teclado não tem este atalho")
+        #expect(Quadro(.atalho(nil), app: outlook, envioLiberado: true)?.titulo == "O seu teclado não tem este atalho")
         let comandos: [(ComandoSimples, String)] = [
             (.abrirApp(nome: "Safari"), "Eu abriria o Safari"), (.rolarLinhas(linhas: 9), "Eu desceria a página"),
             (.rolarPaginas(paginas: -1), "Eu subiria a página"), (.apertar(teclas: ["cmd", "z"]), "Eu apertaria cmd + z"),
         ]
-        for (comando, titulo) in comandos { #expect(Quadro(.comandoSimples(comando), app: outlook)?.titulo == titulo) }
+        for (comando, titulo) in comandos { #expect(Quadro(.comandoSimples(comando), app: outlook, envioLiberado: true)?.titulo == titulo) }
     }
 
     @Test("A chave recusada e a falta de internet têm texto próprio")
@@ -182,16 +190,16 @@ struct QuadroTests {
         let erro = await #expect(throws: ErroCerebro.self) { try await cerebro.preparar() }
         let motivo = emTexto(try #require(erro))
         #expect(motivo.contains("configurações"))
-        let recusada = Quadro(.falhou(motivo: motivo), app: outlook)
+        let recusada = Quadro(.falhou(motivo: motivo), app: outlook, envioLiberado: true)
         #expect(recusada?.titulo == "A chave do Claude não foi aceita")
         #expect(recusada?.textos.count == 1 && recusada?.botoes.map(\.acao) == [.novoComando])
-        let noFim = Quadro(.semConfirmacao(motivo: motivo), app: outlook)?.textos.last
+        let noFim = Quadro(.semConfirmacao(motivo: motivo), app: outlook, envioLiberado: true)?.textos.last
         #expect(noFim == "Também houve uma falha no fim: a chave do Claude não foi aceita. Volte e cole outra.")
         let janela = "Esta janela fala de senha ou chave."
-        #expect(Quadro(.falhou(motivo: janela), app: outlook)?.textos[0] == janela)
-        let semRede = Quadro(.falhou(motivo: "Não consegui me conectar ao modelo de IA. Confira a internet e tente de novo."), app: outlook)
+        #expect(Quadro(.falhou(motivo: janela), app: outlook, envioLiberado: true)?.textos[0] == janela)
+        let semRede = Quadro(.falhou(motivo: "Não consegui me conectar ao modelo de IA. Confira a internet e tente de novo."), app: outlook, envioLiberado: true)
         #expect(semRede?.titulo == "Não consegui falar com o Claude" && semRede?.botoes.first?.acao == .tentarDeNovo)
-        let outra = Quadro(.falhou(motivo: "Este app não está aberto."), app: outlook)
+        let outra = Quadro(.falhou(motivo: "Este app não está aberto."), app: outlook, envioLiberado: true)
         #expect(outra?.titulo == "Não consegui seguir" && outra?.textos[0] == "Este app não está aberto.")
     }
 

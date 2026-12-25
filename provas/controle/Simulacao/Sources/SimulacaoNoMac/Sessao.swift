@@ -34,14 +34,15 @@ public final class Sessao {
     }
 
     init(
-        _ cerebro: Cerebro, bloqueio: Bloqueio, pasta: URL, teclado: TecladoDoMac? = TecladoDoMac(),
+        _ cerebro: Cerebro, bloqueio: Bloqueio, pasta: URL, envioLiberado: Bool = false,
+        teclado: TecladoDoMac? = TecladoDoMac(),
         escutar: Escutar = { EscDuasVezes(parar: $0) }
     ) throws {
         guard let teclado else { throw FaltaParaSimular.teclado }
         leitor = try LeitorDaJanela(pasta: pasta, bloqueio: bloqueio)
         simulador = Simulador(
             cerebro: cerebro, leitor: leitor, teclado: TecladoDoMac() ?? teclado, bloqueio: bloqueio,
-            memoriaMB: Self.memoriaMB)
+            envioLiberado: envioLiberado, memoriaMB: Self.memoriaMB)
         esc = escutar { [weak simulador] in simulador?.parar() }
         guard esc != nil else { throw FaltaParaSimular.esc }
     }
