@@ -14,7 +14,11 @@ use crate::mascara::mascarar;
 pub(crate) const ARQUIVO: &str = "interacoes.sqlite3";
 
 /// Um passo por versão do esquema. Passo publicado não muda: a mudança é um passo novo.
-const PASSOS: &[&str] = &[include_str!("esquema_1.sql"), include_str!("esquema_2.sql")];
+const PASSOS: &[&str] = &[
+    include_str!("esquema_1.sql"),
+    include_str!("esquema_2.sql"),
+    include_str!("esquema_3.sql"),
+];
 
 /// - `secure_delete` zera o que foi apagado, e `TRUNCATE` esvazia o diário, que guarda a
 ///   página antiga. No modo exclusivo, o diário padrão ficaria na pasta com o conteúdo.
@@ -175,8 +179,9 @@ fn trocar_por_totais(transacao: &Transaction<'_>) -> Result<(), Erro> {
     // soma, e nada mais venceria. Custo desconhecido fica vazio, e não zero.
     let somar = format!(
         "INSERT INTO totais
-         SELECT strftime('%Y-%m', quando / 1000, 'unixepoch'), origem, resultado, count(*),
-            sum(passos), sum(min(duracao_em_ms, 1 << 32)), sum(custo_em_microdolares)
+         SELECT strftime('%Y-%m', quando / 1000, 'unixepoch', 'localtime'), origem, resultado,
+            count(*), sum(passos), sum(min(duracao_em_ms, 1 << 32)),
+            sum(custo_em_microdolares), sum(custo_em_microdolares IS NULL)
          FROM interacoes WHERE {vencidas} GROUP BY 1, 2, 3
          ON CONFLICT DO UPDATE SET
             quantidade = quantidade + excluded.quantidade,
@@ -184,7 +189,8 @@ fn trocar_por_totais(transacao: &Transaction<'_>) -> Result<(), Erro> {
             duracao_em_ms = duracao_em_ms + excluded.duracao_em_ms,
             custo_em_microdolares = coalesce(
                 custo_em_microdolares + excluded.custo_em_microdolares,
-                custo_em_microdolares, excluded.custo_em_microdolares)"
+                custo_em_microdolares, excluded.custo_em_microdolares),
+            sem_custo = sem_custo + excluded.sem_custo"
     );
     transacao.execute(&somar, agora)?;
     transacao.execute(&format!("DELETE FROM interacoes WHERE {vencidas}"), agora)?;
@@ -255,5 +261,6 @@ fn ler_total(linha: &Row<'_>) -> Result<Total, Erro> {
         passos: linha.get("passos")?,
         duracao_em_ms: linha.get("duracao_em_ms")?,
         custo_em_microdolares: linha.get("custo_em_microdolares")?,
+        sem_custo: linha.get("sem_custo")?,
     })
 }

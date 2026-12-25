@@ -1,3 +1,4 @@
+use std::process::Command;
 use std::time::{Duration, Instant, SystemTime};
 
 use rusqlite::Connection;
@@ -111,6 +112,7 @@ fn vencida_vira_so_numero_no_mes() {
     let primeiro = registrar(1, None);
     assert_eq!(primeiro.len(), 1);
     assert_eq!(primeiro[0].custo_em_microdolares, None);
+    assert_eq!(primeiro[0].sem_custo, Some(1));
     registrar(2, Some(5));
     registrar(4, None);
     let depois = registrar(8, Some(6));
@@ -122,10 +124,71 @@ fn vencida_vira_so_numero_no_mes() {
         passos: 15,
         duracao_em_ms: 6000,
         custo_em_microdolares: Some(11),
+        sem_custo: Some(2),
     };
     assert_eq!(depois, [esperado]);
     assert_eq!(pedidos(&canal), ["dentro do prazo"]);
     assert!(!pasta.contem("girassol"));
+}
+
+/// O fuso vale para o processo inteiro. Por isso o teste se chama de novo, um processo por fuso.
+#[test]
+fn o_mes_do_total_e_o_da_hora_local() {
+    if let Ok(mes) = std::env::var("MES_ESPERADO") {
+        let pasta = Pasta::nova();
+        let canal = pasta.abrir();
+        // Dia 1º de dezembro de 2025, à 1h em UTC. Em São Paulo, ainda é 30 de novembro.
+        let quando = SystemTime::UNIX_EPOCH + Duration::from_secs(1_764_550_800);
+        canal.registrar(Meio::Voz, "x".into(), Dados { quando, ..dados() });
+        assert_eq!(canal.totais().unwrap()[0].mes, mes);
+        return;
+    }
+    for (fuso, mes) in [("<-03>3", "2025-11"), ("UTC0", "2025-12")] {
+        let saida = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "testes::prazo::o_mes_do_total_e_o_da_hora_local"])
+            .envs([("TZ", fuso), ("MES_ESPERADO", mes)])
+            .output()
+            .unwrap();
+        let texto = String::from_utf8_lossy(&saida.stdout);
+        assert!(saida.status.success(), "{fuso}: {texto}");
+        assert!(texto.contains("1 passed"), "o teste não rodou: {texto}");
+    }
+}
+
+#[test]
+fn totais_da_segunda_versao_dizem_quantos_ficaram_sem_custo_quando_da_para_saber() {
+    let pasta = Pasta::nova();
+    let mut antigo = Connection::open(pasta.arquivo()).unwrap();
+    let passos = [
+        include_str!("../esquema_1.sql"),
+        include_str!("../esquema_2.sql"),
+    ];
+    migrar(&mut antigo, &passos).unwrap();
+    antigo
+        .execute_batch(
+            "INSERT INTO totais VALUES ('2025-03', 'voz', 'concluido', 4, 9, 100, 11);
+             INSERT INTO totais VALUES ('2025-03', 'texto', 'concluido', 3, 5, 100, NULL);",
+        )
+        .unwrap();
+    drop(antigo);
+    let canal = pasta.abrir();
+    let contar = || {
+        let mut totais = canal.totais().unwrap();
+        totais.sort_by_key(|total| total.origem as u8);
+        totais
+            .iter()
+            .map(|t| (t.quantidade, t.custo_em_microdolares, t.sem_custo))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(contar(), [(4, Some(11), None), (3, None, Some(3))]);
+    // O que vence depois soma nos dois. O que não dava para saber continua assim.
+    let dados = Dados {
+        quando: SystemTime::UNIX_EPOCH + Duration::from_secs(1_741_608_000),
+        ..dados()
+    };
+    canal.registrar(Meio::Voz, "a".into(), dados.clone());
+    canal.registrar(Meio::Texto, "b".into(), dados);
+    assert_eq!(contar(), [(5, Some(431), None), (4, Some(420), Some(3))]);
 }
 
 #[test]
@@ -231,6 +294,7 @@ fn exporta_em_json_sem_perder_campo() {
         "passos": 3,
         "duracao_em_ms": 1500,
         "custo_em_microdolares": 420,
+        "sem_custo": 0,
     }]);
     assert_eq!(json["totais"], esperado);
     let esperado = serde_json::json!({"pausado": false, "prazo_em_dias": 90});
