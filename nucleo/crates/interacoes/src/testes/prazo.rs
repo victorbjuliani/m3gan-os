@@ -486,7 +486,9 @@ fn total_estragado_nao_esconde_o_resto_nem_volta_a_valer() {
         "passos = 'x'",
         "duracao_em_ms = -1",
         "custo_em_microdolares = -1",
+        "custo_em_microdolares = 9223372036854775807",
         "sem_custo = -1",
+        "sem_custo = 9223372036854775807",
         "mes = 'Contrato da Marina'",
         "mes = ''",
         "mes = '2026-13'",
@@ -554,6 +556,28 @@ fn linha_estragada_sai_com_o_prazo_sem_entrar_na_soma() {
     }
     assert!(!pasta.contem("girassol"));
     assert_eq!(canal.totais().unwrap().len(), 1);
+}
+
+/// Achada no futuro ou sem hora, ela nunca sairia com o prazo.
+#[test]
+fn hora_estragada_da_linha_separada_volta_para_agora() {
+    for hora in ["1 << 62", "'x'", "NULL"] {
+        let pasta = Pasta::nova();
+        let canal = pasta.abrir();
+        canal.registrar(canal.marcar(), Meio::Voz, "girassol".into(), dados());
+        drop(canal);
+        mexer(&pasta, "UPDATE interacoes SET passos = -1");
+        drop(CanalDaPessoa::abrir(&pasta.0).unwrap());
+        mexer(&pasta, &format!("UPDATE estranhas SET achada_em = {hora}"));
+        let canal = CanalDaPessoa::abrir(&pasta.0).unwrap();
+        let feito = canal.porta.pedir(|banco| {
+            let sql = "SELECT achada_em FROM estranhas";
+            Ok(banco.conexao.query_row(sql, [], |linha| linha.get(0))?)
+        });
+        let achada: i64 = feito.unwrap();
+        let faz = desde_1970(SystemTime::now()) - achada;
+        assert!((0..60_000).contains(&faz), "{hora} {faz}");
+    }
 }
 
 #[test]

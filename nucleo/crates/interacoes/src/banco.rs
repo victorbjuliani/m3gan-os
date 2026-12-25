@@ -57,6 +57,10 @@ impl Banco {
         conexao.execute_batch(MODO)?;
         migrar(&mut conexao, PASSOS)?;
         separar(&mut conexao)?;
+        // Achada no futuro, ela nunca sairia com o prazo.
+        let sql = "UPDATE estranhas SET achada_em = ?1
+            WHERE achada_em > ?1 OR typeof(achada_em) <> 'integer'";
+        conexao.execute(sql, [desde_1970(SystemTime::now())])?;
         let sql = "SELECT pausado, respondeu FROM ajustes";
         let ler = |linha: &Row<'_>| Ok((linha.get(0)?, linha.get(1)?));
         let (pausado, respondeu) = conexao.query_row(sql, [], ler)?;
@@ -73,7 +77,7 @@ impl Banco {
     /// O primeiro número que nunca foi usado, nem por interação já apagada.
     pub(crate) fn proximo_id(&self) -> Result<i64, Erro> {
         let sql = "SELECT CAST(1 + max(coalesce(max(id), 0), coalesce(
-            (SELECT max(seq) FROM sqlite_sequence WHERE seq < 1 << 62), 0)) AS INTEGER)
+            (SELECT max(seq) FROM sqlite_sequence WHERE seq < 1 << 53), 0)) AS INTEGER)
             FROM interacoes";
         Ok(self.conexao.query_row(sql, [], |linha| linha.get(0))?)
     }
@@ -130,14 +134,16 @@ impl Banco {
         let mut consulta = self
             .conexao
             .prepare("SELECT * FROM interacoes ORDER BY id DESC")?;
-        consulta.query_and_then([], ler_interacao)?.collect()
+        let ler = |linha: &Row<'_>| ler_interacao(linha, i64::MAX);
+        consulta.query_and_then([], ler)?.collect()
     }
 
     pub(crate) fn totais(&self) -> Result<Vec<Total>, Erro> {
         let mut consulta = self
             .conexao
             .prepare("SELECT * FROM totais ORDER BY mes DESC")?;
-        consulta.query_and_then([], ler_total)?.collect()
+        let ler = |linha: &Row<'_>| ler_total(linha, i64::MAX);
+        consulta.query_and_then([], ler)?.collect()
     }
 
     pub(crate) fn ilegiveis(&self) -> Result<u64, Erro> {
@@ -261,30 +267,50 @@ fn trocar_por_totais(transacao: &Transaction<'_>, agora: SystemTime) -> Result<(
     Ok(())
 }
 
+/// Os maiores números que `separar` deixa ficar. Longe do limite, para a numeração e as somas terem
+/// para onde crescer.
+const TETO: i64 = 1 << 53;
+
 /// Tira das tabelas o que não dá para ler, para uma linha estragada não esconder as outras nem
 /// travar uma ordem. Basta ao abrir: com o app aberto, ninguém mais mexe no arquivo.
 ///
 /// Ajustes estragados não valem como resposta. Voltam aos do começo, e nada entra nem vence até a
 /// pessoa responder de novo.
 fn separar(conexao: &mut Connection) -> Result<(), Erro> {
-    let ajustes = "SELECT count(*) = 1 AND min((
-            pausado IN (0, 1) AND respondeu IN (0, 1)
-            AND typeof(prazo_em_dias) = 'integer' AND prazo_em_dias BETWEEN 0 AND 65535
-        ) IS TRUE)
+    let ajustes = "SELECT count(*) = 1 AND min(
+            typeof(pausado) = 'integer' AND pausado IN (0, 1)
+            AND typeof(respondeu) = 'integer' AND respondeu IN (0, 1)
+            AND typeof(prazo_em_dias) = 'integer' AND prazo_em_dias BETWEEN 0 AND 65535)
         FROM ajustes";
     let ajustes_bons: bool = conexao.query_row(ajustes, [], |linha| linha.get(0))?;
+    let interacao = |linha: &Row<'_>| ler_interacao(linha, TETO).map(drop);
+    let total = |linha: &Row<'_>| ler_total(linha, TETO).map(drop);
     let estragadas = [
-        (
-            "interacoes",
-            estragadas(conexao, "interacoes", ler_interacao)?,
-        ),
-        ("totais", estragadas(conexao, "totais", ler_total)?),
+        ("interacoes", estragadas(conexao, "interacoes", interacao)?),
+        ("totais", estragadas(conexao, "totais", total)?),
     ];
-    if ajustes_bons && estragadas.iter().all(|(_, linhas)| linhas.is_empty()) {
+    // Um índice estragado esconde uma linha boa, e uma correção pode citar um pedido que não existe.
+    let inteiro = "SELECT integrity_check = 'ok' AND NOT EXISTS (
+            SELECT 1 FROM interacoes WHERE corrige NOT IN (SELECT id FROM interacoes))
+        FROM pragma_integrity_check(1)";
+    let inteiro: bool = conexao.query_row(inteiro, [], |linha| linha.get(0))?;
+    let legivel = ajustes_bons && estragadas.iter().all(|(_, linhas)| linhas.is_empty());
+    if legivel && inteiro {
         return Ok(());
     }
     // Apagar um pedido regrava as correções dele, e uma correção com o tipo errado recusaria.
     conexao.pragma_update(None, "foreign_keys", false)?;
+    let feito = consertar(conexao, ajustes_bons, &estragadas);
+    conexao.pragma_update(None, "foreign_keys", true)?;
+    // Se tudo dá para ler, o registro abre mesmo sem o conserto.
+    if legivel { Ok(()) } else { feito }
+}
+
+fn consertar(
+    conexao: &mut Connection,
+    ajustes_bons: bool,
+    estragadas: &[(&str, Vec<i64>)],
+) -> Result<(), Erro> {
     let transacao = conexao.transaction()?;
     if !ajustes_bons {
         transacao.execute_batch(
@@ -292,31 +318,51 @@ fn separar(conexao: &mut Connection) -> Result<(), Erro> {
              INSERT INTO ajustes (pausado, prazo_em_dias, respondeu) VALUES (0, 90, 0);",
         )?;
     }
-    for (tabela, linhas) in estragadas {
-        let onde = "rowid IN (SELECT value FROM json_each(?1))";
-        let linhas = serde_json::to_string(&linhas)?;
-        let sql = "SELECT group_concat('quote(' || name || ')', ' || '','' || ')
-            FROM pragma_table_info(?1)";
-        let colunas: String = transacao.query_row(sql, [tabela], |linha| linha.get(0))?;
-        let copiar =
-            format!("INSERT INTO estranhas SELECT ?2, {colunas} FROM {tabela} WHERE {onde}");
-        transacao.execute(&copiar, params![linhas, desde_1970(SystemTime::now())])?;
-        transacao.execute(&format!("DELETE FROM {tabela} WHERE {onde}"), [linhas])?;
-    }
     transacao.execute_batch(
-        "UPDATE interacoes SET corrige = NULL WHERE corrige NOT IN (SELECT id FROM interacoes)",
+        "DROP INDEX IF EXISTS interacoes_corrige; DROP INDEX IF EXISTS totais_chave;",
     )?;
-    transacao.commit()?;
-    Ok(conexao.pragma_update(None, "foreign_keys", true)?)
+    for (tabela, linhas) in estragadas {
+        let linhas = serde_json::to_string(linhas)?;
+        mover(
+            &transacao,
+            tabela,
+            "SELECT value FROM json_each(?1)",
+            &linhas,
+        )?;
+    }
+    // Uma letra estragada pode deixar dois totais com a mesma chave. Fica o primeiro.
+    let repetidos = "SELECT rowid FROM totais WHERE ?1 = ?1 AND rowid NOT IN (
+        SELECT min(rowid) FROM totais GROUP BY mes, origem, resultado)";
+    mover(&transacao, "totais", repetidos, "")?;
+    transacao.execute_batch(
+        "UPDATE interacoes SET corrige = NULL WHERE corrige NOT IN (SELECT id FROM interacoes);
+         CREATE INDEX interacoes_corrige ON interacoes (corrige);
+         CREATE UNIQUE INDEX totais_chave ON totais (mes, origem, resultado);",
+    )?;
+    Ok(transacao.commit()?)
 }
 
-/// Onde estão as linhas que não dá para ler.
-fn estragadas<T>(
+/// Guarda em `estranhas` as linhas que `quais` devolve e as tira da tabela.
+fn mover(transacao: &Transaction<'_>, tabela: &str, quais: &str, valor: &str) -> Result<(), Erro> {
+    let sql = "SELECT group_concat('quote(' || name || ')', ' || '','' || ')
+        FROM pragma_table_info(?1)";
+    let colunas: String = transacao.query_row(sql, [tabela], |linha| linha.get(0))?;
+    let onde = format!("FROM {tabela} WHERE rowid IN ({quais})");
+    let agora = desde_1970(SystemTime::now());
+    let copiar = format!("INSERT INTO estranhas SELECT ?2, {colunas} {onde}");
+    transacao.execute(&copiar, params![valor, agora])?;
+    transacao.execute(&format!("DELETE {onde}"), [valor])?;
+    Ok(())
+}
+
+/// Onde estão as linhas que não dá para ler. Percorre a tabela, sem passar por um índice.
+fn estragadas(
     conexao: &Connection,
     tabela: &str,
-    ler: impl Fn(&Row<'_>) -> Result<T, Erro>,
+    ler: impl Fn(&Row<'_>) -> Result<(), Erro>,
 ) -> Result<Vec<i64>, Erro> {
-    let mut consulta = conexao.prepare(&format!("SELECT rowid AS linha, * FROM {tabela}"))?;
+    let sql = format!("SELECT rowid AS linha, * FROM {tabela} NOT INDEXED");
+    let mut consulta = conexao.prepare(&sql)?;
     let mut linhas = consulta.query([])?;
     let mut estragadas = Vec::new();
     while let Some(linha) = linhas.next()? {
@@ -367,13 +413,14 @@ fn na_faixa(numero: i64, minimo: i64, maximo: i64) -> Result<i64, Erro> {
     dentro.then_some(numero).ok_or(Erro::Banco(fora))
 }
 
-fn ler_interacao(linha: &Row<'_>) -> Result<Interacao, Erro> {
+/// Apertar uma regra daqui manda pedidos bons para `estranhas` na próxima abertura, sem volta.
+fn ler_interacao(linha: &Row<'_>, teto: i64) -> Result<Interacao, Erro> {
     let ms = |coluna, maximo| {
         let ms = na_faixa(linha.get(coluna)?, 0, maximo)?;
         Ok::<_, Erro>(Duration::from_millis(ms.unsigned_abs()))
     };
     Ok(Interacao {
-        id: Id(na_faixa(linha.get("id")?, 1, 1 << 62)?),
+        id: Id(na_faixa(linha.get("id")?, 1, teto)?),
         origem: linha.get("origem")?,
         pedido: linha.get("pedido")?,
         dados: Dados {
@@ -383,7 +430,7 @@ fn ler_interacao(linha: &Row<'_>) -> Result<Interacao, Erro> {
             resultado: linha.get("resultado")?,
             duracao: ms("duracao_em_ms", i64::MAX)?,
             custo_em_microdolares: linha.get("custo_em_microdolares")?,
-            leu_de_fora: linha.get("leu_de_fora")?,
+            leu_de_fora: na_faixa(linha.get("leu_de_fora")?, 0, 1)? == 1,
         },
         corrige: linha.get::<_, Option<i64>>("corrige")?.map(Id),
         avaliacao: linha.get("avaliacao")?,
@@ -391,7 +438,7 @@ fn ler_interacao(linha: &Row<'_>) -> Result<Interacao, Erro> {
     })
 }
 
-fn ler_total(linha: &Row<'_>) -> Result<Total, Erro> {
+fn ler_total(linha: &Row<'_>, teto: i64) -> Result<Total, Erro> {
     let mes: String = linha.get("mes")?;
     let formato = |(lugar, letra): (usize, u8)| match lugar {
         4 => letra == b'-',
@@ -401,13 +448,10 @@ fn ler_total(linha: &Row<'_>) -> Result<Total, Erro> {
     if !datado || !("01"..="12").contains(&&mes[5..]) {
         return Err(rusqlite::Error::InvalidQuery.into());
     }
-    // A folga até o maior número deixa a soma continuar.
-    let soma = |coluna, minimo| na_faixa(linha.get(coluna)?, minimo, 1 << 62);
+    let soma = |coluna, minimo| na_faixa(linha.get(coluna)?, minimo, teto);
     let talvez = |coluna| {
         let numero: Option<i64> = linha.get(coluna)?;
-        numero
-            .map(|numero| na_faixa(numero, 0, 1 << 62))
-            .transpose()
+        numero.map(|numero| na_faixa(numero, 0, teto)).transpose()
     };
     Ok(Total {
         origem: linha.get("origem")?,

@@ -506,10 +506,15 @@ pub(super) fn mexer(pasta: &Pasta, sql: &str) {
     };
     rodar(
         "PRAGMA secure_delete = ON; PRAGMA foreign_keys = OFF;
-         DROP TRIGGER marcas_nao_mudam;
+         DROP TRIGGER IF EXISTS marcas_nao_mudam;
          CREATE TEMP TABLE esquema AS SELECT name AS nome, sql AS era FROM sqlite_schema;",
     );
-    trocar("replace(replace(sql, ' NOT NULL', ''), ') STRICT', ')')");
+    // O número da linha continua sendo a chave.
+    let mut solta = "replace(sql, 'INTEGER PRIMARY', '@')".to_string();
+    for tirar in [" NOT NULL", " STRICT", " INTEGER", " TEXT"] {
+        solta = format!("replace({solta}, '{tirar}', '')");
+    }
+    trocar(&format!("replace({solta}, '@', 'INTEGER PRIMARY')"));
     rodar(sql);
     trocar("(SELECT era FROM esquema WHERE nome = name)");
 }
@@ -545,11 +550,14 @@ fn linha_estragada_nao_esconde_as_outras_e_some_ao_apagar_tudo() {
         "custo_em_microdolares = -1",
         "duracao_em_ms = -1",
         "leu_de_fora = 'x'",
+        "leu_de_fora = -1",
+        "leu_de_fora = 7",
         "trabalho = x'ff'",
         "quando = -1",
         "quando = 'ontem'",
         "quando = 253402300800000",
         "id = 0",
+        "id = (1 << 53) + 1",
         "id = 9223372036854775807",
     ] {
         let (pasta, canal) = com_uma_estragada(troca);
@@ -624,6 +632,10 @@ fn ajustes_estragados_nao_valem_como_resposta() {
         "UPDATE ajustes SET prazo_em_dias = 1.5",
         "UPDATE ajustes SET prazo_em_dias = NULL",
         "UPDATE ajustes SET respondeu = 7",
+        "UPDATE ajustes SET respondeu = 1.0",
+        "UPDATE ajustes SET respondeu = '1'",
+        "UPDATE ajustes SET pausado = 0.0",
+        "UPDATE ajustes SET pausado = '0'",
         "UPDATE ajustes SET respondeu = 'x'",
         "UPDATE ajustes SET pausado = 7",
         "UPDATE ajustes SET pausado = NULL",
@@ -672,6 +684,93 @@ fn arquivo_bom_nao_muda_ao_abrir() {
     drop(canal);
     let canal = CanalDaPessoa::abrir(&pasta.0).unwrap();
     assert_eq!(serde_json::to_value(canal.ler().unwrap()).unwrap(), antes);
+}
+
+/// O maior número que fica ainda deixa a numeração seguir.
+#[test]
+fn numero_no_teto_nao_trava_os_seguintes() {
+    let (_pasta, canal) = com_uma_estragada("id = 1 << 53");
+    assert_eq!(canal.ler().unwrap().ilegiveis, 0);
+    for pedido in ["um", "dois"] {
+        canal.registrar(canal.marcar(), Meio::Voz, pedido.into(), dados());
+    }
+    assert_eq!(pedidos(&canal)[..2], ["dois", "um"]);
+}
+
+/// Ela não pode se ligar a um pedido futuro que receba o número.
+#[test]
+fn correcao_de_um_pedido_que_nao_existe_perde_a_ligacao() {
+    for troca in ["corrige = -1", "corrige = 777"] {
+        let (_pasta, canal) = com_uma_estragada(troca);
+        let lido = canal.ler().unwrap();
+        assert_eq!((lido.interacoes.len(), lido.ilegiveis), (3, 0));
+        assert!(lido.interacoes[1].corrige.is_none(), "{troca}");
+        assert_eq!(lido.interacoes[0].corrige, Some(Id(2)));
+    }
+}
+
+/// O conserto é recusado, mas tudo dá para ler.
+#[test]
+fn sem_conseguir_consertar_o_que_se_le_continua_aberto() {
+    let (_pasta, canal) = com_uma_estragada(
+        "corrige = 777; CREATE TRIGGER t BEFORE UPDATE ON interacoes
+            BEGIN SELECT RAISE(ABORT, 't'); END; SELECT 1 FROM interacoes",
+    );
+    assert_eq!(canal.ler().unwrap().interacoes.len(), 3);
+    apagar_tudo(&canal).unwrap();
+}
+
+/// Troca uma letra nos bytes do arquivo, uma ocorrência por vez: na tabela ou no índice.
+#[test]
+fn uma_letra_trocada_nos_bytes_nao_trava_nenhuma_ordem() {
+    let achar = |bytes: &[u8], de: &str| -> Vec<usize> {
+        let janelas = bytes.windows(de.len()).enumerate();
+        let iguais = janelas.filter(|(_, parte)| *parte == de.as_bytes());
+        iguais.map(|(lugar, _)| lugar).collect()
+    };
+    for (de, por) in [
+        ("2026-08vozparado", "2026-08vozparadp"),
+        ("2026-08vozparado", "2026-08voxparado"),
+        ("2026-08vozparado", "2026/08vozparado"),
+        // Fica com a mesma chave do outro total.
+        ("2026-08vozparado", "2026-09vozparado"),
+        ("2026-09vozparado", "2026-08vozparado"),
+    ] {
+        let mut sumiu = [0; 2];
+        for vez in 0..2 {
+            let pasta = Pasta::nova();
+            let canal = pasta.abrir();
+            canal.registrar(canal.marcar(), Meio::Voz, "nova".into(), dados());
+            drop(canal);
+            mexer(
+                &pasta,
+                "INSERT INTO totais VALUES ('2026-08', 'voz', 'parado', 5, 5, 5, 5, 0),
+                    ('2026-09', 'voz', 'parado', 7, 7, 7, 7, 0)",
+            );
+            let mut bytes = fs::read(pasta.arquivo()).unwrap();
+            let lugares = achar(&bytes, de);
+            assert_eq!(lugares.len(), 2, "uma na tabela e outra no índice");
+            bytes[lugares[vez]..][..por.len()].copy_from_slice(por.as_bytes());
+            fs::write(pasta.arquivo(), bytes).unwrap();
+
+            let canal = CanalDaPessoa::abrir(&pasta.0).unwrap();
+            let lido = canal.ler().unwrap();
+            assert_eq!(pedidos(&canal), ["nova"], "{por} {vez}");
+            sumiu[vez] = lido.ilegiveis;
+            assert_eq!(lido.totais.len() as u64 + sumiu[vez], 2, "{por} {vez}");
+            assert!(canal.exportar().is_ok());
+            canal.definir_prazo(30, vec![]).unwrap();
+            apagar_tudo(&canal).unwrap();
+            let lido = canal.ler().unwrap();
+            assert_eq!(
+                (lido.totais.len(), lido.ilegiveis, canal.falhas()),
+                (0, 0, 0)
+            );
+        }
+        // Só no índice, os dois totais continuam bons.
+        sumiu.sort_unstable();
+        assert_eq!(sumiu, [0, 1], "{por}");
+    }
 }
 
 /// Sem a numeração do SQLite, a seguinte ainda não bate nas que existem.
