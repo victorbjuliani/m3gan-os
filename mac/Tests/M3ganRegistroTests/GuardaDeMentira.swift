@@ -26,14 +26,26 @@ actor GuardaDeMentira: GuardaDoRegistro {
     func naProximaLeitura(_ muda: @escaping @Sendable (inout Registro) -> Void) { antesDeLer = muda }
     func prende() { prender = true }
     func prendeLeitura() { prenderLeitura = true }
-    var estaPresa: Bool { presa != nil }
+    /// O que já está preso continua, e o que vier depois passa.
+    func naoPrendeMais() { (prender, prenderLeitura) = (false, false) }
+    /// Espera uma ordem ou uma leitura ficar presa. Desiste depois de um tempo, para não travar.
+    nonisolated func ficaPresa() async -> Bool {
+        for _ in 0..<5000 {
+            if await presa != nil { return true }
+            try? await Task.sleep(for: .milliseconds(1))
+        }
+        return false
+    }
     func solta() {
         (prender, prenderLeitura) = (false, false)
         presa?.resume()
         presa = nil
     }
 
+    private(set) var leituras = 0
+
     func ler() async throws -> Registro {
+        leituras += 1
         if prenderLeitura { await withCheckedContinuation { presa = $0 } }
         if let antesDeLer {
             self.antesDeLer = nil
@@ -63,7 +75,11 @@ actor GuardaDeMentira: GuardaDoRegistro {
         if falhaAoMudar { throw Quebrou() }
         return "{}"
     }
-    func pausar() async throws { try await muda("pausar") { $0.pausado = true } }
+    /// Como a de verdade, pausa na memória mesmo quando não grava.
+    func pausar() async throws {
+        defer { registro.pausado = true }
+        try await muda("pausar") { $0.pausado = true }
+    }
     func voltarAGuardar() async throws { try await muda("voltar") { $0.pausado = false } }
     func mudarPrazo(dias: Int) async throws {
         let limite = agora.addingTimeInterval(-86400 * Double(dias))

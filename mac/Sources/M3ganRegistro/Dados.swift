@@ -84,7 +84,9 @@ public protocol GuardaDoRegistro: Sendable {
     func apagarTudo() async throws
     /// O registro inteiro, em JSON.
     func exportar() async throws -> String
+    /// Mesmo se a gravação falhar, o registro fica pausado até o app fechar.
     func pausar() async throws
+    /// Se a gravação falhar, o registro continua pausado.
     func voltarAGuardar() async throws
     /// Os pedidos vencidos com o prazo novo são apagados na hora.
     func mudarPrazo(dias: Int) async throws

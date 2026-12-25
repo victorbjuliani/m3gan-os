@@ -39,6 +39,7 @@ struct AcoesTests {
         let (janela, guarda) = await Exemplo.janela()
         janela.abre(11)
         await janela.pede(.apagar(11))
+        #expect(janela.somem == 1)
         #expect(await guarda.feitos == [])
         await janela.desiste()
         #expect(janela.pergunta == nil && janela.aberto == 11)
@@ -71,12 +72,26 @@ struct AcoesTests {
         await janela.pede(.apagarTudo)
         await guarda.prendeLeitura()
         let sim = Task { await janela.confirma() }
-        while await !guarda.estaPresa { await Task.yield() }
+        #expect(await guarda.ficaPresa())
         await janela.desiste()
         await guarda.solta()
         _ = await sim.value
         #expect(janela.pergunta == nil && janela.registro.pedidos.count == 7)
         #expect(await guarda.feitos == [])
+    }
+
+    @Test("Depois de um não, a leitura do sim que falha não diz que algo deu errado ao apagar")
+    func naoELeituraQueFalha() async {
+        let (janela, guarda) = await Exemplo.janela()
+        await janela.pede(.apagarTudo)
+        await guarda.prendeLeitura()
+        await guarda.quebra(aoLer: Quebrou())
+        let sim = Task { await janela.confirma() }
+        #expect(await guarda.ficaPresa())
+        await janela.desiste()
+        await guarda.solta()
+        _ = await sim.value
+        #expect(janela.tela == .semAcesso && janela.pergunta == nil && janela.aviso == nil)
     }
 
     @Test("Se o registro ainda espera a resposta da primeira vez, ela vem antes de tudo")
@@ -97,16 +112,27 @@ struct AcoesTests {
         #expect(janela.aviso == .init(texto: Textos.naoApagouUm, falhou: true))
     }
 
+    @Test("Se apagar tudo falhar, os pedidos e os totais continuam, e o aviso diz isso")
+    func apagarTudoFalha() async {
+        let (janela, guarda) = await Exemplo.janela()
+        await guarda.quebra(aoMudar: true)
+        await janela.pede(.apagarTudo)
+        await janela.confirma()
+        #expect(janela.registro.pedidos.count == 7 && janela.registro.totais.count == 3)
+        #expect(janela.aviso == .init(texto: Textos.naoApagouTudo, falhou: true))
+    }
+
     @Test("Apagar tudo leva os pedidos e os totais, e limpa a busca")
     func apagarTudo() async {
         let (janela, guarda) = await Exemplo.janela(Exemplo.registro(pausado: true))
         janela.busca = "excel"
+        janela.abre(9)
         await janela.pede(.apagarTudo)
         #expect(janela.somem == 7)
         await janela.confirma()
         #expect(await guarda.feitos == ["apagar tudo"])
         #expect(janela.registro.pedidos.isEmpty && janela.registro.totais.isEmpty)
-        #expect(janela.busca == "" && janela.registro.pausado)
+        #expect(janela.busca == "" && janela.registro.pausado && janela.aberto == nil)
         #expect(janela.aviso?.texto == "Registro apagado.")
     }
 
@@ -120,8 +146,54 @@ struct AcoesTests {
         await janela.confirma()
         #expect(await guarda.feitos == [])
         #expect(janela.pergunta == .apagarTudo && janela.somem == 8)
+        janela.abre(13)
+        await janela.confirma()
+        #expect(await guarda.feitos == ["apagar tudo"] && janela.aberto == nil)
+    }
+
+    @Test("Se sair um pedido, ou sair um e entrar outro, a pergunta também volta")
+    func pedidosTrocados() async {
+        let (janela, guarda) = await Exemplo.janela()
+        await janela.pede(.apagarTudo)
+        await guarda.naProximaLeitura { $0.pedidos.removeLast() }
+        await janela.confirma()
+        #expect(janela.pergunta == .apagarTudo && janela.somem == 6)
+        await guarda.naProximaLeitura {
+            $0.pedidos[0] = Exemplo.pedido(13, Exemplo.agora, "abre o Word")
+        }
+        await janela.confirma()
+        #expect(janela.pergunta == .apagarTudo && janela.somem == 6)
+        #expect(await guarda.feitos == [])
         await janela.confirma()
         #expect(await guarda.feitos == ["apagar tudo"])
+    }
+
+    @Test("Se mais um pedido vencer entre a pergunta do prazo e o sim, ela volta com a conta nova")
+    func prazoComRelogio() async {
+        let trinta = Exemplo.agora.addingTimeInterval(-86400 * 30)
+        let guarda = GuardaDeMentira(
+            Exemplo.registro([
+                Exemplo.pedido(2, trinta + 60, "um"), Exemplo.pedido(1, trinta, "dois"),
+            ]), agora: Exemplo.agora)
+        var hora = Exemplo.agora
+        let janela = JanelaDoRegistro(guarda: guarda) { hora }
+        await janela.pede(.prazo(30))
+        #expect(janela.somem == 1)
+        hora += 60
+        await janela.confirma()
+        #expect(janela.pergunta == .prazo(30) && janela.somem == 2)
+        #expect(await guarda.feitos == [])
+    }
+
+    @Test("Se nada mais vencer na hora do sim, o prazo muda sem perguntar de novo")
+    func prazoSemMaisVencidos() async {
+        let (janela, guarda) = await Exemplo.janela()
+        await janela.pede(.prazo(30))
+        #expect(janela.somem == 2)
+        await guarda.naProximaLeitura { $0.pedidos.removeLast(2) }
+        await janela.confirma()
+        #expect(janela.pergunta == nil && janela.registro.prazo == 30)
+        #expect(await guarda.feitos == ["prazo 30"])
     }
 
     @Test("Só com totais, apagar tudo também funciona")
@@ -183,15 +255,17 @@ struct AcoesTests {
         await guarda.quebra(aoMudar: true)
         await janela.pausa()
         #expect(janela.aviso == .init(texto: Textos.pausaSoNaMemoria, falhou: true))
+        #expect(janela.registro.pausado)
         await janela.voltaAGuardar()
         #expect(janela.aviso == .init(texto: Textos.naoVoltou, falhou: true))
+        #expect(janela.registro.pausado)
     }
 
     @Test("Exportar só entrega a cópia depois do sim")
     func exportar() async {
         let (janela, guarda) = await Exemplo.janela()
         await janela.pede(.exportar)
-        #expect(janela.pergunta == .exportar)
+        #expect(janela.pergunta == .exportar && janela.somem == 7)
         #expect(await janela.confirma() == "{}")
         janela.salvou("registro.json")
         #expect(janela.aviso?.texto == "Cópia salva como registro.json, na pasta que você escolheu.")
@@ -229,7 +303,7 @@ struct AcoesTests {
         await janela.pede(.apagar(12))
         await guarda.prende()
         let primeiro = Task { await janela.confirma() }
-        while await !guarda.estaPresa { await Task.yield() }
+        #expect(await guarda.ficaPresa())
         #expect(janela.ocupada)
         await janela.confirma()
         await janela.pede(.apagarTudo)
@@ -238,6 +312,50 @@ struct AcoesTests {
         _ = await primeiro.value
         #expect(await guarda.feitos == ["apagar 12"])
         #expect(!janela.ocupada && janela.aviso?.texto == "Pedido apagado.")
+    }
+
+    @Test("Com uma ação presa no disco, a volta à janela e a pausa não chegam ao arquivo")
+    func nadaPorCima() async {
+        let (janela, guarda) = await Exemplo.janela()
+        await janela.pede(.apagar(12))
+        await guarda.prende()
+        let sim = Task { await janela.confirma() }
+        #expect(await guarda.ficaPresa())
+        let antes = await guarda.leituras
+        // Se uma delas chegar ao arquivo, a ordem presa se perde: nada mais pode prender.
+        await guarda.naoPrendeMais()
+        await janela.atualiza()
+        await janela.pausa()
+        await janela.voltaAGuardar()
+        #expect(await guarda.leituras == antes)
+        #expect(await guarda.feitos == [])
+        await guarda.solta()
+        _ = await sim.value
+        #expect(await guarda.feitos == ["apagar 12"])
+    }
+
+    @Test("Com o sim da primeira vez preso no disco, o não chega tarde")
+    func umaRespostaSo() async {
+        let (janela, guarda) = await Exemplo.janela(Exemplo.registro([], totais: [], respondeu: false))
+        await guarda.prende()
+        let sim = Task { await janela.confirma() }
+        #expect(await guarda.ficaPresa())
+        await guarda.naoPrendeMais()
+        await janela.desiste()
+        await guarda.solta()
+        _ = await sim.value
+        #expect(await guarda.feitos == ["responder true"])
+    }
+
+    @Test("Se o arquivo sumir com a pergunta da primeira vez aberta, dá para tentar de novo")
+    func primeiraVezVolta() async {
+        let (janela, guarda) = await Exemplo.janela(Exemplo.registro([], totais: [], respondeu: false))
+        await guarda.quebra(aoLer: Quebrou())
+        await janela.atualiza()
+        #expect(janela.tela == .semAcesso)
+        await guarda.quebra(aoLer: nil)
+        await janela.atualiza()
+        #expect(janela.tela == .aberta && janela.pergunta == .primeiraVez)
     }
 
     @Test("O arquivo que não abre e o de versão mais nova são telas diferentes")
@@ -266,6 +384,27 @@ struct AcoesTests {
         await janela.confirma()
         #expect(janela.tela == .semAcesso && janela.pergunta == nil)
         #expect(await guarda.feitos == [])
+        #expect(janela.aviso == .init(texto: Textos.naoApagouTudo, falhou: true))
+    }
+
+    @Test("Se o arquivo sumir ao mudar o prazo, o aviso diz que ele não mudou, e só nesse caso")
+    func sumiuNoPrazo() async {
+        let (janela, guarda) = await Exemplo.janela()
+        await guarda.quebra(aoLer: Quebrou())
+        await janela.pede(.apagarTudo)
+        #expect(janela.tela == .semAcesso && janela.aviso == nil)
+        await janela.pede(.prazo(365))
+        #expect(janela.aviso == .init(texto: Textos.naoMudouOPrazo, falhou: true))
+        #expect(await guarda.feitos == [])
+    }
+
+    @Test(
+        "O aviso do prazo novo diz o prazo escolhido",
+        arguments: [(365, "1 ano"), (180, "6 meses"), (1, "1 dia"), (120, "120 dias")])
+    func nomeDoPrazo(dias: Int, nome: String) async {
+        let (janela, _) = await Exemplo.janela(Exemplo.registro([]))
+        await janela.pede(.prazo(dias))
+        #expect(janela.aviso == .init(texto: "Prazo mudado para \(nome).", falhou: false))
     }
 
     @Test("Abrir de novo o mesmo pedido fecha, e buscar fecha o que estava aberto")
@@ -278,6 +417,16 @@ struct AcoesTests {
         janela.abre(12)
         janela.busca = "word"
         #expect(janela.aberto == nil)
+        // O campo grava de novo o mesmo texto ao perder o foco.
+        janela.abre(4)
+        janela.busca = "word"
+        #expect(janela.aberto == 4)
+        janela.salvou(nil)
+        janela.abre(4)
+        #expect(janela.aviso == nil)
+        janela.salvou(nil)
+        janela.busca = ""
+        #expect(janela.aviso == nil)
     }
 
     @Test("Quem desenha é avisado de cada mudança")

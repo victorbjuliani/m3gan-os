@@ -31,8 +31,9 @@ public final class JanelaDoRegistro {
 
     let agora: () -> Date
     private let guarda: any GuardaDoRegistro
-    /// Quantos pedidos a pergunta disse que somem.
-    private(set) var somem = 0
+    /// Os pedidos que a pergunta contou, um por um: se sai um e entra outro, ela também volta.
+    private var contados: Set<Int64> = []
+    var somem: Int { contados.count }
 
     public init(guarda: any GuardaDoRegistro, agora: @escaping () -> Date = Date.init) {
         (self.guarda, self.agora) = (guarda, agora)
@@ -52,11 +53,16 @@ public final class JanelaDoRegistro {
         guard pergunta == nil else { return }
         aviso = nil
         await ocupa {
-            guard await self.le(), self.pergunta == nil else { return }
-            self.somem = self.quantos(nova)
+            guard await self.le() else {
+                // Para quem escolheu o prazo, este já era o sim.
+                if case .prazo = nova { self.falhou(nova) }
+                return
+            }
+            guard self.pergunta == nil else { return }
+            self.contados = self.quais(nova)
             switch nova {
             // Sem pedido vencido, mudar o prazo não apaga nada, e não há o que perguntar.
-            case .prazo(let dias) where self.somem == 0: await self.muda(para: dias)
+            case .prazo where self.somem == 0: _ = await self.faz(nova)
             case .apagar where self.somem == 0:
                 self.aviso = Aviso(texto: Textos.jaNaoEstava, falhou: false)
             default: self.pergunta = nova
@@ -77,17 +83,22 @@ public final class JanelaDoRegistro {
         var copia: String?
         await ocupa {
             if pergunta == .primeiraVez { return await self.responde(guardar: true) }
-            let ditos = self.somem
-            guard await self.le() else { return self.pergunta = nil }
+            let ditos = self.contados
+            guard await self.le() else {
+                if self.pergunta == pergunta { self.falhou(pergunta) }
+                return self.pergunta = nil
+            }
             // Um não que chegou durante a leitura ainda vale.
             guard self.pergunta == pergunta else { return }
-            self.somem = self.quantos(pergunta)
-            if case .apagar = pergunta, self.somem == 0 {
+            self.contados = self.quais(pergunta)
+            switch pergunta {
+            case .apagar where self.somem == 0:
                 self.pergunta = nil
                 return self.aviso = Aviso(texto: Textos.jaNaoEstava, falhou: false)
+            case .prazo where self.somem == 0: break
+            // Os pedidos mudaram desde a pergunta: ela volta com a conta nova, e nada é apagado.
+            default: guard self.contados == ditos else { return }
             }
-            // O número mudou desde a pergunta: ela volta com o novo, e nada é apagado.
-            guard self.somem == ditos else { return }
             self.pergunta = nil
             copia = await self.faz(pergunta)
         }
@@ -111,48 +122,55 @@ public final class JanelaDoRegistro {
     }
 
     /// Vale a conta do registro: o pedido vence no instante em que completa o prazo.
-    func vencidos(em dias: Int) -> Int {
-        let limite = agora().addingTimeInterval(-86400 * Double(dias))
-        return registro.pedidos.filter { $0.quando <= limite }.count
-    }
-
-    private func quantos(_ pergunta: Pergunta) -> Int {
-        switch pergunta {
-        case .apagar(let id): registro.pedidos.filter { $0.id == id }.count
-        case .prazo(let dias): vencidos(em: dias)
-        case .apagarTudo, .exportar: registro.pedidos.count
-        case .primeiraVez: 0
+    private func quais(_ pergunta: Pergunta) -> Set<Int64> {
+        let hora = agora()
+        let pedidos = registro.pedidos.filter { pedido in
+            switch pergunta {
+            case .apagar(let id): pedido.id == id
+            case .prazo(let dias): pedido.quando <= hora.addingTimeInterval(-86400 * Double(dias))
+            case .apagarTudo, .exportar: true
+            case .primeiraVez: false
+            }
         }
+        return Set(pedidos.map(\.id))
     }
 
     private func faz(_ pergunta: Pergunta) async -> String? {
+        let errado = falha(pergunta)
         switch pergunta {
         case .apagar(let id):
             aberto = nil
-            await tenta(certo: Textos.apagouUm, errado: Textos.naoApagouUm) {
-                try await $0.apagar(id)
-            }
+            await tenta(certo: Textos.apagouUm, errado: errado) { try await $0.apagar(id) }
         case .apagarTudo:
             (aberto, busca) = (nil, "")
-            await tenta(certo: Textos.apagouTudo, errado: Textos.naoApagouTudo) {
-                try await $0.apagarTudo()
+            await tenta(certo: Textos.apagouTudo, errado: errado) { try await $0.apagarTudo() }
+        case .prazo(let dias):
+            await tenta(certo: Textos.mudou(oPrazoPara: dias), errado: errado) {
+                try await $0.mudarPrazo(dias: dias)
             }
-        case .prazo(let dias): await muda(para: dias)
         case .exportar:
-            do { return try await guarda.exportar() } catch { salvou(nil) }
+            do { return try await guarda.exportar() } catch { falhou(pergunta) }
         case .primeiraVez: break
         }
         return nil
     }
 
-    private func muda(para dias: Int) async {
-        await tenta(certo: Textos.mudou(oPrazoPara: dias), errado: Textos.naoMudouOPrazo) {
-            try await $0.mudarPrazo(dias: dias)
+    private func falha(_ pergunta: Pergunta) -> String {
+        switch pergunta {
+        case .primeiraVez: Textos.naoGravouAResposta
+        case .apagar: Textos.naoApagouUm
+        case .apagarTudo: Textos.naoApagouTudo
+        case .exportar: Textos.naoExportou
+        case .prazo: Textos.naoMudouOPrazo
         }
     }
 
+    private func falhou(_ pergunta: Pergunta) {
+        aviso = Aviso(texto: falha(pergunta), falhou: true)
+    }
+
     private func responde(guardar: Bool) async {
-        await tenta(certo: nil, errado: Textos.naoGravouAResposta) {
+        await tenta(certo: nil, errado: falha(.primeiraVez)) {
             try await $0.responder(guardar: guardar)
         }
     }
