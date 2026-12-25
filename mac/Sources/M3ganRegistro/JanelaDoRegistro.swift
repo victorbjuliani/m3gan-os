@@ -83,8 +83,9 @@ public final class JanelaDoRegistro {
             case .prazo where self.somem == 0: _ = await self.faz(nova)
             case .apagar where self.somem == 0:
                 self.aviso = Aviso(texto: Textos.jaNaoEstava, falhou: false)
-            // O pedido fechou durante a leitura: vale como não.
-            case .apagar(let id) where self.aberto != id: break
+            // O pedido fechou durante a leitura, ou a busca o esconde: vale como não.
+            case .apagar(let id)
+            where self.aberto != id || !self.achados.contains { $0.id == id }: break
             default: self.pergunta = nova
             }
         }

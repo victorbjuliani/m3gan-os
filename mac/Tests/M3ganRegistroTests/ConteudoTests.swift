@@ -112,6 +112,7 @@ struct ConteudoTests {
             { janela.busca = "contrato" }, { janela.busca = "" }, { janela.abre(9) },
         ]
         for sai in saidas {
+            janela.busca = "outlook"
             await janela.pede(.apagar(12))
             #expect(janela.pergunta == .apagar(12))
             sai()
@@ -139,6 +140,13 @@ struct ConteudoTests {
             await guarda.solta()
             await pede.value
             #expect(janela.pergunta == nil && janela.aviso == nil)
+        }
+        // O pedido que a busca esconde não tem onde mostrar a pergunta.
+        for busca in ["excel", "contrato"] {
+            let (janela, _) = await Exemplo.janela()
+            janela.busca = busca
+            await janela.pede(.apagar(12))
+            #expect(janela.pergunta == nil && janela.buscaVazia == (busca == "contrato"))
         }
         // Quem pede com o pedido fechado o vê aberto, com a pergunta dentro.
         let (janela, _) = await Exemplo.janela()
