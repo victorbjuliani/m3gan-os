@@ -53,13 +53,31 @@ extension Pose {
 
 /// Lembra os números do último desenho, para o rosto parado não ser desenhado de novo à toa.
 public struct UltimoDesenho: Sendable {
+    /// Quantas vezes o rosto parado tenta de novo um desenho que não saiu.
+    public static let tentativas = 3
+
     private var numeros: [Float]?
+    private var falhos: [Float]?
+    private var falhas = 0
 
     public init() {}
 
-    /// Sim antes do primeiro desenho e sempre que algum número mudou desde o último.
-    public func pede(_ novos: [Float]) -> Bool { novos != numeros }
+    /// Sim antes do primeiro desenho e sempre que algum número mudou desde o último. Pedir os
+    /// números já desenhados esquece a falha guardada: se o desenho que falhou for pedido de
+    /// novo, tem as tentativas dele outra vez.
+    public mutating func pede(_ novos: [Float]) -> Bool {
+        if novos == numeros { falhos = nil }
+        return novos != numeros
+    }
 
     /// Guarda os números do desenho que acabou de ser feito.
-    public mutating func desenhou(_ novos: [Float]) { numeros = novos }
+    public mutating func desenhou(_ novos: [Float]) { (numeros, falhos) = (novos, nil) }
+
+    /// Conta um desenho destes números que não saiu. Sim enquanto vale tentar de novo: depois
+    /// de `tentativas` falhas seguidas com os mesmos números, o rosto espera a próxima mudança.
+    public mutating func falhou(_ novos: [Float]) -> Bool {
+        if novos != falhos { (falhos, falhas) = (novos, 0) }
+        falhas += 1
+        return falhas <= Self.tentativas
+    }
 }

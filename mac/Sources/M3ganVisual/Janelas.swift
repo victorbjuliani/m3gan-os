@@ -23,6 +23,8 @@
         private var pintor: Pintor?
         /// Por que o rosto não aparece no modo de teste, quando não aparece. O app segue sem ele.
         private(set) var erroDoRosto: ErroDoRosto?
+        /// Escreve uma linha na saída de erro. Vem de fora para o teste ler o que saiu.
+        private let escreve: @MainActor (String) -> Void
         private(set) var paineis: [JanelaTransparente] = []
         private(set) var relogio: Timer?
         private var aviso: NSObjectProtocol?
@@ -47,10 +49,14 @@
             rosto: @escaping @MainActor () throws(ErroDoRosto) -> Pintor = {
                 () throws(ErroDoRosto) in try Pintor()
             },
+            escreve: @escaping @MainActor (String) -> Void = { linha in
+                FileHandle.standardError.write(Data((linha + "\n").utf8))
+            },
             monitores: @escaping @MainActor () -> [Monitor]
         ) {
             self.teste = teste
             fabrica = rosto
+            self.escreve = escreve
             self.monitores = monitores
         }
 
@@ -89,7 +95,10 @@
             let monitores = monitores()
             // O shader é compilado uma vez só, na primeira vez em que o rosto vai aparecer.
             if teste, pintor == nil, erroDoRosto == nil {
-                do throws(ErroDoRosto) { pintor = try fabrica() } catch { erroDoRosto = error }
+                do throws(ErroDoRosto) { pintor = try fabrica() } catch {
+                    erroDoRosto = error
+                    escreve(Self.linha(error))
+                }
             }
             paineis = monitores.enumerated().map { indice, monitor in
                 let janela = JanelaTransparente(quadro: monitor.tela)
@@ -113,6 +122,19 @@
                 return CGRect(
                     x: botao.minX, y: principal - botao.maxY, width: botao.width,
                     height: botao.height)
+            }
+        }
+
+        /// O erro do rosto numa linha só, para quem abriu o app com `--teste` e não viu o rosto.
+        /// O texto do Metal vem com uma linha por erro.
+        static func linha(_ erro: ErroDoRosto) -> String {
+            switch erro {
+            case .semMetal:
+                "O rosto não aparece: a máquina não tem placa de vídeo que o Metal use."
+            case .shader(let texto):
+                "O rosto não aparece: o shader não compilou. "
+                    + texto.split(whereSeparator: \.isNewline)
+                    .map { $0.trimmingCharacters(in: .whitespaces) }.joined(separator: " ")
             }
         }
 

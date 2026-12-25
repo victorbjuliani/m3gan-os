@@ -23,6 +23,12 @@
         var vezes = 0
     }
 
+    /// Guarda as linhas que iriam para a saída de erro.
+    @MainActor
+    final class Linhas {
+        var escritas: [String] = []
+    }
+
     @MainActor
     @Suite("Janelas por monitor", .serialized)
     struct JanelasTests {
@@ -205,16 +211,21 @@
             _ = NSApplication.shared
             let monitores = MonitoresDeTeste([Self.um, Self.outro])
             let conta = Conta()
+            let linhas = Linhas()
             let janelas = Janelas(
                 teste: true,
                 rosto: { () throws(ErroDoRosto) in
                     conta.vezes += 1
                     throw .shader("program_source:3:1: error")
-                }
+                },
+                escreve: { linhas.escritas.append($0) }
             ) { monitores.lista }
             defer { janelas.esconde() }
             janelas.mostra()
             #expect(janelas.erroDoRosto == .shader("program_source:3:1: error"))
+            // O erro sai numa linha na saída de erro.
+            let linha = "O rosto não aparece: o shader não compilou. program_source:3:1: error"
+            #expect(linhas.escritas == [linha])
             #expect(janelas.paineis.map(\.frame) == [Self.um, Self.outro])
             #expect(janelas.paineis.allSatisfy { $0.isVisible && Self.botoes($0).count == 1 })
             #expect(janelas.paineis.allSatisfy { Self.rostos($0).isEmpty })
@@ -223,6 +234,62 @@
             try await Self.avisa { janelas.paineis.count == 1 }
             #expect(conta.vezes == 1)
             #expect(janelas.erroDoRosto == .shader("program_source:3:1: error"))
+            // A linha não se repete a cada mudança de monitor.
+            #expect(linhas.escritas == [linha])
+        }
+
+        @Test("O erro do rosto vira uma linha só, mesmo com o texto do Metal em várias")
+        func linhaDoErro() {
+            #expect(
+                Janelas.linha(.semMetal)
+                    == "O rosto não aparece: a máquina não tem placa de vídeo que o Metal use.")
+            let metal = """
+                program_source:3:1: error: use of undeclared identifier 'x'
+                    float y = x;
+
+                program_source:9:2: error: expected ';'
+                """
+            #expect(
+                Janelas.linha(.shader(metal))
+                    == "O rosto não aparece: o shader não compilou. "
+                    + "program_source:3:1: error: use of undeclared identifier 'x' float y = x; "
+                    + "program_source:9:2: error: expected ';'")
+        }
+
+        /// O que o processo escreveu na saída de erro enquanto `acao` rodava. O descritor 2 vai
+        /// para um arquivo e volta no fim. Outros testes escrevem na saída de erro ao mesmo tempo,
+        /// então o texto pode trazer linhas deles: tudo é escrito de novo na saída de verdade.
+        static func saidaDeErro(durante acao: () -> Void) throws -> String {
+            let caminho = NSTemporaryDirectory() + "m3gan-saida-de-erro-\(UUID().uuidString).txt"
+            let arquivo = open(caminho, O_RDWR | O_CREAT | O_TRUNC, 0o600)
+            let antes = dup(STDERR_FILENO)
+            defer {
+                close(arquivo)
+                close(antes)
+                unlink(caminho)
+            }
+            try #require(arquivo >= 0 && antes >= 0)
+            dup2(arquivo, STDERR_FILENO)
+            acao()
+            dup2(antes, STDERR_FILENO)
+            let escrito = try String(contentsOfFile: caminho, encoding: .utf8)
+            FileHandle.standardError.write(Data(escrito.utf8))
+            return escrito
+        }
+
+        @Test("Sem escritor vindo de fora, a linha do erro vai inteira para a saída de erro")
+        func linhaNaSaidaDeErro() throws {
+            _ = NSApplication.shared
+            let monitores = MonitoresDeTeste([Self.um])
+            let janelas = Janelas(
+                teste: true, rosto: { () throws(ErroDoRosto) in throw .shader("a\n  b") }
+            ) { monitores.lista }
+            defer { janelas.esconde() }
+            let escrito = try Self.saidaDeErro { janelas.mostra() }
+            // A linha aparece inteira, sozinha e com a quebra no fim, entre as dos outros testes.
+            let linha = "O rosto não aparece: o shader não compilou. a b"
+            #expect(("\n" + escrito).contains("\n" + linha + "\n"), "\(escrito.debugDescription)")
+            #expect(janelas.erroDoRosto == .shader("a\n  b"))
         }
 
         @Test("Fora do modo de teste, o desenho do rosto nem é criado")
