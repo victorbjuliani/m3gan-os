@@ -63,7 +63,7 @@ async fn no_disco<T: Send + 'static>(
     Ok(feita.map_err(|_| ErroRegistro::Falhou)??)
 }
 
-/// Quantas ordens e tarefas canceladas ainda não chegaram à fila.
+/// Quantas ordens dadas e tarefas canceladas ainda não acabaram.
 #[derive(Clone)]
 struct EmCurso(Arc<watch::Sender<usize>>);
 

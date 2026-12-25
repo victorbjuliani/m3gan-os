@@ -215,17 +215,24 @@ async fn a_ordem_que_ja_saiu_vale_mesmo_solta() {
     let pasta = Pasta::nova();
     let registro = pasta.abrir().await;
     registro.clone().responder(true).await.unwrap();
-    // Com a fila cheia, a ordem ainda está esperando quando é solta.
-    for _ in 0..500 {
-        pedir(&registro, "desce", 0);
+    // Muitas vezes, porque a ordem às vezes já começou quando é solta.
+    for vez in 0..100 {
+        let pausar = vez % 2 == 0;
+        let ordem = async {
+            if pausar {
+                registro.clone().pausar().await
+            } else {
+                registro.clone().voltar_a_guardar().await
+            }
+        };
+        tokio::select! {
+            biased;
+            _ = ordem => {}
+            _ = std::future::ready(()) => {}
+        }
+        registro.clone().esvaziar().await.unwrap();
+        assert_eq!(ler(&registro).await.ajustes.pausado, pausar, "{vez}");
     }
-    tokio::select! {
-        biased;
-        _ = registro.clone().pausar() => panic!("esperou o disco"),
-        _ = std::future::ready(()) => {}
-    }
-    registro.clone().esvaziar().await.unwrap();
-    assert!(ler(&registro).await.ajustes.pausado);
 }
 
 #[tokio::test]

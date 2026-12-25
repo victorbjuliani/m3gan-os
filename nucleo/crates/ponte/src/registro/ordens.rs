@@ -156,8 +156,9 @@ impl Registro {
     }
 
     /// Espera a gravação do que já acabou, das ordens dadas e das tarefas canceladas. Chame antes de
-    /// fechar o app, depois de cancelar as tarefas. Só diz que cada gravação foi tentada: as que
-    /// falharam estão em [`Self::falhas`].
+    /// fechar o app, depois de cada `cancelar` voltar, e não dê outra ordem enquanto espera. Só diz
+    /// que cada gravação foi tentada: as que falharam estão em [`Self::falhas`]. O erro é de uma
+    /// leitura que vem depois delas.
     pub async fn esvaziar(self: Arc<Self>) -> Result<(), ErroRegistro> {
         let mut em_curso = self.1.0.subscribe();
         let vazio = em_curso.wait_for(|quantas| *quantas == 0).await.map(drop);
@@ -168,7 +169,7 @@ impl Registro {
 }
 
 impl Registro {
-    async fn mandar<T: Send + 'static>(
+    pub(super) async fn mandar<T: Send + 'static>(
         self: Arc<Self>,
         ordem: impl FnOnce(&CanalDaPessoa) -> Result<T, Erro> + Send + 'static,
     ) -> Result<T, ErroRegistro> {
