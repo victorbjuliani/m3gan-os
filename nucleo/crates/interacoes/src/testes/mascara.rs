@@ -753,6 +753,8 @@ fn o_rotulo_de_um_campo_conta_com_uma_palavra_so() {
         "Barcode e código",
         "Clave",
         "Claves",
+        "Clave bancaria",
+        "Claves bancarias",
         "Assinatura eletrônica",
         "Assinatura eletronica",
         "Dados\nCartão",

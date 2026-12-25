@@ -1296,3 +1296,37 @@ Teste o código abaixo para entrar:4829
 Bearer:
 Send the header Authorization: Bearer
 authorization bearer
+Esqueceu sua assinatura eletrônica?
+Esqueceu a assinatura eletrônica?
+"Authorization": "Bearer margarida"
+headers: { Authorization: 'Bearer margarida' }
+Authorization:Bearer margarida
+Authorization\nBearer margarida
+Palavra-chave do Wi-Fi
+Palavra-chave da rede
+Introduza a palavra-chave do Wi-Fi
+Palavra-chave de ativação
+Palavra-chave WPA2
+Palabra clave de acceso
+Chave de rede elétrica e chave do Wi-Fi
+Authentifizierungscode
+Wiederherstellungscode
+Autorisierungscode
+Registrierungscodes
+Confirmar clave
+Confirme su nueva clave
+Introduzca la clave
+Olvidé mi clave
+¿Olvidó su clave?
+Recuperar la clave
+Repita la clave
+Clave actual
+Claves
+Clave:
+Clave de usuario
+Clave personal
+Clave del Wi-Fi
+clave del wifi
+Clave de red
+Clave de cajero
+Olvidé la clave
