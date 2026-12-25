@@ -56,6 +56,39 @@ python3 ferramentas/conferir_vendor.py
 
 Com o mesmo commit, `git status` não mostra mudança. Com outro, atualize também a tabela acima.
 
+## Artigos de Inigo Quilez
+
+| Campo | Valor |
+|---|---|
+| Projeto | Os artigos de computação gráfica de Inigo Quilez |
+| Endereço | https://iquilezles.org/articles/ |
+| Lido em | 24 de dezembro de 2026 |
+| Licença | MIT para os trechos técnicos de código. O índice dos artigos diz: "all technical code snippets you'll find are under the MIT license so you can easily reuse them, but the mathematical/shader art is protected and requires a license for use". A frase aponta para https://opensource.org/licenses/MIT |
+
+Dos artigos entram só trechos técnicos, que no nosso código ocupam de uma a cinco linhas cada. Nenhuma cena, desenho ou shader pronto do autor entra no repositório. As páginas não trazem ano nem um aviso de copyright próprio. O aviso abaixo junta o nome do autor ao texto da licença para a qual o índice aponta.
+
+```text
+Copyright (c) Inigo Quilez
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
 ## Trechos adaptados fora de `vendor/`
 
 Arquivos nossos que partem de um trecho de outro projeto. Cada um leva no comentário o aviso de copyright da origem e o caminho da licença.
@@ -65,3 +98,4 @@ Arquivos nossos que partem de um trecho de outro projeto. Cada um leva no coment
 | `mac/Sources/M3ganVisual/JanelaTransparente.swift` | Freefall: `OverlayPanel`, em [`Overlay.swift`](freefall/app/Sources/FreefallClient/UI/Overlay.swift), e a leitura da marca de `InjectedInput.isOurs`, em [`InjectedInput.swift`](freefall/app/Sources/FreefallClient/InjectedInput.swift) | `67d375713405aab12cea4bc5eadab121d822af71` | MIT, com o aviso em [`freefall/LICENSE`](freefall/LICENSE) | A janela nunca vira a da frente. O que aparece no compartilhamento de tela fica no padrão do macOS. A marca é a nossa e vale para qualquer tipo de evento. Saíram o `becomesKeyOnlyIfNeeded`, o identificador do monitor e o registro das janelas próprias. |
 | `mac/Sources/M3ganVisual/Janelas.swift` | Freefall: `OverlayController`, em [`Overlay.swift`](freefall/app/Sources/FreefallClient/UI/Overlay.swift) | `67d375713405aab12cea4bc5eadab121d822af71` | MIT, com o aviso em [`freefall/LICENSE`](freefall/LICENSE) | A lista de monitores vem de fora, para o teste trocá-la. O relógio só roda enquanto há controle na tela, e esconder desliga o aviso de mudança de monitor. A conta de quem recebe o clique fica em `M3ganPresenca`, e o conteúdo da janela é um retângulo de teste, que só aparece com `--teste`. |
 | `mac/Sources/M3ganPresenca/EntradaNaJanela.swift` | Freefall: a regra de aceitar o mouse só com o ponteiro em cima do controle e a folga de 2 pontos, de `OverlayController`, em [`Overlay.swift`](freefall/app/Sources/FreefallClient/UI/Overlay.swift) | `67d375713405aab12cea4bc5eadab121d822af71` | MIT, com o aviso em [`freefall/LICENSE`](freefall/LICENSE) | A regra vale para uma lista de controles, conta as quatro bordas e ignora controle sem tamanho. A marca é a nossa. |
+| `mac/Sources/M3ganVisual/ShaderDoRosto.swift` | Artigos de Inigo Quilez: o `smin` quadrático, em [smin](https://iquilezles.org/articles/smin/); `sdEllipsoid`, `sdCapsule` e `sdRoundedCylinder`, em [distfunctions](https://iquilezles.org/articles/distfunctions/); o `calcNormal` de quatro amostras, em [normalsSDF](https://iquilezles.org/articles/normalsSDF/); `sphIntersect`, em [intersectors](https://iquilezles.org/articles/intersectors/); e o fator de penumbra de `softshadow`, em [rmshadows](https://iquilezles.org/articles/rmshadows/) | Não há. As páginas foram lidas em 24 de dezembro de 2026 | MIT, com o aviso em [Artigos de Inigo Quilez](#artigos-de-inigo-quilez) | Tudo foi escrito na linguagem do Metal, com nomes em português. `elipsoide` só muda de nome. `junta` usa `k` sem multiplicar por 4. `capsula` tem um raio em cada ponta. O cilindro da orelha fica deitado no eixo x, com as medidas escritas na conta. `normalEm` leva o passo dentro do vetor. `esfera` devolve um par distante quando o raio não toca a esfera. A folga do contorno usa a conta da penumbra com o inverso do tamanho do pixel no lugar de `k`. |

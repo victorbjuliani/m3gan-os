@@ -17,6 +17,12 @@
         }
     }
 
+    /// Conta quantas vezes o desenho do rosto foi pedido.
+    @MainActor
+    final class Conta {
+        var vezes = 0
+    }
+
     @MainActor
     @Suite("Janelas por monitor", .serialized)
     struct JanelasTests {
@@ -136,6 +142,107 @@
             #expect(janelas.relogio == nil)
         }
 
+        static func rostos(_ janela: NSWindow) -> [VistaDoRosto] {
+            (janela.contentView?.subviews ?? []).compactMap { $0 as? VistaDoRosto }
+        }
+
+        @Test("No modo de teste, o rosto fica só no monitor principal, e o shader compila uma vez")
+        func rostoDeTeste() async throws {
+            _ = NSApplication.shared
+            let monitores = MonitoresDeTeste([Self.um, Self.outro])
+            let conta = Conta()
+            let janelas = Janelas(
+                teste: true,
+                rosto: { () throws(ErroDoRosto) in
+                    conta.vezes += 1
+                    return try Pintor()
+                }
+            ) { monitores.lista }
+            defer { janelas.esconde() }
+            janelas.mostra()
+            // Sem Metal na máquina, as janelas abrem sem o rosto, e o erro diz por quê.
+            let comMetal = MTLCreateSystemDefaultDevice() != nil
+            let erro: ErroDoRosto? = comMetal ? nil : .semMetal
+            #expect(janelas.erroDoRosto == erro)
+            #expect(janelas.paineis.map { Self.rostos($0).count } == [comMetal ? 1 : 0, 0])
+            #expect(janelas.paineis.allSatisfy { Self.botoes($0).count == 1 })
+            let rosto = Self.rostos(janelas.paineis[0]).first
+            if let rosto {
+                // 250 pontos de lado, a 40 da borda direita e 176 acima da de baixo.
+                #expect(rosto.frame == CGRect(x: 310, y: 176, width: 250, height: 250))
+                #expect(rosto.pose == Pose(.esperando, semMovimento: true))
+                // Com o relógio do ponteiro rodando, o rosto parado não é desenhado de novo.
+                #expect(janelas.relogio != nil)
+                try await Task.sleep(for: .milliseconds(150))
+                #expect(rosto.pintor.desenhos == 1)
+                #expect(rosto.pintor.mostrados == 1)
+            }
+            monitores.lista.removeLast()
+            try await Self.avisa { janelas.paineis.count == 1 }
+            #expect(janelas.paineis.map { Self.rostos($0).count } == [comMetal ? 1 : 0])
+            #expect(conta.vezes == 1)
+            if let rosto {
+                // A janela nova usa o desenho já compilado e desenha uma vez.
+                #expect(Self.rostos(janelas.paineis[0]).first?.pintor === rosto.pintor)
+                #expect(rosto.pintor.desenhos == 2)
+            }
+        }
+
+        @Test(
+            "Sem desenho vindo de fora, o modo de teste cria o do app",
+            .enabled(if: MTLCreateSystemDefaultDevice() != nil, "Esta máquina não tem Metal"))
+        func rostoDoApp() {
+            let (janelas, _) = Self.janelas(Self.um)
+            defer { janelas.esconde() }
+            janelas.mostra()
+            #expect(janelas.erroDoRosto == nil)
+            #expect(Self.rostos(janelas.paineis[0]).count == 1)
+        }
+
+        @Test(
+            "Se o desenho do rosto não pode ser criado, as janelas abrem sem ele e guardam o erro")
+        func rostoComErro() async throws {
+            _ = NSApplication.shared
+            let monitores = MonitoresDeTeste([Self.um, Self.outro])
+            let conta = Conta()
+            let janelas = Janelas(
+                teste: true,
+                rosto: { () throws(ErroDoRosto) in
+                    conta.vezes += 1
+                    throw .shader("program_source:3:1: error")
+                }
+            ) { monitores.lista }
+            defer { janelas.esconde() }
+            janelas.mostra()
+            #expect(janelas.erroDoRosto == .shader("program_source:3:1: error"))
+            #expect(janelas.paineis.map(\.frame) == [Self.um, Self.outro])
+            #expect(janelas.paineis.allSatisfy { $0.isVisible && Self.botoes($0).count == 1 })
+            #expect(janelas.paineis.allSatisfy { Self.rostos($0).isEmpty })
+            // Depois do erro, não tenta de novo a cada mudança de monitor.
+            monitores.lista.removeLast()
+            try await Self.avisa { janelas.paineis.count == 1 }
+            #expect(conta.vezes == 1)
+            #expect(janelas.erroDoRosto == .shader("program_source:3:1: error"))
+        }
+
+        @Test("Fora do modo de teste, o desenho do rosto nem é criado")
+        func semRosto() {
+            _ = NSApplication.shared
+            let conta = Conta()
+            let janelas = Janelas(
+                teste: false,
+                rosto: { () throws(ErroDoRosto) in
+                    conta.vezes += 1
+                    return try Pintor()
+                }
+            ) { [(tela: Self.um, visivel: Self.um)] }
+            defer { janelas.esconde() }
+            janelas.mostra()
+            #expect(conta.vezes == 0)
+            #expect(janelas.erroDoRosto == nil)
+            #expect(janelas.paineis.allSatisfy { ($0.contentView?.subviews ?? []).isEmpty })
+        }
+
         @Test(
             "Sem lista de fora, usa os monitores do macOS, e o modo de teste vem da linha de comando"
         )
@@ -176,8 +283,11 @@
                 ])
             for (janela, controle) in zip(janelas.paineis, janelas.controles) {
                 let botoes = Self.botoes(janela)
-                let botao = try #require(botoes.first)
+                let botao = try #require(botoes.first as? NSButton)
                 #expect(botoes.count == 1)
+                // O botão de teste não dispara nada: não tem alvo nem ação.
+                #expect(botao.target == nil)
+                #expect(botao.action == nil)
                 let naTela = janela.convertToScreen(botao.frame)
                 #expect(
                     CGRect(x: naTela.minX, y: 400 - naTela.maxY, width: 120, height: 32)

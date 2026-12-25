@@ -8,7 +8,7 @@ import Testing
 /// num Mac.
 @Suite("Sem pedido de permissão")
 struct SemPermissaoTests {
-    static let modulos: Set<String> = ["AppKit", "M3ganPresenca", "M3ganVisual"]
+    static let modulos: Set<String> = ["AppKit", "M3ganPresenca", "M3ganVisual", "Metal"]
 
     /// Nomes que não entram, nem em comentário.
     static let proibidos =

@@ -1,0 +1,114 @@
+#if canImport(AppKit)
+    import M3ganPresenca
+    import Metal
+
+    /// O que impede o desenho do rosto. Nenhum dos casos fecha o app: quem recebe o erro segue
+    /// sem o rosto.
+    public enum ErroDoRosto: Error, Equatable {
+        /// A máquina não tem placa de vídeo que o Metal use.
+        case semMetal
+        /// O shader não compilou. O texto é o do Metal, com a linha de cada erro.
+        case shader(String)
+    }
+
+    /// Desenha o rosto numa textura, com o shader já compilado.
+    @MainActor
+    final class Pintor {
+        static let formato = MTLPixelFormat.bgra8Unorm
+
+        let aparelho: MTLDevice
+        private let fila: MTLCommandQueue
+        private let encanamento: MTLRenderPipelineState
+        /// Quantos desenhos foram enviados à placa e quantos deles foram para a tela. Quem lê é
+        /// o teste.
+        private(set) var desenhos = 0
+        private(set) var mostrados = 0
+
+        /// Compila o shader. O aparelho e o texto vêm de fora para o teste trocar os dois.
+        init(
+            aparelho: MTLDevice? = MTLCreateSystemDefaultDevice(),
+            texto: String = ShaderDoRosto.texto
+        ) throws(ErroDoRosto) {
+            guard let aparelho, let fila = aparelho.makeCommandQueue() else { throw .semMetal }
+            let biblioteca = try Self.metal {
+                try aparelho.makeLibrary(source: texto, options: nil)
+            }
+            guard let vertice = biblioteca.makeFunction(name: ShaderDoRosto.vertice),
+                let fragmento = biblioteca.makeFunction(name: ShaderDoRosto.fragmento)
+            else {
+                throw .shader(
+                    "O texto não tem as funções \(ShaderDoRosto.vertice) e \(ShaderDoRosto.fragmento)."
+                )
+            }
+            let descricao = MTLRenderPipelineDescriptor()
+            descricao.vertexFunction = vertice
+            descricao.fragmentFunction = fragmento
+            descricao.colorAttachments[0].pixelFormat = Self.formato
+            encanamento = try Self.metal {
+                try aparelho.makeRenderPipelineState(descriptor: descricao)
+            }
+            self.aparelho = aparelho
+            self.fila = fila
+        }
+
+        /// Faz o pedido ao Metal e troca o erro dele pelo do rosto, com o mesmo texto.
+        private static func metal<Valor>(
+            _ pedido: () throws -> Valor
+        ) throws(ErroDoRosto) -> Valor {
+            do { return try pedido() } catch { throw .shader(error.localizedDescription) }
+        }
+
+        /// Desenha os números na textura inteira e devolve o comando já enviado, para quem mede
+        /// esperar o fim. `tela` é o quadro da camada, quando o desenho vai para a janela. Sem
+        /// os números de `NumeroDoRosto`, todos, devolve `nil` e não desenha.
+        @discardableResult
+        func desenha(
+            _ numeros: [Float], em textura: MTLTexture, mostra tela: MTLDrawable? = nil
+        ) -> MTLCommandBuffer? {
+            // O shader lê um bloco de tamanho certo. Com menos, leria o que não foi enviado.
+            guard numeros.count == NumeroDoRosto.allCases.count else { return nil }
+            // O triângulo cobre a textura inteira, então não há o que limpar antes.
+            let passe = MTLRenderPassDescriptor()
+            passe.colorAttachments[0].texture = textura
+            guard let comandos = fila.makeCommandBuffer(),
+                let pincel = comandos.makeRenderCommandEncoder(descriptor: passe)
+            else { return nil }
+            pincel.setRenderPipelineState(encanamento)
+            pincel.setFragmentBytes(
+                numeros, length: numeros.count * MemoryLayout<Float>.stride, index: 0)
+            pincel.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+            pincel.endEncoding()
+            if let tela {
+                comandos.present(tela)
+                mostrados += 1
+            }
+            comandos.commit()
+            desenhos += 1
+            return comandos
+        }
+
+        /// Desenha as poses do medidor, uma por quadro, numa textura de `lado` pixels, e junta o
+        /// tempo de cada quadro, do pedido até a placa terminar. A textura não aparece na tela
+        /// nem é lida de volta: da medição só ficam os tempos. Antes de medir, desenha um quadro
+        /// que não entra na conta, porque o primeiro desenho prepara a placa e demora muito mais
+        /// do que os outros.
+        func mede(lado: Int) -> Estatistica? {
+            let descricao = MTLTextureDescriptor.texture2DDescriptor(
+                pixelFormat: Self.formato, width: lado, height: lado, mipmapped: false)
+            descricao.usage = .renderTarget
+            descricao.storageMode = .private
+            guard let textura = aparelho.makeTexture(descriptor: descricao) else { return nil }
+            let tamanho = SIMD2(repeating: Float(lado))
+            desenha(Medidor.poses[0].numeros(tamanho: tamanho), em: textura)?.waitUntilCompleted()
+            var medidor = Medidor()
+            for pose in Medidor.poses {
+                let inicio = ProcessInfo.processInfo.systemUptime
+                guard let comandos = desenha(pose.numeros(tamanho: tamanho), em: textura)
+                else { return nil }
+                comandos.waitUntilCompleted()
+                medidor.anota((ProcessInfo.processInfo.systemUptime - inicio) * 1000)
+            }
+            return medidor.estatistica
+        }
+    }
+#endif
