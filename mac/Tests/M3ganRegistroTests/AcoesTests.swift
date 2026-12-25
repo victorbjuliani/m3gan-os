@@ -110,6 +110,16 @@ struct AcoesTests {
         await janela.confirma()
         #expect(janela.registro.pedidos.count == 7)
         #expect(janela.aviso == .init(texto: Textos.naoApagouUm, falhou: true))
+        // Ele volta a abrir, para a pessoa tentar de novo, a menos que ela já olhe outro.
+        #expect(janela.aberto == 12)
+        await janela.pede(.apagar(12))
+        await guarda.prende()
+        let sim = Task { await janela.confirma() }
+        #expect(await guarda.ficaPresa())
+        janela.abre(9)
+        await guarda.solta()
+        _ = await sim.value
+        #expect(janela.aberto == 9)
     }
 
     @Test("Se apagar tudo falhar, os pedidos e os totais continuam, e o aviso diz isso")

@@ -11,6 +11,15 @@
         let falhaAoMudar: Bool
         private(set) var feitos: [String] = []
         private(set) var leituras = 0
+        private var prender = false
+        private var presa: CheckedContinuation<Void, Never>?
+
+        /// A próxima leitura fica presa até `solta`.
+        func prende() { prender = true }
+        func solta() {
+            presa?.resume()
+            presa = nil
+        }
 
         init(_ registro: Registro, erroAoLer: (any Error)? = nil, falhaAoMudar: Bool = false) {
             (self.registro, self.erroAoLer) = (registro, erroAoLer)
@@ -19,6 +28,10 @@
 
         func ler() async throws -> Registro {
             leituras += 1
+            if prender {
+                prender = false
+                await withCheckedContinuation { presa = $0 }
+            }
             if let erroAoLer { throw erroAoLer }
             return registro
         }

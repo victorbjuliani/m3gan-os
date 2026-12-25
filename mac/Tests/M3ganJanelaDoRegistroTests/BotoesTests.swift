@@ -15,24 +15,27 @@
         let janela: NSWindow
         private let vista: NSView
         private(set) var copias: [String] = []
+        private(set) var falas: [String] = []
 
         init(
-            _ dados: Registro, erroAoLer: (any Error)? = nil, largura: CGFloat = 860,
-            salvou: VistaDoRegistro.Salvou = .desistiu
+            _ dados: Registro, erroAoLer: (any Error)? = nil, falhaAoMudar: Bool = false,
+            largura: CGFloat = 860, altura: CGFloat = 1500, salvou: VistaDoRegistro.Salvou = .desistiu
         ) async throws {
             NSApplication.shared.accessibilitySetValue(
                 true, forAttribute: .init(rawValue: "AXEnhancedUserInterface"))
-            guarda = GuardaDaVista(dados, erroAoLer: erroAoLer)
+            guarda = GuardaDaVista(dados, erroAoLer: erroAoLer, falhaAoMudar: falhaAoMudar)
             registro = VistaDoRegistroTests.janela(guarda)
             await registro.atualiza()
-            let quadro = NSRect(x: 0, y: 0, width: largura, height: 1500)
+            let quadro = NSRect(x: 0, y: 0, width: largura, height: altura)
             janela = NSWindow(
                 contentRect: quadro, styleMask: [.titled], backing: .buffered, defer: false)
             janela.isReleasedWhenClosed = false
             vista = NSView(frame: quadro)
             janela.contentView = vista
             let desenho = NSHostingView(
-                rootView: VistaDoRegistro(registro) { [weak self] copia in
+                rootView: VistaDoRegistro(registro) { [weak self] fala in
+                    self?.falas.append(fala)
+                } salva: { [weak self] copia in
                     self?.copias.append(copia)
                     return salvou
                 })
@@ -69,7 +72,50 @@
             nos(vista).filter { le($0, "accessibilityRole") as? String == "AXButton" }
         }
 
-        var botoes: [String] { todosOsBotoes.map(nome).filter { !$0.isEmpty } }
+        var botoes: [String] { todosOsBotoes.map(nome) }
+
+        func ligado(_ texto: String) -> Bool? {
+            let botao = todosOsBotoes.first { nome($0) == texto }
+            return botao?.value(forKey: "accessibilityEnabled") as? Bool
+        }
+
+        /// O lugar de um texto na tela, mesmo que a rolagem o esconda.
+        func lugar(_ texto: String) -> NSRect? {
+            let no = nos(vista).first {
+                nome($0).contains(texto)
+                    || (le($0, "accessibilityValue") as? String)?.contains(texto) == true
+            }
+            return (no?.value(forKey: "accessibilityFrame") as? NSValue)?.rectValue
+        }
+
+        private func acha<V: NSView>(_ tipo: V.Type, em vista: NSView) -> V? {
+            vista as? V ?? vista.subviews.lazy.compactMap { self.acha(tipo, em: $0) }.first
+        }
+
+        var menu: NSPopUpButton? { acha(NSPopUpButton.self, em: vista) }
+
+        func escolhe(_ prazo: String) async throws {
+            let menu = try #require(menu)
+            menu.menu?.performActionForItem(at: menu.indexOfItem(withTitle: prazo))
+            try await assenta()
+        }
+
+        func digita(_ texto: String) async throws {
+            let campo = try #require(acha(NSTextField.self, em: vista))
+            #expect(janela.makeFirstResponder(campo))
+            let editor = try #require(campo.currentEditor() as? NSTextView)
+            editor.insertText(texto, replacementRange: NSRange(location: NSNotFound, length: 0))
+            try await assenta()
+        }
+
+        func rolaAteOFim() async throws {
+            let rolagem = try #require(acha(NSScrollView.self, em: vista))
+            let fim = (rolagem.documentView?.frame.height ?? 0) - rolagem.contentView.bounds.height
+            #expect(fim > 100)
+            rolagem.contentView.scroll(to: NSPoint(x: 0, y: fim))
+            rolagem.reflectScrolledClipView(rolagem.contentView)
+            try await assenta()
+        }
 
         func largura(_ texto: String) -> CGFloat? {
             let botao = todosOsBotoes.first { nome($0) == texto }
@@ -109,10 +155,12 @@
         @Test("Apagar um pede confirmação dentro do pedido, e o não desiste")
         func apagarUm() async throws {
             let tela = try await JanelaAberta(GuardaDaVista.cheio())
-            #expect(tela.botoes.count == 8 + 3)
+            #expect(tela.botoes.count == 8 + 3 && !tela.botoes.contains(""))
             try await tela.aperta("08:12")
             try await tela.aperta("Apagar este pedido…")
             #expect(await tela.guarda.feitos == [])
+            #expect(tela.textos.contains("Apagar este pedido?"))
+            #expect(tela.textos.contains("Ele sai do arquivo, e não dá para desfazer."))
             try await tela.aperta("Não apagar")
             #expect(tela.registro.pergunta == nil && tela.registro.aberto == 10)
             try await tela.aperta("Apagar este pedido…")
@@ -127,6 +175,14 @@
             try await tela.aperta("Apagar tudo…")
             #expect(tela.botoes == ["Não apagar", "Apagar tudo"])
             #expect(!tela.textos.contains("O registro fica só neste Mac."))
+            for texto in [
+                "Apagar o registro inteiro?",
+                "Saem do arquivo 8 pedidos e os totais dos meses antigos. Não dá para desfazer.",
+                "As cópias que você exportou e os backups deste Mac não são apagados.",
+            ] {
+                #expect(tela.textos.contains(texto), "\(texto)")
+            }
+            #expect(!tela.textos.contains("Buscar nos pedidos") && tela.menu == nil)
             try await tela.aperta("Não apagar")
             #expect(tela.botoes.suffix(3) == Self.deBaixo)
             try await tela.aperta("Apagar tudo…")
@@ -175,6 +231,13 @@
         @Test("Na primeira vez, só há os dois botões da pergunta")
         func primeiraVez() async throws {
             let sim = try await JanelaAberta(GuardaDaVista.vazio(respondeu: false))
+            #expect(sim.textos.contains("Posso guardar o que você me pede?"))
+            #expect(sim.textos.contains("Até você responder, não guardo nada."))
+            #expect(!sim.textos.contains("Buscar nos pedidos") && sim.menu == nil)
+            // Aqui o não é uma resposta gravada, e Esc não responde pela pessoa.
+            try await sim.tecla("\u{1B}", 53)
+            try await sim.tecla("\r", 36)
+            #expect(await sim.guarda.feitos == [])
             #expect(sim.botoes == ["Não guardar", "Guardar meus pedidos"])
             try await sim.aperta("Guardar meus pedidos")
             #expect(await sim.guarda.feitos == ["responder true"])
@@ -193,6 +256,7 @@
                 let tela = try await JanelaAberta(GuardaDaVista.cheio(), salvou: salvou)
                 try await tela.aperta("Exportar…")
                 #expect(tela.copias.isEmpty)
+                #expect(tela.textos.contains("A cópia leva o texto de 8 pedidos"))
                 try await tela.aperta("Escolher onde salvar…")
                 #expect(tela.copias == ["{}"])
                 #expect(tela.registro.recado?.texto == aviso)
@@ -229,7 +293,7 @@
             // A busca que ficou no campo não entra no lugar da saída.
             tela.registro.busca = "contrato"
             try await tela.assenta()
-            #expect(tela.botoes == ["Tentar de novo"])
+            #expect(tela.botoes == ["Tentar de novo"] && tela.menu == nil)
             let antes = await tela.guarda.leituras
             try await tela.aperta("Tentar de novo")
             #expect(await tela.guarda.leituras == antes + 1)
@@ -243,9 +307,177 @@
                 "Registro ligado", "8 pedidos guardados", "Buscar nos pedidos",
                 "Guardar cada pedido por", "Hoje, quinta-feira, 24 de dezembro", "Aberto",
                 "Fechado", "Nenhum e-mail, página ou documento.", "Depois do prazo",
-                "Set. de 2026", "US$ 0,21 ou mais", "O registro fica só neste Mac.",
+                "Set. de 2026", "Custo: US$ 0,21 ou mais", "Pedidos: 41", "O registro fica só neste Mac.",
             ] {
                 #expect(tela.textos.contains(texto), "\(texto)")
+            }
+        }
+
+        @Test("Diminuir o prazo no menu pergunta antes, e o não devolve o menu ao prazo de hoje")
+        func prazoNoMenu() async throws {
+            let tela = try await JanelaAberta(GuardaDaVista.cheio())
+            #expect(tela.menu?.titleOfSelectedItem == "90 dias")
+            try await tela.escolhe("90 dias")
+            #expect(await tela.guarda.leituras == 1)
+            try await tela.escolhe("30 dias")
+            #expect(tela.registro.pergunta == .prazo(30))
+            #expect(await tela.guarda.feitos == [])
+            for texto in [
+                "Guardar por 30 dias?",
+                "2 pedidos são mais antigos que isso e são apagados agora. Ficam só os totais do mês, e não dá para desfazer.",
+            ] {
+                #expect(tela.textos.contains(texto), "\(texto)")
+            }
+            try await tela.aperta("Manter o prazo de hoje")
+            #expect(await tela.guarda.feitos == [])
+            #expect(tela.menu?.titleOfSelectedItem == "90 dias")
+            try await tela.escolhe("1 ano")
+            #expect(await tela.guarda.feitos == ["prazo 365"])
+            #expect(tela.menu?.titleOfSelectedItem == "1 ano")
+        }
+
+        @Test("O prazo que não foi gravado não fica no menu")
+        func prazoQueFalha() async throws {
+            let tela = try await JanelaAberta(GuardaDaVista.cheio(), falhaAoMudar: true)
+            try await tela.escolhe("1 ano")
+            #expect(tela.textos.contains("Não consegui mudar o prazo."))
+            #expect(tela.menu?.titleOfSelectedItem == "90 dias")
+        }
+
+        @Test("Digitar no campo filtra a lista")
+        func digitar() async throws {
+            let tela = try await JanelaAberta(GuardaDaVista.cheio())
+            try await tela.digita("excel")
+            #expect(tela.registro.busca == "excel" && tela.botoes.count == 2 + 3)
+        }
+
+        @Test("Com a pergunta de apagar um aberta, os outros botões valem como não e seguem")
+        func outroBotaoNoMeio() async throws {
+            let acoes: [(@MainActor (JanelaAberta) async throws -> Void, JanelaDoRegistro.Pergunta?)] = [
+                ({ try await $0.aperta("Pausar o registro") }, nil),
+                ({ try await $0.aperta("Apagar tudo…") }, .apagarTudo),
+                ({ try await $0.aperta("Exportar…") }, .exportar),
+                ({ try await $0.escolhe("30 dias") }, .prazo(30)),
+            ]
+            for (acao, pergunta) in acoes {
+                let tela = try await JanelaAberta(GuardaDaVista.cheio())
+                tela.registro.abre(12)
+                await tela.registro.pede(.apagar(12))
+                try await tela.assenta()
+                try await acao(tela)
+                #expect(tela.registro.pergunta == pergunta)
+                #expect(await tela.guarda.feitos == (pergunta == nil ? ["pausar"] : []))
+            }
+        }
+
+        @Test("Com a lista no fim, o aviso da falha continua à vista")
+        func avisoAVista() async throws {
+            let tela = try await JanelaAberta(
+                GuardaDaVista.cheio(), falhaAoMudar: true, altura: 500)
+            tela.registro.abre(4)
+            await tela.registro.pede(.apagar(4))
+            try await tela.rolaAteOFim()
+            try await tela.aperta("Apagar")
+            let lugar = try #require(tela.lugar("Não consegui apagar o pedido."))
+            #expect(tela.janela.frame.contains(lugar), "\(lugar) \(tela.janela.frame)")
+            #expect(tela.registro.aberto == 4)
+        }
+
+        @Test("Enquanto o sim lê o arquivo, ele fica desligado, e o não ainda vale")
+        func ocupada() async throws {
+            let tela = try await JanelaAberta(GuardaDaVista.cheio())
+            #expect(tela.ligado("Pausar o registro") == true)
+            try await tela.aperta("Apagar tudo…")
+            #expect(tela.ligado("Apagar tudo") == true)
+            await tela.guarda.prende()
+            try await tela.aperta("Apagar tudo")
+            #expect(tela.registro.ocupada)
+            #expect(tela.ligado("Apagar tudo") == false && tela.ligado("Não apagar") == true)
+            try await tela.tecla("\u{1B}", 53)
+            #expect(tela.registro.pergunta == nil)
+            #expect(Self.deBaixo.map(tela.ligado) == [false, false, false])
+            #expect(tela.menu?.isEnabled == false)
+            // A busca e a lista não esperam o disco.
+            try await tela.aperta("08:12")
+            #expect(tela.ligado("Apagar este pedido…") == false)
+            await tela.guarda.solta()
+            try await tela.assenta()
+            #expect(await tela.guarda.feitos == [])
+            #expect(tela.ligado("Pausar o registro") == true && tela.menu?.isEnabled == true)
+        }
+
+        @Test("O que muda sozinho é falado para quem usa o VoiceOver")
+        func falas() async throws {
+            let tela = try await JanelaAberta(GuardaDaVista.cheio())
+            #expect(tela.falas == [])
+            try await tela.aperta("Pausar o registro")
+            #expect(tela.falas == ["Registro pausado"])
+            try await tela.aperta("Voltar a guardar")
+            #expect(tela.falas.count == 3 && tela.falas.contains("Registro ligado"))
+            #expect(
+                tela.falas.contains(
+                    "Voltei a guardar. O que você pediu durante a pausa ficou de fora."))
+        }
+
+        @Test("Limpar a busca devolve o foco ao campo")
+        func focoNaBusca() async throws {
+            let tela = try await JanelaAberta(GuardaDaVista.cheio())
+            tela.registro.busca = "contrato"
+            try await tela.assenta()
+            try await tela.aperta("Limpar a busca")
+            #expect(tela.janela.firstResponder is NSTextView)
+        }
+
+        @Test("O foco vai para o não e volta para o botão que perguntou")
+        func focos() {
+            typealias Foco = VistaDoRegistro.Foco
+            let casos: [(JanelaDoRegistro.Pergunta?, JanelaDoRegistro.Pergunta?, Bool, [Foco?])] = [
+                (nil, .apagar(1), true, [.nao, .nao]), (nil, .apagarTudo, false, [.nao, .titulo]),
+                (.apagar(1), .exportar, true, [.nao, .titulo]),
+                (.apagar(1), nil, true, [.pede, .pede]), (.apagar(1), nil, false, [nil, .faixa]),
+                (.apagarTudo, nil, true, [nil, .faixa]), (.primeiraVez, nil, false, [nil, .faixa]),
+            ]
+            for (antes, nova, comPedido, esperado) in casos {
+                let (teclado, voz) = VistaDoRegistro.focos(
+                    de: antes, para: nova, comPedido: comPedido)
+                #expect([teclado, voz] == esperado, "\(String(describing: (antes, nova)))")
+            }
+        }
+
+        @Test("O sim tem o peso do protótipo")
+        func pesoDoSim() async {
+            let casos: [(JanelaDoRegistro.Pergunta, Botao.Peso)] = [
+                (.apagarTudo, .apaga), (.prazo(30), .apaga), (.exportar, .cheio),
+            ]
+            for (pergunta, peso) in casos {
+                let janela = VistaDoRegistroTests.janela(GuardaDaVista(GuardaDaVista.cheio()))
+                await janela.pede(pergunta)
+                #expect(janela.pesoDoSim == peso)
+            }
+            let nova = VistaDoRegistroTests.janela(
+                GuardaDaVista(GuardaDaVista.vazio(respondeu: false)))
+            await nova.atualiza()
+            #expect(nova.pesoDoSim == .leve)
+        }
+
+        @Test("O pedido com a marca explica a marca")
+        func marca() async throws {
+            let tela = try await JanelaAberta(GuardaDaVista.cheio())
+            try await tela.aperta("08:18")
+            #expect(tela.textos.contains("Este pedido parecia ter uma senha"))
+            #expect(!tela.textos.contains("[oculto]"))
+        }
+
+        @Test("A letra da faixa contrasta com a cor dela")
+        func letraDaFaixa() throws {
+            let cores: [(JanelaDoRegistro.Sinal, [Int])] = [
+                (.osso, [0x0D, 0x0F, 0x0D]), (.amarelo, [0x0D, 0x0F, 0x0D]),
+                (.vermelho, [255, 255, 255]), (.pausa, [0xEC, 0xE8, 0xD8]),
+            ]
+            for (sinal, esperada) in cores {
+                let cor = try #require(NSColor(Tom.letra(sinal)).usingColorSpace(.sRGB))
+                let lida = [cor.redComponent, cor.greenComponent, cor.blueComponent]
+                #expect(lida.map { Int(($0 * 255).rounded()) } == esperada, "\(sinal)")
             }
         }
     }

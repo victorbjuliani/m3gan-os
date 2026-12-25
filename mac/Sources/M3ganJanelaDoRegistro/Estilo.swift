@@ -14,6 +14,9 @@
         static let tinta = cor(0x151814, 0xEBE9DC)
         static let apoio = cor(0x565B50, 0xA3A89B)
         static let selecao = cor(0xD6D6C5, 0x333A36)
+        static let acao = cor(0x0D0F0D, 0xECE8D8)
+        static let letraDaAcao = cor(0xF1EEDF, 0x0D0F0D)
+        static let foco = cor(0x8A6400, 0xFFC726)
 
         static func fixa(_ cor: SIMD3<Float>) -> Color {
             Color(red: Double(cor.x), green: Double(cor.y), blue: Double(cor.z))
@@ -60,23 +63,27 @@
     }
 
     struct Botao: ButtonStyle {
-        var apaga = false
+        enum Peso { case leve, cheio, apaga }
+        var peso = Peso.leve
 
         func makeBody(configuration: Configuration) -> some View {
-            configuration.label
+            let (letra, fundo): (Color, Color) =
+                switch peso {
+                case .leve: (Tom.tinta, configuration.isPressed ? Tom.selecao : .clear)
+                case .cheio: (Tom.letraDaAcao, Tom.acao)
+                case .apaga: (.white, Tom.fixa(Paleta.vermelho))
+                }
+            return configuration.label
                 .font(.system(size: 14, weight: .semibold))
                 .fixedSize()
                 .padding(.horizontal, 16)
                 .frame(minHeight: 36)
-                .foregroundStyle(apaga ? .white : Tom.tinta)
-                .background(
-                    apaga ? Tom.fixa(Paleta.vermelho) : configuration.isPressed ? Tom.selecao : .clear,
-                    in: .rect(cornerRadius: 8)
-                )
+                .foregroundStyle(letra)
+                .background(fundo, in: .rect(cornerRadius: 8))
                 .overlay {
-                    if !apaga { RoundedRectangle(cornerRadius: 8).stroke(Tom.borda) }
+                    if peso == .leve { RoundedRectangle(cornerRadius: 8).stroke(Tom.borda) }
                 }
-                .opacity(apaga && configuration.isPressed ? 0.85 : 1)
+                .opacity(peso != .leve && configuration.isPressed ? 0.85 : 1)
                 .contentShape(.rect)
         }
     }

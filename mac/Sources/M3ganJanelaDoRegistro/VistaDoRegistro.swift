@@ -14,17 +14,43 @@
         }
     }
 
+    extension JanelaDoRegistro {
+        /// O botão do sim. Na primeira vez, o sim e o não têm o mesmo peso.
+        var pesoDoSim: Botao.Peso {
+            quadro?.apaga == true ? .apaga : pergunta == .primeiraVez ? .leve : .cheio
+        }
+    }
+
     /// O desenho da janela do registro. O que ela diz e faz vem de `JanelaDoRegistro`.
     public struct VistaDoRegistro: View {
         public enum Salvou: Sendable { case em(String), falhou, desistiu }
 
+        enum Foco: Hashable { case faixa, titulo, busca, nao, pede }
+
         @StateObject private var observada: Observada
+        @FocusState private var foco: Foco?
+        @AccessibilityFocusState private var lido: Foco?
+        @State private var antes: JanelaDoRegistro.Pergunta?
+        /// Fala com quem usa o VoiceOver, sem mexer no foco.
+        private let anuncia: @MainActor (String) -> Void
         /// Pergunta à pessoa onde salvar a cópia e grava. Se ela desistir, nada aparece.
         private let salva: @MainActor (String) -> Salvou
 
-        public init(_ janela: JanelaDoRegistro, salva: @escaping @MainActor (String) -> Salvou) {
+        public init(
+            _ janela: JanelaDoRegistro, anuncia: @escaping @MainActor (String) -> Void = Self.anuncia,
+            salva: @escaping @MainActor (String) -> Salvou
+        ) {
             _observada = StateObject(wrappedValue: Observada(janela))
-            self.salva = salva
+            (self.anuncia, self.salva) = (anuncia, salva)
+        }
+
+        public static func anuncia(_ texto: String) {
+            NSAccessibility.post(
+                element: NSApplication.shared.mainWindow ?? NSApplication.shared,
+                notification: .announcementRequested,
+                userInfo: [
+                    .announcement: texto, .priority: NSAccessibilityPriorityLevel.high.rawValue,
+                ])
         }
 
         private var janela: JanelaDoRegistro { observada.janela }
@@ -32,14 +58,16 @@
         public var body: some View {
             VStack(spacing: 0) {
                 faixa
+                // Fora da rolagem, para aparecer mesmo com a lista no fim.
+                if let recado = janela.recado { aviso(recado) }
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
-                        if let recado = janela.recado { aviso(recado) }
                         if let pausa = janela.pausa { Text(pausa).frame(maxWidth: 600, alignment: .leading) }
                         if janela.quadro == nil || janela.buscaVazia { barra }
                         if let quadro = janela.quadro { mostra(quadro) } else { lista }
                         if let quadro = janela.quadro, janela.buscaVazia {
-                            Button(quadro.sim) { janela.busca = "" }.buttonStyle(Botao())
+                            Button(quadro.sim) { (janela.busca, foco) = ("", .busca) }
+                                .buttonStyle(Botao())
                         }
                     }
                     .padding(20)
@@ -50,13 +78,35 @@
             .font(.system(size: 14))
             .foregroundStyle(Tom.tinta)
             .background(Tom.janela)
-            .disabled(janela.ocupada)
+            .onChange(of: janela.pergunta) { segue($0) }
+            .onChange(of: janela.faixa.titulo) { anuncia($0) }
+            .onChange(of: janela.recado?.texto) { if let texto = $0 { anuncia(texto) } }
+        }
+
+        private func segue(_ pergunta: JanelaDoRegistro.Pergunta?) {
+            (foco, lido) = Self.focos(de: antes, para: pergunta, comPedido: janela.aberto != nil)
+            antes = pergunta
+        }
+
+        /// Onde ficam o teclado e o VoiceOver: no não, quando a pergunta abre, e de volta ao botão
+        /// que perguntou, se ele ainda está à vista.
+        static func focos(
+            de antes: JanelaDoRegistro.Pergunta?, para nova: JanelaDoRegistro.Pergunta?,
+            comPedido: Bool
+        ) -> (Foco?, Foco?) {
+            switch (antes, nova) {
+            case (_, .apagar): (.nao, .nao)
+            case (_, .some): (.nao, .titulo)
+            case (.apagar, nil) where comPedido: (.pede, .pede)
+            default: (nil, .faixa)
+            }
         }
 
         private var faixa: some View {
             let faixa = janela.faixa
             return HStack {
                 Text(faixa.titulo).font(.titulo(24, forte: true)).accessibilityAddTraits(.isHeader)
+                    .accessibilityFocused($lido, equals: .faixa)
                 Spacer()
                 Text(faixa.resumo).font(.system(size: 14, weight: .semibold)).monospacedDigit()
             }
@@ -72,6 +122,8 @@
                 .frame(maxWidth: 608, alignment: .leading)
                 .background(Tom.campo)
                 .border(aviso.falhou ? Tom.fundo(.vermelho) : Tom.borda, width: aviso.falhou ? 2 : 1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding([.horizontal, .top], 20)
         }
 
         private func negrito(_ texto: String) -> Text {
@@ -82,6 +134,7 @@
             VStack(alignment: .leading, spacing: 12) {
                 if !quadro.titulo.isEmpty {
                     Text(quadro.titulo).font(.titulo(30)).accessibilityAddTraits(.isHeader)
+                        .accessibilityFocused($lido, equals: .titulo)
                 }
                 ForEach(quadro.paragrafos, id: \.self) { negrito($0) }
                 VStack(alignment: .leading, spacing: 0) {
@@ -105,8 +158,11 @@
                     TextField("", text: Binding { janela.busca } set: { janela.busca = $0 })
                         .textFieldStyle(.plain).padding(.horizontal, 12).frame(minHeight: 36)
                         .background(Tom.campo, in: .rect(cornerRadius: 8))
-                        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Tom.borda))
-                        .accessibilityLabel("Buscar nos pedidos")
+                        .overlay {
+                            let (cor, largura) = foco == .busca ? (Tom.foco, 3.0) : (Tom.borda, 1)
+                            RoundedRectangle(cornerRadius: 8).stroke(cor, lineWidth: largura)
+                        }
+                        .focused($foco, equals: .busca).accessibilityLabel("Buscar nos pedidos")
                 }
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Guardar cada pedido por").fontWeight(.semibold).accessibilityHidden(true)
@@ -114,13 +170,14 @@
                         ForEach(janela.prazos, id: \.dias) { Text($0.nome).tag($0.dias) }
                     }
                     .labelsHidden().frame(width: 170, height: 36, alignment: .leading)
+                    .disabled(janela.ocupada)
                 }
             }
         }
 
         private var prazo: Binding<Int> {
             Binding { janela.registro.prazo } set: { dias in
-                if dias != janela.registro.prazo { faz { await janela.pede(.prazo(dias)) } }
+                if dias != janela.registro.prazo { larga { await janela.pede(.prazo(dias)) } }
             }
         }
 
@@ -205,12 +262,14 @@
                 if janela.pergunta == .apagar(pedido.id) {
                     negrito(JanelaDoRegistro.perguntaDeApagarUm)
                     HStack(spacing: 10) {
-                        Button("Apagar") { confirma() }.buttonStyle(Botao(apaga: true))
+                        Button("Apagar") { confirma() }.buttonStyle(Botao(peso: .apaga))
+                            .disabled(janela.ocupada)
                         nao("Não apagar")
                     }
                 } else {
                     Button("Apagar este pedido…") { faz { await janela.pede(.apagar(pedido.id)) } }
-                        .buttonStyle(Botao())
+                        .buttonStyle(Botao()).disabled(janela.ocupada)
+                        .focused($foco, equals: .pede).accessibilityFocused($lido, equals: .pede)
                 }
             }
         }
@@ -220,7 +279,7 @@
                 secao("Depois do prazo")
                 Text(janela.explicacaoDosTotais).foregroundStyle(Tom.apoio)
                 Grid(alignment: .trailing, horizontalSpacing: 14, verticalSpacing: 8) {
-                    linha("Mês", ["Pedidos", "Passos", "Tempo", "Custo"]).foregroundStyle(Tom.apoio)
+                    linha("Mês", Self.colunas).foregroundStyle(Tom.apoio)
                     ForEach(janela.meses, id: \.nome) { mes in
                         risco
                         linha(mes.nome, [mes.pedidos, mes.passos, mes.tempo, mes.custo])
@@ -231,12 +290,15 @@
             }
         }
 
+        private static let colunas = ["Pedidos", "Passos", "Tempo", "Custo"]
+
         private func linha(_ nome: String, _ valores: [String]) -> some View {
             GridRow {
                 Text(nome).frame(maxWidth: .infinity, alignment: .leading)
-                ForEach(Array(valores.enumerated()), id: \.offset) {
-                    Text($0.element).multilineTextAlignment(.trailing)
+                ForEach(Array(zip(Self.colunas, valores)), id: \.0) { coluna, valor in
+                    Text(valor).multilineTextAlignment(.trailing)
                         .frame(minWidth: 84, alignment: .trailing)
+                        .accessibilityLabel(valor == coluna ? coluna : "\(coluna): \(valor)")
                 }
             }
         }
@@ -252,17 +314,10 @@
                     Spacer()
                     if let quadro, !quadro.sim.isEmpty {
                         if !quadro.nao.isEmpty { nao(quadro.nao) }
-                        Button(quadro.sim) { sim() }.buttonStyle(Botao(apaga: quadro.apaga))
+                        Button(quadro.sim) { sim() }.buttonStyle(Botao(peso: janela.pesoDoSim))
+                            .disabled(janela.ocupada)
                     } else if lista {
-                        if !janela.vazia {
-                            Button("Apagar tudo…") { faz { await janela.pede(.apagarTudo) } }
-                            Button("Exportar…") { faz { await janela.pede(.exportar) } }
-                        }
-                        if janela.registro.pausado {
-                            Button("Voltar a guardar") { faz { await janela.voltaAGuardar() } }
-                        } else {
-                            Button("Pausar o registro") { faz { await janela.pausa() } }
-                        }
+                        doRegistro.disabled(janela.ocupada)
                     }
                 }
                 .buttonStyle(Botao())
@@ -270,10 +325,25 @@
             }
         }
 
-        /// Esc é sempre o não. Return não responde nada: nenhum botão é o padrão.
+        @ViewBuilder private var doRegistro: some View {
+            if !janela.vazia {
+                Button("Apagar tudo…") { larga { await janela.pede(.apagarTudo) } }
+                Button("Exportar…") { larga { await janela.pede(.exportar) } }
+            }
+            if janela.registro.pausado {
+                Button("Voltar a guardar") { larga { await janela.voltaAGuardar() } }
+            } else {
+                Button("Pausar o registro") { larga { await janela.pausa() } }
+            }
+        }
+
+        /// Esc é o não, menos na primeira vez, em que o não é uma resposta gravada. Return não
+        /// responde nada: nenhum botão é o padrão. O não vale mesmo enquanto o sim lê o arquivo.
         private func nao(_ texto: String) -> some View {
             Button(texto) { faz { await janela.desiste() } }
-                .buttonStyle(Botao()).keyboardShortcut(.cancelAction)
+                .buttonStyle(Botao())
+                .keyboardShortcut(janela.pergunta == .primeiraVez ? nil : .cancelAction)
+                .focused($foco, equals: .nao).accessibilityFocused($lido, equals: .nao)
         }
 
         private func sim() {
@@ -288,6 +358,14 @@
                 case .falhou: janela.salvou(nil)
                 case .desistiu: break
                 }
+            }
+        }
+
+        /// Com a pergunta de apagar um aberta, os outros botões valem como não e seguem.
+        private func larga(_ acao: @escaping @MainActor () async -> Void) {
+            faz {
+                if case .apagar = janela.pergunta { await janela.desiste() }
+                await acao()
             }
         }
 

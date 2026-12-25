@@ -165,7 +165,10 @@ public final class JanelaDoRegistro {
         switch pergunta {
         case .apagar(let id):
             aberto = nil
-            await tenta(certo: Textos.apagouUm, errado: errado) { try await $0.apagar(id) }
+            let apagou = await tenta(certo: Textos.apagouUm, errado: errado) {
+                try await $0.apagar(id)
+            }
+            if !apagou, aberto == nil { aberto = id }
         case .apagarTudo:
             (aberto, busca) = (nil, "")
             await tenta(certo: Textos.apagouTudo, errado: errado) { try await $0.apagarTudo() }
