@@ -8,7 +8,7 @@ App de medição da [issue 24](https://github.com/victorbjuliani/m3gan-os/issues
 - `Sources/ContarJanela`: o programa que lê uma janela e grava só números.
 - `Simulacao/`: um pacote à parte, com a simulação do plano. Ela mostra o que seria feito, e quem faz os passos é a pessoa.
 
-Em `Simulacao/`, `SimulacaoNoMac` liga a leitura ao simulador: escuta o Esc, lê o teclado em uso e diz que app o macOS abriria. Nada a chama ainda fora dos testes, e antes do primeiro envio a pessoa vai ver o que sai do Mac ([issue 126](https://github.com/victorbjuliani/m3gan-os/issues/126)).
+Em `Simulacao/`, `SimulacaoNoMac` liga a leitura ao simulador: escuta o Esc, lê o teclado em uso e diz que app o macOS abriria. `JanelaDaSimulacao` é o app: mostra os passos já feitos, o próximo e o que ela perguntaria. **Ela ainda não lê nem envia janela nenhuma.** O envio fica travado no código até a pessoa poder ver, antes do primeiro, o que sai do Mac ([issue 126](https://github.com/victorbjuliani/m3gan-os/issues/126)). Até lá, só os comandos simples funcionam.
 
 O conteúdo de um campo de senha não tem lugar nesses tipos: o item diz só que o campo existe e onde está.
 
@@ -98,4 +98,4 @@ swift test --package-path provas/controle/Simulacao
 
 **Estes mandam Esc e outras teclas para o app da frente.** Rode sem nada aberto que você não queira tocar, e não use o Mac até acabarem.
 
-As janelas, os apps, os teclados e os monitores dos testes são inventados, e nenhum teste usa a rede.
+As janelas, os apps, os teclados e os monitores dos testes são inventados, e nenhum teste usa a rede. Com `CAPTURAS=<pasta>` na frente do comando, a janela da simulação é salva em cada estado. A CI guarda essas imagens por sete dias.

@@ -60,8 +60,14 @@ jobs:
       # A janela inventada que os testes leem.
       - run: swift build --package-path provas/controle --product JanelaDeTeste
         timeout-minutes: 6
-      - run: swift test --package-path provas/controle/Simulacao 2>&1 | tee "$RUNNER_TEMP/testes.log"
+      - run: CAPTURAS="$RUNNER_TEMP/capturas" swift test --package-path provas/controle/Simulacao 2>&1 | tee "$RUNNER_TEMP/testes.log"
         timeout-minutes: 12
+      # A janela da simulação em cada estado, com dados inventados.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: capturas-da-simulacao
+          path: ${{ runner.temp }}/capturas
+          retention-days: 7
       - name: Conferir que a suíte chegou ao fim
         run: |
           tail -n 5 "$RUNNER_TEMP/testes.log"
