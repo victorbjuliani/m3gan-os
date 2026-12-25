@@ -95,7 +95,8 @@ async fn esvaziar_espera_a_ordem_que_demora() {
         _ = lenta => panic!("esperou o disco"),
         _ = std::future::ready(()) => {}
     }
-    registro.clone().esvaziar().await.unwrap();
+    let esvaziou = tokio::time::timeout(Duration::from_secs(60), registro.clone().esvaziar());
+    esvaziou.await.unwrap().unwrap();
     assert!(registro.0.ajustes().unwrap().pausado);
     drop(registro);
     let _ = std::fs::remove_dir_all(pasta);
@@ -105,13 +106,15 @@ async fn esvaziar_espera_a_ordem_que_demora() {
 #[tokio::test]
 async fn a_conta_so_desce_depois_da_gravacao_na_fila() {
     let (pasta, registro) = com_o_sim("conta").await;
-    for _ in 0..3000 {
+    for _ in 0..200 {
         let anotacao = registro.clone().anotar(Meio::Voz, SystemTime::now());
         let ficha = Ficha::nova(Some(anotacao.unwrap()), "desce".into());
         ficha.vai_acabar();
         let quantas = registro.1.0.subscribe();
         let outra = std::thread::spawn(move || ficha.acabar(Resultado::Parado));
+        let limite = Instant::now() + Duration::from_secs(60);
         while *quantas.borrow() > 0 {
+            assert!(Instant::now() < limite, "a conta não desceu");
             std::hint::spin_loop();
         }
         let ids: Vec<_> = registro

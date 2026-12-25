@@ -507,6 +507,37 @@ fn total_estranho_nao_esconde_o_resto_e_some_ao_apagar_tudo() {
     }
 }
 
+#[test]
+fn total_absurdo_nao_impede_as_outras_de_vencer() {
+    let colunas = [
+        "quantidade",
+        "passos",
+        "duracao_em_ms",
+        "custo_em_microdolares",
+        "sem_custo",
+    ];
+    for coluna in colunas {
+        let pasta = Pasta::nova();
+        let canal = pasta.abrir();
+        let sem_custo = Dados {
+            custo_em_microdolares: None,
+            ..dados_de(91)
+        };
+        canal.registrar(canal.marcar(), Meio::Voz, "velha".into(), sem_custo.clone());
+        drop(canal);
+        mexer(
+            &pasta,
+            &format!("UPDATE totais SET {coluna} = 9223372036854775807"),
+        );
+        let canal = pasta.abrir();
+        for dados in [sem_custo, dados_de(91)] {
+            canal.registrar(canal.marcar(), Meio::Voz, "velha".into(), dados);
+        }
+        assert!(pedidos(&canal).is_empty(), "{coluna}");
+        assert_eq!(canal.falhas(), 0, "{coluna}");
+    }
+}
+
 /// Ela some sem entrar na soma e não impede as outras de vencer.
 #[test]
 fn linha_estranha_tambem_vence() {

@@ -255,20 +255,21 @@ fn trocar_por_totais(transacao: &Transaction<'_>, agora: SystemTime) -> Result<(
     let agora = [desde_1970(agora)];
     let somadas = serde_json::to_string(&numeros(transacao, VENCIDAS, agora)?)?;
     // Cada duração entra com até 2^32 ms, cerca de 49 dias: um tempo absurdo estouraria a
-    // soma, e nada mais venceria. Custo desconhecido fica vazio, e não zero.
+    // soma, e nada mais venceria. O total que já existe tem um limite pelo mesmo motivo. Custo
+    // desconhecido fica vazio, e não zero.
     let somar = "INSERT INTO totais
          SELECT strftime('%Y-%m', quando / 1000, 'unixepoch', 'localtime'), origem, resultado,
             count(*), sum(passos), sum(min(duracao_em_ms, 1 << 32)),
             sum(custo_em_microdolares), sum(custo_em_microdolares IS NULL)
          FROM interacoes WHERE id IN (SELECT value FROM json_each(?1)) GROUP BY 1, 2, 3
          ON CONFLICT DO UPDATE SET
-            quantidade = quantidade + excluded.quantidade,
-            passos = passos + excluded.passos,
-            duracao_em_ms = duracao_em_ms + excluded.duracao_em_ms,
+            quantidade = min(quantidade, 1 << 62) + excluded.quantidade,
+            passos = min(passos, 1 << 62) + excluded.passos,
+            duracao_em_ms = min(duracao_em_ms, 1 << 62) + excluded.duracao_em_ms,
             custo_em_microdolares = coalesce(
-                custo_em_microdolares + excluded.custo_em_microdolares,
+                min(custo_em_microdolares, 1 << 62) + excluded.custo_em_microdolares,
                 custo_em_microdolares, excluded.custo_em_microdolares),
-            sem_custo = sem_custo + excluded.sem_custo";
+            sem_custo = min(sem_custo, 1 << 62) + excluded.sem_custo";
     transacao.execute(somar, [somadas])?;
     transacao.execute(&format!("DELETE FROM interacoes WHERE {VENCIDAS}"), agora)?;
     Ok(())
