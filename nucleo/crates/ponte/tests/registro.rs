@@ -406,7 +406,7 @@ async fn esvaziar_espera_a_tarefa_cancelada_que_ainda_esta_acabando() {
     );
     let registro = pasta.abrir().await.unwrap();
     let grande = entrada(&"palavra comum ".repeat(4000));
-    for vez in 1..=10 {
+    for vez in 1..=20 {
         let (cerebro, _modelo) = cerebro_com(vec![diz(PASSO)], &[], None);
         let anotacao = if vez % 2 == 0 {
             registro.clone().anotar(Meio::Voz, SystemTime::now())
@@ -418,7 +418,7 @@ async fn esvaziar_espera_a_tarefa_cancelada_que_ainda_esta_acabando() {
         let tarefa = cerebro.nova_tarefa("lê".into(), Some(anotacao.clone()));
         let tarefa = tarefa.unwrap();
         let leitura = tokio::spawn(tarefa.clone().proximo_ate(grande.clone(), None));
-        sleep(Duration::from_millis(1)).await;
+        sleep(Duration::from_millis(vez)).await;
         tarefa.cancelar().unwrap();
         tarefa.cancelar().unwrap();
         let fim = leitura.await.unwrap();
