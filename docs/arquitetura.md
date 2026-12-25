@@ -18,6 +18,7 @@ O que o produto pretende ser está em [PRODUCT.md](../PRODUCT.md). As regras de 
 O destino é o provedor de IA configurado para cada papel, pela conta da própria pessoa. Um comando simples não envia nada. Quando o comando precisa do modelo, podem sair do Mac:
 
 - o pedido já transcrito e as instruções da assistente;
+- o nome do app e o título da janela;
 - a lista de botões, campos e textos de cada tela da tarefa, que inclui conteúdo de e-mail, página ou documento aberto;
 - o que a assistente já fez na tarefa e o que apareceu depois de cada ação;
 - a imagem da tela, quando a lista não basta;
@@ -57,9 +58,9 @@ O registro de interações não guarda áudio, imagem, texto lido na tela, texto
 ### Modelo de IA
 
 8. O modelo pode ser trocado, cada pessoa usa a própria conta e nenhum recurso supõe que ela tenha o app do Claude ou conheça IA. Motivo: o projeto é para outras pessoas também, e cada uma tem uma conta e uma experiência diferentes.
-9. Quem decide é o Claude Haiku 5.5, pela API. Motivo: ele custa menos e começa a responder antes, e a pessoa espera uma decisão a cada tela. Usar o Sonnet 5.6 num pedido difícil continua possível, e hoje nenhum código faz essa troca.
+9. Quem decide é o Claude Haiku 5.5, pela API. Motivo: ele custa menos e começa a responder antes, e a pessoa espera uma decisão a cada tela. O Sonnet 5.6, previsto antes para os pedidos difíceis, não é usado: a condução pede um modelo que consiga responder sem raciocinar, e ele não desliga o raciocínio.
 10. O modelo decide a próxima ação a cada tela, com o pedido, o que está na tela e o que já foi feito. Motivo: no [estudo da issue 118](provas/decisao-a-cada-tela.md), ele terminou 53 de 69 execuções assim e 22 de 69 com um plano escrito de uma vez, porque não tem como adivinhar o texto de uma tela que ainda não viu.
-11. A decisão começa sem raciocínio do modelo. Ele entra só depois de uma resposta que não serviu, de uma ação sem resultado ou de um fim que a conferência recusou, e sai quando uma ação dá certo. Motivo: o raciocínio pode atrasar em segundos cada ação.
+11. A decisão começa sem raciocínio do modelo. Ele entra só depois de uma resposta que não serviu, de uma ação sem resultado ou de um fim que a conferência recusou, e sai quando uma ação dá certo ou quando a pessoa manda continuar depois do teto de ações. Motivo: o raciocínio pode atrasar em segundos cada ação.
 12. A decisão já aponta o item em que clicar, sem uma segunda pergunta ao modelo. Motivo: a escolha rápida existia para achar na tela o nome que o plano tinha imaginado. Na [issue 22](https://github.com/victorbjuliani/m3gan-os/issues/22), o Gemini Decision 2 fez essa escolha em 0,13 segundo na mediana, contra 0,65 do Haiku 5.5, com telas inventadas. A medida fica como referência, e o app não usa o Gemini.
 13. Modelo de decisão nunca decide risco. Motivo: o risco segue regras no Mac, para que uma resposta errada do modelo não libere uma ação perigosa.
 
