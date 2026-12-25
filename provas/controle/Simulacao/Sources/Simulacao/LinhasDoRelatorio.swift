@@ -27,7 +27,7 @@ extension Relatorio {
             etapa("Conferir o fim", chamadas.filter { $0.papel == .conferencia }),
             Etapa(
                 nome: "Total", chamadas: chamadas.count,
-                tempo: Self.segundos(max(0, segundosNoTotal - segundosEsperandoAPessoa)), custo: Self.dolares(dolares)),
+                tempo: Self.segundos(segundosNoTotal - segundosEsperandoAPessoa), custo: Self.dolares(dolares)),
         ]
     }
 

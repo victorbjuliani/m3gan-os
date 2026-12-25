@@ -82,7 +82,7 @@ extension Quadro {
             textos = ["Isto é simulação. Se você disser sim, eu só mostro o passo, e nada acontece no \(nome)."]
             // Os motivos são os da assistente de verdade, que age sozinha.
             if motivos.contains(where: { $0.hasSuffix("?") }) {
-                textos.append("Nos motivos, o que aparece como feito por mim foi feito por você.")
+                textos.append("Nesta simulação, quem fez o passo foi você, mesmo quando o texto diz “fiz”.")
             }
             dados = passo.dados(risco: "Pediria a sua confirmação")
             botoes = [Botao(texto: "Eu diria sim", acao: .dizerSim), Botao(texto: "Eu diria não", acao: .dizerNao)]
@@ -145,7 +145,7 @@ extension Quadro {
             "O seu sim vale para este app, até você fechar a simulação. As chamadas usam o crédito da sua conta.",
         ]
         pontos = [
-            "Nunca leio campo de senha nem gerenciador de senha.",
+            "Nunca leio campo de senha nem os gerenciadores de senha que conheço.",
             "Em janela que fala de senha, código de acesso ou chave, só leio os nomes de botões, menus e campos.",
             "Número de seis algarismos ou mais, número de cartão e chave comprida saem trocados por uma marca.",
             "A imagem da tela não sai do Mac.",
