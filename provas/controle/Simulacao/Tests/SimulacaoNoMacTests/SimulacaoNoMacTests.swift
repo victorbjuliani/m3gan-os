@@ -243,9 +243,9 @@ struct SimulacaoNoMacTests {
     func quemAbre() async throws {
         let leitor = try LeitorDaJanela(pasta: pasta, bloqueio: Bloqueio())
         let safari = await leitor.quemAbre("Safari")
-        #expect(safari?.identidade == "com.apple.Safari")
+        #expect(safari?.app.identidade == "com.apple.Safari" && safari?.nomes.isEmpty == false)
         let navegador = await leitor.quemAbre("https://example.com")
-        #expect(navegador?.identidade != nil && navegador?.nome.contains("example") == false, "\(String(describing: navegador))")
+        #expect(navegador?.app.identidade != nil && navegador?.app.nome.contains("example") == false, "\(String(describing: navegador))")
         #expect(await leitor.quemAbre("Programa que não existe") == nil)
         #expect(NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.Safari").isEmpty)
     }

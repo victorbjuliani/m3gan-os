@@ -1109,6 +1109,75 @@ async fn o_que_faltou_numa_leitura_cortada_nao_prova_uma_acao() {
     }
 }
 
+/// Uma leitura que não foi ao modelo, como a prévia, não libera o que um campo de código repete.
+#[tokio::test]
+async fn o_titulo_guardado_nao_mostra_o_que_um_campo_de_codigo_repete() {
+    let ler = |codigo| com("Conta margarida", &[("campo", "Código", codigo)], "");
+    let (tarefa, modelo) = tarefa("abre", vec![diz(FIM)]);
+    let previa = tarefa.clone().previa(ler("")).await.unwrap();
+    assert_eq!(previa.janela, "Conta margarida");
+    seguir(&tarefa, &ler(FLOR), None).await;
+    let pedidos = modelo.pedidos.lock().unwrap();
+    assert!(!pedidos[0].contains(FLOR), "{}", pedidos[0]);
+}
+
+/// As marcas são iguais nas duas telas, e o item é outro. Sem a regra da senha já era assim.
+#[tokio::test]
+async fn o_sim_nao_passa_para_um_item_que_so_difere_na_hora() {
+    let clicar = r#"{"intencao": "apagar a reunião", "acao": {"clicar": 1}}"#;
+    let teclas = r#"{"intencao": "apagar a reunião", "acao": {"apertar": ["cmd", "delete"]}}"#;
+    let botao = |detalhe, nome| ("botão", detalhe, nome);
+    let excluir = botao("", "Excluir");
+    let das = |hora| ("link", "", hora);
+    let dia = |itens: &[_], texto| com("Dia", itens, texto);
+    for texto in ["Agenda de hoje", "Trocar a senha do wifi"] {
+        for (acao, antes, depois) in [
+            (
+                clicar,
+                dia(&[botao("", "Excluir a das 10:00")], texto),
+                dia(&[botao("", "Excluir a das 15:00")], texto),
+            ),
+            (
+                clicar,
+                dia(&[botao("10:00", "Excluir")], texto),
+                dia(&[botao("15:00", "Excluir")], texto),
+            ),
+            // O vizinho dele, e o que está em foco para uma tecla.
+            (
+                clicar,
+                dia(&[excluir, das("Reunião das 10:00")], texto),
+                dia(&[excluir, das("Reunião das 15:00")], texto),
+            ),
+            (
+                teclas,
+                dia(&[das("Reunião das 10:00")], texto),
+                dia(&[das("Reunião das 15:00")], texto),
+            ),
+            (
+                clicar,
+                com("Reunião das 10:00", &[excluir], texto),
+                com("Reunião das 15:00", &[excluir], texto),
+            ),
+        ] {
+            let (tarefa, modelo) = tarefa("apaga a reunião", vec![diz(acao), diz(acao)]);
+            let perguntou = seguir(&tarefa, &antes, None).await;
+            let Agora::Confirmar { pergunta, .. } = perguntou.agora else {
+                panic!("veio {}", nome(&perguntou.agora));
+            };
+            let proximo = tarefa.clone().proximo_ate(depois.clone(), Some(pergunta));
+            assert_eq!(nome(&proximo.await.unwrap().agora), "olhar");
+            assert_eq!(modelo.pedidos.lock().unwrap().len(), 2);
+            // A pergunta nova é sobre a tela de agora, e o sim a ela vale.
+            let perguntou = seguir(&tarefa, &depois, None).await;
+            let Agora::Confirmar { pergunta, .. } = perguntou.agora else {
+                panic!("veio {}", nome(&perguntou.agora));
+            };
+            let agiu = seguir(&tarefa, &depois, Some(pergunta)).await;
+            assert_eq!(nome(&agiu.agora), "agir");
+        }
+    }
+}
+
 /// Com a regra da senha ligada, a hora num item também some. A contagem que anda não é resultado.
 #[tokio::test]
 async fn a_contagem_escondida_num_item_nao_prova_uma_acao() {
@@ -1198,6 +1267,18 @@ async fn o_titulo_escondido_so_na_leitura_cortada_nao_prova_uma_acao() {
             assert_eq!(fim.feitos, [esperado], "{}", depois.janela);
         }
     }
+    // O título guardado é o deste app. Em outro, com o mesmo nome de janela, um campo já o repete.
+    let em = |app: &str, assunto| {
+        let itens = [("campo", "Assunto", assunto)];
+        let mut tela = com("Pedido rosa", &itens, "");
+        (tela.app, tela.identidade) = (app.into(), None);
+        tela
+    };
+    let tarefa = nova();
+    let previa = |tela| tarefa.clone().previa(tela);
+    assert_eq!(previa(em("Notas", "")).await.unwrap().janela, "Pedido rosa");
+    let outro = previa(cortada(em("Mail", "rosa"))).await.unwrap();
+    assert!(!outro.janela.contains("rosa"), "{}", outro.janela);
     // O título que já foi mostrado some se a janela passa a falar de senha.
     let tarefa = nova();
     let ler = |texto| com("Conta rosa#48", &[], texto);

@@ -185,9 +185,12 @@ impl Mascara {
         });
         let mut campos: Vec<_> = campos.collect();
         campos.sort_by_key(|(ordem, _)| *ordem);
-        let mut do_campo = DosCampos::default();
+        let (mut do_campo, mut do_segredo) = (DosCampos::default(), DosCampos::default());
         for (ordem, um) in campos {
             do_campo.guardar(&um.nome, ordem < 2);
+            if ordem < 2 {
+                do_segredo.guardar(&um.nome, true);
+            }
         }
         let mut escondeu = vec![false; textos.len()];
         for um in &mut elementos {
@@ -231,10 +234,12 @@ impl Mascara {
         };
         textos.retain(|texto| !texto.is_empty());
         // O mesmo título sai igual numa leitura inteira e numa cortada. Se mudasse, pareceria uma
-        // janela nova. Se a regra liga, ele perde o que ela esconde.
+        // janela nova. Se a regra liga, ou se um campo de código passa a repeti-lo, ele é refeito.
         let titulo = self.resumo.hash_one((&lida.app, &lida.janela));
         let janela = match self.titulos.get(&titulo) {
-            Some(mostrado) if !falam[0] => mostrado.clone(),
+            Some(mostrado) if !falam[0] && do_segredo.repetidos(&lida.janela).is_empty() => {
+                mostrado.clone()
+            }
             _ => self.visivel(&lida.janela, sem_texto || falam[0], &do_campo),
         };
         self.titulos.insert(titulo, janela.clone());
@@ -415,10 +420,11 @@ pub(crate) fn sem_marca(texto: &str) -> String {
         limpo.push_str(&resto[..inicio]);
         resto = &resto[inicio..];
         // O modelo pode trocar a caixa ou pôr um espaço, e a citação pode cortar a marca no meio.
-        let iguais = resto.chars().zip(MARCA.chars());
+        let dentro = resto[1..].trim_start();
+        let iguais = dentro.chars().zip(MARCA[1..].chars());
         let iguais = iguais.take_while(|(letra, da_marca)| letra.to_ascii_lowercase() == *da_marca);
-        let depois = &resto[iguais.count()..];
-        if depois.len() + MARCA.len() == resto.len() {
+        let depois = &dentro[iguais.count()..];
+        if depois.len() + MARCA.len() == dentro.len() + 1 {
             let numero = depois
                 .trim_start_matches(|letra: char| letra.is_whitespace() || letra.is_ascii_digit());
             resto = numero.strip_prefix(']').unwrap_or(numero);

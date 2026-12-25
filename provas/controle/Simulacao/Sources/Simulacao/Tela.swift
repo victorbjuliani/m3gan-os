@@ -61,7 +61,10 @@ extension JanelaLida {
             let meio = dele.y + dele.altura / 2
             return meio >= lugar.y && meio < lugar.y + lugar.altura
         }
-        // Um item alto não pode repetir a janela inteira.
-        return textos.isEmpty ? nil : String(textos.map(\.nome).joined(separator: ", ").prefix(80))
+        guard var linha = textos.first?.nome else { return nil }
+        // Um item alto não repete a janela inteira. Cada texto entra inteiro, porque a máscara não
+        // reconheceria um pedaço de um código.
+        for outro in textos.dropFirst() where linha.count + outro.nome.count < 80 { linha += ", " + outro.nome }
+        return linha
     }
 }

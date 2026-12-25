@@ -30,6 +30,9 @@ struct SimuladorTests {
         #expect(try await cena.fazer(lida + [ItemLido.texto("Arquivada")]) == .semConfirmacao(motivo: nil))
         #expect(simulador.feitos == ["abrir a mensagem", "arquivar"])
         #expect(simulador.relatorio.resultado == .semConfirmacao)
+        // Os do comando anterior não ficam para o seguinte.
+        simulador.comecar("desce", em: correio)
+        #expect(simulador.feitos.isEmpty)
     }
 
     @Test("Com um campo de senha na janela, o texto não vai, e a pessoa é avisada")

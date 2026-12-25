@@ -3,6 +3,7 @@
 //! Nada aqui clica nem abre. A execução em apps de verdade continua proibida até as outras
 //! travas da issue 4 entrarem e a issue 114 aprovar um limite para a conferência do fim.
 
+use std::hash::{BuildHasher, RandomState};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
@@ -291,6 +292,9 @@ struct Dentro {
     conferencia: Conferencia,
     /// A pergunta que está na tela e o que o sim a ela quer dizer.
     pergunta: Option<(u64, Pergunta)>,
+    /// O resumo da última leitura, como ela veio.
+    vista: u64,
+    resumo: RandomState,
     /// O que a conferência disse, se a tarefa acabou.
     fim: Option<Fim>,
     /// Ligado durante cada chamada. Se já estava, um pânico deixou a tarefa pela metade.
@@ -320,6 +324,8 @@ impl Cerebro {
                 pedido,
                 conferencia: self.conferencia(usos.medidor(true))?,
                 pergunta: None,
+                vista: 0,
+                resumo: RandomState::new(),
                 fim: None,
                 no_meio: false,
             }),
@@ -404,6 +410,7 @@ impl TarefaEmAndamento {
             if std::mem::replace(&mut dentro.no_meio, true) {
                 return Err(ErroCerebro::Interno);
             }
+            dentro.comparar(&tela);
             let tela = dentro.esconder(tela);
             for (citado, app) in std::mem::take(&mut *self.citados()) {
                 dentro.tarefa.identificar(&citado, app);
@@ -460,6 +467,17 @@ impl Dentro {
         }
         self.parou.map_or(Ok(()), Err)?;
         self.mascara.tela(tela)
+    }
+
+    /// A marca não separa dois itens que só diferem na hora, e o sim dado a um não vale para o outro.
+    fn comparar(&mut self, tela: &Tela) {
+        let itens = tela.elementos.iter();
+        let itens = itens.map(|um| (um.numero, &um.papel, &um.nome, &um.detalhe));
+        let vista = (&tela.janela, itens.collect::<Vec<_>>());
+        let vista = self.resumo.hash_one(vista);
+        if std::mem::replace(&mut self.vista, vista) != vista {
+            self.tarefa.desfazer_a_pergunta();
+        }
     }
 
     /// Cada pergunta vale até a próxima leitura da tela.

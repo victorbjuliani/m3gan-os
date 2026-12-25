@@ -57,7 +57,7 @@ fn a_pergunta_diz_o_que_ja_foi_feito_e_o_que_a_tela_mostrou() {
         ),
         // O modelo troca a caixa e o espaço, e a citação corta a marca no meio.
         (
-            "abrir o pedido [Oculto1] e o [OCULTO\u{a0}12]",
+            "abrir o pedido [Oculto1] e o [ OCULTO\u{a0}12]",
             &cortada,
             &format!(
                 "Já fiz isto uma vez: abrir o pedido ••• e o •••. Depois, a tela mostrou “{}•••…”. Faço de novo?",

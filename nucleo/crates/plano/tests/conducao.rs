@@ -1845,6 +1845,25 @@ async fn as_acoes_provadas_vem_na_ordem_em_que_foram_feitas() {
     );
 }
 
+/// Quem esconde uma parte da tela sabe que ela mudou, mesmo que as duas cheguem iguais aqui.
+#[tokio::test]
+async fn a_pergunta_desfeita_pede_outra_decisao_e_conta_como_mudanca() {
+    let mut cena = cena(&vec![clicar(2); 4]);
+    let pergunta = "confirmar: clicar no 2 [risco: isto envia algo]";
+    // Sem uma pergunta aberta, nada muda.
+    cena.ler(&entrada(""), 100, Resposta::Nenhuma).await;
+    cena.conducao.desfazer_a_pergunta();
+    for vez in 1..=3 {
+        assert_eq!(cena.seguir(&entrada("")).await, pergunta);
+        assert_eq!(cena.pedidos(), vez);
+        cena.conducao.desfazer_a_pergunta();
+        let rumo = cena.sim(&entrada("")).await;
+        let parou =
+            "parar: Parei porque a tela não para de mudar. Espere ela parar e peça outra vez.";
+        assert_eq!(rumo, if vez < 3 { "olhar" } else { parou });
+    }
+}
+
 /// O que não foi lido na cortada pode ser o que a pessoa não aprovou.
 #[tokio::test]
 async fn o_sim_dado_a_uma_tela_inteira_nao_vale_para_a_cortada() {

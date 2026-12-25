@@ -69,10 +69,22 @@ struct PecasTests {
         ]
         #expect(detalhes(outros) == ["Ana", "Bia", nil, nil])
 
-        // Um item alto fica com o começo do texto.
+        // O meio bem no começo da linha é dela, e bem no fim já é da seguinte.
+        let borda: [ItemLido] = [
+            .texto("Ana", lugar: na(-10, 0)), botao("Abrir", em: na(0, 100)), .texto("Bia", lugar: na(10, 0)), botao("Abrir", em: na(20, 100)),
+        ]
+        #expect(detalhes(borda) == ["Ana", "Bia"])
+
+        // Um item alto não repete a janela toda, e nenhum texto é cortado: a máscara não reconheceria um pedaço.
         let altos = [botao("", em: na(0, 0, altura: 800)), botao("", em: na(0, 0, altura: 800))]
-        let texto = String(repeating: "abacate ", count: 20)
-        #expect(detalhes(altos + [.texto(texto, lugar: na(0, 100))]) == Array(repeating: String(texto.prefix(80)), count: 2))
+        let longo = String(repeating: "abacate ", count: 20) + "482913"
+        let curto = String(repeating: "a", count: 40), justo = String(repeating: "b", count: 39)
+        for (textos, detalhe) in [
+            ([longo, "Bia"], longo), ([curto, justo, "c"], curto + ", " + justo), ([curto, justo + "b", "c"], curto + ", c"),
+        ] {
+            let lidos = textos.map { ItemLido.texto($0, lugar: na(0, 100)) }
+            #expect(detalhes(altos + lidos) == [detalhe, detalhe])
+        }
     }
 
     @Test("O rótulo de um campo é só o que o leitor achou, e não muda quando se escreve", arguments: ["campo", "lista"])

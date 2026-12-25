@@ -233,6 +233,15 @@ impl Conducao {
         };
     }
 
+    /// Desfaz a pergunta à pessoa. É para quem esconde uma parte da tela e sabe que ela mudou, mesmo
+    /// que as duas leituras cheguem iguais aqui.
+    pub fn desfazer_a_pergunta(&mut self) {
+        if let Espera::Sim(..) = self.espera {
+            self.espera = Espera::Nada;
+            self.mudancas += 1;
+        }
+    }
+
     /// Quanto a tarefa já esperou pelos apps. Não inclui o tempo do modelo nem o das ações.
     pub fn tempo_de_espera(&self) -> Duration {
         self.tempo_de_espera
