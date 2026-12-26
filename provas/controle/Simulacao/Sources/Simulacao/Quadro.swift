@@ -71,11 +71,11 @@ extension Quadro {
         case .pronto: return nil
         case .lendo:
             self.init(sinal: .amarelo, status: "Lendo a janela", comPassos: true, botoes: [Self.parar])
-            textos = ["Estou lendo a janela do \(nome). Nada dela foi enviado ao Claude."]
+            textos = ["Estou lendo a janela do \(nome)."]
         case .previa(let previa):
             let dela = QuadroDaPrevia(previa)
             self.init(sinal: .vermelho, status: "Esperando a sua resposta", titulo: dela.titulo, textos: [dela.explicacao])
-            (self.previa, lado) = (dela, "Ainda não enviei")
+            (self.previa, lado) = (dela, previa.jaFoi ? nil : "Ainda não enviei")
             botoes = [Botao(texto: "Enviar ao Claude", acao: .aceitarEnvio), Botao(texto: "Não enviar", acao: .parar)]
         case .enviou(let outro):
             self.init(sinal: .amarelo, status: "Pensando", titulo: "Enviei a janela ao Claude", comPassos: true, botoes: [Self.parar])

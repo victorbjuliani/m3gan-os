@@ -178,7 +178,10 @@ struct QuadroTests {
             Self.momentos.compactMap { Quadro($0, app: outlook)?.lado } == ["Ainda não enviei", "Nada enviado", "Nada enviado"],
             "Só a prévia e o que ela não enviou dizem se algo saiu")
         #expect(quadro?.botoes.map(\.texto) == ["Enviar ao Claude", "Não enviar"] && quadro?.botoes.map(\.acao) == [.aceitarEnvio, .parar])
-        #expect(Quadro(.lendo, app: outlook)?.textos == ["Estou lendo a janela do Outlook. Nada dela foi enviado ao Claude."])
+        #expect(Quadro(.lendo, app: outlook)?.textos == ["Estou lendo a janela do Outlook."])
+        // Depois de um pedido que parou ou falhou, a janela já pode ter saído, e a prévia não diz o contrário.
+        let outraVez = PreviaDoEnvio(app: outlook, conteudo: .deTeste(), jaFoi: true, anterior: nil)
+        #expect(Quadro(.previa(outraVez), app: outlook)?.lado == nil)
         let foi = Quadro(.enviou(outlook), app: agenda)
         #expect(foi?.titulo == "Enviei a janela ao Claude" && foi?.pontos == [
                 "Ler a janela", "Mostrar a prévia e receber o seu sim", "Decidir o próximo passo com o Claude", "Checar o risco",

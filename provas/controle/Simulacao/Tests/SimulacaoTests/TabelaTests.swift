@@ -190,6 +190,8 @@ struct TabelaTests {
         await cena.mac.prender(false)
         let vista = try await cena.previa()
         #expect(vista.anterior == nil && vista.app == app && simulador.relatorio.chamadas.count == chamadas)
+        // Só o pedido aberto pode ter levado a janela. Nos outros, a ponte não chegou a chamar o modelo.
+        #expect(vista.jaFoi == (lugar == .noModelo))
     }
 
     @Test("Se a janela muda no teto, o sim de continuar espera a prévia nova")

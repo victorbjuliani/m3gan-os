@@ -89,7 +89,10 @@ extension QuadroDaPrevia {
 
         let palavras = texto.reduce(0) { soma, um in
             guard case .texto(let solto) = um else { return soma }
-            return soma + solto.split(whereSeparator: \.isWhitespace).count
+            // Um caractere invisível sozinho não é uma palavra.
+            return soma + solto.split(whereSeparator: \.isWhitespace).filter { palavra in
+                palavra.unicodeScalars.contains { !$0.properties.isDefaultIgnorableCodePoint }
+            }.count
         }
         temTexto = palavras > 0
         quantasPalavras =

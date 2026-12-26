@@ -27,6 +27,8 @@ public struct PreviaDoEnvio: Equatable, Sendable {
     public let conteudo: Previa
     /// Os passos que a tarefa já deu em outro app. Vão junto com esta janela.
     public var feitos: [String] = []
+    /// Uma janela deste app já pode ter saído, num pedido que parou ou falhou.
+    public var jaFoi = false
     /// O que a pessoa tinha aceitado, se a janela mudou antes de ir.
     public let anterior: Previa?
 }
@@ -37,12 +39,12 @@ public enum Momento: Equatable, Sendable {
     case envioTravado(AppDoMac)
     /// Lê a janela para montar a prévia, ou para conferir se ela ainda é a que a pessoa aceitou.
     case lendo
-    /// Nada desta janela saiu do Mac. A pessoa precisa aceitar.
+    /// Esta leitura não saiu do Mac. A pessoa precisa aceitar.
     case previa(PreviaDoEnvio)
     /// A primeira janela deste app foi para o modelo, que ainda não respondeu.
     case enviou(AppDoMac)
-    /// A pessoa não aceitou. `tentarDeNovo()` mostra outra prévia. `jaFoi` diz se a janela de outro app
-    /// já tinha ido nesta tarefa.
+    /// A pessoa não aceitou. `tentarDeNovo()` mostra outra prévia. `jaFoi` diz se alguma janela já
+    /// pode ter saído do Mac desde que o simulador abriu.
     case naoEnviou(AppDoMac, jaFoi: Bool)
     /// Desta janela, nada pode ir ao modelo.
     case nadaVai(motivo: String, jaFoi: Bool)
@@ -103,6 +105,10 @@ public final class Simulador {
 
     private var medido = Relatorio()
     private var aceitos: [AppDoMac] = []
+    /// Os apps de que alguma janela já pode ter saído do Mac, desde que este simulador abriu.
+    private var sairam: Set<AppDoMac> = []
+    /// O modelo já decidiu, e a ponte só confere a janela antes de mostrar o passo.
+    private var jaDecidiu = false
     /// O que a pessoa aceitou e ainda não valeu. Um envio, uma parada, uma falha e um comando novo o apagam.
     private struct Aceite {
         /// A prévia que teve o sim, até a janela dela ir ao modelo.
@@ -137,7 +143,7 @@ public final class Simulador {
     public func comecar(_ comando: String, em app: AppDoMac) {
         trabalho?.cancel()
         if app != self.app { soltar() }
-        (feitos, recente, aviso, medido) = ([], nil, nil, Relatorio())
+        (feitos, recente, jaDecidiu, aviso, medido) = ([], nil, false, nil, Relatorio())
         (self.app, tarefa, aceite, comeco, vezDaPessoa) = (app, nil, Aceite(), .now, nil)
         do {
             switch try reconhecerFalaAAssistente(falaFinal: comando, appAtivo: app.nome) {
@@ -200,12 +206,10 @@ public final class Simulador {
         trabalho?.cancel()
         switch estado {
         case .atalho, .comandoSimples, .semConfirmacao, .parou, .appBloqueado, .naoEnviou, .nadaVai: break
-        case .previa(let vista): acabar(.parou, .naoEnviou(vista.app, jaFoi: jaFoi))
+        case .previa(let vista): acabar(.parou, .naoEnviou(vista.app, jaFoi: !sairam.isEmpty))
         default: acabar(.parou, .parou(motivo: nil))
         }
     }
-
-    private var jaFoi: Bool { !relatorio.chamadas.isEmpty }
 
     private func seguir() {
         fecharAVez()
@@ -259,22 +263,29 @@ public final class Simulador {
                 let conteudo = try await tarefa.previa(tela: montada.tela)
                 try Task.checkCancellation()
                 // Sem o pedido, a ponte recusou a tela inteira.
-                guard !conteudo.pedido.isEmpty else { return acabar(.parou, .nadaVai(motivo: conteudo.aviso ?? "", jaFoi: jaFoi)) }
+                guard !conteudo.pedido.isEmpty else { return acabar(.parou, .nadaVai(motivo: conteudo.aviso ?? "", jaFoi: !sairam.isEmpty)) }
                 let vista = aceite.previa.flatMap { $0.app == app ? $0.conteudo : nil }
                 guard vista == conteudo else {
                     if aceite.previa != nil { aceite.trocas += 1 }
                     // Como na ponte, que também para na terceira.
                     guard aceite.trocas < 3 else { return acabar(.parou, .parou(motivo: Self.naoParaDeMudar)) }
-                    return passarAVez(.previa(PreviaDoEnvio(app: app, conteudo: conteudo, feitos: feitos + [recente].compactMap { $0 }, anterior: vista)))
+                    return passarAVez(
+                        .previa(
+                            PreviaDoEnvio(
+                                app: app, conteudo: conteudo, feitos: feitos + [recente].compactMap { $0 },
+                                jaFoi: sairam.contains { $0.eOMesmo(que: app) }, anterior: vista)))
                 }
             }
             // Depois de um passo em outro app, a ponte ainda pode esperar por este antes de enviar.
-            if estado == .lendo { estado = pelaPrevia && recente == nil ? .enviou(app) : .pensando }
-            // Vai esta leitura, sem outra no meio.
-            let chamadas = relatorio.chamadas.count
+            if estado == .lendo { estado = pelaPrevia && recente == nil && !jaDecidiu ? .enviou(app) : .pensando }
+            // Vai esta leitura, sem outra no meio. Se o pedido falha ou para, ela já pode ter saído.
+            let (chamadas, antesDesta) = (relatorio.chamadas.count, sairam)
+            sairam.insert(app)
             let andamento = try await tarefa.proximo(tela: montada.tela, sim: aceite.sim)
-            // Enquanto a ponte só espera o app reagir, nada foi, e a leitura seguinte também é conferida.
-            if pelaPrevia, relatorio.chamadas.count > chamadas {
+            if relatorio.chamadas.count == chamadas {
+                // Enquanto a ponte só espera o app reagir, nada foi, e a leitura seguinte também é conferida.
+                sairam = antesDesta
+            } else if pelaPrevia {
                 aceitos.append(app)
                 aceite = Aceite()
             }
@@ -290,8 +301,9 @@ public final class Simulador {
                 }
                 try tarefa.identificar(citado: citado, app: app)
             }
+            jaDecidiu = false
             switch andamento.agora {
-            case .olharDeNovo: continue
+            case .olharDeNovo: jaDecidiu = true
             case .esperar:
                 estado = .esperandoOApp
                 let antes = ContinuousClock.now
