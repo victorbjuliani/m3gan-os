@@ -74,8 +74,8 @@
                     start: copia.contents().assumingMemoryBound(to: UInt8.self), count: tamanho))
         }
 
-        /// A grade de 16 por 16 de `FormaDoPrototipo`: em cada célula, a média do alfa e a média
-        /// da cor, arredondadas.
+        /// A grade de 16 por 16 de `FormaDoPrototipo`: em cada célula, a média do alfa e a de cada
+        /// canal de cor, na ordem vermelho, verde e azul, arredondadas.
         var assinatura: [UInt8] {
             let grade = 16
             var saida: [UInt8] = []
@@ -83,18 +83,18 @@
                 let linhas = (linha * altura / grade)..<((linha + 1) * altura / grade)
                 for coluna in 0..<grade {
                     let colunas = (coluna * largura / grade)..<((coluna + 1) * largura / grade)
-                    var alfa = 0
-                    var cor = 0
+                    // Na ordem dos bytes do desenho: azul, verde, vermelho e alfa.
+                    var somas = [0, 0, 0, 0]
                     for y in linhas {
                         for x in colunas {
                             let i = (y * largura + x) * 4
-                            cor += Int(bytes[i]) + Int(bytes[i + 1]) + Int(bytes[i + 2])
-                            alfa += Int(bytes[i + 3])
+                            for canal in 0..<4 { somas[canal] += Int(bytes[i + canal]) }
                         }
                     }
                     let pixels = linhas.count * colunas.count
-                    saida.append(UInt8((alfa + pixels / 2) / pixels))
-                    saida.append(UInt8((cor + pixels * 3 / 2) / (pixels * 3)))
+                    for canal in [3, 2, 1, 0] {
+                        saida.append(UInt8((somas[canal] + pixels / 2) / pixels))
+                    }
                 }
             }
             return saida
@@ -120,17 +120,21 @@
         static let folga = 4
 
         /// Um rosto de frente, de olhos abertos e boca fechada, com o que o teste quer mexer. Os
-        /// números do material ficam em zero, porque o material liso não os usa.
+        /// números do material são os de uma `Pose` em que ninguém mexeu, com a luz dos olhos na
+        /// cor de osso. `outros` troca qualquer número, o do material inclusive.
         static func numeros(
             _ largura: Int, _ altura: Int, lid: [Float] = [1, 1], smile: Float = 0, jaw: Float = 0,
-            mouth: Float = 0
+            mouth: Float = 0, _ outros: [NumeroDoRosto: Float] = [:]
         ) -> [Float] {
             var numeros = [Float](repeating: 0, count: NumeroDoRosto.allCases.count)
             let valores: [(NumeroDoRosto, Float)] = [
                 (.resX, Float(largura)), (.resY, Float(altura)), (.lidE, lid[0]), (.lidD, lid[1]),
-                (.smile, smile), (.jaw, jaw), (.mouth, mouth),
+                (.smile, smile), (.jaw, jaw), (.mouth, mouth), (.pupil, 0.2), (.glow, 0.8),
+                (.level, 0.1), (.eyeB, 1), (.dark, 0.95), (.crack, 0.7), (.halo, 0.45),
+                (.tintR, 0.80), (.tintG, 0.92), (.tintB, 0.86),
             ]
             for (numero, valor) in valores { numeros[numero.rawValue] = valor }
+            for (numero, valor) in outros { numeros[numero.rawValue] = valor }
             return numeros
         }
 
@@ -149,15 +153,15 @@
             try #require(certa.count == saiu.count, "\(nome): \(certa.count) e \(saiu.count)")
             let diferencas = zip(certa, saiu).map { abs(Int($0) - Int($1)) }
             let maior = diferencas.max() ?? 0
-            print("Forma de \(nome): maior diferença para o protótipo \(maior), folga \(folga)")
+            print("Desenho de \(nome): maior diferença para o protótipo \(maior), folga \(folga)")
             #expect(
                 maior <= folga,
-                "\(nome): célula \((diferencas.firstIndex(of: maior) ?? 0) / 2). Saiu \(hexa(saiu))"
+                "\(nome): célula \((diferencas.firstIndex(of: maior) ?? 0) / 4). Saiu \(hexa(saiu))"
             )
         }
 
         @Test(
-            "Cada estado desenha a forma do protótipo aprovado, na pose parada",
+            "Cada estado desenha o rosto do protótipo aprovado, na pose parada",
             arguments: Expressao.allCases)
         func estado(_ expressao: Expressao) throws {
             let numeros = Pose(expressao, semMovimento: true).numeros(tamanho: SIMD2(256, 256))
@@ -183,7 +187,7 @@
         }
 
         @Test(
-            "De perto, a boca e o olho têm a forma do protótipo: dentes, queixo caído e boca aberta",
+            "De perto, a boca e o olho são os do protótipo: dentes, queixo caído e boca aberta",
             arguments: [
                 DePerto(nome: "frente", janela: "olho"), DePerto(nome: "frente", janela: "boca"),
                 DePerto(nome: "sorriso", janela: "boca", smile: 1),
@@ -225,21 +229,29 @@
             zip(cor, esperada).allSatisfy { abs($0 - $1) <= 12 }
         }
 
-        @Test("De frente, cada parte do rosto fica no lugar e tem a cor lisa dela")
-        func partes() throws {
-            let foto = try Foto(try Pintor(), Self.numeros(256, 256))
-            let mascara = [227, 221, 204, 255]
-            let olho = [86, 86, 90, 255]
-            let cinza = [153, 151, 149, 255]
-            #expect(Self.igual(foto.ponto(0, 0.30), mascara), "testa: \(foto.ponto(0, 0.30))")
-            #expect(Self.igual(foto.ponto(-0.205, 0.027), olho), "\(foto.ponto(-0.205, 0.027))")
-            #expect(Self.igual(foto.ponto(0.205, 0.027), olho), "\(foto.ponto(0.205, 0.027))")
-            #expect(Self.igual(foto.ponto(0, 0.60), cinza), "calota: \(foto.ponto(0, 0.60))")
-            #expect(Self.igual(foto.ponto(-0.49, 0.02), cinza), "\(foto.ponto(-0.49, 0.02))")
-            #expect(Self.igual(foto.ponto(0.49, 0.02), cinza), "\(foto.ponto(0.49, 0.02))")
+        /// A cor de cada parte do rosto de frente no protótipo, com 768 pixels de lado. Os pontos
+        /// ficam onde a cor quase não muda de um pixel para o vizinho.
+        static let pontosDasPartes: [(nome: String, x: Double, y: Double, cor: [Int])] = [
+            ("a porcelana da testa", 0, 0.30, [208, 204, 192, 255]),
+            ("a pupila da esquerda", -0.199, 0.021, [32, 35, 37, 255]),
+            ("a pupila da direita", 0.199, 0.021, [32, 35, 37, 255]),
+            ("o titânio da calota", 0, 0.60, [73, 73, 73, 255]),
+            // A luz principal vem da esquerda da tela: uma orelha fica clara e a outra, na sombra.
+            ("a orelha da esquerda, na luz", -0.501, 0.043, [221, 219, 215, 255]),
+            ("a orelha da direita, na sombra", 0.475, 0.10, [46, 47, 47, 255]),
             // O pescoço é escuro e some aos poucos na borda de baixo.
-            #expect(Self.igual(foto.ponto(0, -0.76), [84, 84, 84, 250]), "\(foto.ponto(0, -0.76))")
-            #expect(Self.igual(foto.ponto(0, -0.80), [64, 64, 64, 220]), "\(foto.ponto(0, -0.80))")
+            ("a borracha do pescoço", 0, -0.71, [11, 12, 12, 255]),
+            ("o pescoço sumindo", 0, -0.80, [20, 21, 21, 220]),
+            ("o pescoço quase sumido", 0, -0.90, [12, 13, 13, 85]),
+        ]
+
+        @Test("De frente, cada parte do rosto fica no lugar e tem a cor do material dela")
+        func partes() throws {
+            let foto = try Foto(try Pintor(), Self.numeros(768, 768))
+            for parte in Self.pontosDasPartes {
+                let cor = foto.ponto(parte.x, parte.y)
+                #expect(Self.igual(cor, parte.cor), "\(parte.nome): saiu \(cor)")
+            }
             // Fora do rosto, o desenho é transparente, para o app de baixo aparecer.
             #expect(foto.ponto(0, 0.97) == [0, 0, 0, 0])
             #expect(foto.ponto(-0.95, 0.95) == [0, 0, 0, 0])
@@ -249,14 +261,15 @@
             "A pálpebra da esquerda da tela obedece ao primeiro número, e a da direita, ao segundo")
         func palpebras() throws {
             let pintor = try Pintor()
-            let mascara = [221, 215, 198, 255]
-            let olho = [86, 86, 90, 255]
-            let esquerdo = try Foto(pintor, Self.numeros(256, 256, lid: [1, 0]))
-            #expect(Self.igual(esquerdo.ponto(-0.205, 0.027), olho))
-            #expect(Self.igual(esquerdo.ponto(0.205, 0.027), mascara))
-            let direito = try Foto(pintor, Self.numeros(256, 256, lid: [0, 1]))
-            #expect(Self.igual(direito.ponto(-0.205, 0.027), mascara))
-            #expect(Self.igual(direito.ponto(0.205, 0.027), olho))
+            // No meio do olho, a pupila com ele aberto e a porcelana da pálpebra com ele fechado.
+            let pupila = [32, 35, 37, 255]
+            let palpebra = [124, 116, 95, 255]
+            let esquerdo = try Foto(pintor, Self.numeros(768, 768, lid: [1, 0]))
+            #expect(Self.igual(esquerdo.ponto(-0.199, 0.021), pupila))
+            #expect(Self.igual(esquerdo.ponto(0.199, 0.021), palpebra))
+            let direito = try Foto(pintor, Self.numeros(768, 768, lid: [0, 1]))
+            #expect(Self.igual(direito.ponto(-0.199, 0.021), palpebra))
+            #expect(Self.igual(direito.ponto(0.199, 0.021), pupila))
         }
 
         /// Uma textura pequena, que ninguém lê, só para o desenho ter onde cair.
