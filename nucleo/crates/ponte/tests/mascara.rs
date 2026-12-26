@@ -135,8 +135,20 @@ async fn o_titulo_nao_vai_se_a_janela_fala_de_segredo() {
         (comum.janela.as_str(), comum.aviso),
         ("Conta margarida", None)
     );
-    let sem_titulo = previa(com("", &[("botão", "", "Fechar")], "")).await;
-    assert_eq!((sem_titulo.janela.as_str(), sem_titulo.aviso), ("", None));
+    // Sem título, não há o que esconder.
+    for vazio in ["", "  "] {
+        let sem_titulo = previa(com(vazio, &[("botão", "", "Mudar senha")], "")).await;
+        assert_eq!((&*sem_titulo.janela, sem_titulo.aviso), (vazio, None));
+    }
+    // No correio, a mensagem pode falar só pelo nome de um botão. O aviso é o dela.
+    let correio = Tela {
+        identidade: Some("com.apple.mail".into()),
+        mensagens: vec![mensagem(&[], "Oi"), mensagem(&[1], "")],
+        ..com("Entrada", &[("botão", "", "Redefinir senha")], "")
+    };
+    let correio = previa(correio).await;
+    assert_eq!((&*correio.janela, &*correio.texto), ("[oculto1]", "Oi"));
+    assert_eq!(correio.aviso.as_deref(), Some(MENSAGEM));
 }
 
 #[tokio::test]
@@ -471,6 +483,8 @@ async fn a_regra_continua_ligada_naquela_janela() {
     assert_eq!(ler(com("Entrar", &[], FLOR)).await, FLOR);
     ler(com_senha).await;
     assert_ne!(ler(com("Entrar", &[], FLOR)).await, FLOR);
+    let de_novo = tarefa.clone().previa(com("Entrar", &[], FLOR)).await;
+    assert_eq!(de_novo.unwrap().janela, "[oculto1]");
     assert_eq!(ler(com("Início", &[], FLOR)).await, FLOR);
     let de = |app: &str, identidade: Option<&str>, janela: &str| Tela {
         app: app.into(),
@@ -749,6 +763,7 @@ async fn texto_acima_do_teto_nao_vai_nem_e_procurado() {
         let previa = previa(tela).await;
         assert_eq!(nomes(&previa)[0], "Salvar");
         assert!(junto(&previa).len() < 200);
+        assert!(previa.janela.starts_with("[oculto"), "{}", previa.janela);
         let aviso = "Esta janela tem texto demais";
         assert!(previa.aviso.unwrap().starts_with(aviso));
     }

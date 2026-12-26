@@ -5,8 +5,8 @@
 //! menus, campos e outros controles. O título não vai. Uma imagem levaria o texto que saiu daqui, e por
 //! isso não pode ir com a regra ligada.
 //!
-//! Continua passando o segredo numa janela que não fala dele, ou que seja o nome de um botão ou
-//! de um link.
+//! Continua passando o segredo numa janela que não fala dele, ou que seja o nome de um botão, de
+//! um link ou de outro controle.
 
 use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasher, RandomState};
@@ -229,8 +229,9 @@ impl Mascara {
             };
         }
         // O título pode ser o assunto da mensagem que fala, ou o nome de um arquivo.
-        let janela = if sem_texto || falam.contains(&true) {
-            escondeu[0] |= falam[0] && !lida.janela.trim().is_empty();
+        let quem_fala = falam.iter().position(|fala| *fala);
+        let janela = if sem_texto || quem_fala.is_some() {
+            escondeu[quem_fala.unwrap_or(0)] |= !lida.janela.trim().is_empty();
             self.tudo(&lida.janela)
         } else {
             self.visivel(&lida.janela, false, &do_campo)
