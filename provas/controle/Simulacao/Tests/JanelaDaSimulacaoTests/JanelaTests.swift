@@ -10,10 +10,6 @@ import Testing
 
 private let outlook = AppDoMac(nome: "Outlook", identidade: "com.microsoft.Outlook")
 private let agenda = AppDoMac(nome: "Agenda", identidade: "com.exemplo.agenda")
-private let telas = [
-    Leitura.Monitor(nome: "principal", lugar: Retangulo(x: 0, y: 0, largura: 1440, altura: 900)),
-    Leitura.Monitor(nome: "monitor 2", lugar: Retangulo(x: 1440, y: -200, largura: 1920, altura: 1080)),
-]
 private func passo(_ motivos: [String] = []) -> ProximoPasso {
     let lugar = Posicao(de: Retangulo(x: 2400, y: 300, largura: 80, altura: 24), em: telas)
     return ProximoPasso(

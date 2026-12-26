@@ -1,5 +1,4 @@
 import Leitura
-import M3ganNucleo
 import Simulacao
 import SwiftUI
 
@@ -62,7 +61,7 @@ struct VistaDoQuadro: View {
             HStack(alignment: .top, spacing: 24) {
                 Dados(dados: quadro.dados)
                 if let posicao = passo.alvo?.posicao {
-                    Mapa(posicao: posicao, monitores: modelo.monitores, legenda: passo.acao.legenda)
+                    Mapa(posicao: posicao, monitores: modelo.monitores, legenda: passo.legendaDoMapa)
                 }
             }
         }
@@ -86,12 +85,6 @@ private struct Dados: View {
                 }
             }
         }
-    }
-}
-
-extension Acao {
-    fileprivate var legenda: String {
-        if case .escrever = self { "Eu escreveria na marca amarela." } else { "Eu clicaria na marca amarela." }
     }
 }
 

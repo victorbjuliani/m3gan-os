@@ -215,6 +215,10 @@ extension AppDoMac {
 }
 
 extension ProximoPasso {
+    public var legendaDoMapa: String {
+        if case .escrever = acao { "Eu escreveria na marca amarela." } else { "Eu clicaria na marca amarela." }
+    }
+
     /// Depois de "Eu iria" ou "Posso". O nome é o do item da janela: o da ação pode ter uma parte
     /// escondida do modelo, e a pessoa precisa saber o que confirma.
     var acaoEmTexto: String {
