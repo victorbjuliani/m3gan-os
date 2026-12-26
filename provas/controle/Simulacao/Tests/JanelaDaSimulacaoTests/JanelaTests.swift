@@ -44,11 +44,14 @@ private actor LeitorInventado: LeitorDaSimulacao {
     private var mudancas = 0
     private var falha = false
     private var incompleta = false
+    private var demora = Duration.zero
 
     func mudar() { mudancas += 1 }
     func falhar(_ sim: Bool) { falha = sim }
     func incompletar() { incompleta = true }
+    func demorar(_ quanto: Duration) { demora = quanto }
     func janela(de app: AppDoMac) async throws -> JanelaLida {
+        try await Task.sleep(for: demora)
         if falha { throw FaltaParaSimular.encerrada }
         let itens: [ItemLido] = [.controle("botão", "Enviar", detalhe: nil, lugar: nil), .texto("Mudança \(mudancas)")]
         return JanelaLida(app: app, titulo: "Rascunho", itens: itens, monitores: telas, incompleta: incompleta)
@@ -264,6 +267,22 @@ struct JanelaTests {
         await outro.fazer(.aceitarEnvio)
         _ = try await parada(outro)
         #expect(outro.aviso?.hasPrefix("Não consegui ler esta janela até o fim") == true)
+    }
+
+    @Test("No teto, a janela mostra o tempo e o custo desta tarefa")
+    func gasto() async throws {
+        let leitor = LeitorInventado()
+        await leitor.demorar(.milliseconds(300))
+        let modelo = novoModelo { _ in try aberta(rolar, leitor: leitor) }
+        await modelo.fazer(.comecar)
+        await modelo.fazer(.aceitarEnvio)
+        _ = try await parada(modelo)
+        modelo.mostrar(.limite, em: telas, envioLiberado: true)
+        let aVista = try noLaco { try textos(modelo) }
+        for dado in modelo.relatorio.gasto {
+            let nome = try #require(aVista.firstIndex(of: dado.nome))
+            #expect(aVista[nome + 1] == dado.valor && dado.valor != "0,0 s")
+        }
     }
 
     @Test("Depois que um passo abre outro app, a janela fala dele")

@@ -31,7 +31,7 @@ extension Relatorio {
         ]
     }
 
-    /// O que a tarefa já usou, para quem decide se continua.
+    /// O total, para quem decide se continua.
     public var gasto: [Quadro.Dado] { etapas.suffix(1).flatMap { [.init(nome: "Tempo", valor: $0.tempo), .init(nome: "Custo", valor: $0.custo)] } }
 
     public var notas: [String] {
@@ -45,7 +45,7 @@ extension Relatorio {
         return Etapa(nome: nome, chamadas: dela.count, tempo: Self.segundos(tempo), custo: Self.dolares(custo))
     }
 
-    private static func segundos(_ quantos: Double) -> String { numero(quantos, casas: 1) + " s" }
+    private static func segundos(_ s: Double) -> String { s < 60 ? numero(s, casas: 1) + " s" : "\(Int(s) / 60) min \(Int(s) % 60) s" }
     private static func dolares(_ quantos: Double) -> String { "US$ " + numero(quantos, casas: 4) }
     private static func numero(_ quanto: Double, casas: Int) -> String {
         String(format: "%.\(casas)f", quanto).replacingOccurrences(of: ".", with: ",")
