@@ -162,6 +162,9 @@ struct DanificadoTests {
     func primeiraVez() async {
         let (janela, guarda) = await Exemplo.janela(Exemplo.registro(respondeu: false))
         #expect(janela.pergunta == .primeiraVez)
+        await guarda.quebra(aoLer: Quebrou())
+        await janela.atualiza()
+        #expect(janela.pergunta == .primeiraVez && janela.tela == .semAcesso)
         await guarda.quebra(
             aoLer: Danificado(
                 pedidos: nil, temTotais: true, pausado: false, respondeu: false,
