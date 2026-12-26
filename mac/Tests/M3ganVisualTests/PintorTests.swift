@@ -23,6 +23,21 @@
         /// Um pedaço da bochecha num rosto com 1536 pixels de altura e 448 de largura. De tão
         /// perto, o craquelado do esmalte aparece.
         static let craquelado = Recorte(x: 304, y: 960, largura: 64, altura: 64)
+        /// A bochecha da esquerda, logo abaixo do olho, num rosto de frente com 256 pixels de
+        /// lado.
+        static let bochechaDoPequeno = Recorte(x: 32, y: 128, largura: 64, altura: 64)
+        /// A bochecha ao lado da boca no estado `travou`, com 768 pixels de lado. Com a cabeça
+        /// torta, uma parte dela fica de costas para a luz principal.
+        static let bochechaDoTravou = Recorte(x: 412, y: 492, largura: 80, altura: 80)
+        /// A calota acima da orelha num rosto de perfil com 768 pixels de lado, do lado que a luz
+        /// principal não alcança.
+        static let calotaDoPerfil = Recorte(x: 216, y: 280, largura: 64, altura: 64)
+        /// A parte de baixo do queixo num rosto visto de baixo, com 384 pixels de lado: o fim das
+        /// duas emendas da peça do queixo.
+        static let queixoDeBaixo = Recorte(x: 160, y: 256, largura: 64, altura: 64)
+        /// A testa e os olhos num rosto visto de cima, com 384 pixels de lado. O olho da direita
+        /// aparece inteiro.
+        static let olhoDeCima = Recorte(x: 156, y: 216, largura: 144, altura: 144)
     }
 
     /// Guarda o que o aviso de término recebeu. A placa avisa de uma thread dela.
@@ -225,18 +240,21 @@
                 FormaDoPrototipo.dePerto[caso.testDescription], caso.testDescription)
         }
 
-        /// Um rosto com números do material mexidos, ou visto de outro lado, e o recorte conferido.
+        /// Um rosto com números do material mexidos, ou visto de outro lado ou de outro tamanho, e
+        /// o recorte conferido.
         struct Material: Sendable, CustomTestStringConvertible {
             let nome: String
             var largura = 768
             var altura = 768
             var recorte: Recorte?
-            let numeros: [NumeroDoRosto: Float]
+            /// A pose parada de um estado, no lugar do rosto de frente. `numeros` vale por cima.
+            var estado: Expressao?
+            var numeros: [NumeroDoRosto: Float] = [:]
             var testDescription: String { nome }
         }
 
         @Test(
-            "O material acompanha os números da pose, e o rosto de costas e de perfil é o do protótipo",
+            "O material é o do protótipo com outros números da pose, de outro lado e de outro tamanho",
             arguments: [
                 // De costas aparece o adesivo da nuca. De perfil, o anel da orelha e o fio da
                 // calota, os dois acesos.
@@ -256,9 +274,31 @@
                 Material(
                     nome: "craquelado", largura: 448, altura: 1536, recorte: .craquelado,
                     numeros: [.crack: 1]),
+                // Com 256 pixels de lado, os cílios e o craquelado não aparecem.
+                Material(
+                    nome: "rostoPequeno", largura: 256, altura: 256, recorte: .bochechaDoPequeno),
+                // Onde a superfície fica de costas para a luz principal, ou quase de lado para
+                // quem olha, a luz não fica negativa: no `travou`, com a cabeça torta, e de perfil.
+                Material(nome: "travouDePerto", recorte: .bochechaDoTravou, estado: .travou),
+                Material(
+                    nome: "perfilDePerto", recorte: .calotaDoPerfil,
+                    numeros: [.rotX: -0.95, .rotY: 0.04, .glow: 0, .seam: 1, .level: 1, .under: 1]),
+                // Visto de baixo, a emenda do queixo acaba na metade da frente da cabeça. Visto de
+                // cima, o olho não reflete a janela, que fica do lado da luz principal.
+                Material(
+                    nome: "deBaixo", largura: 384, altura: 384, recorte: .queixoDeBaixo,
+                    numeros: [.rotY: -0.9]),
+                Material(
+                    nome: "deCima", largura: 384, altura: 384, recorte: .olhoDeCima,
+                    numeros: [.rotY: 0.9]),
             ])
         func material(_ caso: Material) throws {
-            let numeros = Self.numeros(caso.largura, caso.altura, caso.numeros)
+            var numeros = Self.numeros(caso.largura, caso.altura, caso.numeros)
+            if let estado = caso.estado {
+                numeros = Pose(estado, semMovimento: true).numeros(
+                    tamanho: SIMD2(Float(caso.largura), Float(caso.altura)))
+                for (numero, valor) in caso.numeros { numeros[numero.rawValue] = valor }
+            }
             try Self.confere(
                 try Foto(try Pintor(), numeros, recorte: caso.recorte),
                 FormaDoPrototipo.material[caso.nome], caso.nome)
