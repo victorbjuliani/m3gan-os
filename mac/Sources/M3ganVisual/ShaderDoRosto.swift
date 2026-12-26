@@ -340,21 +340,20 @@ enum ShaderDoRosto {
             cor = mistura(cor, float3(0.082, 0.030, 0.027), 0.94 * labio);
             // A linha preta da pálpebra de cima, o vinco acima dela e os cílios de baixo.
             float aberto = p.x < 0.0 ? n.lidE : n.lidD;
-            float op = vao(e.xy, aberto), deFrente = step(0.0, e.z);
+            float op = vao(e.xy, aberto);
             float hh = 1.0 - pow(min(abs(e.x) / (e.x > 0.0 ? 0.172 : 0.152), 1.0), 2.3);
             float emCima = suave(
                 -0.006, 0.004, e.y - e.x * 0.13 - 0.5 * (mix(-0.056, 0.108, aberto) - 0.066) * hh);
             cor = mistura(
                 cor, float3(0.030, 0.030, 0.028),
-                deFrente * emCima * suave(0.017, 0.009, op) * step(-0.03, op));
+                emCima * suave(0.017, 0.009, op) * step(-0.03, op));
             cor = mistura(
                 cor, float3(0.22, 0.20, 0.16),
-                0.40 * deFrente * suave(0.007, 0.001, abs(op - 0.036)) * suave(0.02, 0.06, e.y)
+                0.40 * suave(0.007, 0.001, abs(op - 0.036)) * suave(0.02, 0.06, e.y)
                     * suave(0.17, 0.11, abs(e.x)));
             float cilios = suave(0.30, 0.10, serra(e.x * 31.0 - op * 7.0)) * suave(0.006, 0.012, op)
                 * suave(0.046, 0.020, op) * suave(-0.06, 0.02, e.x) * suave(0.165, 0.12, e.x);
-            cor = mistura(
-                cor, float3(0.07, 0.06, 0.05), 0.58 * deFrente * (1.0 - emCima) * cilios * dePerto);
+            cor = mistura(cor, float3(0.07, 0.06, 0.05), 0.58 * (1.0 - emCima) * cilios * dePerto);
             // As sobrancelhas, que sobem e descem com `brow`.
             float bx = (s.x - 0.225) / 0.155;
             float by = 0.252 + 0.026 * (1.0 - bx * bx) + 0.012 * bx - n.brow * (0.030 - 0.030 * bx);
@@ -366,10 +365,7 @@ enum ShaderDoRosto {
             float emenda = suave(0.0042, 0.0016, abs(s.x - (0.128 + 0.05 * suave(-0.36, -0.70, pc.y))))
                 * step(pc.y, -0.345) * step(0.0, s.z);
             float tempora = 0.455 - 0.12 * pow(max(s.y - 0.20, 0.0) / 0.5, 2.0);
-            emenda = max(
-                emenda,
-                suave(0.0045, 0.0016, abs(s.x - tempora)) * step(0.20, s.y) * step(s.y, 0.72)
-                    * step(0.0, s.z));
+            emenda = max(emenda, suave(0.0045, 0.0016, abs(s.x - tempora)) * step(0.20, s.y));
             cor *= 1.0 - 0.76 * emenda;
             // O escuro em volta dos olhos.
             float olheira = suave(0.25, 0.07, length((s.xy - float2(0.232, 0.045)) * float2(1.0, 1.22)));
@@ -385,15 +381,12 @@ enum ShaderDoRosto {
                 min(trecho(p.xy, float2(-0.245, -0.075), c), trecho(p.xy, c, float2(-0.262, -0.262))));
             ramo2 = min(ramo2, trecho(p.xy, c, float2(-0.375, -0.215)));
             float a1 = suave(0.15, 0.45, n.crack), a2 = suave(0.55, 0.95, n.crack);
-            float naFrente = step(0.0, p.z);
-            float risco = max(suave(0.0050, 0.0016, ramo1) * a1, suave(0.0050, 0.0016, ramo2) * a2)
-                * naFrente;
-            float sujo = max(suave(0.020, 0.004, ramo1) * a1, suave(0.020, 0.004, ramo2) * a2)
-                * naFrente;
+            float risco = max(suave(0.0050, 0.0016, ramo1) * a1, suave(0.0050, 0.0016, ramo2) * a2);
+            float sujo = max(suave(0.020, 0.004, ramo1) * a1, suave(0.020, 0.004, ramo2) * a2);
             cor *= (1.0 - 0.88 * risco) * (1.0 - 0.16 * sujo);
             emenda = max(emenda, risco * 0.8);
             // A borda do caco mostra a massa branca, sem esmalte.
-            float caco = suave(-0.020, -0.004, quebra(p)) * naFrente;
+            float caco = suave(-0.020, -0.004, quebra(p));
             cor = mistura(
                 cor, float3(0.80, 0.785, 0.74) * (0.93 + 0.07 * ruido(p.x * 140.0 + p.y * 90.0)), caco);
             float esmalte = (1.0 - caco) * mix(1.0, 1.5, labio);
@@ -537,7 +530,7 @@ enum ShaderDoRosto {
                         + estudio(t.reflexo, 0.2, luz, n) * 0.03,
                     suave(1.01, 0.98, length(m)));
             }
-            if (p.z > 0.0 && p.y > 0.1) {
+            if (p.z > 0.0) {
                 // O fio de luz na borda da calota, junto da testa, que acende com `seam`.
                 cor += tinta * suave(0.007, 0.002, abs(p.y - (0.500 - 0.62 * p.x * p.x) - 0.030))
                     * (0.10 + 1.9 * n.seam);
