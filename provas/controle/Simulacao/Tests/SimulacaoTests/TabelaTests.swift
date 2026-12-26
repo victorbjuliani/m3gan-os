@@ -127,8 +127,12 @@ struct TabelaTests {
         ]
         for (apertar, valemEm) in botoes where !valemEm.contains(lugar) {
             let antes = simulador.estado
+            // Começar outra leitura avisa a tela, mesmo quando o estado fica igual.
+            var avisos = 0
+            simulador.aoMudar = { _ in avisos += 1 }
             apertar()
-            #expect(simulador.estado == antes)
+            simulador.aoMudar = nil
+            #expect(simulador.estado == antes && avisos == 0)
         }
     }
 
@@ -147,6 +151,7 @@ struct TabelaTests {
         await cena.mac.prender(false)
         try await Task.sleep(for: .milliseconds(60))
         #expect(cena.simulador.estado == depois)
+        while try cena.provedor.abertos() > 0 { try await Task.sleep(for: .milliseconds(1)) }
     }
 
     /// O que a pessoa pode fazer quando já deu um sim que ainda não enviou.
@@ -233,6 +238,18 @@ struct TabelaTests {
         cena.simulador.aceitarEnvio()
         #expect(try await cena.parada() == naoParaDeMudar)
         #expect(cena.simulador.relatorio.chamadas.isEmpty)
+    }
+
+    @Test("Outro app na frente depois do sim falha, sem enviar, e o sim não fica")
+    func outroAppNaFrente() async throws {
+        let (cena, _) = try await chegar(.previa)
+        await cena.mac.trocarAFrente(agenda)
+        cena.simulador.aceitarEnvio()
+        guard case .falhou = try await cena.parada() else { throw Inesperado(cena.simulador.estado) }
+        #expect(cena.simulador.relatorio.chamadas.isEmpty)
+        await cena.mac.trocarAFrente(correio)
+        cena.simulador.tentarDeNovo()
+        #expect(try await cena.previa().anterior == nil)
     }
 
     @Test("Não enviar zera a conta das mudanças")

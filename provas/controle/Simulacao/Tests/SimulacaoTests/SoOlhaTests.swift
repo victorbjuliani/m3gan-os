@@ -79,7 +79,7 @@ struct SoOlhaTests {
         arguments: [
             "try Process.run(u, [])",
             "NSWorkspace.shared.launchApplication(citado)", "kill(1, SIGTERM)", "killpg(1, SIGTERM)", "TISSelectInputSource(fonte)",
-            "TISEnableInputSource(fonte)", "AcessibilidadeDoMac().mudar(pid, ligada: true)", "NSWorkspace.shared.hideOtherApplications()",
+            "TISEnableInputSource(fonte)", "AcessibilidadeDoMac().mudar(pid, ligada: true)", "mudar (pid, ligada: true)", "NSWorkspace.shared.hideOtherApplications()",
             "AESendMessage(&a, nil, b, c)", "NSApp.sendEvent(evento)", #"NSPerformService("Buscar", nil)"#, "NSPasteboard.general",
             "NSWorkspace.shared.selectFile(a, inFileViewerRootedAtPath: b)", "NSWorkspace.shared.activateFileViewerSelecting([url])",
             "URLSession.shared", "URLRequest(url: u)", "NWConnection(to: a, using: .tcp)", "CFSocketCreate()", "CFStreamCreatePairWithSocket()",
