@@ -60,6 +60,7 @@ struct Botao: View {
     let texto: String
     var principal = false
     var comReturn = false
+    var comEsc = false
     let acao: () -> Void
 
     var body: some View {
@@ -68,7 +69,7 @@ struct Botao: View {
                 acao()
                 return .handled
             }
-            .keyboardShortcut(comReturn ? .defaultAction : nil)
+            .keyboardShortcut(comReturn ? .defaultAction : comEsc ? .cancelAction : nil)
     }
 
     /// Return segurado se repete, e cada repetição faria mais um passo.

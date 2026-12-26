@@ -123,14 +123,13 @@ struct Cena {
 
     init(
         _ decisoes: [String], _ itens: [ItemLido], preparo: Preparo = .responder, bloqueio: Bloqueio = Bloqueio(),
-        envioLiberado: Bool = true, apps: [String: AppDoMac] = [:], limite: Double? = nil
+        apps: [String: AppDoMac] = [:], limite: Double? = nil
     ) throws {
         mac = MacDeMentira(itens, apps: apps)
         provedor = try ProvedorDeProva(preparo: preparo, decisoes: decisoes)
         let cerebro = try provedor.cerebro(configuracao: .deTeste(limite: limite))
         simulador = Simulador(
-            cerebro: cerebro, leitor: mac, teclado: TecladoDeMentira(), bloqueio: bloqueio, envioLiberado: envioLiberado,
-            intervalo: .milliseconds(20), memoriaMB: { 42 })
+            cerebro: cerebro, leitor: mac, teclado: TecladoDeMentira(), bloqueio: bloqueio, intervalo: .milliseconds(20), memoriaMB: { 42 })
     }
 
     /// Começa, e `parada()` aceita a primeira prévia.

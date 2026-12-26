@@ -54,6 +54,8 @@ struct QuadroDaPreviaTests {
         #expect(quadro(conteudo([("opção", "A", nil), ("opção", "B", nil), ("caixa de seleção", "C", nil), ("caixa de seleção", "D", nil)])).tipos == "2 opções, 2 caixas de seleção")
         #expect(quadro(conteudo([("link", "A", nil), ("botão", "B", nil), ("botão", "C", nil), ("link", "D", nil)])).tipos == "2 links, 2 botões")
         #expect(quadro(conteudo(texto: String(repeating: "oi ", count: 1_200))).quantasPalavras == "1.200 palavras de texto")
+        let linhas = [String(repeating: "a", count: 80), "", String(repeating: "b", count: 81), "c"].joined(separator: "\n")
+        #expect(quadro(conteudo(texto: linhas)).linhasDoTexto == 4 && muitos.linhasDoTexto == 0)
     }
 
     @Test("Diz quantos trechos escondeu, uma vez cada, e por quê")
@@ -103,6 +105,7 @@ struct QuadroDaPreviaTests {
         #expect(visto.itens[1].detalhe == [.texto("Marina")] && visto.itens[0].detalhe == nil)
         #expect(visto.itens[2].conteudo == [.texto("sem conteúdo")] && visto.itens[2].detalhe == [.texto("Buscar")])
         #expect(visto.itens[3].detalhe == [.texto("sem rótulo")] && visto.itens[7].papel == [.oculto("3")])
+        #expect(visto.itens.map(\.papelOculto) == Array(repeating: false, count: 7) + [true])
         #expect(visto.tipos == "3 botões, 2 links, 1 campo, 1 lista, 1 de tipo oculto")
         let soNoTipo = quadro(conteudo([("[oculto1]", "Sair", nil), ("botão", "Entrar", nil)]))
         #expect(soNoTipo.itens.map(\.oculto) == [true, false] && soNoTipo.itens(.ocultos, com: "").map(\.numero) == [1])

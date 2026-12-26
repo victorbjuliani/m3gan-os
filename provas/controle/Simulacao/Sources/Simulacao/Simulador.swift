@@ -35,8 +35,6 @@ public struct PreviaDoEnvio: Equatable, Sendable {
 
 public enum Momento: Equatable, Sendable {
     case pronto
-    /// O envio está travado, e nada é lido.
-    case envioTravado(AppDoMac)
     /// Lê a janela para montar a prévia, ou para conferir se ela ainda é a que a pessoa aceitou.
     case lendo
     /// Esta leitura não saiu do Mac. A pessoa precisa aceitar.
@@ -92,10 +90,6 @@ public final class Simulador {
     /// O app da tarefa agora. Muda quando um passo abre outro.
     public private(set) var app = AppDoMac(nome: "", identidade: nil)
 
-    /// Falso até a pessoa poder ver o que sai do Mac (#126). Sem ele, nada é lido nem enviado. Só os
-    /// testes, com resposta gravada, o ligam.
-    public let envioLiberado: Bool
-
     private let cerebro: Cerebro
     private let leitor: any LeitorDaSimulacao
     private let teclado: () -> any Teclado
@@ -129,12 +123,10 @@ public final class Simulador {
     /// O teclado é visto de novo a cada atalho. `memoriaMB` diz o pico de memória do app até agora.
     package init(
         cerebro: Cerebro, leitor: any LeitorDaSimulacao, teclado: @escaping @autoclosure () -> any Teclado,
-        bloqueio: Bloqueio = Bloqueio(), envioLiberado: Bool = false,
-        intervalo: Duration = .milliseconds(300), memoriaMB: @escaping () -> Int
+        bloqueio: Bloqueio = Bloqueio(), intervalo: Duration = .milliseconds(300), memoriaMB: @escaping () -> Int
     ) {
         (self.cerebro, self.leitor, self.teclado) = (cerebro, leitor, teclado)
         (self.bloqueio, self.intervalo, self.memoriaMB) = (bloqueio, intervalo, memoriaMB)
-        self.envioLiberado = envioLiberado
     }
 
     /// `comando` é o que a pessoa escreveu ou escolheu, e nunca um texto lido na tela.
@@ -213,7 +205,6 @@ public final class Simulador {
         fecharAVez()
         aviso = nil
         guard !bloqueio.impede(app) else { return acabar(.falhou, .appBloqueado(app)) }
-        guard envioLiberado else { return passarAVez(.envioTravado(app)) }
         pergunta = nil
         trabalhar { [self] in
             do { try await conduzir() } catch {

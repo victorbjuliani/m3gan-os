@@ -15,7 +15,7 @@ public struct QuadroDaPrevia: Equatable, Sendable {
         public let papel, conteudo: [Trecho]
         /// Num campo ou lista, o rótulo. Nos outros, a linha em que o item está.
         public let detalhe: [Trecho]?
-        public let temRotulo, novo, oculto: Bool
+        public let temRotulo, novo, oculto, papelOculto: Bool
         let tipo, busca: String
     }
 
@@ -46,6 +46,8 @@ public struct QuadroDaPrevia: Equatable, Sendable {
     /// O que mudou desde a prévia que a pessoa aceitou.
     public private(set) var mudancas: [Quadro.Dado]
     public let filtros: [Opcao]
+    /// Quantas linhas o texto tem, para desenhar o tamanho dele.
+    public let linhasDoTexto: Int
     /// Falso se todo o texto ficou escondido, ou se não havia nenhum.
     public let temTexto: Bool
 
@@ -95,6 +97,7 @@ extension QuadroDaPrevia {
             }.count
         }
         temTexto = palavras > 0
+        linhasDoTexto = dela.texto.split(separator: "\n").reduce(0) { $0 + ($1.count + 79) / 80 }
         quantasPalavras =
             palavras == 1 ? "1 palavra de texto" : "\(comMilhar(palavras)) palavras \(temTexto ? "de" : "do") texto"
 
@@ -215,7 +218,8 @@ extension QuadroDaPrevia.Item {
         let todos = [um.papel, um.nome, detalhe].map(QuadroDaPrevia.trechos)
         let temOculto = { (trechos: [QuadroDaPrevia.Trecho]) in trechos.contains { if case .oculto = $0 { true } else { false } } }
         oculto = todos.contains(where: temOculto)
-        tipo = temOculto(papel) ? QuadroDaPrevia.semTipo : um.papel
+        papelOculto = temOculto(papel)
+        tipo = papelOculto ? QuadroDaPrevia.semTipo : um.papel
         busca = [um.papel, um.nome, detalhe].map(QuadroDaPrevia.legivel).joined(separator: " ").lowercased()
     }
 }

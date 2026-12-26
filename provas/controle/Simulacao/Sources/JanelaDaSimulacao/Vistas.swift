@@ -70,7 +70,7 @@ struct VistaDoQuadro: View {
     }
 }
 
-private struct Dados: View {
+struct Dados: View {
     let dados: [Quadro.Dado]
 
     var body: some View {

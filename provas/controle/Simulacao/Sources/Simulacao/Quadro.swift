@@ -49,7 +49,8 @@ public struct Quadro: Equatable, Sendable {
     }
     /// Aparece onde há o que parar.
     public var dicaDoEsc: String? {
-        botoes.contains { $0.acao == .parar || $0.acao == .dizerNao } ? "Esc duas vezes também para." : nil
+        if previa != nil { return QuadroDaPrevia.teclas }
+        return botoes.contains { $0.acao == .parar || $0.acao == .dizerNao } ? "Esc duas vezes também para." : nil
     }
 }
 
@@ -94,13 +95,6 @@ extension Quadro {
         case .nadaVai(let motivo, let jaFoi):
             self.init(
                 status: "Parou", lado: jaFoi ? nil : Self.nadaFoi, titulo: jaFoi ? "Não posso enviar esta janela" : "Não enviei nada desta janela", textos: [motivo], comPassos: true, botoes: [Self.novo])
-        case .envioTravado:
-            self.init(sinal: .vermelho, status: "Falta uma coisa", titulo: "Ainda não envio janelas ao Claude")
-            textos = [
-                "Antes do primeiro envio, preciso mostrar a você o que sai do Mac, e essa parte não está pronta. Até lá, nenhuma janela é lida nem enviada.",
-                "Comandos simples, como voltar uma página, já funcionam.",
-            ]
-            botoes = [Self.voltar]
         case .pensando:
             self.init(sinal: .amarelo, status: "Pensando", comPassos: true, botoes: [Self.parar])
             textos = ["Estou lendo a janela do \(nome) e escolhendo o próximo passo com o Claude."]

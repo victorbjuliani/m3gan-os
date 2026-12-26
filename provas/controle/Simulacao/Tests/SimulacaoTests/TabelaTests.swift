@@ -14,7 +14,7 @@ private let naoParaDeMudar = Momento.parou(motivo: "Parei porque a tela não par
 @MainActor
 struct TabelaTests {
     enum Lugar: String, CaseIterable {
-        case pronto, travado, lendoAPrevia, previa, previaQueMudou, conferindo, noModelo, esperandoOApp, esperandoOSegundoApp
+        case pronto, lendoAPrevia, previa, previaQueMudou, conferindo, noModelo, esperandoOApp, esperandoOSegundoApp
         case passo, confirmar, limite, limiteSemEnvio, atalho, comandoSimples, fim, parou, appBloqueado, falhou, naoEnviou, nadaVai
     }
 
@@ -30,13 +30,13 @@ struct TabelaTests {
             }
         let tela = lugar == .confirmar ? [botao("Enviar")] : lugar == .nadaVai ? [ItemLido.texto("Frase de recuperação")] : itens
         let cena = try Cena(
-            decisoes, tela, preparo: lugar == .noModelo ? .prender : .responder, envioLiberado: lugar != .travado, apps: ["Agenda": agenda])
+            decisoes, tela, preparo: lugar == .noModelo ? .prender : .responder, apps: ["Agenda": agenda])
         let simulador = cena.simulador
         func comecar(_ comando: String = "cuida da mensagem") { simulador.comecar(comando, em: correio) }
         func aceitar() async throws { try await cena.aceitar() }
         switch lugar {
         case .pronto: break
-        case .travado, .fim: comecar()
+        case .fim: comecar()
         case .atalho: simulador.comecar("volta", em: AppDoMac(nome: "Safari", identidade: "com.apple.Safari"))
         case .comandoSimples: comecar("desce")
         case .appBloqueado: simulador.comecar("cuida da mensagem", em: AppDoMac(nome: "Cofre", identidade: "com.bitwarden.desktop"))
@@ -105,7 +105,7 @@ struct TabelaTests {
         let estado = try await chegar(lugar).0.simulador.estado
         let certo =
             switch (lugar, estado) {
-            case (.pronto, .pronto), (.travado, .envioTravado), (.passo, .passo), (.confirmar, .confirmar), (.atalho, .atalho): true
+            case (.pronto, .pronto), (.passo, .passo), (.confirmar, .confirmar), (.atalho, .atalho): true
             case (.lendoAPrevia, .lendo), (.conferindo, .lendo), (.noModelo, .enviou): true
             case (.previa, .previa(let vista)): vista.anterior == nil
             case (.previaQueMudou, .previa(let vista)): vista.anterior != nil

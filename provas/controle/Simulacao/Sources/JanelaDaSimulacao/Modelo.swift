@@ -41,6 +41,9 @@ final class Modelo {
     private var aberta: Aberta?
     private var chaveAberta = ""
     private(set) var abrindo = false
+    /// No primeiro segundo de cada prévia: um clique dado para o que havia ali antes não envia.
+    private(set) var segurandoOEnvio = false
+    private var soltura: Task<Void, Never>?
     private let abrir: Abrir
     private let abertos: @MainActor () -> [AppDoMac]
 
@@ -83,7 +86,7 @@ final class Modelo {
         let simulador = aberta?.simulador
         switch acao {
         case .comecar: await comecar()
-        case .aceitarEnvio: simulador?.aceitarEnvio()
+        case .aceitarEnvio: if !segurandoOEnvio { simulador?.aceitarEnvio() }
         case .fizOPasso: simulador?.fiz()
         case .dizerSim:
             disseSim = quadro?.passo
@@ -129,6 +132,13 @@ final class Modelo {
         appEmUso = app
         self.monitores = monitores
         quadro = Quadro(momento, app: app, disseSim: disseSim, disseNao: disseNao)
+        guard quadro?.previa != nil else { return }
+        segurandoOEnvio = true
+        soltura?.cancel()
+        soltura = Task {
+            // Cancelada, outra prévia já conta o segundo dela.
+            if (try? await Task.sleep(for: .seconds(1))) != nil { segurandoOEnvio = false }
+        }
     }
 
     func salvarRelatorio(em lugar: URL) {
