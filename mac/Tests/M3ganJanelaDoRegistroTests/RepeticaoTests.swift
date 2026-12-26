@@ -112,11 +112,12 @@
             return tela
         }
 
-        /// O que muda quando um botão faz efeito.
+        /// O que muda quando um botão faz efeito. "Tentar de novo" pode só ler outra vez.
         private func estado(_ tela: JanelaAberta) async -> String {
             let registro = tela.registro
             return "\(registro.tela) \(String(describing: registro.pergunta)) \(registro.busca) "
-                + "\(String(describing: registro.aberto)) \(await tela.guarda.feitos)"
+                + "\(String(describing: registro.aberto)) \(await tela.guarda.feitos) "
+                + "\(await tela.guarda.leituras)"
         }
 
         /// O gesto uma vez no botão, e mais três onde ele deixou a pessoa.
