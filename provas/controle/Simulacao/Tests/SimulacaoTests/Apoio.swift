@@ -31,7 +31,7 @@ actor MacDeMentira: LeitorDaSimulacao {
     /// Uma leitura do macOS termina mesmo depois de cancelada.
     private var surdo = false
     private var perguntaPresa = false
-    private var falha = false
+    private var falha: (any Error)?
     private var incompleta = false
     private var solturaPresa = false
     private(set) var solturas = 0
@@ -53,7 +53,7 @@ actor MacDeMentira: LeitorDaSimulacao {
     func mostrar(antes: [[ItemLido]]) { self.antes = antes }
     func prender(_ sim: Bool, surdo: Bool = false) { (preso, self.surdo) = (sim, surdo) }
     func prenderPergunta(_ sim: Bool) { perguntaPresa = sim }
-    func falhar(_ sim: Bool) { falha = sim }
+    func falhar(_ sim: Bool, com erro: any Error = SemJanela()) { falha = sim ? erro : nil }
     func incompletar(_ sim: Bool) { incompleta = sim }
     func prenderSoltura(_ sim: Bool) { solturaPresa = sim }
     func trocarAFrente(_ app: AppDoMac) { naFrente = app }
@@ -63,7 +63,7 @@ actor MacDeMentira: LeitorDaSimulacao {
         while preso {
             if surdo { await Task.yield() } else { try await Task.sleep(for: .milliseconds(1)) }
         }
-        if falha { throw SemJanela() }
+        if let falha { throw falha }
         let agora = antes.isEmpty ? itens : antes.removeFirst()
         return JanelaLida(
             app: naFrente ?? app, titulo: "Entrada", itens: agora, monitores: [principal],
@@ -113,13 +113,13 @@ struct Cena {
 
     init(
         _ decisoes: [String], _ itens: [ItemLido], preparo: Preparo = .responder, bloqueio: Bloqueio = Bloqueio(),
-        apps: [String: AppDoMac] = [:], limite: Double? = nil
+        envioLiberado: Bool = true, apps: [String: AppDoMac] = [:], limite: Double? = nil
     ) throws {
         mac = MacDeMentira(itens, apps: apps)
         provedor = try ProvedorDeProva(preparo: preparo, decisoes: decisoes)
         let cerebro = try provedor.cerebro(configuracao: .deTeste(limite: limite))
         simulador = Simulador(
-            cerebro: cerebro, leitor: mac, teclado: TecladoDeMentira(), bloqueio: bloqueio,
+            cerebro: cerebro, leitor: mac, teclado: TecladoDeMentira(), bloqueio: bloqueio, envioLiberado: envioLiberado,
             intervalo: .milliseconds(20), memoriaMB: { 42 })
     }
 
