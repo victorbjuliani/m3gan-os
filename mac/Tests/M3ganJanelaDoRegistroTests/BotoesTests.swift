@@ -356,7 +356,7 @@
             for texto in [
                 "Registro ligado", "8 pedidos guardados", "Buscar nos pedidos",
                 "Guardar cada pedido por", "Hoje, quinta-feira, 24 de dezembro", "Aberto",
-                "Fechado", "Nenhum e-mail, página ou documento.", "Depois do prazo",
+                "Fechado", "Nenhum texto de janela foi ao modelo de IA.", "Depois do prazo",
                 "Set. de 2026", "Custo: US$ 0,21 ou mais", "Pedidos: 41", "O registro fica só neste Mac.",
             ] {
                 #expect(tela.textos.contains(texto), "\(texto)")
