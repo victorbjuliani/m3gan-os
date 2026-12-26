@@ -95,7 +95,7 @@
         // diferentes, como em outra placa de vídeo: deslocado um quarto ou meio pixel, ou com
         // outro passo do raio.
 
-        /// Quanto a parede de cada narina fica acima do vão. Medido: 95 e 91. Com contas
+        /// Quanto a parede de cada narina fica acima do vão. Medido: 96 e 91. Com contas
         /// diferentes cai até 77. Com uma narina só: 63.
         static let contrasteDasNarinas = 70
         /// Quanto a cor cai ao entrar no sulco. Medido: 68. Com contas diferentes: 67. Sem o
@@ -104,7 +104,7 @@
         /// O destaque do traço de cada friso. Medido: 68 e 65. Deslocado um quarto de pixel, o da
         /// esquerda cai a 24. Com o friso pela metade, o da esquerda dá 2.
         static let destaqueDoFriso = 13
-        /// O destaque do traço do anel. Medido: 97. Deslocado meio pixel: 70. Sem os anéis: 3.
+        /// O destaque do traço do anel. Medido: 96. Deslocado meio pixel: 70. Sem os anéis: 3.
         static let destaqueDoAnel = 36
         /// Quanto um friso ou um anel pode fugir da posição 8. Medido: nada. Deslocado meio
         /// pixel, foge 1. Com os anéis mais espaçados, o anel foge 3. Fora do lugar, o friso foge
