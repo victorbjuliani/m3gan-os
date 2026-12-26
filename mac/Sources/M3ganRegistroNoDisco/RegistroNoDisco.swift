@@ -17,6 +17,8 @@ public final class RegistroNoDisco: GuardaDoRegistro {
     private var aberto: Ponte.Registro?
     private var abrindo: Task<Ponte.Registro, any Error>?
     private var fechado = false
+    /// Quando a leitura falha, a janela diz que nada é guardado até ela dar certo.
+    private var ilegivel = false
 
     /// `pasta` é a pasta de dados do app e já existe. `nomeDoApp` diz como o Mac chama o app com este
     /// identificador, ou `nil` se ele não estiver instalado.
@@ -32,7 +34,7 @@ public final class RegistroNoDisco: GuardaDoRegistro {
     /// Chame na hora em que a pessoa faz o pedido, e passe o que voltar à tarefa ou ao comando. Não
     /// espera o disco: se o arquivo não estiver aberto, volta `nil`, e o pedido segue sem registro.
     public func anota(_ meio: Meio, quando: Date = Date()) -> Anotacao? {
-        try? aberto?.anotar(meio: meio, quando: quando)
+        ilegivel ? nil : try? aberto?.anotar(meio: meio, quando: quando)
     }
 
     /// Chame antes de o app sair, depois de cancelar as tarefas. O registro já fecha aqui, e a tarefa
@@ -82,7 +84,13 @@ public final class RegistroNoDisco: GuardaDoRegistro {
     }
 
     public func ler() async throws -> M3ganRegistro.Registro {
-        let lido = try await abre().ler()
+        let registro = try await abre()
+        let lido: Leitura
+        do { lido = try await registro.ler() } catch {
+            ilegivel = true
+            throw error
+        }
+        ilegivel = false
         // Procurar um app instalado pode demorar, e muitos pedidos são do mesmo.
         let nomeDoApp = nomeDoApp
         let ids = Set(lido.interacoes.flatMap(\.dados.apps))

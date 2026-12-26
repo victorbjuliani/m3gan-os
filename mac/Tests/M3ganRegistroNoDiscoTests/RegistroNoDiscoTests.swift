@@ -203,6 +203,49 @@ struct RegistroNoDiscoTests {
         }
     }
 
+    @Test("O pedido feito enquanto a janela lê também é anotado")
+    func pedidoDuranteALeitura() async throws {
+        try await naPasta { pasta in
+            let registro = registro(pasta)
+            try await registro.responder(guardar: true)
+            for numero in 1...50 {
+                let leitura = Task { try await registro.ler() }
+                await Task.yield()
+                try pede(registro, "pedido \(numero)")
+                _ = try await leitura.value
+            }
+            #expect(try await registro.ler().pedidos.count == 50)
+        }
+    }
+
+    @Test("Se a lista não se lê, a janela diz que nada é guardado, e é verdade")
+    func listaIlegivel() async throws {
+        try await naPasta { pasta in
+            let antes = registro(pasta)
+            try await antes.responder(guardar: true)
+            for numero in 1...4 { try pede(antes, "pedido \(numero)") }
+            await antes.fecha().value
+            // A tabela dos pedidos está na segunda página. Aqui a página perde a conta das linhas.
+            let lugar = URL(fileURLWithPath: pasta).appendingPathComponent("interacoes.sqlite3")
+            var arquivo = try Data(contentsOf: lugar)
+            #expect(arquivo[4096 + 4] == 4)
+            arquivo[4096 + 4] = 5
+            try arquivo.write(to: lugar)
+
+            let registro = registro(pasta)
+            let janela = JanelaDoRegistro(guarda: registro)
+            await registro.inicia()
+            #expect(registro.anota(.voz) != nil)
+            await janela.atualiza()
+            #expect(janela.tela == .semAcesso)
+            #expect(registro.anota(.voz) == nil)
+            // O arquivo volta a dar para ler. A linha a mais tem o número 0.
+            try await registro.apagarTudo(vistos: [0, 1, 2, 3, 4])
+            await janela.atualiza()
+            #expect(janela.tela == .aberta && registro.anota(.voz) != nil)
+        }
+    }
+
     @Test("Duas leituras ao mesmo tempo abrem o arquivo uma vez só")
     func juntas() async throws {
         try await naPasta { pasta in
