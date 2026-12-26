@@ -86,14 +86,14 @@ extension Quadro {
                 "Ler a janela", "Mostrar a prévia e receber o seu sim", "Decidir o próximo passo com o Claude", "Checar o risco",
             ]
         case .naoEnviou(let outro, let jaFoi):
-            self.init(status: "Cancelado", lado: jaFoi ? nil : Self.nadaFoi, titulo: jaFoi ? "Não enviei esta janela" : "Não enviei nada", comPassos: true)
+            self.init(status: "Cancelado", lado: jaFoi ? nil : Self.nadaFoi, titulo: jaFoi ? "Fechei a prévia sem enviar" : "Não enviei nada", comPassos: true)
             textos = [
                 "A prévia foi fechada, e nada dela ficou gravado no Mac. O \(outro.nome) continua sem o seu sim: se você tentar de novo, mostro outra prévia antes de enviar."
             ]
             botoes = [Botao(texto: "Tentar de novo", acao: .tentarDeNovo), Self.novo]
         case .nadaVai(let motivo, let jaFoi):
             self.init(
-                status: "Parou", lado: jaFoi ? nil : Self.nadaFoi, titulo: "Não enviei nada desta janela", textos: [motivo], comPassos: true, botoes: [Self.novo])
+                status: "Parou", lado: jaFoi ? nil : Self.nadaFoi, titulo: jaFoi ? "Não posso enviar esta janela" : "Não enviei nada desta janela", textos: [motivo], comPassos: true, botoes: [Self.novo])
         case .envioTravado:
             self.init(sinal: .vermelho, status: "Falta uma coisa", titulo: "Ainda não envio janelas ao Claude")
             textos = [

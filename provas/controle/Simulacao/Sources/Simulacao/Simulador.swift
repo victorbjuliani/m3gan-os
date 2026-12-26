@@ -107,8 +107,6 @@ public final class Simulador {
     private var aceitos: [AppDoMac] = []
     /// Os apps de que alguma janela já pode ter saído do Mac, desde que este simulador abriu.
     private var sairam: Set<AppDoMac> = []
-    /// O modelo já decidiu, e a ponte só confere a janela antes de mostrar o passo.
-    private var jaDecidiu = false
     /// O que a pessoa aceitou e ainda não valeu. Um envio, uma parada, uma falha e um comando novo o apagam.
     private struct Aceite {
         /// A prévia que teve o sim, até a janela dela ir ao modelo.
@@ -143,7 +141,7 @@ public final class Simulador {
     public func comecar(_ comando: String, em app: AppDoMac) {
         trabalho?.cancel()
         if app != self.app { soltar() }
-        (feitos, recente, jaDecidiu, aviso, medido) = ([], nil, false, nil, Relatorio())
+        (feitos, recente, aviso, medido) = ([], nil, nil, Relatorio())
         (self.app, tarefa, aceite, comeco, vezDaPessoa) = (app, nil, Aceite(), .now, nil)
         do {
             switch try reconhecerFalaAAssistente(falaFinal: comando, appAtivo: app.nome) {
@@ -276,8 +274,9 @@ public final class Simulador {
                                 jaFoi: sairam.contains { $0.eOMesmo(que: app) }, anterior: vista)))
                 }
             }
-            // Depois de um passo em outro app, a ponte ainda pode esperar por este antes de enviar.
-            if estado == .lendo { estado = pelaPrevia && recente == nil && !jaDecidiu ? .enviou(app) : .pensando }
+            // Só na primeira chamada da tarefa é certo que a ponte vai ao modelo. Depois, ela pode esperar o
+            // app, usar uma decisão já tomada ou perguntar se continua.
+            if estado == .lendo { estado = pelaPrevia && relatorio.chamadas.isEmpty ? .enviou(app) : .pensando }
             // Vai esta leitura, sem outra no meio. Se o pedido falha ou para, ela já pode ter saído.
             let (chamadas, antesDesta) = (relatorio.chamadas.count, sairam)
             sairam.insert(app)
@@ -301,9 +300,8 @@ public final class Simulador {
                 }
                 try tarefa.identificar(citado: citado, app: app)
             }
-            jaDecidiu = false
             switch andamento.agora {
-            case .olharDeNovo: jaDecidiu = true
+            case .olharDeNovo: continue
             case .esperar:
                 estado = .esperandoOApp
                 let antes = ContinuousClock.now

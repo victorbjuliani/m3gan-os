@@ -196,10 +196,11 @@ struct QuadroTests {
         #expect(nada?.botoes.map(\.acao) == [.novoComando])
         let cancelada = Quadro(.naoEnviou(agenda, jaFoi: false), app: outlook)
         #expect(cancelada?.titulo == "Não enviei nada" && cancelada?.textos[0].contains("O Agenda continua sem o seu sim") == true)
-        // Se a janela de outro app já foi nesta tarefa, não diz que nada saiu.
+        // Se alguma janela já pode ter saído, não diz que nada foi, nem que esta não foi: pode ser a mesma.
         let segunda = Quadro(.naoEnviou(agenda, jaFoi: true), app: outlook)
-        #expect(segunda?.titulo == "Não enviei esta janela" && segunda?.lado == nil && segunda?.textos == cancelada?.textos)
-        #expect(Quadro(.nadaVai(motivo: "Parei.", jaFoi: true), app: outlook)?.lado == nil)
+        #expect(segunda?.titulo == "Fechei a prévia sem enviar" && segunda?.lado == nil && segunda?.textos == cancelada?.textos)
+        let naoPode = Quadro(.nadaVai(motivo: "Parei.", jaFoi: true), app: outlook)
+        #expect(naoPode?.lado == nil && naoPode?.titulo == "Não posso enviar esta janela")
         #expect(cancelada?.botoes.map(\.acao) == [.tentarDeNovo, .novoComando])
         let quadro = Quadro(.envioTravado(outlook), app: outlook)
         #expect(quadro?.titulo == "Ainda não envio janelas ao Claude" && quadro?.botoes.map(\.acao) == [.novoComando])
