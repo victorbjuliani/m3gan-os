@@ -551,7 +551,9 @@ enum ShaderDoRosto {
             for (int i = 0; i < 2; i++) {
                 float lado = i == 0 ? -1.0 : 1.0;
                 float3 oc = OLHO * float3(lado, 1.0, 1.0) - ro;
-                float tc = dot(oc, rd), d = sqrt(max(dot(oc, oc) - tc * tc, 0.0));
+                // A distância do centro do olho ao raio, pela projeção. A diferença de quadrados
+                // multiplicaria por milhares o erro do seno e do cosseno de cada placa de vídeo.
+                float d = length(oc - rd * (dot(oc, rd) / dot(rd, rd)));
                 float3 olhar = normalize(float3(n.gazeX - lado * 0.03, n.gazeY, 1.0));
                 soma += exp(-max(d - 0.06, 0.0) * 13.0) * suave(0.15, 0.75, dot(olhar, -rd))
                     * suave(0.05, 0.6, lado < 0.0 ? n.lidE : n.lidD) * (lado > 0.0 ? n.eyeB : 1.0);
