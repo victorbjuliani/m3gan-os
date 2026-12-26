@@ -27,6 +27,8 @@
             var vazio = false
             /// O arquivo não abre na primeira leitura, e abre na seguinte.
             var conserta = false
+            /// O arquivo abre e não se lê.
+            var danificado = false
             var pergunta: JanelaDoRegistro.Pergunta?
             var busca = ""
 
@@ -74,6 +76,14 @@
             Caso(
                 nome: "não abriu, sem resposta", botoes: ["Tentar de novo"], respondeu: false,
                 vazio: true, conserta: true),
+            Caso(
+                nome: "danificado", botoes: ["Tentar de novo", "Apagar tudo…"], danificado: true),
+            Caso(
+                nome: "danificado, apagar tudo", botoes: ["Não apagar"], danificado: true,
+                pergunta: .apagarTudo),
+            Caso(
+                nome: "danificado, que volta pausado", botoes: ["Tentar de novo"], pausado: true,
+                conserta: true, danificado: true),
             Caso(nome: "primeira vez", botoes: ["Não guardar"], respondeu: false, vazio: true),
         ]
 
@@ -81,10 +91,13 @@
             let dados = caso.vazio
                 ? GuardaDaVista.vazio(respondeu: caso.respondeu)
                 : GuardaDaVista.cheio(pausado: caso.pausado)
-            let erro: any Error = caso.maisNova ? VersaoMaisNova() : GuardaDaVista.Quebrou()
+            let erro: any Error =
+                caso.danificado
+                ? GuardaDaVista.danificado
+                : caso.maisNova ? VersaoMaisNova() : GuardaDaVista.Quebrou()
             // Só o clique conta com a espera do clique duplo. Quem repete uma tecla devagar passa dela.
             let tela = try await JanelaAberta(
-                dados, erroAoLer: caso.conserta ? erro : nil,
+                dados, erroAoLer: caso.conserta || caso.danificado ? erro : nil,
                 cliqueDuplo: gesto == .clique ? 1000 : 0)
             if case .apagar(let id) = caso.pergunta { tela.registro.abre(id) }
             if let id = caso.aberto { tela.registro.abre(id) }

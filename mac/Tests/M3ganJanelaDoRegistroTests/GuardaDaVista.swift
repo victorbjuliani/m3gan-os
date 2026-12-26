@@ -14,6 +14,10 @@
         private var prender = false
         private var presa: CheckedContinuation<Void, Never>?
 
+        /// O arquivo que abre, mas não se lê.
+        static let danificado = Danificado(
+            pedidos: nil, temTotais: true, pausado: false, respondeu: true, perdeuOPrazo: false)
+
         func conserta() { erroAoLer = nil }
         func quebra() { erroAoLer = Quebrou() }
         func falhou() { registro.falhas += 1 }
