@@ -13,6 +13,7 @@ struct VistaDoQuadro: View {
             if let titulo = quadro.titulo { Text(titulo).font(Visual.voz(30)) }
             if quadro.passo == nil { textos }
             if quadro.comPassos || quadro.teclas != nil { pedido }
+            if quadro.botoes.first?.acao == .continuar { Dados(dados: modelo.relatorio.gasto) }
             if !quadro.pontos.isEmpty {
                 VStack(alignment: .leading, spacing: 9) {
                     ForEach(quadro.pontos, id: \.self) { ponto in
@@ -57,14 +58,13 @@ struct VistaDoQuadro: View {
                 .foregroundStyle(Visual.preto)
                 ForEach(quadro.motivos, id: \.self) { Text("**Motivo:** \($0)") }
             }
-            if quadro.pergunta != nil { textos }
+            textos
             HStack(alignment: .top, spacing: 24) {
                 Dados(dados: quadro.dados)
                 if let posicao = passo.alvo?.posicao {
                     Mapa(posicao: posicao, monitores: modelo.monitores, legenda: passo.acao.legenda)
                 }
             }
-            if quadro.pergunta == nil { textos }
         }
         .padding(16).frame(maxWidth: .infinity, alignment: .leading).background(Visual.campo)
         .border(quadro.sinal == .vermelho ? Visual.vermelho : Visual.amarelo, width: 3)
