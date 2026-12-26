@@ -128,7 +128,8 @@ impl Registro {
 
     /// Leva junto o que não deu para ler. `vistos` são todos os pedidos que a pessoa viu. Se não
     /// forem mais os mesmos, nada é apagado, e o erro é `Mudou`: leia de novo e pergunte com a
-    /// conta nova.
+    /// conta nova. Com outro erro, algum texto pode ter ficado no arquivo, mesmo que a lista venha
+    /// vazia.
     pub async fn apagar_tudo(self: Arc<Self>, vistos: Vec<Id>) -> Result<(), ErroRegistro> {
         self.mandar(move |canal| canal.apagar_tudo(vistos)).await
     }
