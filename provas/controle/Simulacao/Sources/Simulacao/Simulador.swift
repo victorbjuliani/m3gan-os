@@ -229,7 +229,8 @@ public final class Simulador {
                 return acabar(.falhou, .falhou(motivo: motivo))
             }
             let montada = TelaMontada(lida)
-            if !aceitou(lida.app) {
+            let pelaPrevia = !aceitou(lida.app)
+            if pelaPrevia {
                 // Se o app veio só com o nome, só agora se sabe quem ele é.
                 app = lida.app
                 let conteudo = try await tarefa.previa(tela: montada.tela)
@@ -241,9 +242,10 @@ public final class Simulador {
                     return passarAVez(.previa(PreviaDoEnvio(app: app, conteudo: conteudo, anterior: vista)))
                 }
                 // Vai esta leitura, sem outra no meio.
-                aceitos.append(app)
             }
             let andamento = try await tarefa.proximo(tela: montada.tela, sim: sim)
+            // Só agora: um sim que parou ou falhou no caminho não vale para o comando seguinte.
+            if pelaPrevia { aceitos.append(app) }
             sim = nil
             (feitos, aviso) = (andamento.feitos, andamento.aviso)
             // Antes da próxima leitura, para a ponte saber de quem é o app que ela abriria.

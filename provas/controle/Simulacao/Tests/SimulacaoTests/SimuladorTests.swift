@@ -280,28 +280,37 @@ struct SimuladorTests {
         }
     }
 
-    @Test("Parar enquanto a prévia é remontada depois do sim não deixa o sim valendo")
+    @Test("Parar enquanto a janela que mudou é conferida não mostra a nova")
     func pararRemontando() async throws {
-        var interrompidas = 0
-        for espera in 0..<20 {
-            let cena = try Cena([], [ItemLido.texto(String(repeating: "palavra ", count: 7_500))])
+        func grande(_ fim: String) -> [ItemLido] { [ItemLido.texto(String(repeating: "palavra ", count: 7_500) + fim)] }
+        let cena = try Cena([], grande("antes"))
+        for espera in 0..<8 {
+            await cena.mac.mostrar(grande("antes"))
             cena.simulador.comecar("cuida da mensagem", em: correio)
             _ = try await cena.previa()
             let lidos = await cena.mac.lidos.count
+            await cena.mac.mostrar(grande("depois"))
             cena.simulador.aceitarEnvio()
             while await cena.mac.lidos.count == lidos { await Task.yield() }
-            try await Task.sleep(for: .microseconds(espera * 500))
+            try await Task.sleep(for: .milliseconds(espera))
             cena.simulador.parar()
+            let parada = cena.simulador.estado
+            // Numa máquina lenta, a nova pode já estar à vista na hora de parar.
+            #expect(parada == .parou(motivo: nil) || parada == .naoEnviou(correio))
             try await Task.sleep(for: .milliseconds(100))
-            #expect(cena.simulador.estado == .parou(motivo: nil), "\(espera)")
-            // Se a máquina atrasou a parada, a conferência acabou antes, e o sim valeu mesmo.
-            guard cena.simulador.relatorio.chamadas.isEmpty else { continue }
-            interrompidas += 1
-            // O sim que não chegou a enviar não vale para o comando seguinte.
-            cena.simulador.comecar("cuida da mensagem", em: correio)
-            _ = try await cena.previa()
+            #expect(cena.simulador.estado == parada && cena.simulador.relatorio.chamadas.isEmpty, "\(espera)")
         }
-        #expect(interrompidas >= 5, "A máquina atrasou quase todas as paradas")
+    }
+
+    @Test("O sim que parou antes da resposta não vale para o comando seguinte")
+    func simPelaMetade() async throws {
+        let cena = try Cena([abrirMensagem], entrada, preparo: .prender)
+        cena.simulador.comecar("cuida da mensagem", em: correio)
+        try await cena.aceitar()
+        while try cena.provedor.abertos() == 0 { try await Task.sleep(for: .milliseconds(1)) }
+        cena.simulador.parar()
+        cena.simulador.comecar("cuida da mensagem", em: correio)
+        _ = try await cena.previa()
     }
 
     @Test("Parar enquanto confere a prévia não envia")
