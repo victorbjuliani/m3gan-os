@@ -1,11 +1,12 @@
 //! Decide o que da tela e do pedido vai ao modelo.
 //!
 //! Nenhuma regra de texto sabe que "margarida" é uma senha. O macOS sabe se um item é botão, campo
-//! ou texto, e é isso que conta: numa janela que fala de senha, só vão os nomes de botões, menus e
-//! campos. Uma imagem levaria o texto que saiu daqui, e por isso não pode ir com a regra ligada.
+//! ou texto, e é isso que conta: numa janela que fala de senha, só vão os nomes de botões, links,
+//! menus, campos e outros controles. O título não vai. Uma imagem levaria o texto que saiu daqui, e por
+//! isso não pode ir com a regra ligada.
 //!
-//! Continua passando o segredo numa janela que não fala dele, ou que seja o nome de um botão, de um
-//! link ou da janela.
+//! Continua passando o segredo numa janela que não fala dele, ou que seja o nome de um botão, de
+//! um link ou de outro controle.
 
 use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasher, RandomState};
@@ -227,6 +228,14 @@ impl Mascara {
                 linhas.collect()
             };
         }
+        // O título pode ser o assunto da mensagem que fala, ou o nome de um arquivo.
+        let quem_fala = falam.iter().position(|fala| *fala);
+        let janela = if sem_texto || quem_fala.is_some() {
+            escondeu[quem_fala.unwrap_or(0)] |= !lida.janela.trim().is_empty();
+            self.tudo(&lida.janela)
+        } else {
+            self.visivel(&lida.janela, false, &do_campo)
+        };
         let aviso = match () {
             _ if grande => Some(GRANDE),
             _ if lida.incompleta => Some(INCOMPLETA),
@@ -234,7 +243,6 @@ impl Mascara {
             _ => escondeu.contains(&true).then_some(MENSAGEM),
         };
         textos.retain(|texto| !texto.is_empty());
-        let janela = self.visivel(&lida.janela, sem_texto || falam[0], &do_campo);
         let tela = plano::Tela {
             app: lida.app,
             identidade: lida.identidade,
