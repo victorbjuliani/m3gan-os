@@ -22,7 +22,7 @@
         init(
             _ dados: Registro, erroAoLer: (any Error)? = nil, falhaAoMudar: Bool = false,
             largura: CGFloat = 860, altura: CGFloat = 1500, cliqueDuplo: TimeInterval = 0,
-            salvou: VistaDoRegistro.Salvou = .desistiu
+            salvou: VistaDoRegistro.Salvou = .desistiu, painelAberto: TimeInterval = 0
         ) async throws {
             NSApplication.shared.accessibilitySetValue(
                 true, forAttribute: .init(rawValue: "AXEnhancedUserInterface"))
@@ -42,6 +42,7 @@
                 self?.falas.append(fala)
             } salva: { [weak self] copia in
                 self?.copias.append(copia)
+                Thread.sleep(forTimeInterval: painelAberto)
                 return salvou
             }
             conteudo.cliqueDuplo = cliqueDuplo
@@ -355,7 +356,7 @@
             for texto in [
                 "Registro ligado", "8 pedidos guardados", "Buscar nos pedidos",
                 "Guardar cada pedido por", "Hoje, quinta-feira, 24 de dezembro", "Aberto",
-                "Fechado", "Nenhum e-mail, página ou documento.", "Depois do prazo",
+                "Fechado", "Nenhum texto de janela foi ao modelo de IA.", "Depois do prazo",
                 "Set. de 2026", "Custo: US$ 0,21 ou mais", "Pedidos: 41", "O registro fica só neste Mac.",
             ] {
                 #expect(tela.textos.contains(texto), "\(texto)")
@@ -600,6 +601,18 @@
             try await Task.sleep(for: .seconds(1.6))
             try await depois.aperta("Voltar a guardar")
             #expect(await depois.guarda.feitos == ["pausar", "voltar"])
+        }
+
+        @Test("O segundo toque de quem fecha o painel de salvar não volta a guardar")
+        func cliqueDuploNoPainel() async throws {
+            let tela = try await JanelaAberta(
+                GuardaDaVista.cheio(pausado: true), cliqueDuplo: 3, painelAberto: 3.1)
+            try await tela.aperta("Exportar…")
+            try await Task.sleep(for: .seconds(3.1))
+            try await tela.aperta("Escolher onde salvar…")
+            #expect(tela.copias.count == 1)
+            try await tela.aperta("Voltar a guardar")
+            #expect(await !tela.guarda.feitos.contains("voltar"))
         }
 
         @Test("Depois do intervalo, o sim vale, e a conta nova começa outro")
