@@ -204,6 +204,16 @@ struct TabelaTests {
         #expect(try await cena.parada() == .semConfirmacao(motivo: nil))
     }
 
+    @Test("O sim de continuar no segundo app envia a janela dele, e a tela diz isso")
+    func continuarDizQueEnviou() async throws {
+        let (cena, _) = try await chegar(.limiteSemEnvio)
+        var vistos: [Momento] = []
+        cena.simulador.aoMudar = { vistos.append($0) }
+        cena.simulador.dizerSim()
+        #expect(try await cena.parada() == .semConfirmacao(motivo: nil))
+        #expect(vistos.prefix(2) == [.lendo, .enviou(agenda)], "\(vistos)")
+    }
+
     @Test("Recusar a prévia no teto também esquece o sim de continuar")
     func recusarNoTeto() async throws {
         let (cena, _) = try await chegar(.limiteSemEnvio)
