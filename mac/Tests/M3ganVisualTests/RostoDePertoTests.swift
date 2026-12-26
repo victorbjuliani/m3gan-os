@@ -81,15 +81,17 @@
         .enabled(if: MTLCreateSystemDefaultDevice() != nil, "Esta máquina não tem Metal"))
     struct RostoDePertoTests {
         // Medido é o valor do desenho certo no Mac da CI, numa placa de vídeo virtual. O outro
-        // número é o do mesmo desenho com o detalhe mais fraco ou fora do lugar, e o limite fica
-        // no meio dos dois. A folga é quanto o valor medido pode cair sem o teste reprovar.
+        // número é o do mesmo desenho com o detalhe mais fraco ou fora do lugar. O limite fica
+        // entre os dois, mais perto do segundo onde o valor certo cai com o desenho deslocado uma
+        // fração de pixel. A folga é quanto o valor medido pode cair sem o teste reprovar.
 
         /// Quanto a parede de cada narina fica acima do vão. Medido: 80 e 74. Com uma narina só:
         /// 36. Folga de 19.
         static let contrasteDasNarinas = 55
         /// Quanto a cor cai ao entrar no sulco. Medido: 34. Sem o sulco: 17. Folga de 9.
         static let quedaDoSulco = 25
-        /// O desnível de cada friso. Medido: 23. Com o friso pela metade: 9. Folga de 12.
+        /// O desnível de cada friso. Medido: 23 e 23. Com o friso pela metade: 9 no da esquerda,
+        /// que reprova, e 12 no da direita, que passa. Folga de 12.
         static let desnivelDoFriso = 11
         /// O desnível do anel. Medido: 13. Com os anéis mais espaçados: 3. Folga de 7.
         static let desnivelDoAnel = 6
