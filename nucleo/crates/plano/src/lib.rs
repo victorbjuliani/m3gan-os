@@ -7,6 +7,7 @@
 mod conducao;
 mod decisao;
 mod espera;
+mod feito;
 mod passo;
 mod relogio;
 mod risco;
