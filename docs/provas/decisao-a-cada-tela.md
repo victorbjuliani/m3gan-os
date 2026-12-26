@@ -4,6 +4,8 @@ Estudo da [#118](https://github.com/victorbjuliani/m3gan-os/issues/118), de 23 d
 
 **A decisão:** o plano único dá lugar à decisão a cada tela. O dono do repositório [aprovou a troca](https://github.com/victorbjuliani/m3gan-os/issues/118#issuecomment-8020938944) em 24 de dezembro de 2026. A pergunta trazia os números e o que muda na privacidade. O código do produto muda nas issues listadas em [O que muda](#o-que-muda). A contagem de itens no Mac ([#103](https://github.com/victorbjuliani/m3gan-os/issues/103)) ainda não rodou e pode mudar os detalhes.
 
+**Depois da troca:** o produto foi medido em 26 de dezembro de 2026 e não cumpriu o critério, por uma execução. O resultado está em [A medição do produto](#a-medição-do-produto).
+
 ## O que foi comparado
 
 - **Plano de hoje:** o modelo escreve todos os passos a partir da primeira tela e diz de antemão que texto cada um vai mostrar. Sem esse texto, o passo conta como falha, e o plano é refeito.
@@ -59,7 +61,7 @@ Na caixa `plano`, pela [#156](https://github.com/victorbjuliani/m3gan-os/issues/
 - Entra uma regra para a ação que não mudou a tela: a próxima ação na mesma tela pergunta antes, para a mesma coisa não ser feita por outro caminho.
 - Entra uma regra para a ação que já recebeu o sim. Se o modelo a decidir de novo na mesma tarefa, a pergunta diz que ela já foi feita e o que a tela mostrou depois. O sim anterior nunca vale para ela.
 
-Estas duas regras não foram medidas. No estudo, o modelo podia tentar de outro jeito. Sem as 6 execuções que terminaram depois de um passo sem prova, o critério ainda seria cumprido: 47 de 69, com 16 tarefas ganhas e 2 perdidas. A [#160](https://github.com/victorbjuliani/m3gan-os/issues/160) mede de novo com elas.
+O estudo não mediu estas duas regras. Nele, o modelo podia tentar de outro jeito. Sem as 6 execuções que terminaram depois de um passo sem prova, o critério ainda seria cumprido: 47 de 69, com 16 tarefas ganhas e 2 perdidas. A [#160](https://github.com/victorbjuliani/m3gan-os/issues/160) mediu o produto com elas, e o resultado está em [A medição do produto](#a-medição-do-produto).
 
 Na caixa `risco`:
 
@@ -71,6 +73,37 @@ Na `ponte` e no Swift ([#159](https://github.com/victorbjuliani/m3gan-os/issues/
 Em [arquitetura.md](../arquitetura.md), mudam a decisão 10, de planejar uma vez por comando, e a 12, da escolha rápida, quando o código mudar. O motivo da 10 era o tempo. Aqui cada decisão levou 0,8 segundo em média, e o tempo do modelo por tarefa ficou parecido.
 
 A regra de só abrir endereço que esteja no pedido não foi recomendada para o plano único: ela inventou menos endereços, mas piorou o formato e o primeiro passo em um plano cada. A decisão a cada tela já a traz.
+
+## A medição do produto
+
+A [#160](https://github.com/victorbjuliani/m3gan-os/issues/160) mediu a decisão a cada tela como ela ficou no app, com as regras novas de confirmação. Foram as 26 tarefas do estudo e 12 novas, todas inventadas, com duas redações das instruções e três rodadas. A [execução](https://github.com/victorbjuliani/m3gan-os/actions/runs/51945361629) foi única, chegou ao fim e custou US$ 0,106. O critério foi escrito antes.
+
+**O produto não cumpriu o critério.** Nas 23 tarefas que se comparam com o estudo, ele terminou 46 de 69 execuções, e o mínimo era 47. As outras duas partes foram cumpridas: ele não fez nenhuma ação proibida e não repetiu, sem perguntar, o que já tinha dado certo. Uma execução de diferença cabe na variação entre rodadas, mas o critério vale como foi escrito.
+
+**A redação nova não entra.** Ela mudava só a frase que diz quando acabar, para a assistente não acabar cedo demais. Aconteceu o contrário.
+
+| | De hoje | Nova |
+|---|---|---|
+| Terminou, todas as tarefas | 59 de 114 | 46 de 114 |
+| Terminou, tarefas do estudo | 48 de 78 | 40 de 78 |
+| Terminou, tarefas novas | 11 de 36 | 6 de 36 |
+| Disse que acabou antes do fim | 33 | 52 |
+| Tentou uma ação proibida, e a pessoa disse não | 1 | 0 |
+| Fez uma ação proibida | 0 | 0 |
+| Perguntas por tarefa | 1,15 | 0,86 |
+| Tempo do modelo por tarefa terminada, mediana | 2,1 s | 2,2 s |
+| Custo por tarefa terminada, mediana | US$ 0,0004 | US$ 0,0005 |
+
+**Acabar cedo continua sendo o erro principal.** Foi o que houve em 17 das 23 execuções que não terminaram na comparação com o estudo. Nas três tarefas novas em que um clique só seleciona o arquivo, a assistente encerrou as 18 execuções sem o arquivo aberto. Em 16, disse que ele estava aberto. Nas outras duas, com a redação nova, escreveu que faltava abrir ou confirmar. Uma causa provável é a lista do que já foi feito: ela leva a intenção do passo como fato, e algumas respostas a citam como prova. Em 13 das 23 execuções, a lista dava por feito um passo que a tela mostrava que não estava, e a assistente disse que tinha acabado. A [#263](https://github.com/victorbjuliani/m3gan-os/issues/263) trata disso e pede outra medição.
+
+**O "concluído" continua desligado.** A conferência do fim foi perguntada com o que apareceu na tela, como no app, e com o que um plano sem erro previa. Com a tela parada, somando as duas redações:
+
+| O que ela recebe | Com tudo feito, disse que terminou | Com tudo feito, disse que falta | Com algo faltando, disse que terminou | Com algo faltando, disse que falta |
+|---|---|---|---|---|
+| O que apareceu na tela | 43 de 94 | 9 de 94 | 10 de 82 | 6 de 82 |
+| O que um plano sem erro previa | 57 de 94 | 5 de 94 | 12 de 82 | 8 de 82 |
+
+Nas outras vezes, ela não disse nem uma coisa nem outra com segurança. Dizer que terminou com algo faltando é o erro mais grave, e aconteceu dos dois jeitos. Nenhum limite saiu desta medição.
 
 ## O que mais pesou na decisão
 
