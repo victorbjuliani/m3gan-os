@@ -206,9 +206,9 @@ impl Banco {
         })
     }
 
-    /// Se o arquivo ficou com o esquema de um novo, sem linha de pedido e com uma de ajustes. Com a tabela
-    /// fora de ordem, o SQLite pode pular pedidos ao apagar um por um. Com o esquema danificado, duas
-    /// tabelas podem dividir a mesma página, e uma mostra as linhas da outra.
+    /// Se o arquivo ficou com o esquema de um novo e só com a linha dos ajustes. Com a tabela fora de
+    /// ordem, o SQLite pode pular pedidos ao apagar um por um. Com o esquema danificado, duas tabelas
+    /// podem dividir a mesma página, e uma mostra as linhas da outra.
     fn esta_limpo(&self) -> Result<bool, Erro> {
         let mut novo = Connection::open_in_memory()?;
         migrar(&mut novo, PASSOS)?;
@@ -218,6 +218,7 @@ impl Banco {
             conexao.query_row(sql, [], |linha| linha.get::<_, String>(0))
         };
         let sql = "SELECT (SELECT count(*) FROM interacoes NOT INDEXED) = 0
+            AND (SELECT count(*) FROM totais NOT INDEXED) = 0
             AND (SELECT count(*) FROM estranhas) = 0
             AND (SELECT count(*) FROM ajustes) = 1";
         Ok(esquema(&self.conexao)? == esquema(&novo)?

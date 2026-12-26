@@ -51,9 +51,12 @@ extension Pose {
     }
 }
 
-/// Lembra os números do último desenho, para o rosto parado não ser desenhado de novo à toa.
+/// Lembra os números do último desenho, para o rosto parado não ser desenhado de novo à toa, e
+/// conta as falhas seguidas de um mesmo desenho. Quem desenha pergunta com `pede` antes de cada
+/// tentativa.
 public struct UltimoDesenho: Sendable {
-    /// Quantas vezes o rosto parado tenta de novo um desenho que não saiu.
+    /// Quantas vezes o rosto parado tenta de novo um desenho que não saiu ou que a placa
+    /// terminou com erro.
     public static let tentativas = 3
 
     private var numeros: [Float]?
@@ -62,16 +65,17 @@ public struct UltimoDesenho: Sendable {
 
     public init() {}
 
-    /// Sim antes do primeiro desenho e sempre que algum número mudou desde o último. Pedir os
-    /// números já desenhados esquece a falha guardada: se o desenho que falhou for pedido de
-    /// novo, tem as tentativas dele outra vez.
+    /// Sim antes do primeiro desenho e sempre que algum número mudou desde o último. Pedir
+    /// números que não são os da falha guardada esquece essa falha: é outro desenho, e o que
+    /// falhou tem as tentativas dele outra vez quando for pedido de novo.
     public mutating func pede(_ novos: [Float]) -> Bool {
-        if novos == numeros { falhos = nil }
+        if novos != falhos { falhos = nil }
         return novos != numeros
     }
 
-    /// Guarda os números do desenho que acabou de ser feito.
-    public mutating func desenhou(_ novos: [Float]) { (numeros, falhos) = (novos, nil) }
+    /// Guarda os números do desenho que acabou de ser entregue à placa. A falha guardada fica:
+    /// a placa ainda pode terminar este desenho com erro, e a conta segue de onde estava.
+    public mutating func desenhou(_ novos: [Float]) { numeros = novos }
 
     /// Conta um desenho destes números que não saiu. Sim enquanto vale tentar de novo: depois
     /// de `tentativas` falhas seguidas com os mesmos números, o rosto espera a próxima mudança.
@@ -79,5 +83,16 @@ public struct UltimoDesenho: Sendable {
         if novos != falhos { (falhos, falhas) = (novos, 0) }
         falhas += 1
         return falhas <= Self.tentativas
+    }
+
+    /// A placa terminou com erro o desenho destes números, depois de entregue. Se ele ainda é o
+    /// último entregue, deixa de contar como feito, e a resposta é a de `falhou`. Com outro
+    /// desenho já falhando, a conta e a nova tentativa são desse outro, e a resposta é não. O
+    /// erro de um desenho que já deu lugar a outro não muda nada.
+    public mutating func errou(_ novos: [Float]) -> Bool {
+        guard novos == numeros else { return false }
+        numeros = nil
+        guard falhos == nil || falhos == novos else { return false }
+        return falhou(novos)
     }
 }
