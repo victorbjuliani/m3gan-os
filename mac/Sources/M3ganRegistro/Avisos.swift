@@ -18,7 +18,6 @@ enum Textos {
     static func copia(salvaEm arquivo: String) -> String {
         "Cópia salva como \(arquivo), na pasta que você escolheu."
     }
-    // PENDENTE: o texto espera o ok do dono do repositório.
     static func ilegiveis(_ quantos: Int) -> String {
         quantos == 1
             ? "Não consegui ler 1 item do registro. Ele não aparece aqui nem na cópia exportada. “Apagar tudo” apaga esse item também."

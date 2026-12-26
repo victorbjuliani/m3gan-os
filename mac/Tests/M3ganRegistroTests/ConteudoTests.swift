@@ -257,10 +257,16 @@ struct ConteudoTests {
         registro.ilegiveis = 1
         let (um, _) = await Exemplo.janela(registro)
         #expect(um.recado?.falhou == true)
-        #expect(um.recado?.texto.hasPrefix("Não consegui ler 1 item do registro. Ele ") == true)
+        #expect(
+            um.recado?.texto
+                == "Não consegui ler 1 item do registro. Ele não aparece aqui nem na cópia exportada. “Apagar tudo” apaga esse item também."
+        )
         registro.ilegiveis = 2
         let (dois, _) = await Exemplo.janela(registro)
-        #expect(dois.recado?.texto.hasPrefix("Não consegui ler 2 itens do registro. Eles ") == true)
+        #expect(
+            dois.recado?.texto
+                == "Não consegui ler 2 itens do registro. Eles não aparecem aqui nem na cópia exportada. “Apagar tudo” apaga esses itens também."
+        )
         registro.falhas = 1
         let (falha, _) = await Exemplo.janela(registro)
         #expect(falha.recado?.texto.hasPrefix("Não consegui gravar") == true)
