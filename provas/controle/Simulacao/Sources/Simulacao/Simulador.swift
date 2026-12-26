@@ -96,10 +96,16 @@ public final class Simulador {
 
     private var medido = Relatorio()
     private var aceitos: [AppDoMac] = []
-    /// A prévia que teve o sim, até a janela dela ir ao modelo ou a tarefa parar.
-    private var confirmada: PreviaDoEnvio?
-    /// Quantas vezes seguidas a janela mudou depois de um sim.
-    private var trocas = 0
+    /// O que a pessoa aceitou e ainda não valeu. Um envio, uma parada, uma falha e um comando novo o apagam.
+    private struct Aceite {
+        /// A prévia que teve o sim, até a janela dela ir ao modelo.
+        var previa: PreviaDoEnvio?
+        /// Quantas vezes seguidas a janela mudou depois de um sim.
+        var trocas = 0
+        /// O sim de continuar depois do teto, até a ponte o receber. Uma prévia no meio não o perde.
+        var continuar: UInt64?
+    }
+    private var aceite = Aceite()
     private var tarefa: TarefaEmAndamento?
     private var trabalho: Task<Void, Never>?
     private var soltura: Task<Bool, Never>?
@@ -123,7 +129,7 @@ public final class Simulador {
         trabalho?.cancel()
         if app != self.app { soltar() }
         (feitos, aviso, medido) = ([], nil, Relatorio())
-        (self.app, tarefa, confirmada, trocas, comeco, vezDaPessoa) = (app, nil, nil, 0, .now, nil)
+        (self.app, tarefa, aceite, comeco, vezDaPessoa) = (app, nil, Aceite(), .now, nil)
         do {
             switch try reconhecerFalaAAssistente(falaFinal: comando, appAtivo: app.nome) {
             case .comando(.apertar(let teclas)):
@@ -141,7 +147,7 @@ public final class Simulador {
     /// andamento o segura.
     public func aceitarEnvio() {
         guard case .previa(let vista) = estado else { return }
-        confirmada = vista
+        aceite.previa = vista
         seguir()
     }
 
@@ -164,7 +170,11 @@ public final class Simulador {
 
     public func dizerSim() {
         switch estado {
-        case .confirmar, .limite: seguir(comSim: true)
+        // Este sim é do passo e da janela em que ele está, e uma prévia no meio o perde.
+        case .confirmar: seguir(comSim: pergunta)
+        case .limite:
+            aceite.continuar = pergunta
+            seguir()
         default: break
         }
     }
@@ -187,12 +197,11 @@ public final class Simulador {
         }
     }
 
-    private func seguir(comSim: Bool = false) {
+    private func seguir(comSim sim: UInt64? = nil) {
         fecharAVez()
         aviso = nil
         guard !bloqueio.impede(app) else { return acabar(.falhou, .appBloqueado(app)) }
         guard envioLiberado else { return passarAVez(.envioTravado(app)) }
-        let sim = comSim ? pergunta : nil
         pergunta = nil
         trabalhar { [self] in
             do { try await conduzir(sim) } catch {
@@ -242,23 +251,23 @@ public final class Simulador {
                 try Task.checkCancellation()
                 // Sem o pedido, a ponte recusou a tela inteira.
                 guard !conteudo.pedido.isEmpty else { return acabar(.parou, .nadaVai(motivo: conteudo.aviso ?? "")) }
-                let vista = confirmada.flatMap { $0.app == app ? $0.conteudo : nil }
+                let vista = aceite.previa.flatMap { $0.app == app ? $0.conteudo : nil }
                 guard vista == conteudo else {
-                    if vista != nil { trocas += 1 }
+                    if aceite.previa != nil { aceite.trocas += 1 }
                     // Como na ponte, que também para na terceira.
-                    guard trocas < 3 else { return acabar(.parou, .parou(motivo: Self.naoParaDeMudar)) }
+                    guard aceite.trocas < 3 else { return acabar(.parou, .parou(motivo: Self.naoParaDeMudar)) }
                     return passarAVez(.previa(PreviaDoEnvio(app: app, conteudo: conteudo, anterior: vista)))
                 }
             }
             // Vai esta leitura, sem outra no meio.
             let chamadas = relatorio.chamadas.count
-            let andamento = try await tarefa.proximo(tela: montada.tela, sim: sim)
+            let andamento = try await tarefa.proximo(tela: montada.tela, sim: sim ?? aceite.continuar)
             // Enquanto a ponte só espera o app reagir, nada foi, e a leitura seguinte também é conferida.
             if pelaPrevia, relatorio.chamadas.count > chamadas {
                 aceitos.append(app)
-                trocas = 0
+                aceite = Aceite()
             }
-            sim = nil
+            (sim, aceite.continuar) = (nil, nil)
             (feitos, aviso) = (andamento.feitos, andamento.aviso)
             // Antes da próxima leitura, para a ponte saber de quem é o app que ela abriria.
             if let citado = andamento.citado {
@@ -303,7 +312,7 @@ public final class Simulador {
 
     private func acabar(_ resultado: Relatorio.Resultado, _ novo: Momento) {
         fecharAVez()
-        confirmada = nil
+        aceite = Aceite()
         medido.resultado = resultado
         // Tentar de novo é a vez dela.
         switch novo {

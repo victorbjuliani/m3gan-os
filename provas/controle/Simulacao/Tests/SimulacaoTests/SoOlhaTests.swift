@@ -13,7 +13,7 @@ struct SoOlhaTests {
         #"AXUIElementSet"#, #"AXUIElementPost"#, #"\.perform\b"#, #"\.set\("#, #"\.post\("#,
         #"\bAESend"#, #"\bsendEvent\b"#, #"\bNSPerformService\b"#, #"\bNSPasteboard\b"#,
         // O teclado da pessoa, e o ajuste de outro app sem a anotação que o desfaz.
-        #"\bTIS(Select|Set|Enable|Disable|Register)"#, #"(\bmudar\(|\.mudar\b)"#,
+        #"\bTIS(Select|Set|Enable|Disable|Register)"#, #"\bmudar\b"#,
         // Rede, voz e captura de tela.
         #"\bURLSession"#, #"\bURLRequest\b"#, #"\bNW[A-Z]\w+"#, #"\bCFSocket"#, #"\bCFStream"#, #"\bsocket\("#,
         #"\bAV[A-Z]\w+"#, #"\bSF[A-Z]\w+"#, #"\bSC[A-Z]\w+"#, #"CreateImage"#, #"contentsOf: (url|URL\()"#, #""https?:"#,
@@ -47,7 +47,8 @@ struct SoOlhaTests {
         let importados = codigo.filter { $0.contains(/\bimport\b/) }.filter { linha in
             !modulos.contains(linha.split(separator: " ").last.map(String.init) ?? "")
         }
-        let inteiro = codigo.joined(separator: "\n")
+        // Um texto da tela, e não o método que mexe no ajuste do outro app.
+        let inteiro = codigo.joined(separator: "\n").replacingOccurrences(of: "a tela não para de mudar. Espere", with: "")
         return importados + proibidos.filter { inteiro.range(of: $0, options: .regularExpression) != nil }
     }
 
