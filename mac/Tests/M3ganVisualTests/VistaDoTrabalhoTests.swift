@@ -175,6 +175,52 @@
             ]
         }
 
+        /// Os mesmos dois monitores com o Dock à esquerda de cada um, em 60 pontos. Nas medidas do
+        /// macOS, de baixo para cima, sobra de 60 a 600 no primeiro e de 660 a 1100 no segundo. A
+        /// barra de menus segue com 10 pontos.
+        static let comDoca: [Janelas.Monitor] = [
+            (tela: um, visivel: CGRect(x: 60, y: 0, width: 540, height: 390)),
+            (tela: outro, visivel: CGRect(x: 660, y: 40, width: 440, height: 290)),
+        ]
+
+        /// O que as janelas mostram do trabalho: de cada vista de cada janela, o quadro, a moldura
+        /// e a marca que ela desenha.
+        static func mostrado(_ janelas: Janelas) -> ([[CGRect]], [[Moldura?]], [[Mira?]]) {
+            let vistas = janelas.paineis.map { Self.vistas($0) }
+            return (
+                vistas.map { daJanela in daJanela.map { $0.frame } },
+                vistas.map { daJanela in daJanela.map { $0.moldura } },
+                vistas.map { daJanela in daJanela.map { $0.mira } }
+            )
+        }
+
+        /// O que as janelas de `um` e de `outro` devem mostrar com um valor de `trabalho`, pelas
+        /// contas de `Moldura` e de `Mira`: nada, ou uma vista só, na janela do monitor da ação.
+        /// `doca` é a largura do Dock à esquerda de cada monitor.
+        static func esperado(_ trabalho: Trabalho?, doca: CGFloat) -> (
+            [[CGRect]], [[Moldura?]], [[Mira?]]
+        ) {
+            var quadros: [[CGRect]] = [[], []]
+            var molduras: [[Moldura?]] = [[], []]
+            var miras: [[Mira?]] = [[], []]
+            guard let trabalho else { return (quadros, molduras, miras) }
+            // O tamanho da janela do monitor da ação e o canto dela, medido do alto do principal.
+            let tamanho = [Self.um.size, Self.outro.size][trabalho.monitor]
+            let canto = [CGPoint(x: 0, y: 0), CGPoint(x: 600, y: 60)][trabalho.monitor]
+            // A área começa depois do Dock e 10 pontos abaixo do alto da janela, e vai até o pé.
+            let area = CGRect(
+                x: doca, y: 10, width: tamanho.width - doca, height: tamanho.height - 10)
+            let verbo = trabalho.verbo.map { ($0, VistaDoTrabalho.tamanho(de: $0)) }
+            quadros[trabalho.monitor] = [CGRect(origin: .zero, size: tamanho)]
+            molduras[trabalho.monitor] = [Moldura(em: area)]
+            miras[trabalho.monitor] = [
+                trabalho.alvo.flatMap {
+                    Mira(alvo: $0.offsetBy(dx: -canto.x, dy: -canto.y), em: area, verbo: verbo)
+                }
+            ]
+            return (quadros, molduras, miras)
+        }
+
         @Test("Fora do trabalho, nenhuma janela mostra moldura nem marca")
         func foraDoTrabalho() throws {
             let (janelas, _) = Self.janelas(Self.um, Self.outro)
@@ -420,6 +466,112 @@
             // De nenhum para um verbo: a caixa aparece.
             try Self.confere(
                 marcada(.clicando), [(195, 121, .amarelo), (fim(.clicando) - 1, 121, .amarelo)])
+        }
+
+        @Test("Quando só o alvo muda, com o mesmo verbo ou sem verbo, a marca sai do antigo")
+        func alvoTroca() throws {
+            let (janelas, _) = Self.janelas(Self.um)
+            defer { janelas.esconde() }
+            janelas.mostra()
+            Self.tema(janelas, .darkAqua)
+            // O alvo novo: os colchetes dele vão de 395 a 465 e de 295 a 335, e a caixa do verbo
+            // dele começa em 395 por 271. A do primeiro alvo começa em 195 por 121.
+            let novo = CGRect(x: 400, y: 300, width: 60, height: 30)
+            let verbos: [Verbo?] = [.clicando, nil]
+            for verbo in verbos {
+                /// Põe o alvo no mesmo monitor, com o mesmo verbo, e devolve o desenho.
+                func marcada(_ alvo: CGRect?) throws -> NSBitmapImageRep {
+                    janelas.trabalho = Trabalho(monitor: 0, alvo: alvo, verbo: verbo)
+                    #expect(Self.vistas(janelas.paineis[0]).count == 1)
+                    let imagem = try Self.desenha(janelas.paineis[0])
+                    // A moldura não sai do lugar.
+                    try Self.confere(imagem, [(300, 10, .amarelo), (13, 15, .amarelo)])
+                    return imagem
+                }
+                // A caixa do verbo só aparece quando há verbo.
+                let caixa: Tinta = verbo == nil ? .vazio : .amarelo
+                var imagem = try marcada(Self.alvo)
+                try Self.confere(imagem, Self.colchetes(.amarelo))
+                try Self.confere(
+                    imagem, [(195, 121, caixa), (395, 295, .vazio), (395, 271, .vazio)])
+                // De um alvo para outro: a marca vai para o novo, e do antigo não sobra nada.
+                imagem = try marcada(novo)
+                try Self.confere(imagem, Self.colchetes(.vazio))
+                try Self.confere(
+                    imagem,
+                    [
+                        (395, 295, .amarelo), (464, 334, .amarelo), (395, 271, caixa),
+                        (195, 121, .vazio),
+                    ])
+                // De um alvo para nenhum: a marca some.
+                imagem = try marcada(nil)
+                try Self.confere(imagem, Self.colchetes(.vazio))
+                try Self.confere(
+                    imagem,
+                    [
+                        (395, 295, .vazio), (464, 334, .vazio), (395, 271, .vazio),
+                        (195, 121, .vazio),
+                    ])
+                // De nenhum para um alvo: a marca aparece.
+                imagem = try marcada(Self.alvo)
+                try Self.confere(imagem, Self.colchetes(.amarelo))
+                try Self.confere(imagem, [(195, 121, caixa), (395, 295, .vazio)])
+                // Parar, para a volta sem verbo não começar por uma troca só de verbo.
+                janelas.trabalho = nil
+            }
+        }
+
+        @Test("Quando só o monitor muda, a moldura e a marca trocam de janela, com alvo ou sem")
+        func monitorTroca() throws {
+            let (janelas, _) = Self.janelas(Self.um, Self.outro)
+            defer { janelas.esconde() }
+            janelas.mostra()
+            Self.tema(janelas, .darkAqua)
+            /// Põe o monitor da ação, com o mesmo alvo e o mesmo verbo, e devolve o desenho de
+            /// cada janela.
+            func posto(_ monitor: Int, _ alvo: CGRect?, _ verbo: Verbo?) throws
+                -> [NSBitmapImageRep]
+            {
+                janelas.trabalho = Trabalho(monitor: monitor, alvo: alvo, verbo: verbo)
+                let vistas = janelas.paineis.map { Self.vistas($0).count }
+                #expect(vistas == (monitor == 0 ? [1, 0] : [0, 1]))
+                return try janelas.paineis.map { try Self.desenha($0) }
+            }
+            // A ação vai do primeiro monitor para o segundo e volta.
+            let idaEVolta = [0, 1, 0]
+            // Com o alvo no primeiro monitor. No segundo, esse alvo fica fora, e não há marca.
+            for monitor in idaEVolta {
+                let imagens = try posto(monitor, Self.alvo, .clicando)
+                let noPrimeiro: Tinta = monitor == 0 ? .amarelo : .vazio
+                let noSegundo: Tinta = monitor == 1 ? .amarelo : .vazio
+                try Self.confere(imagens[0], Self.colchetes(noPrimeiro))
+                try Self.confere(imagens[0], [(300, 10, noPrimeiro), (195, 121, noPrimeiro)])
+                try Self.confere(imagens[1], [(250, 10, noSegundo), (95, 95, .vazio)])
+            }
+            janelas.trabalho = nil
+            // Com o alvo no segundo monitor: os colchetes começam em 95 por 95, e a caixa do
+            // verbo, em 95 por 71. A marca só aparece quando a ação está nele.
+            for monitor in idaEVolta {
+                let imagens = try posto(monitor, Self.alvoNoOutro, .lendo)
+                let noPrimeiro: Tinta = monitor == 0 ? .amarelo : .vazio
+                let noSegundo: Tinta = monitor == 1 ? .amarelo : .vazio
+                try Self.confere(imagens[0], [(300, 10, noPrimeiro), (13, 15, noPrimeiro)])
+                try Self.confere(
+                    imagens[1],
+                    [
+                        (250, 10, noSegundo), (95, 95, noSegundo), (184, 134, noSegundo),
+                        (95, 71, noSegundo),
+                    ])
+            }
+            janelas.trabalho = nil
+            // Sem alvo, só a moldura troca de janela.
+            for monitor in idaEVolta {
+                let imagens = try posto(monitor, nil, nil)
+                let noPrimeiro: Tinta = monitor == 0 ? .amarelo : .vazio
+                let noSegundo: Tinta = monitor == 1 ? .amarelo : .vazio
+                try Self.confere(imagens[0], [(300, 10, noPrimeiro), (13, 15, noPrimeiro)])
+                try Self.confere(imagens[1], [(250, 10, noSegundo), (13, 15, noSegundo)])
+            }
         }
 
         @Test(
@@ -700,6 +852,124 @@
                     (45, 10, .vazio), (0, 200, .vazio), (5, 15, .vazio), (15, 95, .amarelo),
                     (64, 134, .amarelo),
                 ])
+        }
+
+        @Test("Todo valor posto, depois de qualquer outro, é desenhado com as medidas de agora")
+        func todasAsTrocas() {
+            let (janelas, monitores) = Self.janelas(Self.um, Self.outro)
+            defer { janelas.esconde() }
+            janelas.mostra()
+            // Cinco alvos no primeiro monitor, cada um diferente do primeiro numa medida só, e um
+            // no segundo. Com os dois monitores, os três verbos e o valor de fora do trabalho, são
+            // 43 valores.
+            let alvos: [CGRect?] = [
+                nil, Self.alvo, Self.alvo.offsetBy(dx: 60, dy: 0),
+                Self.alvo.offsetBy(dx: 0, dy: 60), CGRect(x: 200, y: 150, width: 160, height: 40),
+                CGRect(x: 200, y: 150, width: 100, height: 70), Self.alvoNoOutro,
+            ]
+            let verbos: [Verbo?] = [nil, .clicando, .lendo]
+            var valores: [Trabalho?] = [nil]
+            for monitor in 0...1 {
+                for alvo in alvos {
+                    for verbo in verbos {
+                        valores.append(Trabalho(monitor: monitor, alvo: alvo, verbo: verbo))
+                    }
+                }
+            }
+            // Entre um valor e o seguinte, o Dock aparece ou some à esquerda dos dois monitores, e
+            // o aviso do macOS ainda não chegou: as janelas são as mesmas, e a área de cada
+            // monitor já é outra. Assim, até o mesmo valor posto de novo muda o que a tela deve
+            // mostrar, e nenhuma troca pode ficar sem desenho.
+            let semDoca = monitores.lista
+            let antes = valores.map { Self.esperado($0, doca: 0) }
+            let depois = valores.map { Self.esperado($0, doca: 60) }
+            for de in valores.indices {
+                for para in valores.indices {
+                    monitores.lista = semDoca
+                    janelas.trabalho = valores[de]
+                    var certo = Self.mostrado(janelas) == antes[de]
+                    #expect(certo, "o valor \(de), sem o Dock, antes de ir para o \(para)")
+                    // Um erro basta: os seguintes dependeriam dele.
+                    guard certo else { return }
+                    monitores.lista = Self.comDoca
+                    janelas.trabalho = valores[para]
+                    certo = Self.mostrado(janelas) == depois[para]
+                    #expect(certo, "do valor \(de) para o \(para), com o Dock")
+                    guard certo else { return }
+                }
+            }
+        }
+
+        @Test("Com alvo ou sem, com verbo ou sem, os monitores que mudam e esconder refazem tudo")
+        func estadosQueVoltam() async throws {
+            // O trabalho sem alvo, com alvo e sem verbo, com alvo e verbo, em cada monitor, e
+            // com verbo e sem alvo.
+            let estados = [
+                Trabalho(monitor: 0), Trabalho(monitor: 1), Trabalho(monitor: 0, alvo: Self.alvo),
+                Trabalho(monitor: 1, alvo: Self.alvoNoOutro),
+                Trabalho(monitor: 0, alvo: Self.alvo, verbo: .clicando),
+                Trabalho(monitor: 1, alvo: Self.alvoNoOutro, verbo: .lendo),
+                Trabalho(monitor: 0, verbo: .escrevendo),
+            ]
+            for trabalho in estados {
+                let (janelas, monitores) = Self.janelas(Self.um, Self.outro)
+                defer { janelas.esconde() }
+                let semDoca = monitores.lista
+                /// Confere o que as janelas de agora mostram, com o Dock da largura dada.
+                func mostram(_ doca: CGFloat, _ quando: String) {
+                    let certo = Self.mostrado(janelas) == Self.esperado(trabalho, doca: doca)
+                    #expect(certo, "\(quando), com \(trabalho)")
+                }
+                /// Confere no desenho o que não depende do tema do Mac: a linha da esquerda, que
+                /// fica depois do Dock, e a caixa do verbo. Os colchetes têm uma das duas cores.
+                func desenhado(_ doca: Int, _ quando: String) throws {
+                    let janela = janelas.paineis[trabalho.monitor]
+                    let imagem = try Self.desenha(janela)
+                    let meio = trabalho.monitor == 0 ? 200 : 150
+                    let linha = try Self.tinta(imagem, doca, meio)
+                    let depoisDela = try Self.tinta(imagem, doca + 3, meio)
+                    #expect(linha == Tinta.amarelo, "\(quando)")
+                    #expect(depoisDela == Tinta.vazio, "\(quando)")
+                    guard let mira = Self.vistas(janela).first?.mira else { return }
+                    let canto = try Self.tinta(
+                        imagem, Int(mira.colchetes.minX), Int(mira.colchetes.minY))
+                    let pintado = canto == Tinta.amarelo || canto == Tinta.ouro
+                    #expect(pintado, "\(quando)")
+                    guard let etiqueta = mira.etiqueta else { return }
+                    let caixa = try Self.tinta(imagem, Int(etiqueta.minX), Int(etiqueta.minY))
+                    #expect(caixa == Tinta.amarelo, "\(quando)")
+                }
+                janelas.mostra()
+                janelas.trabalho = trabalho
+                mostram(0, "ao começar")
+                // O Dock aparece à esquerda dos dois monitores, e o macOS avisa: as janelas são
+                // refeitas, e a moldura volta inteira nas novas, na área que sobrou.
+                let primeiras = janelas.paineis
+                monitores.lista = Self.comDoca
+                try await JanelasTests.avisa { janelas.paineis.first !== primeiras.first }
+                let refeitas = janelas.paineis.first !== primeiras.first
+                #expect(refeitas, "as janelas não foram refeitas, com \(trabalho)")
+                #expect(primeiras.allSatisfy { Self.vistas($0).isEmpty })
+                mostram(60, "com o Dock, depois do aviso")
+                try desenhado(60, "com o Dock, depois do aviso")
+                // Esconder fecha as janelas, sem deixar vista em nenhuma, e guarda o trabalho.
+                let fechadas = janelas.paineis
+                janelas.esconde()
+                #expect(janelas.paineis.isEmpty)
+                #expect(fechadas.allSatisfy { Self.vistas($0).isEmpty })
+                #expect(janelas.trabalho == trabalho)
+                // Mostrar de novo traz a moldura e a marca de volta.
+                janelas.mostra()
+                mostram(60, "ao mostrar de novo")
+                try desenhado(60, "ao mostrar de novo")
+                // O Dock some, e o macOS avisa de novo.
+                let reabertas = janelas.paineis
+                monitores.lista = semDoca
+                try await JanelasTests.avisa { janelas.paineis.first !== reabertas.first }
+                #expect(reabertas.allSatisfy { Self.vistas($0).isEmpty })
+                mostram(0, "sem o Dock, depois do aviso")
+                try desenhado(0, "sem o Dock, depois do aviso")
+            }
         }
 
         /// Com `CAPTURAS` no ambiente, guarda cada imagem nessa pasta, para uma pessoa olhar.
