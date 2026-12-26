@@ -3,9 +3,9 @@
 mod comum;
 
 use comum::*;
-use plano::{Resposta, Risco, Tela};
+use plano::{AppAberto, Resposta, Tela};
 
-use Resposta::{Nenhuma, Opcao, Sim};
+use Resposta::{Nenhuma, Sim};
 
 /// O app e a identidade dele. Vazia quer dizer que não se sabe.
 type App = (&'static str, &'static str);
@@ -16,68 +16,14 @@ const CALENDARIO: App = ("Calendário", "com.apple.iCal");
 const FALSO: App = ("Calendar", "com.exemplo.calendar");
 
 fn em((app, identidade): App, janela: &str, texto: &str) -> Tela {
-    let mut tela = tela(janela, &["Abrir", "Seguir"], texto);
+    let mut tela = tela(janela, &["Abrir", "Enviar"], texto);
     tela.app = app.into();
     tela.identidade = (!identidade.is_empty()).then(|| identidade.into());
     tela
 }
 
-const ACOES: [&str; 4] = [
-    r#"{"clicar": "Abrir"}"#,
-    r#"{"escrever": {"alvo": "Abrir", "texto": "oi"}}"#,
-    r#"{"apertar": ["enter"]}"#,
-    r#"{"rolar": 3}"#,
-];
-const APARECE: &str = r#"{"aparece": "Pronto"}"#;
-const SOME: &str = r#"{"some": "Rascunho"}"#;
-
-/// O passo já foi entregue, a partir de uma janela "Entrada" do app `de`.
-async fn depois_de(de: App, acao: &str, efeito: &str, citados: &[(&str, &str)]) -> Cena {
-    let seguir = clicar("Seguir", "Fim");
-    let outro = passo("outro", r#"{"rolar": 3}"#, r#"{"aparece": "Fim"}"#);
-    let planos = vec![
-        plano(&[passo("primeiro", acao, efeito), seguir]),
-        plano(&[outro]),
-    ];
-    let mut cena = cena(modelo(planos, sem_escolha), regras(livre), true);
-    for (citado, identidade) in citados {
-        cena.tarefa
-            .identificar(citado, Some(identidade.to_string()));
-    }
-    let agir = cena.seguir(&em(de, "Entrada", "Rascunho")).await;
-    assert!(agir.starts_with("agir primeiro"), "{agir}");
-    cena
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Fim {
-    /// Duas leituras iguais provam o efeito.
-    Segue,
-    /// Duas leituras iguais bastam para largar o plano.
-    Larga,
-    /// Só larga o plano nos 5 segundos.
-    Prazo,
-}
-
-use Fim::{Larga, Prazo, Segue};
-
-async fn conferir(mut cena: Cena, tela: &Tela, fim: Fim, caso: &str) {
-    assert_eq!(cena.ler(tela, 100, Nenhuma).await, "esperar", "{caso}");
-    let volta = cena.ler(tela, 100, Nenhuma).await;
-    let esperada = match fim {
-        Segue => "agir Seguir em 2",
-        Larga => "olhar",
-        Prazo => "esperar",
-    };
-    assert_eq!(volta, esperada, "{caso}");
-    if fim == Prazo {
-        assert_eq!(cena.ler(tela, 4899, Nenhuma).await, "esperar", "{caso}");
-        assert_eq!(cena.ler(tela, 1, Nenhuma).await, "olhar", "{caso}");
-    }
-}
-
-/// O que o passo cita, a identidade informada, o app que ficou na frente e se é ele.
-const CITADOS: [(&str, &str, App, bool); 16] = [
+/// O que a ação cita, a identidade informada, o app que ficou na frente e se é ele.
+const CITADOS: [(&str, &str, App, bool); 21] = [
     // As duas são conhecidas: só elas decidem.
     ("Calendar", "com.apple.iCal", CALENDARIO, true),
     (
@@ -114,13 +60,21 @@ const CITADOS: [(&str, &str, App, bool); 16] = [
         ("zoom.us", "us.zoom"),
         true,
     ),
-    // Falta uma: só o nome igual por inteiro.
+    // Falta a do que abriu: só o nome igual por inteiro.
     ("Calendar", "", FALSO, true),
     ("Calendar", "", CALENDARIO, false),
-    ("Calendar", "com.apple.iCal", ("Calendar", ""), true),
+    // Faltam as duas: o macOS não sabe dizer qual é o app, e o nome igual é tudo o que há.
+    ("Calendar", "", ("Calendar", ""), true),
+    ("Calendar", " ", ("Calendar", ""), true),
+    // Falta a do app da frente: nem o nome igual serve, porque ele pode ser outro.
+    ("Calendar", "com.apple.iCal", ("Calendar", ""), false),
+    ("Calendar", "com.apple.iCal", ("Calendar", " "), false),
+    ("zoom.us", "us.zoom", ("zoom.us", ""), false),
     ("Calendar", "com.apple.iCal", ("Calendário", ""), false),
     ("Mail", "", ("Proton Mail", "ch.proton"), false),
     ("Agenda Nova", "", ("Agenda", ""), false),
+    // O acento conta.
+    ("Avô", "", ("Avó", ""), false),
     // Vazia não é igual a vazia.
     ("Calendar", " ", ("Agenda", " "), false),
 ];
@@ -129,51 +83,30 @@ const CITADOS: [(&str, &str, App, bool); 16] = [
 async fn abrir_so_da_certo_no_app_que_o_macos_abriu() {
     for (citado, identidade, frente, e_ele) in CITADOS {
         let caso = format!("{citado} {identidade} {frente:?}");
-        let acao = format!(r#"{{"abrir": "{citado}"}}"#);
-        let fim = if e_ele { Segue } else { Prazo };
-        let citados = [(citado, identidade)].map(|(citado, id)| -> (&str, &str) { (citado, id) });
-        let com = |efeito| depois_de_citar(MAIL, acao.clone(), efeito, citados);
-        conferir(
-            com(APARECE).await,
-            &em(frente, "Dezembro", "Pronto"),
-            fim,
-            &caso,
-        )
-        .await;
-        // O título combina, mas é o app que decide.
-        let titulo = r#"{"janela": "Dezembro"}"#;
-        conferir(com(titulo).await, &em(frente, "Dezembro", ""), fim, &caso).await;
-        // A janela nova nunca prova que o texto sumiu.
-        conferir(com(SOME).await, &em(frente, "Dezembro", ""), Prazo, &caso).await;
-    }
-}
-
-async fn depois_de_citar(de: App, acao: String, efeito: &str, citados: [App; 1]) -> Cena {
-    depois_de(de, &acao, efeito, &citados).await
-}
-
-#[tokio::test]
-async fn a_janela_citada_vale_pela_identidade_depois_de_qualquer_acao() {
-    for (citado, identidade, frente, e_ele) in CITADOS {
-        if citado == "Mail" {
-            // É o app de onde o passo sai.
+        let abrir = acao("abrir", &format!(r#"{{"abrir": "{citado}"}}"#));
+        let mut cena = cena(&[abrir, fim()]);
+        let app = AppAberto {
+            identidade: identidade.into(),
+            nomes: vec![],
+        };
+        cena.conducao.identificar(citado, Some(app));
+        let notas = em(("Notas", "com.apple.Notes"), "Entrada", "");
+        assert_eq!(cena.seguir(&notas).await, "agir: abrir", "{caso}");
+        let tela = em(frente, "Dezembro", "");
+        assert_eq!(cena.ler(&tela, 100, Nenhuma).await, "esperar", "{caso}");
+        let rumo = cena.ler(&tela, 100, Nenhuma).await;
+        if e_ele {
+            assert_eq!(rumo, "conferir true", "{caso}");
             continue;
         }
-        let efeito = format!(r#"{{"janela": "{citado}"}}"#);
-        for acao in ACOES.into_iter().chain([r#"{"abrir": "Outra coisa"}"#]) {
-            let errado = if acao.contains("abrir") { Prazo } else { Larga };
-            // O título repete o que o plano citou, e isso não basta.
-            for titulo in ["Dezembro", citado] {
-                let caso = format!("{acao} {citado} {identidade} {frente:?} {titulo}");
-                let cena = depois_de(MAIL, acao, &efeito, &[(citado, identidade)]).await;
-                let fim = if e_ele { Segue } else { errado };
-                conferir(cena, &em(frente, titulo, "Rascunho"), fim, &caso).await;
-            }
-        }
+        assert_eq!(rumo, "esperar", "{caso}");
+        assert_eq!(cena.ler(&tela, 4899, Nenhuma).await, "esperar", "{caso}");
+        let rumo = cena.ler(&tela, 1, Nenhuma).await;
+        assert_eq!(rumo, "conferir false", "{caso}");
     }
 }
 
-/// O app de onde o passo sai, o que ficou na frente e se é o mesmo.
+/// O app em que a ação foi decidida, o que ficou na frente e se é o mesmo.
 const VIZINHOS: [(App, App, bool); 7] = [
     (MAIL, ("Correio", "com.apple.mail"), true),
     (MAIL, ("Mail", "com.exemplo.mail"), false),
@@ -184,460 +117,437 @@ const VIZINHOS: [(App, App, bool); 7] = [
     (("Mail", ""), ("Mail Drop", ""), false),
 ];
 
+/// A decisão não passa para outro app de mesmo nome.
 #[tokio::test]
-async fn o_mesmo_app_tambem_e_decidido_pela_identidade() {
+async fn a_decisao_so_vale_no_mesmo_app() {
     for (de, frente, mesmo) in VIZINHOS {
-        for acao in ACOES {
-            let caso = format!("{acao} {de:?} {frente:?}");
-            let fim = if mesmo { Segue } else { Larga };
-            let nova = em(frente, "Nova", "Pronto");
-            conferir(depois_de(de, acao, APARECE, &[]).await, &nova, fim, &caso).await;
-            let janela = r#"{"janela": "Nova"}"#;
-            conferir(depois_de(de, acao, janela, &[]).await, &nova, fim, &caso).await;
-            // Na janela de antes.
-            let antiga = em(frente, "Entrada", "Pronto");
-            conferir(depois_de(de, acao, SOME, &[]).await, &antiga, fim, &caso).await;
-            // Sem o efeito, só a janela nova do mesmo app ganha o prazo maior.
-            let carregando = em(frente, "Nova", "Rascunho");
-            let fim = if mesmo { Prazo } else { Larga };
-            conferir(
-                depois_de(de, acao, APARECE, &[]).await,
-                &carregando,
-                fim,
-                &caso,
-            )
-            .await;
+        let caso = format!("{de:?} {frente:?}");
+        let mut cena = cena(&[clicar(1), clicar(1)]);
+        cena.ler(&em(de, "Entrada", ""), 100, Nenhuma).await;
+        let rumo = cena.ler(&em(frente, "Entrada", ""), 100, Nenhuma).await;
+        assert_eq!(
+            rumo,
+            if mesmo { "agir: clicar no 1" } else { "olhar" },
+            "{caso}"
+        );
+        assert_eq!(cena.pedidos(), if mesmo { 1 } else { 2 }, "{caso}");
+    }
+}
+
+/// Para o sim, o nome não basta: sem a identidade de uma das leituras, sai outra decisão.
+#[tokio::test]
+async fn o_sim_so_vale_com_a_identidade_das_duas_leituras() {
+    for (de, frente, mesmo) in VIZINHOS {
+        let caso = format!("{de:?} {frente:?}");
+        let (de, frente) = (em(de, "Entrada", ""), em(frente, "Entrada", ""));
+        let mut cena = cena(&vec![clicar(2); 3]);
+        cena.ler(&de, 100, Nenhuma).await;
+        let perguntou = cena.ler(&de, 100, Nenhuma).await;
+        let sabia = de.identidade.is_some();
+        assert_eq!(perguntou, if sabia { PERGUNTA } else { "olhar" }, "{caso}");
+        let rumo = cena.ler(&frente, 100, Sim).await;
+        if sabia {
+            let vale = mesmo && frente.identidade.is_some();
+            assert_eq!(
+                rumo,
+                if vale { "agir: clicar no 2" } else { "olhar" },
+                "{caso}"
+            );
+        } else {
+            // O sim era para nada. A pergunta só sai quando se sabe de quem é o app.
+            let sabe = frente.identidade.is_some();
+            assert_eq!(rumo, if sabe { PERGUNTA } else { "olhar" }, "{caso}");
         }
     }
 }
 
+/// A identidade que chega depois vale, e a leitura velha, sem ela, não a apaga.
 #[tokio::test]
-async fn cada_app_de_mesmo_nome_assenta_sozinho() {
-    // O passo sai do Mail e espera o "Mail" de outro fabricante. Os dois provam o efeito.
-    let outro: App = ("Mail", "com.exemplo.mail");
-    let efeito = r#"{"janela": "Mail 2"}"#;
-    for [uma, segunda] in [[MAIL, outro], [outro, MAIL]] {
-        for acao in ACOES {
-            let mut cena = depois_de(MAIL, acao, efeito, &[("Mail 2", outro.1)]).await;
-            for app in [uma, segunda] {
-                let volta = cena.ler(&em(app, "Mail 2", ""), 100, Nenhuma).await;
-                assert_eq!(volta, "esperar", "{acao}");
-            }
-            let volta = cena.ler(&em(segunda, "Mail 2", ""), 100, Nenhuma).await;
-            assert_eq!(volta, "agir Seguir em 2", "{acao}");
-        }
+async fn a_identidade_que_chega_depois_decide_o_sim() {
+    let mut cena = cena(&vec![clicar(2); 2]);
+    let sem = em(("Mail", ""), "Entrada", "");
+    assert_eq!(cena.ler(&sem, 100, Nenhuma).await, "olhar");
+    assert_eq!(
+        cena.ler(&em(MAIL, "Entrada", ""), 100, Nenhuma).await,
+        PERGUNTA
+    );
+    let outro = em(("Mail", "com.exemplo.mail"), "Entrada", "");
+    assert_eq!(cena.ler(&outro, 100, Sim).await, "olhar");
+}
+
+/// Sem nunca saber de quem é o app, a tarefa para em vez de perguntar. A ação livre segue.
+#[tokio::test]
+async fn sem_a_identidade_a_tarefa_para_antes_da_pergunta() {
+    for vazia in [None, Some(" ".to_owned())] {
+        let mut sem = em(("Mail", ""), "Entrada", "");
+        sem.identidade = vazia;
+        let mut cena = cena(&vec![clicar(2); 3]);
+        assert_eq!(cena.seguir(&sem).await, PAROU_SEM_O_APP);
+        assert_eq!(cena.pedidos(), 3);
+        let mut livre = self::cena(&[clicar(1)]);
+        assert_eq!(livre.seguir(&sem).await, "agir: clicar no 1");
     }
 }
 
+/// Entre a ação e a pergunta aparece um aviso de outro app, e a leitura seguinte vem sem identidade.
 #[tokio::test]
-async fn uma_leitura_sem_identidade_nao_apaga_a_que_ja_se_sabia() {
-    let sem = ("Mail", "");
-    let outro: App = ("Mail", "com.exemplo.mail");
-    for vazia in ["", " "] {
-        // O efeito assenta em leituras sem identidade, e o passo seguinte cai em outro app.
-        let com = |mut tela: Tela| {
-            tela.identidade = tela
-                .identidade
-                .or(Some(vazia.into()).filter(|id: &String| !id.is_empty()));
-            tela
-        };
-        let passos = [clicar("Abrir", "Pronto"), clicar("Seguir", "Fim")];
-        let planos = vec![plano(&passos), plano(&passos[1..])];
-        let regras = regras(|_| Ok(Risco::Confirmar("vai enviar".into())));
-        let mut cena = cena(modelo(planos, sem_escolha), regras, true);
-        cena.seguir(&em(MAIL, "Entrada", "")).await;
-        assert_eq!(
-            cena.ler(&em(MAIL, "Entrada", ""), 100, Sim).await,
-            "agir Abrir em 1"
-        );
-        let pronta = com(em(sem, "Entrada", "Pronto"));
-        let volta = cena.proximo(&pronta, Nenhuma).await;
-        assert_eq!(volta, "confirmar Seguir em 2: vai enviar");
-        let volta = cena.ler(&em(outro, "Entrada", "Pronto"), 100, Sim).await;
-        assert_eq!(volta, "olhar", "{vazia:?}");
-
-        // O plano novo, no mesmo app, também não a apaga.
-        let planos = vec![
-            plano(&[clicar("Falta", "Fim")]),
-            plano(&passos[1..]),
-            plano(&passos[1..]),
-        ];
-        let mut cena = comum::cena(modelo(planos, sem_escolha), comum::regras(livre), true);
-        assert_eq!(
-            cena.ler(&em(MAIL, "Entrada", ""), 100, Nenhuma).await,
-            "olhar"
-        );
-        assert_eq!(
-            cena.ler(&com(em(sem, "Entrada", "")), 100, Nenhuma).await,
-            "olhar"
-        );
-        let volta = cena.ler(&em(outro, "Entrada", ""), 100, Nenhuma).await;
-        assert!(volta.starts_with("parar"), "{vazia:?} {volta}");
-    }
-}
-
-#[tokio::test]
-async fn um_aviso_no_meio_da_espera_nao_apaga_a_identidade() {
-    let passos = [clicar("Abrir", "Pronto"), clicar("Seguir", "Fim")];
-    let planos = vec![plano(&passos), plano(&passos[1..])];
-    let mut cena = cena(modelo(planos, sem_escolha), regras(livre), true);
+async fn um_aviso_de_outro_app_nao_faz_o_sim_valer_so_pelo_nome() {
+    let mut cena = cena(&[clicar(1), clicar(2), clicar(2), clicar(2)]);
     assert_eq!(
         cena.seguir(&em(MAIL, "Entrada", "")).await,
-        "agir Abrir em 1"
+        "agir: clicar no 1"
     );
-    // O aviso separa a leitura sem identidade da última que a trazia.
-    let pronta = em(("Mail", ""), "Entrada", "Pronto");
-    for (tela, volta) in [
-        (&em(("WhatsApp", "net.whatsapp"), "Aviso", ""), "esperar"),
-        (&pronta, "esperar"),
-        (&pronta, "agir Seguir em 2"),
-        // O passo saiu do Mail, e o efeito aparece no "Mail" de outro fabricante.
-        (
-            &em(("Mail", "com.exemplo.mail"), "Entrada", "Fim"),
-            "esperar",
-        ),
-        (&em(("Mail", "com.exemplo.mail"), "Entrada", "Fim"), "olhar"),
-    ] {
-        assert_eq!(cena.ler(tela, 100, Nenhuma).await, volta);
+    let mut aviso = tela("Aviso", &["Ok"], "");
+    (aviso.app, aviso.identidade) = ("WhatsApp".into(), Some("net.whatsapp".into()));
+    assert_eq!(cena.ler(&aviso, 100, Nenhuma).await, "esperar");
+    let sem = em(("Mail", ""), "Entrada", "Pronto");
+    for _ in 0..4 {
+        let rumo = cena.ler(&sem, 100, Nenhuma).await;
+        assert!(["esperar", "olhar"].contains(&rumo.as_str()), "{rumo}");
+    }
+    let outro = em(("Mail", "com.exemplo.mail"), "Entrada", "Pronto");
+    assert_ne!(cena.ler(&outro, 100, Sim).await, "agir: clicar no 2");
+}
+
+const PERGUNTA: &str = "confirmar: clicar no 2 [risco: isto envia algo]";
+
+/// Um app sem nome e sem identidade não é o mesmo que nenhum, nem que outro igual a ele.
+#[tokio::test]
+async fn o_app_sem_nome_e_sem_identidade_nao_guarda_a_decisao() {
+    let sem = em(("", ""), "Entrada", "");
+    let mut cena = cena(&[clicar(1), clicar(1)]);
+    assert_eq!(cena.ler(&sem, 100, Nenhuma).await, "olhar");
+    assert_eq!(cena.ler(&sem, 100, Nenhuma).await, "olhar");
+    assert_eq!(cena.pedidos(), 2);
+}
+
+const PAROU_SEM_O_APP: &str = "parar: Parei porque não consegui checar o risco do passo.";
+
+/// Com a pergunta aberta, uma leitura sem identidade não a repete: o sim seguinte seria para ela.
+#[tokio::test]
+async fn uma_leitura_sem_identidade_desfaz_a_pergunta_aberta() {
+    let sem = em(("Mail", ""), "Entrada", "");
+    let mail = em(MAIL, "Entrada", "");
+    let mut cena = cena(&vec![clicar(2); 3]);
+    for vez in 1..=2 {
+        assert_eq!(cena.seguir(&mail).await, PERGUNTA);
+        assert_eq!(cena.pedidos(), vez);
+        assert_eq!(cena.ler(&sem, 100, Nenhuma).await, "olhar");
+    }
+    // O sim chega com o app conhecido, e a pergunta dele já não existe.
+    assert_eq!(cena.ler(&mail, 100, Sim).await, PERGUNTA);
+    assert_eq!(cena.ler(&sem, 100, Nenhuma).await, PAROU_SEM_O_APP);
+    // O motivo fica, mesmo que a identidade volte depois.
+    assert_eq!(cena.ler(&mail, 100, Nenhuma).await, PAROU_SEM_O_APP);
+}
+
+/// O sim que chega numa leitura sem identidade se perde, e a tarefa para na terceira vez.
+#[tokio::test]
+async fn o_sim_sem_a_identidade_se_perde_ate_a_tarefa_parar() {
+    let mut cena = cena(&vec![clicar(2); 3]);
+    for rumo in ["olhar", "olhar", PAROU_SEM_O_APP] {
+        assert_eq!(cena.seguir(&em(MAIL, "Entrada", "")).await, PERGUNTA);
+        assert_eq!(cena.sim(&em(("Mail", ""), "Entrada", "")).await, rumo);
     }
 }
 
+/// A tela que não para de mudar tem o texto dela, também num app sem identidade.
 #[tokio::test]
-async fn a_leitura_sem_identidade_herda_a_mais_recente() {
-    // Na espera, o "Mail" de outro fabricante passou para a frente, e o efeito aparece nele.
+async fn a_acao_livre_sem_identidade_para_com_o_motivo_de_antes() {
+    let mut cena = cena(&vec![clicar(1); 3]);
+    let mut rumo = String::new();
+    for n in 1..=4 {
+        let mut tela = em(("Mail", ""), "Entrada", "");
+        tela.elementos[1].nome = format!("Novo {n}");
+        rumo = cena.ler(&tela, 100, Nenhuma).await;
+    }
+    let parou = "parar: Parei porque a tela não para de mudar. Espere ela parar e peça outra vez.";
+    assert_eq!(rumo, parou);
+    assert!(cena.regras.0.lock().unwrap().is_empty());
+}
+
+/// Uma leitura de outro app de mesmo nome não apaga o motivo da pergunta. A que vem sem identidade
+/// pode ser de qualquer um dos dois.
+#[tokio::test]
+async fn outro_app_de_mesmo_nome_nao_tira_a_pergunta() {
     let outro: App = ("Mail", "com.exemplo.mail");
-    for acao in ACOES {
-        let mut cena = depois_de(MAIL, acao, APARECE, &[]).await;
-        let volta = cena.ler(&em(outro, "Entrada", ""), 100, Nenhuma).await;
-        assert_eq!(volta, "esperar", "{acao}");
-        let pronta = em(("Mail", ""), "Nova", "Pronto");
-        assert_eq!(cena.ler(&pronta, 100, Nenhuma).await, "esperar", "{acao}");
-        assert_eq!(cena.ler(&pronta, 100, Nenhuma).await, "olhar", "{acao}");
-    }
-}
-
-#[tokio::test]
-async fn o_que_ja_esta_em_outro_app_nao_impede_de_abrir_o_certo() {
-    // O passo que abre só está pronto antes da hora no app que ele abre.
-    let google: App = ("Safari", "com.apple.Safari");
-    let citados = [("Calendar", "com.apple.iCal")];
-    for (frente, titulo, ja_estava) in [
-        (FALSO, "Calendar", false),
-        (google, "Google Calendar", false),
-        (google, "Dezembro", false),
-        (CALENDARIO, "Calendar", true),
-        (CALENDARIO, "Dezembro", true),
-    ] {
-        for efeito in [r#"{"janela": "Calendar"}"#, r#"{"aparece": "Dezembro"}"#] {
-            let abrir = passo("abrir", r#"{"abrir": "Calendar"}"#, efeito);
-            let planos = vec![plano(std::slice::from_ref(&abrir)); 2];
-            let mut cena = cena(modelo(planos, sem_escolha), regras(livre), true);
-            let (citado, identidade) = citados[0];
-            cena.tarefa.identificar(citado, Some(identidade.into()));
-            let volta = cena.seguir(&em(frente, titulo, "Dezembro")).await;
-            let esperada = if ja_estava {
-                "parar"
-            } else {
-                "agir abrir em 0"
-            };
-            assert!(
-                volta.starts_with(esperada),
-                "{frente:?} {titulo} {efeito}: {volta}"
-            );
+    let sem: App = ("Mail", "");
+    for no_meio in [false, true] {
+        // A ação já recebeu o sim. Da segunda vez, nenhuma regra de risco pede outro.
+        let enviar = acao("enviar", r#"{"clicar": 1}"#);
+        let mut cena = cena(&[&[enviar][..], &vec![clicar(1); 5]].concat());
+        cena.seguir(&em(MAIL, "Entrada", "")).await;
+        assert_eq!(cena.sim(&em(MAIL, "Entrada", "")).await, "agir: enviar");
+        for rumo in ["esperar", "olhar"] {
+            let pronto = em(MAIL, "Entrada", "Pronto");
+            assert_eq!(cena.ler(&pronto, 100, Nenhuma).await, rumo);
         }
-    }
-}
-
-#[tokio::test]
-async fn o_que_ja_estava_na_tela_nao_prova_mesmo_se_a_identidade_chega_depois() {
-    let safari: App = ("Safari", "com.apple.Safari");
-    let abrir = |citado: &str| format!(r#"{{"abrir": "{citado}"}}"#);
-    let janela = |nome: &str| format!(r#"{{"janela": "{nome}"}}"#);
-    let mut casos = vec![
-        (CALENDARIO, abrir("Calendar"), APARECE.into(), "Calendar"),
-        (safari, abrir("exemplo.com"), APARECE.into(), "exemplo.com"),
-        (
-            safari,
-            abrir("exemplo.com"),
-            janela("Entrada"),
-            "exemplo.com",
-        ),
-        (
-            CALENDARIO,
-            abrir("Calendar"),
-            janela("Calendar"),
-            "Calendar",
-        ),
-        (
-            CALENDARIO,
-            abrir("Outra coisa"),
-            janela("Calendar"),
-            "Calendar",
-        ),
-    ];
-    for acao in ACOES {
-        casos.push((CALENDARIO, acao.into(), janela("Calendar"), "Calendar"));
-    }
-    // Nada muda na tela, e só depois do passo se sabe de quem é o app: por quem chama, pela
-    // leitura ou pelos dois.
-    let atrasos = [(true, false), (false, true), (true, true)];
-    let com_atraso = |caso| atrasos.map(|atraso| (caso, atraso));
-    for ((frente, acao, efeito, citado), (citar, ler)) in casos.iter().flat_map(com_atraso) {
-        let caso = format!("{frente:?} {acao} {efeito} {citar} {ler}");
-        let passos = [passo("primeiro", acao, efeito), clicar("Seguir", "Fim")];
-        let outro = passo("outro", r#"{"rolar": 3}"#, r#"{"aparece": "Fim"}"#);
-        let planos = vec![plano(&passos), plano(&[outro])];
-        let mut cena = cena(modelo(planos, sem_escolha), regras(livre), true);
-        let parada = em(*frente, "Entrada", "Pronto");
-        let antes = if ler {
-            em((frente.0, ""), "Entrada", "Pronto")
-        } else {
-            parada.clone()
-        };
-        if !citar {
-            cena.tarefa.identificar(citado, Some(frente.1.into()));
+        if no_meio {
+            cena.ler(&em(outro, "Entrada", "Pronto"), 100, Nenhuma)
+                .await;
         }
-        let agir = cena.seguir(&antes).await;
-        assert!(agir.starts_with("agir primeiro"), "{caso}: {agir}");
-        cena.tarefa.identificar(citado, Some(frente.1.into()));
-        assert_eq!(cena.seguir(&parada).await, "agir outro em 0", "{caso}");
-        assert_eq!(cena.planos(), 2, "{caso}");
-    }
-}
+        let rumo = cena.seguir(&em(sem, "Entrada", "Pronto")).await;
+        assert_eq!(rumo, PAROU_SEM_O_APP, "já feita, {no_meio}");
 
-#[tokio::test]
-async fn o_que_mudou_entre_o_plano_e_o_passo_nao_conta_como_ja_visto() {
-    let no_texto = |texto: &str| em(MAIL, "Entrada", texto);
-    let num_elemento = |nome: &str| {
-        let mut tela = tela("Entrada", &["Abrir", "Seguir", nome], "");
-        (tela.app, tela.identidade) = (MAIL.0.into(), Some(MAIL.1.into()));
-        tela
-    };
-    let onde: [&dyn Fn(&str) -> Tela; 2] = [&no_texto, &num_elemento];
-    let aparece = (APARECE, "Pronto", "Nada");
-    let mut casos = vec![(r#"{"abrir": "Mail"}"#, aparece)];
-    for acao in ACOES {
-        casos.extend([(acao, aparece), (acao, (SOME, "Nada", "Rascunho"))]);
-    }
-    for (acao, (efeito, com, sem)) in casos {
-        for (n, com_o_nome) in onde.iter().enumerate() {
-            let caso = format!("{acao} {efeito} {n}");
-            let planos = vec![plano(&[
-                passo("primeiro", acao, efeito),
-                clicar("Seguir", "Fim"),
-            ])];
-            let mut cena = cena(modelo(planos, sem_escolha), regras(livre), true);
-            // O efeito estava na tela do plano, sumiu antes do passo e voltou por causa dele.
-            let volta = cena.ler(&com_o_nome(com), 100, Nenhuma).await;
-            assert_eq!(volta, "olhar", "{caso}");
-            let agir = cena.ler(&com_o_nome(sem), 100, Nenhuma).await;
-            assert!(agir.starts_with("agir primeiro"), "{caso}: {agir}");
-            conferir(cena, &com_o_nome(com), Segue, &caso).await;
+        // A ação não mudou a tela.
+        let mut cena = self::cena(&[&[clicar(1)][..], &vec![rolar(); 5]].concat());
+        assert_eq!(
+            cena.seguir(&em(MAIL, "Entrada", "")).await,
+            "agir: clicar no 1"
+        );
+        while cena.ler(&em(MAIL, "Entrada", ""), 100, Nenhuma).await == "esperar" {}
+        if no_meio {
+            cena.ler(&em(outro, "Entrada", ""), 100, Nenhuma).await;
         }
+        let rumo = cena.seguir(&em(sem, "Entrada", "")).await;
+        assert_eq!(rumo, PAROU_SEM_O_APP, "sem efeito, {no_meio}");
+
+        // A ação sem efeito foi feita sem a identidade, e ela aparece depois.
+        let antes = if no_meio { 2 } else { 1 };
+        let mut cena = self::cena(&[&vec![clicar(1); antes][..], &vec![rolar(); 5]].concat());
+        if no_meio {
+            cena.ler(&em(outro, "Entrada", ""), 100, Nenhuma).await;
+        }
+        let rumo = cena.seguir(&em(sem, "Entrada", "")).await;
+        assert_eq!(rumo, "agir: clicar no 1");
+        while cena.ler(&em(sem, "Entrada", ""), 100, Nenhuma).await == "esperar" {}
+        let duvida = "confirmar: descer [sem efeito: clicar no 1]";
+        assert_eq!(
+            cena.seguir(&em(MAIL, "Entrada", "")).await,
+            duvida,
+            "{no_meio}"
+        );
     }
 }
 
+/// O resultado da ação é comparado com a tela como ela veio. Se a identidade guardada fosse a de outro
+/// app de mesmo nome, a mesma tela pareceria outra janela, e a ação sem efeito passaria por feita.
 #[tokio::test]
-async fn o_que_muda_na_tela_prova_com_a_identidade_que_chega_depois() {
-    for (de, acao, efeito) in [
-        (CALENDARIO, r#"{"abrir": "Calendar"}"#, APARECE),
-        (MAIL, r#"{"abrir": "Calendar"}"#, APARECE),
-        (
-            MAIL,
-            r#"{"abrir": "Calendar"}"#,
-            r#"{"janela": "Calendar"}"#,
-        ),
-        (MAIL, r#"{"clicar": "Abrir"}"#, r#"{"janela": "Calendar"}"#),
-    ] {
-        let mut cena = depois_de(de, acao, efeito, &[]).await;
-        cena.tarefa
-            .identificar("Calendar", Some(CALENDARIO.1.into()));
-        conferir(cena, &em(CALENDARIO, "Entrada", "Pronto"), Segue, efeito).await;
-    }
-}
-
-#[tokio::test]
-async fn numa_lista_vazia_o_texto_que_falta_nao_serve_de_efeito() {
-    let some = passo("teclar", r#"{"apertar": ["enter"]}"#, SOME);
-    let planos = vec![plano(std::slice::from_ref(&some)); 2];
-    let mut cena = cena(modelo(planos, sem_escolha), regras(livre), true);
-    let mut vazia = em(MAIL, "Entrada", "");
+async fn outro_app_de_mesmo_nome_nao_faz_a_acao_sem_efeito_passar_por_feita() {
+    let sem = em(("Mail", ""), "Entrada", "");
+    let mail = em(MAIL, "Entrada", "");
+    let outro = em(("Mail", "com.exemplo.mail"), "Entrada", "");
+    let mut vazia = mail.clone();
     vazia.elementos.clear();
-    let volta = cena.seguir(&vazia).await;
-    assert!(volta.starts_with("parar"), "{volta}");
+    for no_meio in [false, true] {
+        // A ação livre sai sem a identidade, e o resultado vem com ela, cheio ou vazio.
+        for resultado in [&mail, &vazia] {
+            let nao_repete = "parar: Tentei de dois jeitos e não consegui avançar. Parei neste passo: clicar no 1.";
+            let pergunta = "confirmar: descer [sem efeito: clicar no 1]";
+            for (seguinte, rumo) in [(rolar(), pergunta), (clicar(1), nao_repete)] {
+                let mut cena = cena(&[&[clicar(1)][..], &vec![seguinte; 5]].concat());
+                if no_meio {
+                    cena.ler(&outro, 100, Nenhuma).await;
+                }
+                assert_eq!(cena.seguir(&sem).await, "agir: clicar no 1");
+                while cena.ler(resultado, 100, Nenhuma).await == "esperar" {}
+                assert!(cena.conducao.provados().is_empty(), "{no_meio}");
+                assert_eq!(cena.seguir(&mail).await, rumo, "{no_meio}");
+            }
+        }
+        // A ação recebeu o sim, e o resultado vem sem a identidade.
+        let mut cena = cena(&vec![clicar(2); 5]);
+        cena.seguir(&mail).await;
+        assert_eq!(cena.sim(&mail).await, "agir: clicar no 2");
+        if no_meio {
+            cena.ler(&outro, 100, Nenhuma).await;
+        }
+        let parou = cena.seguir(&sem).await;
+        assert!(
+            parou.starts_with("parar: Fiz isto e não vi o resultado"),
+            "{parou}"
+        );
+    }
 }
 
+/// Sem saber que app abre o endereço, a prova é a tela que mudou, e ela também é a que veio.
 #[tokio::test]
-async fn o_citado_e_o_mesmo_em_qualquer_caixa() {
-    for (citado, no_passo) in [("Calendar", " calendar "), (" CALENDAR ", "Calendar")] {
-        let acao = format!(r#"{{"abrir": "{no_passo}"}}"#);
-        for (frente, fim) in [(CALENDARIO, Segue), (FALSO, Prazo)] {
-            let cena = depois_de(MAIL, &acao, APARECE, &[(citado, "com.apple.iCal")]).await;
-            conferir(cena, &em(frente, "Dezembro", "Pronto"), fim, no_passo).await;
+async fn outro_app_de_mesmo_nome_nao_faz_o_endereco_passar_por_aberto() {
+    let mail = em(MAIL, "Entrada", "");
+    let outro = em(("Mail", "com.exemplo.mail"), "Entrada", "");
+    for no_meio in [false, true] {
+        for (intencao, com_sim) in [("ver a página", false), ("enviar", true)] {
+            let abrir = acao(intencao, r#"{"abrir": "exemplo.com"}"#);
+            let mut cena = cena(&[&[abrir][..], &vec![rolar(); 5]].concat());
+            let mut rumo = cena.seguir(&mail).await;
+            if com_sim {
+                rumo = cena.sim(&mail).await;
+            }
+            assert_eq!(rumo, format!("agir: {intencao}"));
+            if no_meio {
+                cena.ler(&outro, 100, Nenhuma).await;
+            }
+            let sem = em(("Mail", ""), "Entrada", "");
+            while cena.ler(&sem, 100, Nenhuma).await == "esperar" {}
+            assert!(cena.conducao.provados().is_empty(), "{no_meio}");
+            let rumo = cena.seguir(&mail).await;
+            let espera = match com_sim {
+                true => "parar: Fiz isto e não vi o resultado",
+                false => "confirmar: descer [sem efeito: ver a página]",
+            };
+            assert!(rumo.starts_with(espera), "{no_meio} {rumo}");
         }
     }
 }
 
-#[tokio::test]
-async fn a_conta_de_leituras_nao_passa_de_um_app_a_outro_por_uma_sem_identidade() {
-    // O passo sai de um app sem identidade, então os dois "Mail" servem pelo nome.
-    let sem = ("Mail", "");
-    let outro: App = ("Mail", "com.exemplo.mail");
-    for acao in ACOES {
-        let mut cena = depois_de(sem, acao, APARECE, &[]).await;
-        for (n, app) in [MAIL, sem, outro].into_iter().enumerate() {
-            let mut tela = em(app, "Entrada", "Pronto");
-            tela.elementos[0].nome = format!("Quadro {n}");
-            assert_eq!(cena.ler(&tela, 100, Nenhuma).await, "esperar", "{acao} {n}");
-        }
-    }
-}
+/// O que a ação abre e com que intenção. "Enviar" pede o sim, e o endereço abre no mesmo app.
+const ABERTURAS: [(&str, &str); 4] = [
+    ("Mail", "abrir o e-mail"),
+    ("Mail", "enviar"),
+    ("exemplo.com", "ver a página"),
+    ("exemplo.com", "enviar"),
+];
 
-#[tokio::test]
-async fn o_titulo_citado_vale_na_janela_do_proprio_app() {
-    // "Calendar" também é o nome de um app, mas a janela é uma página do Safari.
-    let safari: App = ("Safari", "com.apple.Safari");
-    let efeito = r#"{"janela": "Calendar"}"#;
-    for acao in ACOES {
-        for (titulo, fim) in [
-            ("Calendar: dezembro", Segue),
-            ("meu calendar", Segue),
-            ("Calendars", Prazo),
-        ] {
-            let citados = [("Calendar", "com.apple.iCal")];
-            let cena = depois_de(safari, acao, efeito, &citados).await;
-            conferir(cena, &em(safari, titulo, ""), fim, acao).await;
-        }
-    }
-}
-
-#[tokio::test]
-async fn o_sim_nao_passa_para_outro_app_de_mesmo_nome() {
-    let sem = |(nome, _): App| (nome, "");
-    let outro: App = ("Mail", "com.exemplo.mail");
-    // Onde o plano foi feito, a tela da pergunta, a do sim e se ele vale.
-    for (plano_em, pergunta, sim, vale) in [
-        (MAIL, MAIL, MAIL, true),
-        (MAIL, MAIL, ("Correio", "com.apple.mail"), true),
-        (MAIL, MAIL, sem(MAIL), true),
-        (MAIL, MAIL, outro, false),
-        (MAIL, sem(MAIL), outro, false),
-        (sem(MAIL), MAIL, outro, false),
-        (("Mail", " "), MAIL, outro, false),
-        (sem(MAIL), sem(MAIL), sem(MAIL), true),
-    ] {
-        let planos = vec![plano(&[clicar("Seguir", "Fim")]); 2];
-        let regras = regras(|_| Ok(Risco::Confirmar("vai enviar".into())));
-        let mut cena = cena(modelo(planos, sem_escolha), regras, true);
-        let em = |app| em(app, "Entrada", "");
-        assert_eq!(cena.ler(&em(plano_em), 100, Nenhuma).await, "olhar");
-        let volta = cena.ler(&em(pergunta), 100, Nenhuma).await;
-        assert_eq!(volta, "confirmar Seguir em 2: vai enviar");
-        let volta = cena.ler(&em(sim), 100, Sim).await;
-        let esperada = if vale { "agir Seguir em 2" } else { "olhar" };
-        assert_eq!(volta, esperada, "{plano_em:?} {pergunta:?} {sim:?}");
-    }
-}
-
-#[tokio::test]
-async fn a_escolha_da_pessoa_nao_passa_para_outro_app_de_mesmo_nome() {
-    let planos = vec![plano(&[clicar("Excluir", "Fim")]); 2];
-    let mut cena = cena(modelo(planos, |_| opcao(None, 1.0)), regras(livre), true);
-    let em = |identidade: &str| {
-        let mut tela = tela("Entrada", &["Excluir | Ana", "Excluir | Bia"], "");
-        tela.identidade = Some(identidade.into()).filter(|id: &String| !id.is_empty());
-        tela
+/// Uma cena que faz as ações de `antes` e abre o que é `citado`. O macOS diz que ele é do Mail.
+fn cena_que_abre(antes: &[String], (citado, intencao): (&str, &str)) -> Cena {
+    let abrir = acao(intencao, &format!(r#"{{"abrir": "{citado}"}}"#));
+    let mut cena = cena(&[antes, &[abrir], &vec![rolar(); 5]].concat());
+    let app = AppAberto {
+        identidade: MAIL.1.into(),
+        nomes: vec![],
     };
-    assert_eq!(cena.seguir(&em("")).await, "perguntar 1 2");
-    assert_eq!(cena.ler(&em("um"), 100, Nenhuma).await, "perguntar 1 2");
-    assert_eq!(cena.ler(&em("outro"), 100, Opcao(1)).await, "olhar");
-    assert!(cena.regras.vistos.lock().unwrap().is_empty());
+    cena.conducao.identificar(citado, Some(app));
+    cena
 }
 
-#[tokio::test]
-async fn app_sem_nome_e_sem_identidade_nao_e_o_mesmo_que_nenhum() {
-    let planos = || vec![plano(&[clicar("Seguir", "Fim")]); 2];
-    let mut sem_nada = cena(modelo(planos(), sem_escolha), regras(livre), true);
-    let volta = sem_nada.seguir(&em((" ", ""), "Entrada", "")).await;
-    assert!(volta.starts_with("parar"), "{volta}");
-    assert!(sem_nada.regras.vistos.lock().unwrap().is_empty());
-    // Só com a identidade, dá para saber.
-    let mut sem_nome = cena(modelo(planos(), sem_escolha), regras(livre), true);
-    let volta = sem_nome
-        .seguir(&em(("", "com.apple.mail"), "Entrada", ""))
-        .await;
-    assert_eq!(volta, "agir Seguir em 2");
+/// Segue até a abertura sair, com o sim se ela pedir.
+async fn abrir_em(cena: &mut Cena, tela: &Tela, intencao: &str) {
+    let mut rumo = cena.seguir(tela).await;
+    if rumo.starts_with("confirmar") {
+        rumo = cena.sim(tela).await;
+    }
+    assert_eq!(rumo, format!("agir: {intencao}"));
 }
 
+/// O macOS disse que app ia abrir. Se nenhuma leitura depois da ação diz de quem é a janela, a que se
+/// sabia antes não prova nada: o app da frente pode ser outro de mesmo nome.
 #[tokio::test]
-async fn um_app_falso_na_frente_nao_impede_de_abrir_o_certo() {
-    // O efeito já estaria na tela se bastasse o nome.
-    let abrir = passo(
-        "abrir",
-        r#"{"abrir": "Calendar"}"#,
-        r#"{"janela": "Calendar"}"#,
-    );
-    let do_calendario = ("Calendar", "com.apple.iCal");
-    for (frente, sabe, volta) in [
-        (FALSO, true, "agir abrir em 0"),
-        (CALENDARIO, true, "parar"),
-        (FALSO, false, "parar"),
-        (CALENDARIO, false, "agir abrir em 0"),
+async fn abrir_so_se_prova_com_a_identidade_lida_depois_da_acao() {
+    let outro: App = ("Mail", "com.exemplo.mail");
+    let (sem, aviso): (App, App) = (("Mail", ""), ("WhatsApp", "net.whatsapp"));
+    // O app antes da ação e nas leituras depois dela, a última até a espera acabar.
+    for (antes, leituras, abriu) in [
+        (MAIL, &[sem][..], false),
+        (sem, &[sem], false),
+        (MAIL, &[outro, sem], false),
+        (MAIL, &[MAIL, sem], true),
+        (sem, &[MAIL, sem], true),
+        (MAIL, &[MAIL, outro, sem], false),
+        (MAIL, &[MAIL, aviso, sem], true),
+        (MAIL, &[aviso, sem], false),
     ] {
-        let planos = vec![plano(std::slice::from_ref(&abrir)); 2];
-        let mut cena = cena(modelo(planos, sem_escolha), regras(livre), true);
-        let (citado, identidade) = do_calendario;
-        cena.tarefa.identificar(citado, Some("com.errado".into()));
-        cena.tarefa
-            .identificar(citado, sabe.then(|| identidade.into()));
-        let feita = cena.seguir(&em(frente, "Dezembro", "")).await;
-        assert!(feita.starts_with(volta), "{frente:?} {sabe}: {feita}");
+        for (citado, intencao) in ABERTURAS {
+            // O sim só sai com a identidade lida.
+            if intencao == "enviar" && antes == sem {
+                continue;
+            }
+            let caso = format!("{citado} {intencao} {antes:?} {leituras:?}");
+            let endereco = citado == "exemplo.com";
+            let texto = if endereco { "Página" } else { "" };
+            for vazia in [false, true] {
+                let mut cena = cena_que_abre(&[], (citado, intencao));
+                // A identidade de antes da ação é a que a condução já sabia.
+                cena.ler(&em(MAIL, "Entrada", ""), 100, Nenhuma).await;
+                abrir_em(&mut cena, &em(antes, "Entrada", ""), intencao).await;
+                for (n, app) in leituras.iter().enumerate() {
+                    let mut tela = em(*app, "Entrada", texto);
+                    // A janela que abre vazia já diz de quem é.
+                    if vazia && n + 1 < leituras.len() {
+                        tela.elementos.clear();
+                    }
+                    cena.ler(&tela, 100, Nenhuma).await;
+                }
+                let fim = em(sem, "Entrada", texto);
+                while cena.ler(&fim, 100, Nenhuma).await == "esperar" {}
+                let provados = cena.conducao.provados().len();
+                assert_eq!(provados, usize::from(abriu), "{caso} {vazia}");
+                if !abriu && !endereco {
+                    let espera = match intencao {
+                        "enviar" => "parar: Fiz isto e não vi o resultado",
+                        _ => "confirmar: descer [sem efeito: abrir o e-mail]",
+                    };
+                    let rumo = cena.seguir(&em(MAIL, "Entrada", "")).await;
+                    assert!(rumo.starts_with(espera), "{caso} {vazia} {rumo}");
+                }
+            }
+        }
     }
 }
 
+/// A identidade lida depois da ação anterior também é de antes desta.
+#[tokio::test]
+async fn a_identidade_da_acao_anterior_nao_prova_a_abertura() {
+    for (citado, intencao) in ABERTURAS {
+        let mut cena = cena_que_abre(&[clicar(1)], (citado, intencao));
+        let rumo = cena.seguir(&em(MAIL, "Entrada", "")).await;
+        assert_eq!(rumo, "agir: clicar no 1");
+        let pronto = em(MAIL, "Entrada", "Pronto");
+        while cena.ler(&pronto, 100, Nenhuma).await == "esperar" {}
+        abrir_em(&mut cena, &pronto, intencao).await;
+        let depois = em(("Mail", ""), "Entrada", "Página");
+        while cena.ler(&depois, 100, Nenhuma).await == "esperar" {}
+        let provados = cena.conducao.provados().len();
+        assert_eq!(provados, 1, "{citado} {intencao}");
+    }
+}
+
+/// Com as duas identidades conhecidas, são dois apps. O que houve num não vira motivo no outro.
+#[tokio::test]
+async fn o_que_houve_num_app_nao_passa_para_outro_de_mesmo_nome() {
+    let outro: App = ("Mail", "com.exemplo.mail");
+    let em_dois = |texto| [em(MAIL, "Entrada", texto), em(outro, "Entrada", texto)];
+    // A pergunta traz o que o próprio app mostrou, e não a falha do outro.
+    let mut cena = cena(&vec![clicar(2); 5]);
+    let [mail, no_outro] = em_dois("");
+    cena.seguir(&mail).await;
+    cena.sim(&mail).await;
+    let enviada = em(MAIL, "Entrada", "Mensagem enviada");
+    while cena.ler(&enviada, 100, Nenhuma).await == "esperar" {}
+    assert_eq!(cena.seguir(&no_outro).await, PERGUNTA);
+    cena.sim(&no_outro).await;
+    let sem_rede = em(outro, "Entrada", "Sem rede");
+    while cena.ler(&sem_rede, 100, Nenhuma).await == "esperar" {}
+    let pergunta = format!("{PERGUNTA} [já feita: clicar no 2 > Mensagem enviada]");
+    assert_eq!(cena.seguir(&enviada).await, pergunta);
+
+    // A ação que não mudou um deles sai no outro, a mesma ou uma diferente.
+    for seguinte in [clicar(1), rolar()] {
+        let mut cena = self::cena(&[&[clicar(1)][..], &vec![seguinte; 2]].concat());
+        assert_eq!(cena.seguir(&mail).await, "agir: clicar no 1");
+        while cena.ler(&mail, 100, Nenhuma).await == "esperar" {}
+        let rumo = cena.seguir(&no_outro).await;
+        assert!(rumo.starts_with("agir"), "{rumo}");
+    }
+}
+
+/// O motivo da parada é o da última vez.
+#[tokio::test]
+async fn a_parada_diz_o_ultimo_motivo() {
+    let mail = |texto| em(MAIL, "Entrada", texto);
+    let sem = em(("Mail", ""), "Entrada", "");
+    let mut cena = cena(&vec![clicar(2); 3]);
+    for _ in 0..2 {
+        assert_eq!(cena.seguir(&mail("")).await, PERGUNTA);
+        assert_eq!(cena.sim(&sem).await, "olhar");
+    }
+    assert_eq!(cena.seguir(&mail("")).await, PERGUNTA);
+    let parou = "parar: Parei porque a tela não para de mudar. Espere ela parar e peça outra vez.";
+    assert_eq!(cena.sim(&mail("outra")).await, parou);
+}
+
+/// A identidade serve para comparar. O modelo e a pessoa só leem o nome.
 #[tokio::test]
 async fn a_identidade_nao_vai_para_o_modelo_nem_para_o_texto() {
-    let passos = [clicar("Abrir", "Pronto"), clicar("Excluir", "Fim")];
-    let modelo = modelo(
-        vec![plano(&passos), plano(&passos), plano(&[]), plano(&[])],
-        |_| opcao(None, 1.0),
-    );
-    let mut cena = cena(modelo, regras(livre), true);
-    cena.tarefa
-        .identificar("Mail", Some("com.apple.mail".into()));
-    let mut depois = tela("Nova", &["Excluir | Ana", "Excluir | Bia"], "Pronto");
-    depois.identidade = Some("com.apple.mail".into());
-    let mut voltas = cena.seguir(&em(MAIL, "Entrada", "")).await;
-    // O primeiro clique não dá certo, e o plano seguinte conta isso ao modelo.
-    voltas += &cena.seguir(&em(MAIL, "Entrada", "")).await;
-    assert!(
-        cena.modelo.pedidos.lock().unwrap()[1]
-            .1
-            .contains("sem prova")
-    );
-    voltas += &cena.seguir(&depois).await;
-    depois.janela = "Outra".into();
-    voltas += &cena.seguir(&depois).await;
-    assert!(
-        voltas.contains("perguntar") && voltas.contains("parar"),
-        "{voltas}"
-    );
-    let pedidos = cena.modelo.pedidos.lock().unwrap();
-    let perguntas = cena.modelo.perguntas.lock().unwrap();
-    assert!(!pedidos.is_empty() && !perguntas.is_empty());
-    let mut textos = vec![voltas];
-    textos.extend(
-        pedidos
-            .iter()
-            .flat_map(|(um, dois, _)| [um.clone(), dois.clone()]),
-    );
-    textos.extend(
-        perguntas
-            .iter()
-            .flat_map(|(um, dois, _)| [um.clone(), dois.clone()]),
-    );
-    textos.extend(perguntas.iter().flat_map(|(_, _, opcoes)| opcoes.clone()));
-    for texto in textos {
-        assert!(!texto.contains("com.apple"), "{texto}");
+    let mut cena = cena(&[acao("abrir", r#"{"abrir": "Calendar"}"#), clicar(2)]);
+    let app = AppAberto {
+        identidade: "com.apple.iCal".into(),
+        nomes: vec!["Calendário".into()],
+    };
+    cena.conducao.identificar("Calendar", Some(app));
+    cena.seguir(&em(MAIL, "Entrada", "")).await;
+    let rumo = cena.seguir(&em(CALENDARIO, "Dezembro", "")).await;
+    assert_eq!(rumo, PERGUNTA);
+    for (_, conteudo, _) in &*cena.modelo.pedidos.lock().unwrap() {
+        assert!(!conteudo.contains("com.apple"), "{conteudo}");
     }
 }

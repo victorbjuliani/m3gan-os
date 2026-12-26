@@ -11,6 +11,7 @@ private final class Anotador: Ouvinte, @unchecked Sendable {
     private var recebidas: [Mudanca] = []
 
     var estados: [Estado] { trava.withLock { recebidas.map(\.estado) } }
+    var todas: [Mudanca] { trava.withLock { recebidas } }
 
     func mudou(mudanca: Mudanca) {
         trava.withLock { recebidas.append(mudanca) }
@@ -47,6 +48,30 @@ struct EstadoTests {
         // A data do Swift arredonda abaixo do microssegundo.
         #expect(atual.instante >= antes.addingTimeInterval(-0.001))
         #expect(atual.instante <= Date().addingTimeInterval(0.001))
+    }
+
+    @Test("Cada mudança leva o botão e o lembrete de parar que a etiqueta mostra no estado")
+    func linhaDeParar() throws {
+        let assistente = try Assistente()
+        let anotador = Anotador()
+        _ = try assistente.escutar(ouvinte: anotador)
+        var atuais = [try assistente.atual()]
+        // Um estado de cada tipo: nada, botão e lembrete, só lembrete e, na volta, nada.
+        for evento in [Evento.ouvir, .pensar, .pedirConfirmacao, .parar] {
+            try assistente.enviar(evento: evento)
+            atuais.append(try assistente.atual())
+        }
+        // Vale para o que `atual` devolve e para o que o ouvinte recebe.
+        for mudancas in [atuais, anotador.todas] {
+            #expect(mudancas.map(\.estado) == [
+                .esperando, .ouvindo, .pensando, .pedindoConfirmacao, .esperando,
+            ])
+            #expect(mudancas.map(\.botaoDeParar) == [nil, "Parar", "Parar", nil, nil])
+            #expect(mudancas.map(\.lembreteDeParar) == [
+                nil, "ou aperte esc duas vezes", "ou aperte esc duas vezes",
+                "esc duas vezes também cancela", nil,
+            ])
+        }
     }
 }
 

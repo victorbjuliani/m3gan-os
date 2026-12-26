@@ -1,5 +1,5 @@
 //! O que o Swift enxerga da parte comum: o estado atual, o envio de um evento e a escuta das
-//! mudanças, o comando simples e a ligação com os modelos.
+//! mudanças, o comando simples, a ligação com os modelos e o registro do que a pessoa pediu.
 //!
 //! Toda função daqui devolve `Result`. Se o Rust entrar em pânico, o Swift só recebe um
 //! erro quando a função pode falhar. Nas outras, o app cairia.
@@ -16,6 +16,7 @@ mod comando;
 mod mascara;
 #[cfg(feature = "prova")]
 mod prova;
+mod registro;
 mod tarefa;
 mod uso;
 
@@ -24,9 +25,10 @@ pub use comando::{ComandoSimples, FalaReconhecida, reconhecer_fala_a_assistente}
 #[cfg(feature = "prova")]
 pub use prova::{Preparo, ProvedorDeProva};
 
+pub use registro::{Anotacao, ErroRegistro, Leitura, Registro, RegistroDeFora};
 pub use tarefa::{
-    Agora, Andamento, Escolha, Execucao, Mensagem, PassoDoPlano, PassoLiberado, Previa,
-    RespostaDaPessoa, TarefaEmAndamento, Tela,
+    Agora, Andamento, Execucao, Mensagem, PassoLiberado, PassoMostrado, Previa, TarefaEmAndamento,
+    Tela,
 };
 pub use uso::{DesfechoDaChamada, PapelDaChamada, UsoDaChamada};
 
@@ -101,6 +103,10 @@ pub struct Mudanca {
     pub estado: Estado,
     pub rotulo: String,
     pub cor: Cor,
+    /// Texto do botão de parar, no pé da etiqueta. Sem ele, a etiqueta não mostra o botão.
+    pub botao_de_parar: Option<String>,
+    /// Texto do lembrete de parar. Sem botão e sem lembrete, a etiqueta não mostra a linha.
+    pub lembrete_de_parar: Option<String>,
     pub instante: SystemTime,
     /// Verdadeiro só na entrega da própria mudança, para o aviso não se repetir.
     pub aviso_falado: bool,
@@ -108,10 +114,14 @@ pub struct Mudanca {
 
 impl Mudanca {
     fn agora(estado: Estado, aviso_falado: bool) -> Self {
+        // A regra e os textos são da parte comum. A ponte só os repassa.
+        let linha = estado.linha_de_parar();
         Self {
             estado,
             rotulo: estado.rotulo(),
             cor: estado.cor(),
+            botao_de_parar: linha.botao().map(str::to_owned),
+            lembrete_de_parar: linha.lembrete().map(str::to_owned),
             instante: SystemTime::now(),
             aviso_falado,
         }

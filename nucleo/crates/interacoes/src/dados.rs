@@ -67,8 +67,13 @@ impl From<Meio> for Origem {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-pub struct Id(pub(crate) i64);
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+pub struct Id(pub i64);
+
+/// O momento em que a pessoa fez um pedido, sem depender do relógio. Se ela responder, pausar ou
+/// retomar depois disso, ou se o registro for aberto de novo, o pedido fica de fora.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Marca(pub(crate) u64);
 
 /// Identificador que o sistema informa para um app, como `com.microsoft.Outlook`. Nome de
 /// arquivo e título de janela, que podem trazer texto da tela, não passam.
@@ -102,6 +107,10 @@ impl App {
             && identificador.split('.').all(parte_valida)
             && !documento;
         valido.then(|| Self(identificador.into()))
+    }
+
+    pub fn identificador(&self) -> &str {
+        &self.0
     }
 }
 
@@ -145,7 +154,7 @@ pub struct Interacao {
 /// Soma das interações vencidas de um mês, com a mesma origem e o mesmo resultado.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Total {
-    /// `AAAA-MM`, em UTC.
+    /// `AAAA-MM`, na hora local do computador quando a interação venceu.
     pub mes: String,
     pub origem: Origem,
     pub resultado: Resultado,
@@ -154,12 +163,33 @@ pub struct Total {
     pub duracao_em_ms: i64,
     /// Soma dos custos conhecidos. Vazio se nenhum era.
     pub custo_em_microdolares: Option<i64>,
+    /// Quantas estavam sem custo conhecido. Vazio num total antigo, de quando isso não era
+    /// contado.
+    pub sem_custo: Option<i64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub struct Ajustes {
     pub pausado: bool,
+    /// A pausa não pôde ser gravada: ao reabrir o app, o registro volta a guardar. Falso até a
+    /// pessoa responder.
+    pub pausa_so_ate_fechar: bool,
     pub prazo_em_dias: u16,
+    /// Falso até a pessoa dizer se o registro pode guardar.
+    pub respondeu: bool,
+}
+
+/// Tudo o que está guardado, lido de uma vez.
+#[derive(Clone, PartialEq, Eq, Serialize)]
+pub struct Registro {
+    /// Da mais nova para a mais antiga.
+    pub interacoes: Vec<Interacao>,
+    /// O que sobrou das interações vencidas, por mês, origem e resultado.
+    pub totais: Vec<Total>,
+    pub ajustes: Ajustes,
+    /// Quantas interações e totais do arquivo não deu para ler. Ficam guardados à parte e somem quando
+    /// passa o prazo desde que foram achados, ou com [`crate::CanalDaPessoa::apagar_tudo`].
+    pub ilegiveis: u64,
 }
 
 pub(crate) fn em_ms(duracao: Duration) -> i64 {

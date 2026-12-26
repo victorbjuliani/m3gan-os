@@ -91,6 +91,7 @@ fn ligar(
 
 fn tela(texto: &str) -> Tela {
     Tela {
+        incompleta: false,
         identidade: None,
         app: "Mail".into(),
         janela: "Rascunhos".into(),

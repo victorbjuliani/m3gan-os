@@ -1,4 +1,4 @@
-//! A tela como lista de botões e campos, e a procura do alvo nela.
+//! A tela como lista de botões e campos.
 
 use std::time::Duration;
 
@@ -29,13 +29,9 @@ pub struct Tela {
     pub elementos: Vec<Elemento>,
     /// O texto que não é botão nem campo.
     pub texto: String,
-}
-
-/// Quem pode ser o alvo.
-pub(crate) enum Achado {
-    Unico(Elemento),
-    /// Os de mesmo nome, com `true`, ou, se não houver nenhum, os que têm alguma palavra do alvo.
-    Varios(Vec<Elemento>, bool),
+    /// A leitura foi cortada: podem faltar itens, e o texto fica escondido só nela. Contra uma
+    /// destas, o que aparece ou some pode ser só o corte.
+    pub incompleta: bool,
 }
 
 impl Elemento {
@@ -49,48 +45,19 @@ impl Elemento {
 }
 
 impl Tela {
-    pub(crate) fn procurar(&self, alvo: &str) -> Achado {
-        let nome = sem_caixa(alvo);
-        let mut opcoes = self.filtrar(|elemento| sem_caixa(&elemento.nome) == nome);
-        let iguais = !opcoes.is_empty();
-        if opcoes.len() == 1 {
-            return Achado::Unico(opcoes.remove(0));
-        }
-        if !iguais {
-            let alvo = palavras(alvo);
-            // As de uma ou duas letras, como "de", aparecem em quase todo nome.
-            let longas = alvo
-                .split(' ')
-                .filter(|palavra| palavra.chars().count() > 2);
-            let longas: Vec<_> = longas.map(|palavra| format!(" {palavra} ")).collect();
-            opcoes = self.filtrar(|elemento| {
-                let nome = palavras(&elemento.nome);
-                longas.iter().any(|palavra| nome.contains(palavra))
-            });
-        }
-        Achado::Varios(opcoes, iguais)
-    }
-
-    fn filtrar(&self, serve: impl Fn(&Elemento) -> bool) -> Vec<Elemento> {
-        let servem = self.elementos.iter().filter(|elemento| serve(elemento));
-        servem.cloned().collect()
-    }
-
-    pub(crate) fn mostra(&self, texto: &str) -> bool {
-        let texto = palavras(texto);
-        let tem = |onde: &str| palavras(onde).contains(&texto);
-        let mut elementos = self.elementos.iter();
-        tem(&self.texto) || elementos.any(|elemento| tem(&elemento.descricao()))
-    }
-
     pub(crate) fn e_o_app(&self, nome: &str, identidade: Option<&str>) -> bool {
         mesmo_app((&self.app, self.identidade.as_deref()), (nome, identidade))
+    }
+
+    /// Se a leitura diz de quem é o app. Só pelo nome, ele pode ser outro.
+    pub(crate) fn sabe_o_app(&self) -> bool {
+        conhecida(self.identidade.as_deref()).is_some()
     }
 
     /// Esta leitura com a identidade da anterior, se ela veio sem nenhuma no mesmo app.
     pub(crate) fn lembrando(&self, antes: &Self) -> Self {
         let mut tela = self.clone();
-        if conhecida(self.identidade.as_deref()).is_none() && self.mesmo_app(antes) {
+        if !self.sabe_o_app() && self.mesmo_app(antes) {
             tela.identidade.clone_from(&antes.identidade);
         }
         tela
@@ -112,6 +79,17 @@ impl Tela {
     /// Se nada mudou nos itens nem no texto, fora o relógio. O app e a janela são conferidos à parte.
     pub(crate) fn igual_fora_o_relogio(&self, vista: &Self, passou: Duration) -> bool {
         self.mesmos_itens(vista, passou) && mesmo_texto(&self.texto, &vista.texto, passou)
+    }
+
+    /// Se as duas foram lidas até o fim.
+    pub(crate) fn comparavel(&self, vista: &Self) -> bool {
+        !self.incompleta && !vista.incompleta
+    }
+
+    /// Se algo além do relógio mudou desde a `vista`. Outra janela é mudança em qualquer leitura.
+    pub(crate) fn mudou(&self, vista: &Self, passou: Duration) -> bool {
+        let igual = !self.comparavel(vista) || self.igual_fora_o_relogio(vista, passou);
+        !self.mesma_janela(vista) || !igual
     }
 
     /// Se nada mudou nos itens desde a `vista`, fora um relógio que andou e pode ter parado.
@@ -152,10 +130,6 @@ impl Tela {
             item != antes && das(item).iter().any(|hora| vistas.contains(hora))
         })
     }
-
-    pub(crate) fn tem_titulo(&self, titulo: &str) -> bool {
-        palavras(&self.janela).contains(&palavras(titulo))
-    }
 }
 
 /// Compara o nome e a identidade de dois apps. O nome só conta quando falta uma das identidades,
@@ -181,13 +155,4 @@ pub(crate) fn sem_caixa(texto: &str) -> String {
 pub(crate) fn uma_linha(texto: impl AsRef<str>) -> String {
     let palavras: Vec<_> = texto.as_ref().split_whitespace().collect();
     palavras.join(" ")
-}
-
-/// As palavras entre espaços, para "Enviado" não ser achado em "Enviados". Sem nenhuma
-/// palavra, sobra só espaço.
-pub(crate) fn palavras(texto: &str) -> String {
-    let texto = texto.to_lowercase();
-    let palavras = texto.split(|letra: char| !letra.is_alphanumeric());
-    let palavras: Vec<_> = palavras.filter(|palavra| !palavra.is_empty()).collect();
-    format!(" {} ", palavras.join(" "))
 }
