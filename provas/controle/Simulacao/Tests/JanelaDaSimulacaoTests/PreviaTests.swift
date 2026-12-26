@@ -96,6 +96,16 @@ extension JanelaTests {
         RunLoop.main.run(until: .now + 0.1)
     }
 
+    private func soltar(_ letra: String, _ codigo: UInt16, em janela: NSWindow) throws {
+        let tecla = try #require(
+            NSEvent.keyEvent(
+                with: .keyUp, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: janela.windowNumber, context: nil, characters: letra, charactersIgnoringModifiers: letra,
+                isARepeat: false, keyCode: codigo))
+        janela.sendEvent(tecla)
+        RunLoop.main.run(until: .now + 0.05)
+    }
+
     /// Clica onde fica o botão principal, no mesmo lugar em toda a janela.
     private func clicar(_ janela: NSWindow, vez: Int) throws {
         for tipo in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
@@ -133,8 +143,9 @@ extension JanelaTests {
         achar(NSTextField.self, em: try #require(janela.contentView)).first { $0.isEditable }
     }
 
-    /// Quantos botões cheios há lado a lado, na parte da janela que rola. Grava a captura, se pedida.
-    private func cheios(_ janela: NSWindow, _ nome: String) throws -> Int {
+    /// As áreas escuras de cada linha da imagem, com 40 pontos ou mais, na parte que rola: a marca "oculto"
+    /// tem menos de 80, e um botão cheio, mais. Grava a captura, se pedida.
+    private func escuras(_ janela: NSWindow, _ nome: String) throws -> [[Int]] {
         let vista = try #require(janela.contentView)
         let imagem = try #require(vista.bitmapImageRepForCachingDisplay(in: vista.bounds))
         vista.cacheDisplay(in: vista.bounds, to: imagem)
@@ -144,13 +155,14 @@ extension JanelaTests {
         }
         let pixels = Pixels(imagem: imagem, escala: imagem.pixelsWide / Int(vista.bounds.width))
         return stride(from: 60, to: 530, by: 6).map { y in
-            var (quantos, seguidos) = (0, 0)
-            for x in 20..<840 {
-                seguidos = (pixels.cor(x, y)?.redComponent ?? 1) < 0.2 ? seguidos + 1 : 0
-                if seguidos == 40 { quantos += 1 }
-            }
-            return quantos
-        }.max() ?? 0
+            let escura = (20..<840).map { (pixels.cor($0, y)?.redComponent ?? 1) < 0.2 }
+            return escura.split(separator: false).map(\.count).filter { $0 >= 40 }
+        }
+    }
+
+    /// Quantos botões cheios há lado a lado.
+    private func cheios(_ janela: NSWindow, _ nome: String) throws -> Int {
+        try escuras(janela, nome).map { $0.filter { $0 >= 80 }.count }.max() ?? 0
     }
 
     @Test("A prévia mostra o pedido, o app, a janela, o tamanho e o que foi escondido, com a lista fechada")
@@ -184,8 +196,20 @@ extension JanelaTests {
         }
         try comPrevia(.enviou(mail)) { _, _, ler, _ in
             let visto = try ler()
-            #expect(visto.contains { $0.contains("Mostrar a prévia e receber o seu sim") })
+            for (fase, foi, agora) in [("Ler a janela", true, false), ("Mostrar a prévia e receber o seu sim", true, false), ("Decidir o próximo passo com o Claude", false, true), ("Checar o risco", false, false)] {
+                let linha = try #require(visto.first { $0.contains(fase) })
+                #expect(linha.contains("✓") == foi && linha.contains("agora") == agora, "\(linha)")
+            }
         }
+    }
+
+    @Test("A primeira frase sai em negrito, e a marca citada sai em destaque")
+    func comecoForte() {
+        let trechos = Text.comecoForte("Escondi 1 trecho. No lugar vai só a marca oculto. Se vir um segredo, não envie.")
+        let vistos = trechos.runs.map { (String(trechos.characters[$0.range]), $0.font != nil, $0.backgroundColor != nil) }
+        #expect(vistos.map(\.0) == ["Escondi 1 trecho. ", "No lugar vai só a marca ", " oculto ", ". Se vir um segredo, não envie."])
+        #expect(vistos.map(\.1) == [true, false, false, false] && vistos.map(\.2) == [false, false, true, false])
+        #expect(Text.comecoForte("Uma frase só").runs.count == 1)
     }
 
     @Test("A lista abre, filtra, procura e volta a fechar quando a janela muda")
@@ -218,6 +242,12 @@ extension JanelaTests {
             // A janela vai até o texto, e o filtro escolhido é o único botão cheio.
             #expect(try rolagem(janela).ate > 0, "Não foi até a parte escondida")
             #expect(try cheios(janela, "previa-aberta") == 1)
+            #expect(try escuras(janela, "previa-aberta").contains { $0.contains { $0 < 80 } }, "A marca oculto some no claro")
+            // Quem usa leitor de tela sabe qual filtro vale.
+            for (nome, vale) in [("Com trecho oculto 1", true), ("Todos 7", false)] {
+                let filtro = try #require(LeituraDeTela.achar(nome))
+                #expect((LeituraDeTela.valor("AXSelected", de: filtro) as? Bool ?? false) == vale, "\(nome)")
+            }
             #expect(onde.contains { $0.contains("oculto 2") } && !onde.contains { $0.contains("Nova mensagem") })
             #expect(onde.filter { $0 == "Recolher" }.count == 2)
             modelo.mostrar(previa(mudou, antes: comum), em: telas)
@@ -231,7 +261,7 @@ extension JanelaTests {
             try irAoFim(janela)
             #expect(try ler().contains { $0.contains("novo") && $0.contains("Rafael Pires") })
         }
-        try comPrevia(previa(longa)) { _, janela, ler, apertar in
+        try comPrevia(previa(longa)) { modelo, janela, ler, apertar in
             try apertar("Ver os 90 itens")
             RunLoop.main.run(until: .now + 0.3)
             let campo = try #require(try busca(janela))
@@ -245,6 +275,25 @@ extension JanelaTests {
             editor.insertText("x", replacementRange: NSRange(location: NSNotFound, length: 0))
             try irAoFim(janela)
             #expect(try ler().contains("Nenhum item com esse texto."))
+            // Outra janela não herda a busca, nem quando não mostra o campo dela.
+            modelo.mostrar(previa(comum), em: telas)
+            RunLoop.main.run(until: .now + 0.3)
+            try apertar("Ver os 7 itens")
+            try irAoFim(janela)
+            #expect(try ler().contains { $0.contains("mapa-da-sala.pdf") }, "A busca de antes ficou")
+        }
+        // "Ver onde" mostra os trechos escondidos mesmo com uma busca de antes.
+        let comOculto = conteudo((1...50).map { ("link", $0 == 50 ? "[oculto1]" : "Trilha \($0)", nil) }, texto: "Guia", janela: "Guia")
+        try comPrevia(previa(comOculto)) { _, janela, ler, apertar in
+            try apertar("Ver os 50 itens")
+            RunLoop.main.run(until: .now + 0.3)
+            let campo = try #require(try busca(janela))
+            janela.makeFirstResponder(campo)
+            try #require(campo.currentEditor() as? NSTextView).insertText("trilha 8", replacementRange: NSRange(location: NSNotFound, length: 0))
+            RunLoop.main.run(until: .now + 0.3)
+            try apertar("Ver onde")
+            try irAoFim(janela)
+            #expect(try ler().contains { $0.contains("oculto 1") && $0.contains("link") }, "A busca de antes ficou")
         }
         // Sem texto que vá, "Ver onde" leva aos itens.
         try comPrevia(previa(senha)) { _, janela, ler, apertar in
@@ -267,6 +316,7 @@ extension JanelaTests {
         // Sem nada escondido nos itens, "Ver onde" mostra todos.
         let soNoTexto = conteudo([("botão", "Responder", nil)], texto: "Ligue para [oculto1]", janela: "Entrada")
         try comPrevia(previa(soNoTexto)) { _, janela, ler, apertar in
+            #expect(LeituraDeTela.achar("Ver o item") != nil)
             try apertar("Ver onde")
             try irAoFim(janela)
             #expect(try ler().contains { $0.contains("Responder") })
@@ -278,6 +328,9 @@ extension JanelaTests {
         let feitas = Feitas()
         let (modelo, janela) = try noLaco { aVista(previa(comum), aoFazer: feitas.anotar) }
         defer { janela.close() }
+        // Cancelar não espera o segundo do botão de enviar.
+        try noLaco { try teclar("\u{1B}", 53, em: janela) }
+        #expect(modelo.segurandoOEnvio && feitas.acoes == [.parar])
         try await esperarOBotao(modelo)
         try noLaco {
             // Return em cada foco da janela, inclusive no de enviar, que o espaço acha.
@@ -367,6 +420,8 @@ extension JanelaTests {
             try noLaco {
                 for _ in 0..<12 {
                     try teclar(letra, codigo, em: janela, repete: true, solta: false)
+                    // Soltar com o foco em outro botão também não envia.
+                    try soltar(letra, codigo, em: janela)
                     janela.selectNextKeyView(nil)
                 }
             }

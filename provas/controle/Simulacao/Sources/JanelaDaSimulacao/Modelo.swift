@@ -136,8 +136,9 @@ final class Modelo {
         segurandoOEnvio = true
         soltura?.cancel()
         soltura = Task {
-            // Cancelada, outra prévia já conta o segundo dela.
-            if (try? await Task.sleep(for: .seconds(1))) != nil { segurandoOEnvio = false }
+            try? await Task.sleep(for: .seconds(1))
+            // Cancelada, mesmo no último instante, outra prévia já conta o segundo dela.
+            if !Task.isCancelled { segurandoOEnvio = false }
         }
     }
 

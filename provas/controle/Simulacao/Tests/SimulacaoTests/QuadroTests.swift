@@ -184,7 +184,7 @@ struct QuadroTests {
         let outraVez = PreviaDoEnvio(app: outlook, conteudo: .deTeste(), jaFoi: true, anterior: nil)
         #expect(Quadro(.previa(outraVez), app: outlook)?.lado == nil)
         let foi = Quadro(.enviou(outlook), app: agenda)
-        #expect(foi?.titulo == "Enviei a janela ao Claude" && foi?.pontos == [
+        #expect(foi?.pontoAtual == 2 && foi?.titulo == "Enviei a janela ao Claude" && foi?.pontos == [
                 "Ler a janela", "Mostrar a prévia e receber o seu sim", "Decidir o próximo passo com o Claude", "Checar o risco",
             ])
         #expect(foi?.textos == ["As próximas janelas do Outlook vão sem prévia. Para voltar a ver antes, feche a simulação e abra de novo."])

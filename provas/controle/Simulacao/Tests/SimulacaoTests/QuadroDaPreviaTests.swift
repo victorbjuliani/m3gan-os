@@ -54,8 +54,8 @@ struct QuadroDaPreviaTests {
         #expect(quadro(conteudo([("opção", "A", nil), ("opção", "B", nil), ("caixa de seleção", "C", nil), ("caixa de seleção", "D", nil)])).tipos == "2 opções, 2 caixas de seleção")
         #expect(quadro(conteudo([("link", "A", nil), ("botão", "B", nil), ("botão", "C", nil), ("link", "D", nil)])).tipos == "2 links, 2 botões")
         #expect(quadro(conteudo(texto: String(repeating: "oi ", count: 1_200))).quantasPalavras == "1.200 palavras de texto")
-        let linhas = [String(repeating: "a", count: 80), "", String(repeating: "b", count: 81), "c"].joined(separator: "\n")
-        #expect(quadro(conteudo(texto: linhas)).linhasDoTexto == 4 && muitos.linhasDoTexto == 0)
+        let linhas = [String(repeating: "a", count: 80), "", String(repeating: "b", count: 81), "c", String(repeating: "d", count: 30)].joined(separator: "\n")
+        #expect(quadro(conteudo(texto: linhas)).linhasDoTexto == [80, 8, 80, 8, 8, 30] && muitos.linhasDoTexto == [8])
     }
 
     @Test("Diz quantos trechos escondeu, uma vez cada, e por quê")

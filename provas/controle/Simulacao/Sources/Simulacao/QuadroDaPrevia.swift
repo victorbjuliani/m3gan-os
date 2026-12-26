@@ -46,8 +46,9 @@ public struct QuadroDaPrevia: Equatable, Sendable {
     /// O que mudou desde a prévia que a pessoa aceitou.
     public private(set) var mudancas: [Quadro.Dado]
     public let filtros: [Opcao]
-    /// Quantas linhas o texto tem, para desenhar o tamanho dele.
-    public let linhasDoTexto: Int
+    /// O comprimento de cada linha do texto, em letras, para desenhar o tamanho dele. As compridas se
+    /// partem em 80, e as curtas ainda aparecem.
+    public let linhasDoTexto: [Int]
     /// Falso se todo o texto ficou escondido, ou se não havia nenhum.
     public let temTexto: Bool
 
@@ -97,7 +98,9 @@ extension QuadroDaPrevia {
             }.count
         }
         temTexto = palavras > 0
-        linhasDoTexto = dela.texto.split(separator: "\n").reduce(0) { $0 + ($1.count + 79) / 80 }
+        linhasDoTexto = dela.texto.split(separator: "\n", omittingEmptySubsequences: false).flatMap { linha in
+            stride(from: 0, to: max(linha.count, 1), by: 80).map { min(80, max(8, linha.count - $0)) }
+        }
         quantasPalavras =
             palavras == 1 ? "1 palavra de texto" : "\(comMilhar(palavras)) palavras \(temTexto ? "de" : "do") texto"
 

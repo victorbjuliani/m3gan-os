@@ -599,9 +599,9 @@ struct JanelaTests {
         #expect(pixels.vermelho(4, 4) == (sinal == .vermelho) && pixels.amarelo(4, 4) == (sinal == .amarelo), "\(nome)")
         // A moldura do próximo passo, que precisa estar à vista mesmo com muitos passos feitos.
         let moldura = 60..<560
-        #expect(moldura.contains { pixels.amarelo(21, $0) } == ["passo", "muitos-passos", "teclas", "previa-mudou"].contains(nome), "\(nome)")
+        #expect(moldura.contains { pixels.amarelo(21, $0) } == ["passo", "muitos-passos", "teclas"].contains(nome), "\(nome)")
         #expect(moldura.contains { pixels.vermelho(21, $0) } == (nome == "confirmar"), "\(nome)")
-        if noClaro, nome.hasPrefix("previa-") { conferirTamanho(pixels, nome) }
+        if noClaro { conferirDesenho(pixels, nome) } else { conferirNoEscuro(pixels, nome) }
         // O mapa marca o item só no monitor dele.
         if nome == "passo" { #expect(pixels.marca(655..<805) && !pixels.marca(540..<650)) }
         // Option é a tecla que o teclado acrescenta. Command vem depois.
@@ -615,18 +615,42 @@ struct JanelaTests {
         if noClaro { #expect(((pixels.cor(832, 607)?.redComponent ?? 1) < 0.3) == cheio, "\(nome)") }
     }
 
-    /// As marcas do tamanho do envio: uma por item e uma, mais larga, por linha de texto.
-    private func conferirTamanho(_ pixels: Pixels, _ nome: String) {
-        func pintado(_ x: Int, _ y: Int) -> Bool { pixels.cor(x, y) != pixels.cor(4, y) }
+    /// O desenho da prévia, procurado de cima a baixo na parte que rola, no tema claro.
+    private func conferirDesenho(_ pixels: Pixels, _ nome: String) {
+        func ha(_ linha: (Int) -> Bool) -> Bool { (50..<540).contains(where: linha) }
+        func fundo(_ x: Int, _ y: Int) -> Bool { pixels.cor(x, y) == pixels.cor(8, y) }
+        func cheio(_ colunas: Range<Int>, _ y: Int) -> Bool { colunas.allSatisfy { !fundo($0, y) } }
+        func escuro(_ colunas: Range<Int>, _ y: Int) -> Bool { colunas.allSatisfy { (pixels.cor($0, y)?.redComponent ?? 1) < 0.2 } }
         switch nome {
         case "previa-comum":
-            // Sete itens, com o último escondido, e texto em marcas de trinta pontos.
-            #expect(pintado(25, 279) && !pintado(31, 279) && pintado(97, 279) && !pintado(109, 279))
-            #expect((pixels.cor(97, 279)?.redComponent ?? 1) < 0.2 && (pixels.cor(85, 279)?.redComponent ?? 0) > 0.6)
-            #expect((393..<421).allSatisfy { pintado($0, 279) } && !pintado(423, 279))
-        case "previa-mudou": #expect(pixels.amarelo(49, 485) && !pixels.amarelo(37, 485))
-        // Com muitos itens, as marcas ficam menores.
-        case "previa-longa": #expect(pintado(22, 276) && !pintado(26, 276) && pintado(29, 276))
+            // Sete itens, com o último escondido.
+            #expect(ha { y in (0..<7).allSatisfy { cheio((21 + 12 * $0)..<(29 + 12 * $0), y) && fundo(31 + 12 * $0, y) } && escuro(93..<101, y) && !escuro(81..<89, y) && fundo(109, y) })
+            // A linha de 17 letras em cima da de 75, cada uma com o seu comprimento.
+            #expect(ha { cheio(393..<401, $0 - 6) && fundo(404, $0 - 6) && fundo(430, $0 - 6) && cheio(393..<436, $0) && fundo(439, $0) })
+            #expect(ha { y in (300..<700).contains { escuro($0..<($0 + 6), y) && escuro($0..<($0 + 6), y + 14) } }, "A marca oculto some no claro")
+        case "previa-senha":
+            // Texto todo escondido: uma barra escura. O aviso tem moldura.
+            #expect(ha { escuro(394..<454, $0) && fundo(460, $0) } && ha { escuro(24..<820, $0) })
+        case "previa-mudou": #expect(ha { pixels.amarelo(49, $0) && !pixels.amarelo(37, $0) } && ha { escuro(24..<820, $0) })
+        // Com muitos itens e muito texto, as marcas e as barras ficam menores, em colunas.
+        case "previa-longa":
+            #expect(ha { y in (0..<48).allSatisfy { cheio((21 + 7 * $0)..<(24 + 7 * $0), y) && fundo(26 + 7 * $0, y) } })
+            #expect(ha { cheio(393..<415, $0) && fundo(418, $0) && fundo(420, $0) && cheio(423..<445, $0) && fundo(448, $0) })
+        case "previa-enviada":
+            // A fase de agora tem a marca amarela, e só ela.
+            #expect((50..<540).filter { pixels.amarelo(26, $0) }.count == 8)
+        default: break
+        }
+    }
+
+    /// A marca "oculto" é clara no escuro, e escura no cartão, que é claro nos dois temas.
+    private func conferirNoEscuro(_ pixels: Pixels, _ nome: String) {
+        func vermelho(_ x: Int, _ y: Int) -> CGFloat { pixels.cor(x, y)?.redComponent ?? 0.5 }
+        switch nome {
+        case "previa-comum":
+            #expect((280..<540).contains { y in (300..<700).contains { x in (x..<(x + 6)).allSatisfy { vermelho($0, y) > 0.8 && vermelho($0, y + 14) > 0.8 } } })
+        case "previa-senha":
+            #expect((200..<340).contains { y in (101..<150).allSatisfy { vermelho($0, y) < 0.2 } && vermelho(175, y) > 0.8 })
         default: break
         }
     }
@@ -763,7 +787,7 @@ enum LeituraDeTela {
         valor("AXWindows", de: AXUIElementCreateApplication(getpid())) as? [AXUIElement] ?? []
     }
 
-    private static func valor(_ nome: String, de um: AXUIElement) -> CFTypeRef? {
+    static func valor(_ nome: String, de um: AXUIElement) -> CFTypeRef? {
         var valor: CFTypeRef?
         return AXUIElementCopyAttributeValue(um, nome as CFString, &valor) == .success ? valor : nil
     }

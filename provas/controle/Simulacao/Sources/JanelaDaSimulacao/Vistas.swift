@@ -15,9 +15,9 @@ struct VistaDoQuadro: View {
             if quadro.botoes.first?.acao == .continuar { Dados(dados: modelo.relatorio.gasto) }
             if !quadro.pontos.isEmpty {
                 VStack(alignment: .leading, spacing: 9) {
-                    ForEach(quadro.pontos, id: \.self) { ponto in
+                    ForEach(Array(quadro.pontos.enumerated()), id: \.offset) { posicao, ponto in
                         Divider()
-                        Text(ponto)
+                        Ponto(texto: ponto, foi: posicao < quadro.pontoAtual, agora: posicao == quadro.pontoAtual)
                     }
                 }
             }
@@ -67,6 +67,25 @@ struct VistaDoQuadro: View {
         }
         .padding(16).frame(maxWidth: .infinity, alignment: .leading).background(Visual.campo)
         .border(quadro.sinal == .vermelho ? Visual.vermelho : Visual.amarelo, width: 3)
+    }
+}
+
+private struct Ponto: View {
+    let texto: String
+    let foi, agora: Bool
+
+    var body: some View {
+        HStack(spacing: 12) {
+            if foi {
+                Text("✓").frame(width: 12)
+            } else {
+                Rectangle().fill(agora ? Visual.amarelo : .clear).border(agora ? Visual.preto : .secondary, width: 2).frame(width: 12, height: 12)
+            }
+            Text(texto)
+            Spacer()
+            if agora { Text("agora") }
+        }
+        .fontWeight(agora ? .semibold : .regular).foregroundStyle(agora ? .primary : .secondary).accessibilityElement(children: .combine)
     }
 }
 

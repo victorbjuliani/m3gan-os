@@ -20,11 +20,11 @@ struct VistaDaPrevia: View {
                     Text("O que mudou").font(Visual.voz(20))
                     Dados(dados: previa.mudancas)
                 }
-                .padding(12).frame(maxWidth: .infinity, alignment: .leading).border(Visual.amarelo, width: 2)
+                .padding(12).frame(maxWidth: .infinity, alignment: .leading).border(Visual.acao, width: 2)
             }
             if let aviso = previa.aviso {
-                Text(aviso).fontWeight(.semibold).padding(12).frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Visual.campo).border(Visual.linha)
+                Text(aviso).font(Visual.ui(17, .semibold)).padding(12).frame(maxWidth: .infinity, alignment: .leading)
+                    .border(Visual.acao, width: 2)
             }
             ficha
             if !previa.feitos.isEmpty {
@@ -36,7 +36,7 @@ struct VistaDaPrevia: View {
             medida
             if let escondidos = previa.escondidos {
                 HStack(alignment: .top, spacing: 16) {
-                    Text(escondidos).frame(maxWidth: .infinity, alignment: .leading)
+                    Text(comecoForte: escondidos).frame(maxWidth: .infinity, alignment: .leading)
                     Botao(texto: "Ver onde", acao: verOnde)
                 }
                 .padding(12).background(Visual.campo).border(Visual.linha)
@@ -50,22 +50,25 @@ struct VistaDaPrevia: View {
         .onChange(of: previa) { (comTexto, comItens, filtro, busca) = (false, false, .todos, "") }
     }
 
+    /// Num cartão da mesma cor nos dois temas.
     private var ficha: some View {
-        Grid(alignment: .topLeading, horizontalSpacing: 12, verticalSpacing: 6) {
-            GridRow {
-                Text("Pedido").foregroundStyle(.secondary)
-                Text(previa.pedido)
-            }
-            GridRow {
-                Text("App").foregroundStyle(.secondary)
-                Text("\(Text(previa.app).fontWeight(.semibold))  \(Text(previa.identidade).foregroundStyle(.secondary))")
-            }
+        Grid(alignment: .topLeading, horizontalSpacing: 16, verticalSpacing: 10) {
+            linha("Pedido", Text(previa.pedido, noCartao: true))
+            Divider().overlay(Visual.linhaDoCartao)
+            linha("App", Text("\(Text(previa.app).fontWeight(.semibold))  \(Text(previa.identidade).foregroundStyle(Visual.letraFracaDoCartao))"))
             if !previa.janela.isEmpty {
-                GridRow {
-                    Text("Janela").foregroundStyle(.secondary)
-                    Text(previa.janela)
-                }
+                Divider().overlay(Visual.linhaDoCartao)
+                linha("Janela", Text(previa.janela, noCartao: true))
             }
+        }
+        .padding(.horizontal, 16).padding(.vertical, 12).frame(maxWidth: .infinity, alignment: .leading)
+        .background(Visual.osso).foregroundStyle(Visual.preto)
+    }
+
+    private func linha(_ nome: String, _ valor: Text) -> some View {
+        GridRow {
+            Text(nome).foregroundStyle(Visual.letraFracaDoCartao)
+            valor.frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
@@ -74,11 +77,11 @@ struct VistaDaPrevia: View {
         HStack(alignment: .top, spacing: 32) {
             VStack(alignment: .leading, spacing: 8) {
                 Text(previa.quantosItens).font(Visual.voz(24))
-                Marcas(cores: previa.itens.map { $0.novo ? Visual.amarelo : $0.oculto ? Visual.acao : Visual.linha })
+                Marcas(cores: previa.itens.map { $0.novo ? Visual.amarelo : $0.oculto ? Visual.acao : Visual.borda })
             }
             VStack(alignment: .leading, spacing: 8) {
                 Text(previa.quantasPalavras).font(Visual.voz(24))
-                Marcas(cores: Array(repeating: Visual.linha, count: min(previa.linhasDoTexto, 600)), larga: true)
+                Barras(linhas: previa.linhasDoTexto, escondido: !previa.temTexto)
             }
         }
     }
@@ -92,7 +95,7 @@ struct VistaDaPrevia: View {
 
     private var itens: some View {
         Parte(
-            titulo: "Itens da janela", resumo: previa.tipos, botao: comItens ? "Recolher" : "Ver os \(previa.quantosItens)",
+            titulo: "Itens da janela", resumo: previa.tipos, botao: comItens ? "Recolher" : previa.itens.count == 1 ? "Ver o item" : "Ver os \(previa.quantosItens)",
             acao: { comItens.toggle() }
         ) {
             if comItens {
@@ -165,37 +168,79 @@ private struct Linha: View {
     }
 }
 
-/// Uma marca por item ou por linha de texto, só para dar a medida.
+/// Uma marca por item, só para dar a medida.
 private struct Marcas: View {
     let cores: [Color]
-    var larga = false
 
     var body: some View {
         let lado: CGFloat = cores.count > 60 ? 5 : 10
-        let passo = CGSize(width: (larga ? lado * 3 : lado) + 2, height: lado + 2)
-        let porLinha = Int(340 / passo.width)
+        let passo = lado + 2
+        let porLinha = Int(340 / passo)
         Canvas { contexto, _ in
             for (posicao, cor) in cores.enumerated() {
-                let canto = CGPoint(x: CGFloat(posicao % porLinha) * passo.width, y: CGFloat(posicao / porLinha) * passo.height)
-                contexto.fill(Path(CGRect(origin: canto, size: CGSize(width: passo.width - 2, height: lado))), with: .color(cor))
+                let canto = CGPoint(x: CGFloat(posicao % porLinha) * passo, y: CGFloat(posicao / porLinha) * passo)
+                contexto.fill(Path(CGRect(origin: canto, size: CGSize(width: lado, height: lado))), with: .color(cor))
             }
         }
-        .frame(width: 340, height: CGFloat((cores.count + porLinha - 1) / porLinha) * passo.height).accessibilityHidden(true)
+        .frame(width: 340, height: CGFloat((cores.count + porLinha - 1) / porLinha) * passo).accessibilityHidden(true)
+    }
+}
+
+/// Uma barra por linha de texto, em colunas, com o comprimento dela. Escondido por inteiro, uma barra escura.
+private struct Barras: View {
+    let linhas: [Int]
+    let escondido: Bool
+
+    var body: some View {
+        // Um texto comprido sai menor. O que passa da largura não cabe na medida.
+        let muitas = linhas.count > 30
+        let (alto, passo, vao, escala, porColuna) = muitas ? (2.0, 4.0, 6.0, 0.3, 28) : (3.0, 6.0, 8.0, 0.6, 13)
+        Canvas { contexto, _ in
+            if escondido { return contexto.fill(Path(CGRect(x: 0, y: 0, width: 64, height: 10)), with: .color(Visual.acao)) }
+            var x = 0.0
+            for comeco in stride(from: 0, to: linhas.count, by: porColuna) {
+                let coluna = linhas[comeco..<min(comeco + porColuna, linhas.count)]
+                for (posicao, letras) in coluna.enumerated() {
+                    let barra = CGRect(x: x, y: Double(posicao) * passo, width: Double(letras) * escala, height: alto)
+                    contexto.fill(Path(barra), with: .color(Visual.borda))
+                }
+                x += Double(coluna.max() ?? 0) * escala + vao
+            }
+        }
+        .frame(width: 340, height: escondido ? 10 : Double(min(linhas.count, porColuna)) * passo).clipped()
+        .accessibilityHidden(true)
     }
 }
 
 extension Text {
     /// O que foi escondido sai com a marca "oculto" e o número dela, em destaque.
-    fileprivate init(_ trechos: [QuadroDaPrevia.Trecho]) {
+    fileprivate init(_ trechos: [QuadroDaPrevia.Trecho], noCartao: Bool = false) {
         let partes = trechos.map { trecho in
             switch trecho {
             case .texto(let solto): return AttributedString(solto)
-            case .oculto(let numero):
-                var marca = AttributedString(" oculto \(numero) ")
-                (marca.backgroundColor, marca.foregroundColor) = (Visual.osso, Visual.preto)
-                return marca
+            case .oculto(let numero): return Self.marca(" oculto \(numero) ", noCartao: noCartao)
             }
         }
         self.init(partes.reduce(into: AttributedString()) { $0 += $1 })
+    }
+
+    /// Escura no claro e clara no escuro. No cartão, que é claro nos dois, sempre escura.
+    private static func marca(_ texto: String, noCartao: Bool = false) -> AttributedString {
+        var marca = AttributedString(texto)
+        (marca.backgroundColor, marca.foregroundColor) = noCartao ? (Visual.preto, Visual.osso) : (Visual.acao, Visual.letraDaAcao)
+        return marca
+    }
+
+    init(comecoForte texto: String) { self.init(Self.comecoForte(texto)) }
+
+    /// A primeira frase em negrito, e a marca citada como ela aparece.
+    static func comecoForte(_ texto: String) -> AttributedString {
+        var inteiro = AttributedString(texto)
+        if let fim = inteiro.range(of: ". ") { inteiro[inteiro.startIndex..<fim.upperBound].font = Visual.texto.weight(.semibold) }
+        if let citada = inteiro.range(of: "a marca oculto") {
+            let palavra = inteiro.index(citada.lowerBound, offsetByCharacters: 8)..<citada.upperBound
+            inteiro.replaceSubrange(palavra, with: Self.marca(" oculto "))
+        }
+        return inteiro
     }
 }

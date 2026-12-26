@@ -30,6 +30,8 @@ public struct Quadro: Equatable, Sendable {
     public var textos: [String] = []
     /// O que vai em lista, com uma linha entre um e outro.
     public var pontos: [String] = []
+    /// O ponto em que ela está agora. Os de antes já foram.
+    public var pontoAtual = 0
     /// Se o pedido e os passos já feitos aparecem.
     public var comPassos = false
     /// O que sairia do Mac, para a pessoa aceitar.
@@ -86,6 +88,7 @@ extension Quadro {
             pontos = [
                 "Ler a janela", "Mostrar a prévia e receber o seu sim", "Decidir o próximo passo com o Claude", "Checar o risco",
             ]
+            pontoAtual = 2
         case .naoEnviou(let outro, let jaFoi):
             self.init(status: "Cancelado", lado: jaFoi ? nil : Self.nadaFoi, titulo: jaFoi ? "Fechei a prévia sem enviar" : "Não enviei nada", comPassos: true)
             textos = [

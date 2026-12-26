@@ -21,7 +21,8 @@ let simulacao = Task { @MainActor in
             // O texto da janela não vai para a saída.
             case .previa: dizer("prévia")
             case .parou: dizer("parou")
-            default: dizer("\(momento)")
+            // Só o nome: o resto pode trazer o que está na janela.
+            default: dizer(String("\(momento)".prefix { $0 != "(" }))
             }
         }
         sessao.simulador.comecar("cuida desta janela", em: AppDoMac(nome: "Inventado", identidade: "com.exemplo.inventado"))
