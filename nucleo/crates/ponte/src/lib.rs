@@ -103,6 +103,10 @@ pub struct Mudanca {
     pub estado: Estado,
     pub rotulo: String,
     pub cor: Cor,
+    /// Texto do botão de parar, no pé da etiqueta. Sem ele, a etiqueta não mostra o botão.
+    pub botao_de_parar: Option<String>,
+    /// Texto do lembrete de parar. Sem botão e sem lembrete, a etiqueta não mostra a linha.
+    pub lembrete_de_parar: Option<String>,
     pub instante: SystemTime,
     /// Verdadeiro só na entrega da própria mudança, para o aviso não se repetir.
     pub aviso_falado: bool,
@@ -110,10 +114,14 @@ pub struct Mudanca {
 
 impl Mudanca {
     fn agora(estado: Estado, aviso_falado: bool) -> Self {
+        // A regra e os textos são da parte comum. A ponte só os repassa.
+        let linha = estado.linha_de_parar();
         Self {
             estado,
             rotulo: estado.rotulo(),
             cor: estado.cor(),
+            botao_de_parar: linha.botao().map(str::to_owned),
+            lembrete_de_parar: linha.lembrete().map(str::to_owned),
             instante: SystemTime::now(),
             aviso_falado,
         }
