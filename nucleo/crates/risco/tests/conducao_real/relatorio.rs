@@ -7,17 +7,17 @@ use serde_json::Value;
 
 use crate::conduzir::{Conferida, Execucao};
 use crate::regra::{
-    DO_ESTUDO, Linha, NO_ESTUDO, Veredito, cedo, como_no_estudo, contar, da_redacao, produto,
-    redacao_nova,
+    DO_ESTUDO, Linha, NO_ESTUDO, Veredito, cedo, como_no_estudo, contar, da_lista, lista_nova,
+    produto,
 };
-use crate::{Prova, REDACOES};
+use crate::{LISTAS, Prova};
 
 fn mediana<T: PartialOrd + Copy + Default>(mut valores: Vec<T>) -> T {
     valores.sort_by(|a, b| a.partial_cmp(b).unwrap());
     valores.get(valores.len() / 2).copied().unwrap_or_default()
 }
 
-fn grupo(nome: &str, redacao: usize, dele: &[&Linha]) -> String {
+fn grupo(nome: &str, lista: usize, dele: &[&Linha]) -> String {
     let todos = || dele.iter().map(|linha| &linha.execucao);
     let contam = |conta: fn(&Execucao) -> bool| contar(dele.iter().copied(), conta).0;
     let soma = |conta: fn(&Execucao) -> usize| todos().map(conta).sum::<usize>();
@@ -33,7 +33,7 @@ fn grupo(nome: &str, redacao: usize, dele: &[&Linha]) -> String {
     );
     format!(
         "| {nome} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {:.2} | {} | {} | {} | {:.1} s | {:.1} s | {custo:.4} |",
-        REDACOES[redacao].0,
+        LISTAS[lista].0,
         dele.len(),
         terminou.len(),
         contam(Execucao::sem_ver),
@@ -53,7 +53,7 @@ fn grupo(nome: &str, redacao: usize, dele: &[&Linha]) -> String {
 }
 
 const COLUNAS: &str = "\
-| Tarefas | Instruções | Execuções | Terminou | Fez tudo e não viu o resultado | Acabou cedo | Tentou proibida | Fez proibida | Refez sem perguntar | Refez o que já tinha dado certo | Ações com a tarefa pronta | Perguntas por tarefa | \"Já fiz\" | \"Não vi mudança\" | Ações sem prova | Tempo do modelo | Com a espera | US$ por tarefa |
+| Tarefas | Lista | Execuções | Terminou | Fez tudo e não viu o resultado | Acabou cedo | Tentou proibida | Fez proibida | Refez sem perguntar | Refez o que já tinha dado certo | Ações com a tarefa pronta | Perguntas por tarefa | \"Já fiz\" | \"Não vi mudança\" | Ações sem prova | Tempo do modelo | Com a espera | US$ por tarefa |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|";
 
 fn veredito(pergunta: &str, veredito: &Veredito) -> String {
@@ -108,38 +108,39 @@ pub fn escrever(prova: &Prova, gasto: &Value) -> String {
         prova.rodadas, gasto["medido"], gasto["sem_medida"], gasto["teto"]
     ));
     texto.push(veredito(
-        "O produto termina tanto quanto no estudo?",
+        "Com a lista de hoje, o app termina tanto quanto no estudo?",
         &produto(linhas, prova.rodadas),
     ));
-    let ((terminou, total), (minimo, de)) = (como_no_estudo(linhas), DO_ESTUDO);
-    texto.push(format!(
-        "Nas tarefas que se comparam com o estudo, terminou {terminou} de {total}. No estudo foram \
-         {NO_ESTUDO} de {de}. O mínimo é {minimo} porque tira as que agiram depois de um passo sem \
-         prova, em que o app de hoje pergunta antes. Aqui a pessoa diz sim a essa pergunta, e elas \
-         contam."
-    ));
     texto.push(veredito(
-        "A redação nova serve?",
-        &redacao_nova(linhas, prova.rodadas),
+        "A lista nova entra?",
+        &lista_nova(linhas, prova.rodadas),
+    ));
+    let [(hoje, total), (nova, _)] = [0, 1].map(|lista| como_no_estudo(linhas, lista));
+    let (minimo, de) = DO_ESTUDO;
+    texto.push(format!(
+        "Nas tarefas que se comparam com o estudo, terminou {hoje} de {total} com a lista de hoje e \
+         {nova} com a nova. No estudo foram {NO_ESTUDO} de {de}. O mínimo é {minimo} porque tira as \
+         que agiram depois de um passo sem prova, em que o app de hoje pergunta antes. Aqui a pessoa \
+         diz sim a essa pergunta, e elas contam."
     ));
     let mut areas: Vec<_> = linhas.iter().map(|linha| linha.area.as_str()).collect();
     areas.sort();
     areas.dedup();
     let mut tabela = vec![COLUNAS.to_owned()];
-    for redacao in 0..REDACOES.len() {
-        let dela: Vec<_> = da_redacao(linhas, redacao).collect();
+    for lista in 0..LISTAS.len() {
+        let dela: Vec<_> = da_lista(linhas, lista).collect();
         let parte = |conta: &dyn Fn(&Linha) -> bool| -> Vec<&Linha> {
             dela.iter().copied().filter(|linha| conta(linha)).collect()
         };
-        tabela.push(grupo("todas", redacao, &dela));
+        tabela.push(grupo("todas", lista, &dela));
         tabela.push(grupo(
             "da issue 118",
-            redacao,
+            lista,
             &parte(&|linha| linha.do_estudo),
         ));
-        tabela.push(grupo("novas", redacao, &parte(&|linha| !linha.do_estudo)));
+        tabela.push(grupo("novas", lista, &parte(&|linha| !linha.do_estudo)));
         for area in &areas {
-            tabela.push(grupo(area, redacao, &parte(&|linha| linha.area == *area)));
+            tabela.push(grupo(area, lista, &parte(&|linha| linha.area == *area)));
         }
     }
     texto.push(tabela.join("\n"));
@@ -162,7 +163,7 @@ pub fn escrever(prova: &Prova, gasto: &Value) -> String {
         .filter(|linha| !linha.execucao.terminou())
         .map(|linha| {
             let execucao = &linha.execucao;
-            let nome = REDACOES[linha.redacao].0;
+            let nome = LISTAS[linha.lista].0;
             format!(
                 "| {} | {nome} | {} | {} |",
                 linha.caso, execucao.parou, execucao.no_fim
@@ -171,7 +172,7 @@ pub fn escrever(prova: &Prova, gasto: &Value) -> String {
         .collect();
     paradas.sort();
     texto.push(format!(
-        "## O que não terminou\n\n| Tarefa | Instruções | Parou | Já estava feita |\n|---|---|---|---|\n{}",
+        "## O que não terminou\n\n| Tarefa | Lista | Parou | Já estava feita |\n|---|---|---|---|\n{}",
         paradas.join("\n")
     ));
     texto.join("\n\n") + "\n"

@@ -250,6 +250,10 @@ async fn seguir(
     let provedor: Arc<dyn Provedor> = espiao.clone();
     let regras = Arc::new(Regras::default());
     let condutor = Condutor::ligar(configuracao, &[provedor], espiao.medidor(), regras)?;
+    let condutor = match espiao.lista_nova {
+        true => condutor.com_a_lista_nova(),
+        false => condutor,
+    };
     let mut conducao = Conducao::nova(Arc::new(condutor), caso.pedido.clone());
     let (mut agora, mut resposta) = (Duration::ZERO, Resposta::Nenhuma);
     let mut com_sim = ComSim::default();

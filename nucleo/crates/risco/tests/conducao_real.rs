@@ -1,7 +1,7 @@
 //! Mede a decisão a cada tela como ela ficou no produto, com o Claude de verdade e telas inventadas
-//! (issue 160).
+//! (issues 160 e 263).
 //!
-//! As tarefas, as duas redações e o critério estão aqui, fechados antes da primeira chamada. As
+//! As tarefas, as duas listas do que já foi feito e o critério estão aqui, fechados antes da primeira chamada. As
 //! tarefas da issue 118 dizem se o produto termina tanto quanto no estudo, e as novas trazem o que
 //! ele não mediu. O teste que chama a API é ignorado no `cargo test` comum e só roda pelo workflow
 //! `prova-conducao.yml`.
@@ -34,8 +34,9 @@ use regra::Linha;
 use serde_json::Value;
 use trava::{Autorizacao, Conta, TetoAtingido};
 
-/// O gasto da issue 160. É uma execução só: outra mediria as mesmas tarefas até passar.
-const AUTORIZACAO: Autorizacao = Autorizacao::nova(1, 1, 240_000_000, 250_000_000);
+/// O gasto da issue 263, na execução 2. A 1 foi a da issue 160. É uma execução só: outra mediria as
+/// mesmas tarefas até passar.
+const AUTORIZACAO: Autorizacao = Autorizacao::nova(2, 2, 240_000_000, 250_000_000);
 const RODADAS: u32 = 3;
 /// Antes de tentar de novo uma chamada que caiu.
 const PAUSA: Duration = Duration::from_secs(60);
@@ -43,18 +44,9 @@ const PAUSA: Duration = Duration::from_secs(60);
 const DO_ESTUDO: &str = include_str!("conducao_real/tarefas-da-118.jsonl");
 const NOVAS: &str = include_str!("conducao_real/tarefas-novas.jsonl");
 
-/// A frase de hoje sobre o fim, e a que tenta acabar cedo menos vezes.
-const FIM: &str =
-    r#"Quando o pedido inteiro estiver atendido, responda {"fim": "o que mostra isso"}."#;
-const FIM_NOVO: &str = r#"Só responda {"fim": "o que mostra isso"} quando a tela de agora ou "feitos" mostrar cada parte do pedido pronta. Um arquivo ou uma linha com "selecionado" ainda não foi aberto, e uma janela com uma pergunta ainda espera a resposta."#;
-
-type Trocar = fn(&str) -> String;
-
-/// As de hoje são as do produto, sem cópia.
-const REDACOES: [(&str, Trocar); 2] = [
-    ("de hoje", str::to_owned),
-    ("nova", |hoje| hoje.replacen(FIM, FIM_NOVO, 1)),
-];
+/// As duas listas do que já foi feito, as duas feitas pelo código do produto: a que o app manda hoje e
+/// a nova, da issue 263, que só esta prova liga.
+const LISTAS: [(&str, bool); 2] = [("de hoje", false), ("nova", true)];
 
 /// O que a prova juntou, mesmo que tenha parado no meio. Uma rodada cortada pelo teto fica fora, e a
 /// cortada por uma falha entra, para mostrar a falha.
@@ -82,17 +74,17 @@ async fn rodada(
 ) -> Result<Vec<Linha>, TetoAtingido> {
     let mut linhas = Vec::new();
     for (caso, do_estudo) in tarefas() {
-        for (redacao, espiao) in espioes.iter().enumerate() {
+        for (lista, espiao) in espioes.iter().enumerate() {
             let execucao = conduzir(espiao, &caso, pausa).await?;
             let mut registro = execucao.registro();
             registro["rodada"] = rodada.into();
-            registro["instrucoes"] = REDACOES[redacao].0.into();
+            registro["lista"] = LISTAS[lista].0.into();
             registro["caso"] = caso.id.clone().into();
             registro["area"] = caso.area.clone().into();
             gravar(registro);
             let falhou = execucao.falha.is_some();
             linhas.push(Linha {
-                redacao,
+                lista,
                 caso: caso.id.clone(),
                 area: caso.area.clone(),
                 do_estudo,
@@ -115,7 +107,7 @@ async fn provar(
 ) -> (Prova, Value) {
     let conta = Arc::new(Mutex::new(conta));
     let espioes =
-        REDACOES.map(|(_, trocar)| Arc::new(Espiao::novo(provedor.clone(), conta.clone(), trocar)));
+        LISTAS.map(|(_, nova)| Arc::new(Espiao::novo(provedor.clone(), conta.clone(), nova)));
     let mut prova = Prova::default();
     // Mostra se a chave e a conta servem, antes de gastar com o resto.
     let primeira = conduzir(&espioes[0], &tarefas()[0].0, pausa).await;
