@@ -386,6 +386,42 @@
                 [(395, 295, .vazio), (464, 334, .vazio), (300, 10, .amarelo)])
         }
 
+        @Test("Quando só o verbo muda no mesmo alvo, a caixa troca de tamanho, some ou aparece")
+        func verboTroca() throws {
+            let (janelas, _) = Self.janelas(Self.um)
+            defer { janelas.esconde() }
+            janelas.mostra()
+            Self.tema(janelas, .darkAqua)
+            // A caixa de todo verbo começa em 195 por 121. Esta é a primeira coluna depois dela.
+            let fim = { (verbo: Verbo) in 195 + Int(VistaDoTrabalho.tamanho(de: verbo).width) }
+            /// Põe o verbo no mesmo monitor e no mesmo alvo e devolve o desenho.
+            func marcada(_ verbo: Verbo?) throws -> NSBitmapImageRep {
+                janelas.trabalho = Trabalho(monitor: 0, alvo: Self.alvo, verbo: verbo)
+                #expect(Self.vistas(janelas.paineis[0]).count == 1)
+                let vista = try #require(Self.vistas(janelas.paineis[0]).first)
+                #expect(vista.mira?.verbo == verbo)
+                let imagem = try Self.desenha(janelas.paineis[0])
+                // O alvo é o mesmo: os colchetes não saem do lugar.
+                try Self.confere(imagem, Self.colchetes(.amarelo))
+                return imagem
+            }
+            try Self.confere(
+                marcada(.escrevendo), [(195, 121, .amarelo), (fim(.escrevendo) - 1, 121, .amarelo)])
+            // De um verbo para outro, mais curto: a caixa encolhe, e a ponta da antiga fica vazia.
+            try Self.confere(
+                marcada(.lendo),
+                [
+                    (195, 121, .amarelo), (fim(.lendo) - 1, 121, .amarelo),
+                    (fim(.lendo), 121, .vazio), (fim(.escrevendo) - 1, 121, .vazio),
+                ])
+            // De um verbo para nenhum: a caixa some.
+            try Self.confere(
+                marcada(nil), [(195, 121, .vazio), (fim(.lendo) - 1, 121, .vazio)])
+            // De nenhum para um verbo: a caixa aparece.
+            try Self.confere(
+                marcada(.clicando), [(195, 121, .amarelo), (fim(.clicando) - 1, 121, .amarelo)])
+        }
+
         @Test(
             "O verbo fica numa caixa amarela, com a letra preta, no lugar que a conta da marca dá",
             arguments: Verbo.allCases)
