@@ -204,6 +204,9 @@
         func fundoDaBoca() throws {
             let foto = try Foto(
                 try Pintor(), Self.numeros(768, 768, jaw: 0.1), recorte: .fundoDaBoca)
+            // O recorte tem de estar desenhado: numa textura vazia a cor também não muda.
+            print("Fundo da boca: o alfa mais baixo é \(foto.menorAlfa)")
+            #expect(foto.menorAlfa == 255, "fundo da boca com alfa \(foto.menorAlfa)")
             // Não compara com o protótipo: no recorte a cor quase não muda, e um friso ali
             // deixaria uma linha escura.
             for canal in 0..<3 {

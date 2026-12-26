@@ -204,7 +204,8 @@ enum FormaDoPrototipo {
             """,
     ]
 
-    /// O rosto de frente com 768 pixels de lado, só no recorte da boca ou no do olho da esquerda.
+    /// O rosto de frente com 768 pixels de lado, só no recorte da boca, no do olho da esquerda ou
+    /// no do nariz.
     static let dePerto: [String: String] = [
         "frente/olho": """
             ffdbffdcffdaffd6ffd4ffd2ffd0ffcbffc5ffc0ffbfffc2ffc8ffd0ffd6ffd9ffdcffdcffdaffda\
@@ -280,6 +281,21 @@ enum FormaDoPrototipo {
             ffc3ffc0ffbbffb4ffaeffaaffaaffa9ffcdffcfffd0ffcfffceffcbffcaffc7ffc5ffc1ffbcffb6\
             ffafffabffa8ffa5ffcaffceffd0ffd0ffcfffcdffcbffc9ffc6ffc2ffbdffb7ffb0ffaaffa6ffa1\
             ffc6ffccffd0ffd0ffd0ffceffcdffcbffc8ffc3ffbeffb7ffb0ffa9ffa3ff9b
+            """,
+        "frente/nariz": """
+            ffdeffdeffdfffe2ffe4ffe4ffe2ffe0ffdbffd5ffceffc5ffbbffb3ffb3ffbeffdeffdcffdcffdf\
+            ffe1ffe1ffe0ffddffd9ffd2ffcaffc1ffb6ffadffb1ffbdffddffdaffd8ffdbffdeffdeffdcffd9\
+            ffd4ffceffc6ffbcffb0ffa8ffafffbaffdaffd7ffd4ffd6ffd9ffd9ffd7ffd4ffcfffc8ffbfffb5\
+            ffa9ffa4ffadffb6ffd6ffd4ffcfffceffd2ffd2ffd0ffcdffc7ffc0ffb7ffacffa0ffa2ffabffb3\
+            ffd1ffcfffcaffc6ffc8ffc9ffc7ffc3ffbeffb6ffacffa0ff99ffa1ffa9ffb0ffccffc9ffc4ffbe\
+            ffbaffbcffbaffb5ffb0ffa8ff9eff93ff97ffa1ffa6ffb0ffc9ffc2ffbcffb5ffa1ffb2ffaaff96\
+            ff92ff9effa9ffa0ff9bffa0ffa8ffb3ffc8ffc1ffb8ffb0ffafffbfffc5ffaaff9cffb7ffbfffa8\
+            ff9fffa6ffb1ffbbffcbffc5ffbfffb7ffafffaaffa5ffa3ffa4ffa5ffa7ffaaffb0ffb6ffbdffc4\
+            ffccffcaffc7ffc4ffc2ffc0ffc0ffbfffc0ffc0ffc0ffc0ffc1ffc4ffc7ffc8ffcdffccffcbffca\
+            ffc8ffc7ffc6ffc6ffc7ffc8ffc7ffc8ffc9ffcaffc9ffc8ffccffccffcbffcbffcaffcaffc9ffc9\
+            ffcaffcbffcaffcbffcbffcaffc9ffc7ffccffcbffcbffcbffcbffcbffcaffcaffccffccffcbffcb\
+            ffcaffc9ffc8ffc6ffceffcfffd0ffd0ffd1ffd1ffd0ffd0ffd1ffd2ffd1ffd0ffcfffcdffcaffc7\
+            ffd7ffd8ffd9ffdaffdaffd9ffd8ffd8ffdaffdaffdaffd8ffd6ffd4ffd0ffcc
             """,
     ]
 }
