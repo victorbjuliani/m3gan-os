@@ -1220,6 +1220,65 @@ async fn o_titulo_refeito_nao_prova_uma_acao() {
     }
 }
 
+/// A lista do que já foi feito leva o que as telas mostraram, com a mesma máscara de cada uma. O que
+/// um campo passa a esconder também sai do que já estava nela, e do que a conferência do fim lê.
+#[tokio::test]
+async fn o_que_ja_foi_feito_passa_pela_mascara() {
+    let botao = |nome: &'static str| ("botão", "", nome);
+    let conta = |itens: &[(&str, &str, &str)]| com("Conta", itens, "");
+    let abrir = conta(&[botao("Abrir")]);
+    let campo = ("campo", "Senha", FLOR);
+    for (telas, some) in [
+        // A janela já fala de senha quando a ação dá certo.
+        ([&abrir, &conta(&[botao("Copiar margarida"), campo])], FLOR),
+        // O item em que ela age tem o segredo, e a janela seguinte é que fala dele.
+        ([&conta(&[botao("Ver margarida")]), &conta(&[campo])], FLOR),
+        // Um código que sai em qualquer janela.
+        (
+            [&abrir, &conta(&[botao("Copiar AKIAIOSFODNN7EXAMPLE")])],
+            "AKIA",
+        ),
+    ] {
+        let (tarefa, modelo) = tarefa("abre", vec![diz(ABRIR), diz(FIM)]);
+        let andamento = seguir(&tarefa, telas[0], None).await;
+        let Agora::Agir { liberado, .. } = andamento.agora else {
+            panic!("veio {}", nome(&andamento.agora));
+        };
+        liberado.tirar_se(false).unwrap();
+        seguir(&tarefa, telas[1], None).await;
+        let pedidos = modelo.pedidos.lock().unwrap();
+        assert!(
+            pedidos[1].contains(r#""fez":"clicar em botão: "#),
+            "{}",
+            pedidos[1]
+        );
+        assert!(!pedidos[1].contains(some), "{}", pedidos[1]);
+    }
+    // Duas ações: o que a primeira mostrou estava à vista, e só depois um campo o esconde.
+    let telas = [abrir, conta(&[botao("Abrir"), botao("Ver margarida")])];
+    let escondeu = conta(&[botao("Abrir"), campo]);
+    let (tarefa, modelo) = tarefa_com(
+        "abre",
+        [ABRIR, ABRIR, FIM].map(diz).into(),
+        &[Resposta::Diz(2, 0.99)],
+    );
+    for tela in &telas {
+        let andamento = seguir(&tarefa, tela, None).await;
+        let Agora::Agir { liberado, .. } = andamento.agora else {
+            panic!("veio {}", nome(&andamento.agora));
+        };
+        liberado.tirar_se(false).unwrap();
+    }
+    seguir(&tarefa, &escondeu, None).await;
+    let pedidos = modelo.pedidos.lock().unwrap();
+    assert!(pedidos[1].contains(r#""mostrou":"botão: Ver margarida""#));
+    assert!(!pedidos[2].contains(FLOR), "{}", pedidos[2]);
+    assert!(pedidos[2].contains(r#""mostrou":"botão: Ver [oculto"#));
+    let conferencias = modelo.conferencias.lock().unwrap();
+    assert_eq!(conferencias.len(), 1);
+    assert!(!conferencias[0].contains(FLOR), "{}", conferencias[0]);
+}
+
 /// As marcas são iguais nas duas telas, e o item é outro. Sem a regra da senha já era assim.
 #[tokio::test]
 async fn o_sim_nao_passa_para_um_item_que_so_difere_na_hora() {

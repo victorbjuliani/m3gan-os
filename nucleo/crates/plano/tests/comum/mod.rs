@@ -247,9 +247,24 @@ impl Cena {
         let pedidos = self.modelo.pedidos.lock().unwrap();
         let (_, conteudo, raciocinio) = pedidos.last().unwrap();
         let conteudo: Value = serde_json::from_str(conteudo).unwrap();
-        let feitos = serde_json::from_value(conteudo["feitos"].clone()).unwrap();
-        (feitos, *raciocinio != Raciocinio::Desligado)
+        let feitos = conteudo["feitos"].as_array().unwrap().iter().map(feito);
+        (feitos.collect(), *raciocinio != Raciocinio::Desligado)
     }
+}
+
+/// Um aviso, ou uma ação como "clicar em botão: Abrir > janela: Mensagem (a tela não mudou)".
+fn feito(feito: &Value) -> String {
+    let Some(campos) = feito.as_object() else {
+        return feito.as_str().unwrap().into();
+    };
+    let texto = |campo: &str| campos.get(campo).map(|texto| texto.as_str().unwrap());
+    let mut linha = texto("fez").unwrap().to_owned();
+    for campo in ["janela", "mostrou", "sumiu"] {
+        if let Some(texto) = texto(campo) {
+            linha += &format!(" > {campo}: {texto}");
+        }
+    }
+    texto("resultado").map_or(linha.clone(), |resultado| format!("{linha} ({resultado})"))
 }
 
 /// Os elementos vêm como "nome" ou "nome | detalhe", numerados a partir de 1.

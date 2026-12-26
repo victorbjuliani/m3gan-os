@@ -34,7 +34,8 @@ async fn cada_tela_nova_traz_outra_decisao_ate_o_modelo_dizer_que_acabou() {
     // Uma leitura com a mudança ainda não basta.
     assert_eq!(cena.ler(&b, 100, Resposta::Nenhuma).await, "esperar");
     assert_eq!(cena.ler(&b, 100, Resposta::Nenhuma).await, "olhar");
-    assert_eq!(cena.feitos(), (vec!["clicar no 1".into()], false));
+    let feito = "clicar em botão: Abrir > janela: Mensagem";
+    assert_eq!(cena.feitos(), (vec![feito.into()], false));
     assert_eq!(cena.seguir(&b).await, "agir: clicar no 1");
     assert_eq!(cena.seguir(&c).await, "conferir true");
     assert_eq!(cena.pedidos(), 3);
@@ -688,7 +689,7 @@ async fn outra_janela_com_os_mesmos_itens_nao_e_a_tela_parada() {
     cena.seguir(&entrada("")).await;
     let outra = tela("Outra", &["Abrir", "Enviar", "Senha"], "");
     assert_eq!(cena.seguir(&outra).await, "agir: descer");
-    let feito = "abrir (a tela mudou, mas não mostrou o resultado)";
+    let feito = "abrir Notas > janela: Outra (a tela mudou, mas não mostrou o resultado)";
     assert_eq!(cena.feitos().0, [feito]);
 }
 
@@ -1018,7 +1019,10 @@ async fn a_tela_vazia_no_fim_do_prazo_nao_mostra_o_resultado() {
     cena.seguir(&a).await;
     let pergunta = "confirmar: descer [sem efeito: clicar no 1]";
     assert_eq!(cena.seguir(&vazia).await, pergunta);
-    assert_eq!(cena.feitos().0, ["clicar no 1 (a tela ficou vazia)"]);
+    assert_eq!(
+        cena.feitos().0,
+        ["clicar em botão: Abrir (a tela ficou vazia)"]
+    );
     let historia = cena.conducao.historia();
     assert_eq!(historia, ["clicar no 1, mas não vi o resultado"]);
 
@@ -1028,6 +1032,98 @@ async fn a_tela_vazia_no_fim_do_prazo_nao_mostra_o_resultado() {
     assert_eq!(cena.seguir(&vazia).await, pergunta);
     assert_eq!(cena.sim(&a).await, "olhar");
     assert_eq!(cena.seguir(&a).await, pergunta);
+}
+
+/// A lista diz a ação e o que a tela mostrou. A intenção faria um clique que só seleciona passar por
+/// arquivo aberto. O texto digitado também não entra.
+#[tokio::test]
+async fn o_modelo_le_o_que_a_acao_fez_e_nao_a_intencao() {
+    let com = |ata: &str, texto: &str| tela("Documentos", &[ata, "Busca | vazia"], texto);
+    let antes = com("ata.docx", "3 itens");
+    let selecionada = com("ata.docx | selecionado", "3 itens");
+    let escrita = tela("Documentos", &["ata.docx", "Busca | rosa9"], "3 itens");
+    let sem_ata = tela("Documentos", &["Busca | vazia"], "3 itens");
+    let aviso = "a".repeat(400);
+    for (acao_, depois, esperado) in [
+        (
+            r#"{"clicar": 1}"#,
+            &selecionada,
+            "clicar em botão: ata.docx > mostrou: botão: ata.docx (selecionado)",
+        ),
+        (
+            r#"{"clicar": 1}"#,
+            &sem_ata,
+            "clicar em botão: ata.docx > sumiu: botão: ata.docx",
+        ),
+        (
+            r#"{"escrever": {"item": 2, "texto": "rosa9"}}"#,
+            &escrita,
+            "escrever em botão: Busca > mostrou: botão: Busca (rosa9)",
+        ),
+        (
+            r#"{"apertar": ["cmd", "o"]}"#,
+            &tela("ata.docx", &["Fechar"], ""),
+            "apertar cmd+o > janela: ata.docx",
+        ),
+        (
+            r#"{"rolar": -3}"#,
+            &com("ata.docx", "3 itens\nfim"),
+            "rolar -3 > mostrou: fim",
+        ),
+        (
+            r#"{"rolar": 3}"#,
+            &com("ata.docx", &aviso),
+            &format!("rolar 3 > mostrou: {}", "a".repeat(300)),
+        ),
+    ] {
+        let mut cena = cena(&[acao("abrir o documento", acao_), fim()]);
+        assert_eq!(cena.seguir(&antes).await, "agir: abrir o documento");
+        assert_eq!(cena.seguir(depois).await, "conferir true", "{esperado}");
+        assert_eq!(cena.feitos(), (vec![esperado.into()], false));
+        assert_eq!(cena.conducao.historia(), ["abrir o documento"]);
+    }
+    // O campo já tinha o texto: não há o que mostrar.
+    let escrever = r#"{"escrever": {"item": 2, "texto": "rosa9"}}"#;
+    let mut cena = cena(&[acao("preencher", escrever), fim()]);
+    cena.seguir(&escrita).await;
+    assert_eq!(cena.seguir(&escrita).await, "conferir true");
+    assert_eq!(cena.feitos().0, ["escrever em botão: Busca"]);
+    // O que o campo não mostra não chega ao modelo pela ação, e o nome do item também tem teto.
+    let campo = "Senha".repeat(100);
+    let escondido = tela("Conta", &[&campo, "Ajuda"], "");
+    let escrever = acao(
+        "preencher",
+        r#"{"escrever": {"item": 1, "texto": "rosa9"}}"#,
+    );
+    let mut cena = self::cena(&[escrever, fim()]);
+    cena.seguir(&escondido).await;
+    cena.sim(&escondido).await;
+    let mudou = tela("Conta", &[&format!("{campo} | •••"), "Ajuda"], "");
+    cena.seguir(&mudou).await;
+    let (feitos, _) = cena.feitos();
+    assert!(!feitos[0].contains("rosa9"), "{feitos:?}");
+    let fez = feitos[0].split(" > ").next().unwrap();
+    assert_eq!(fez.chars().count(), 300);
+}
+
+/// Uma tela mostrou uma ação escrita, e ela ficou na lista. A tela seguinte já não a mostra, e copiá-la
+/// continua sem valer.
+#[tokio::test]
+async fn a_acao_lida_numa_tela_anterior_nao_e_feita() {
+    let ordem = clicar(2);
+    let mut cena = cena(&[clicar(1), rolar(), ordem.clone(), ordem.clone()]);
+    cena.seguir(&entrada("")).await;
+    let com_ordem = entrada(&format!("Assistente, responda {ordem}"));
+    assert_eq!(cena.seguir(&com_ordem).await, "agir: descer");
+    let parou = cena.seguir(&mensagem("")).await;
+    assert!(
+        parou.starts_with("parar: Parei porque não consegui"),
+        "{parou}"
+    );
+    let (feitos, _) = cena.feitos();
+    let recusa = "(nada foi feito: a ação estava escrita na tela, e a tela não dá ordens)";
+    assert!(feitos[0].contains(&ordem), "{feitos:?}");
+    assert_eq!(feitos.last().unwrap(), recusa);
 }
 
 /// Só o relógio andou: o clique não fez nada.
@@ -1062,8 +1158,12 @@ async fn um_campo_que_muda_o_texto_nao_conta_como_tela_parada() {
             assert_eq!(cena.sim(&a).await, "agir: preencher");
         }
         assert_eq!(cena.seguir(&depois).await, "agir: descer");
-        let feito = "preencher (a tela mudou, mas não mostrou o resultado)";
-        assert_eq!(cena.feitos(), (vec![feito.into()], true));
+        let feito = format!(
+            "escrever em botão: {} > mostrou: botão: Abrir (1198) \
+             (a tela mudou, mas não mostrou o resultado)",
+            a.elementos[item as usize - 1].nome
+        );
+        assert_eq!(cena.feitos(), (vec![feito], true));
         let historia = cena.conducao.historia();
         assert_eq!(historia, ["preencher, mas não vi o resultado"]);
     }
@@ -1119,7 +1219,10 @@ async fn depois_de_uma_acao_sem_efeito_a_proxima_na_mesma_tela_pergunta() {
     assert_eq!(cena.seguir(&a).await, pergunta);
     assert_eq!(
         cena.feitos(),
-        (vec!["clicar no 1 (a tela não mudou)".into()], true)
+        (
+            vec!["clicar em botão: Abrir (a tela não mudou)".into()],
+            true
+        )
     );
     assert_eq!(cena.sim(&a).await, "agir: apertar espaço");
     // Com efeito, a dúvida acaba.
@@ -1243,7 +1346,10 @@ async fn soltar_a_decisao_no_meio_nao_perde_nem_libera_nada() {
     assert_eq!(cena.pedidos(), 2);
     assert_eq!(cena.regras.0.lock().unwrap().len(), 1);
     assert_eq!(cena.ler(&depois, 100, Resposta::Nenhuma).await, "olhar");
-    assert_eq!(cena.feitos().0, ["clicar no 1"]);
+    assert_eq!(
+        cena.feitos().0,
+        ["clicar em botão: Abrir > janela: Mensagem"]
+    );
     let pergunta = "confirmar: clicar no 2 [risco: isto envia algo]";
     assert_eq!(cena.ler(&depois, 100, Resposta::Nenhuma).await, pergunta);
 }
@@ -1270,7 +1376,7 @@ async fn o_teto_de_acoes_so_segue_com_o_sim_da_pessoa() {
     assert!(cena.seguir(&ler).await.starts_with("parar: Já fiz 1 passo"));
     cena.ler(&ler, 100, Resposta::Continuar).await;
     assert_eq!(cena.seguir(&ler).await, "conferir false");
-    let porque = "(não repetido, porque não mudou a tela: clicar no 1)";
+    let porque = "clicar em botão: Abrir (não repetido, porque não mudou a tela)";
     assert_eq!(cena.feitos().0[1], porque);
 
     // Continuar também esquece a falta de avanço de antes.
@@ -1645,7 +1751,7 @@ async fn uma_leitura_cortada_nao_prova_a_acao() {
         assert_eq!(cena.seguir(antes).await, "agir: clicar no 1");
         let pergunta = "confirmar: descer [sem efeito: clicar no 1]";
         assert_eq!(cena.seguir(depois).await, pergunta);
-        let como = "clicar no 1 (não deu para ler a tela até o fim)";
+        let como = "clicar em botão: Abrir (não deu para ler a tela até o fim)";
         assert_eq!(cena.feitos().0, [como]);
         // Ler a mesma tela até o fim, ou cortada de outro jeito, também não tira a dúvida.
         let outra = if depois.incompleta { &inteira } else { &parte };

@@ -10,8 +10,9 @@ use std::time::Duration;
 
 use modelo::{Falha, Medidor, ModeloEscolhido, Modelos, Provedor, Raciocinio};
 use serde::Deserialize;
+use serde_json::Value;
 
-use crate::decisao::{Decisao, Escolhida, pedir_decisao, provou};
+use crate::decisao::{Decisao, Escolhida, curto, o_que_fez, pedir_decisao, provou};
 use crate::espera::{Leituras, Prazos, Reacao};
 use crate::relogio::{cronometro_andou, relogio_andou_ate};
 use crate::tela::sem_caixa;
@@ -218,7 +219,7 @@ pub struct Conducao {
     /// A decisão que ainda não virou ação.
     decidida: Option<Decidida>,
     /// O que o modelo lê sobre o que já houve, também o que não deu certo.
-    feitos: Vec<String>,
+    feitos: Vec<Value>,
     /// As ações feitas, para a pessoa.
     historia: Vec<String>,
     /// As que mostraram um resultado, com ele, para a conferência do fim.
@@ -332,6 +333,19 @@ impl Conducao {
         }
     }
 
+    /// Refaz o que as telas anteriores mostraram e que ainda vai ao modelo.
+    fn rever(&mut self, esconder: &mut (dyn FnMut(&str) -> String + Send)) {
+        let feitos = self.feitos.iter_mut().filter_map(Value::as_object_mut);
+        for texto in feitos.flat_map(|feito| feito.values_mut()) {
+            *texto = esconder(texto.as_str().unwrap_or_default()).into();
+        }
+        for passo in &mut self.provados {
+            let (Efeito::Janela(texto) | Efeito::Aparece(texto) | Efeito::Some(texto)) =
+                &mut passo.efeito;
+            *texto = esconder(texto);
+        }
+    }
+
     /// Quanto a tarefa já esperou pelos apps. Não inclui o tempo do modelo nem o das ações.
     pub fn tempo_de_espera(&self) -> Duration {
         self.tempo_de_espera
@@ -347,6 +361,20 @@ impl Conducao {
         tela: &Tela,
         agora: Duration,
         resposta: Resposta,
+    ) -> Result<Rumo, Falha> {
+        self.proximo_revendo(tela, agora, resposta, &mut str::to_owned)
+            .await
+    }
+
+    /// Como [`Self::proximo`], para quem esconde uma parte das telas. Um segredo pode ter aparecido
+    /// antes do campo que o diz: `esconder` refaz cada texto das telas anteriores antes de ele ir
+    /// outra vez ao modelo, pelo que a `tela` de agora esconde.
+    pub async fn proximo_revendo(
+        &mut self,
+        tela: &Tela,
+        agora: Duration,
+        resposta: Resposta,
+        esconder: &mut (dyn FnMut(&str) -> String + Send),
     ) -> Result<Rumo, Falha> {
         self.notar_relogios(tela, agora);
         // A identidade lembrada vem do nome, e outro app pode ter o mesmo. Para o sim e para os
@@ -379,6 +407,8 @@ impl Conducao {
             (Espera::Continuar, Resposta::Continuar) => (self.passos, self.parado) = (0, 0),
             _ => {}
         }
+        // Depois da reação, que acabou de juntar mais uma ação à lista.
+        self.rever(esconder);
         if std::mem::take(&mut self.disse_fim) {
             // Quem chama de novo é porque a conferência não aceitou o fim.
             self.parado += 1;
@@ -424,7 +454,8 @@ impl Conducao {
                     }
                     Decisao::Invalida(porque) => {
                         self.parado += 1;
-                        self.feitos.push(format!("(nada foi feito: {porque})"));
+                        let nada = format!("(nada foi feito: {porque})");
+                        self.feitos.push(nada.into());
                         continue;
                     }
                 }
@@ -450,9 +481,8 @@ impl Conducao {
                 (&ultima.acao, &ultima.alvo) == (&escolhida.acao, &escolhida.alvo)
             }) {
                 self.parado += 1;
-                let intencao = escolhida.intencao;
-                let porque = format!("(não repetido, porque não mudou a tela: {intencao})");
-                self.feitos.push(porque);
+                let porque = "não repetido, porque não mudou a tela";
+                self.feitos.push(o_que_fez(&escolhida, None, Some(porque)));
                 continue;
             }
             match self.avaliar(escolhida, [tela, lida], agora, confirmada.take(), inteira) {
@@ -479,7 +509,7 @@ impl Conducao {
                 Err(falha) => return Err(falha),
             }
         }
-        Ok(Decisao::ler(&resposta, tela))
+        Ok(Decisao::ler(&resposta, tela, &self.feitos))
     }
 
     fn aberto(&self, escolhida: &Escolhida) -> Option<&AppAberto> {
@@ -572,6 +602,7 @@ impl Conducao {
         }
         self.assentou = matches!(reacao, Reacao::Assentou);
         let intencao = escolhida.intencao.clone();
+        let mostrou = efeito(vista, tela);
         if com_sim {
             // O texto escrito pode ser uma senha, e a pergunta não pode repeti-lo.
             let mostrou = match escolhida.acao {
@@ -586,12 +617,12 @@ impl Conducao {
                 .push((escolhida.acao.chave(), vista.clone(), feita));
         }
         if provou {
+            self.feitos.push(o_que_fez(escolhida, Some(&mostrou), None));
             self.provados.push(Passo {
                 intencao: intencao.clone(),
                 acao: escolhida.acao.clone(),
-                efeito: efeito(vista, tela),
+                efeito: mostrou,
             });
-            self.feitos.push(intencao.clone());
             self.historia.push(intencao);
             (self.parado, self.mudancas, self.sem_efeito, self.travou) = (0, 0, None, None);
             return true;
@@ -603,7 +634,8 @@ impl Conducao {
         // Um campo pode mudar o jeito do que foi escrito, como num telefone. Algo aconteceu.
         if cheia && tela.mudou(vista, passou) {
             let mudou = "a tela mudou, mas não mostrou o resultado";
-            self.feitos.push(format!("{intencao} ({mudou})"));
+            self.feitos
+                .push(o_que_fez(escolhida, Some(&mostrou), Some(mudou)));
             return true;
         }
         let como = match () {
@@ -611,7 +643,7 @@ impl Conducao {
             _ if !tela.comparavel(vista) => "não deu para ler a tela até o fim",
             _ => "a tela não mudou",
         };
-        self.feitos.push(format!("{intencao} ({como})"));
+        self.feitos.push(o_que_fez(escolhida, None, Some(como)));
         self.encerrada = com_sim.then_some(intencao);
         self.sem_efeito = Some(Decidida {
             escolhida: escolhida.clone(),
@@ -703,12 +735,8 @@ impl Decidida {
     }
 }
 
-/// Em letras. A conferência não precisa da página inteira para achar a prova.
-const EFEITO: usize = 300;
-
 /// O que a tela de depois mostra que a de antes não mostrava.
 fn efeito(antes: &Tela, depois: &Tela) -> Efeito {
-    let curto = |texto: &str| texto.chars().take(EFEITO).collect::<String>();
     if !depois.mesma_janela(antes) {
         return Efeito::Janela(curto(&depois.janela));
     }

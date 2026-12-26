@@ -512,7 +512,11 @@ impl TarefaEmAndamento {
                     let identidade = tela.identidade.as_deref();
                     self.controle.ficha.passou_por(identidade);
                     rotulo_no_nome(&mut tela.elementos);
-                    match dentro.tarefa.proximo(&tela, lida, resposta).await {
+                    let mascara = &mut dentro.mascara;
+                    let mut rever = |texto: &str| mascara.rever(texto);
+                    let tarefa = &mut dentro.tarefa;
+                    let rumo = tarefa.proximo_revendo(&tela, lida, resposta, &mut rever);
+                    match rumo.await {
                         Ok(rumo) => Ok(dentro.mostrar(rumo, &tela, &self.controle).await),
                         Err(falha) => Err(falha),
                     }
