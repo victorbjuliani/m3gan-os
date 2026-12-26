@@ -84,6 +84,12 @@ struct SimuladorTests {
         #expect(cena.simulador.relatorio.chamadas.isEmpty)
         cena.simulador.aceitarEnvio()
         guard case .passo = try await cena.parada() else { throw Inesperado(cena.simulador.estado) }
+        // Enviar de novo o app já aceito, citado só pelo nome, não aceita quem só tem o nome.
+        cena.simulador.comecar("cuida da mensagem", em: soNome)
+        guard case .passo = try await cena.parada() else { throw Inesperado(cena.simulador.estado) }
+        await cena.mac.trocarAFrente(soNome)
+        cena.simulador.comecar("cuida da mensagem", em: soNome)
+        #expect(try await cena.previa().app == soNome)
         // A pessoa aceitou só o nome, e o comando cita uma identidade.
         let outra = try Cena([abrirMensagem], entrada)
         outra.comecar(em: soNome)
@@ -211,6 +217,72 @@ struct SimuladorTests {
         cena.simulador.aceitarEnvio()
         guard case .passo(let passo) = try await cena.parada() else { throw Inesperado(cena.simulador.estado) }
         #expect(passo.alvo?.nome == "Abrir" && cena.simulador.relatorio.chamadas.count == 1)
+    }
+
+    @Test("Uma janela que muda a cada sim para na terceira vez, sem perguntar para sempre")
+    func naoParaDeMudar() async throws {
+        let cena = try Cena([abrirMensagem], entrada)
+        cena.simulador.comecar("cuida da mensagem", em: correio)
+        for vez in 1...2 {
+            _ = try await cena.previa()
+            await cena.mac.mostrar([ItemLido.texto("Relógio \(vez)")])
+            cena.simulador.aceitarEnvio()
+        }
+        _ = try await cena.previa()
+        await cena.mac.mostrar([ItemLido.texto("Relógio 3")])
+        cena.simulador.aceitarEnvio()
+        #expect(try await cena.parada() == .parou(motivo: "Parei porque a tela não para de mudar. Espere ela parar e peça outra vez."))
+        #expect(cena.simulador.relatorio.chamadas.isEmpty)
+    }
+
+    @Test("A conta das mudanças recomeça num comando novo e depois de um envio")
+    func contaDasMudancas() async throws {
+        let cena = try Cena([abrirMensagem, abrirAgenda, fim], entrada, apps: ["Agenda": agenda])
+        /// Muda a janela depois de cada sim, e a prévia volta em cada vez.
+        func mudar(_ vezes: Int, _ nome: String) async throws {
+            for vez in 1...vezes {
+                await cena.mac.mostrar([ItemLido.texto("\(nome) \(vez)")] + entrada)
+                cena.simulador.aceitarEnvio()
+                #expect(try await cena.previa().anterior != nil, "\(nome) \(vez)")
+            }
+        }
+        cena.simulador.comecar("abre a Agenda", em: correio)
+        _ = try await cena.previa()
+        try await mudar(2, "Primeiro")
+        cena.simulador.comecar("abre a Agenda", em: correio)
+        _ = try await cena.previa()
+        try await mudar(2, "Segundo")
+        cena.simulador.aceitarEnvio()
+        guard case .passo = try await cena.parada() else { throw Inesperado(cena.simulador.estado) }
+        guard case .passo = try await cena.fazer(entrada + [ItemLido.texto("Lida")]) else { throw Inesperado(cena.simulador.estado) }
+        cena.simulador.fiz()
+        _ = try await cena.previa()
+        try await mudar(2, "Terceiro")
+    }
+
+    @Test("Um comando novo logo depois do sim mostra a prévia dele, sem usar o sim do outro")
+    func simDeOutroComando() async throws {
+        let cena = try Cena([abrirMensagem], entrada)
+        cena.simulador.comecar("cuida da mensagem", em: correio)
+        _ = try await cena.previa()
+        cena.simulador.aceitarEnvio()
+        cena.simulador.comecar("cuida da mensagem", em: correio)
+        #expect(try await cena.previa().anterior == nil)
+        #expect(cena.simulador.relatorio.chamadas.isEmpty)
+    }
+
+    @Test("Se a leitura falha depois do sim, tentar de novo mostra a prévia outra vez")
+    func falhaDepoisDoSim() async throws {
+        let cena = try Cena([abrirMensagem], entrada)
+        cena.simulador.comecar("cuida da mensagem", em: correio)
+        _ = try await cena.previa()
+        await cena.mac.falhar(true)
+        cena.simulador.aceitarEnvio()
+        guard case .falhou = try await cena.parada() else { throw Inesperado(cena.simulador.estado) }
+        await cena.mac.falhar(false)
+        cena.simulador.tentarDeNovo()
+        #expect(try await cena.previa().anterior == nil)
+        #expect(cena.simulador.relatorio.chamadas.isEmpty)
     }
 
     @Test("O sim dado a um app não serve para o que veio para a frente com o mesmo nome")
@@ -422,6 +494,45 @@ struct SimuladorTests {
         cena.simulador.aceitarEnvio()
         #expect(try await cena.parada() == .semConfirmacao(motivo: nil))
         #expect(await cena.mac.lidos.contains(agenda))
+    }
+
+    @Test("No segundo app, a janela que muda antes de ir mostra outra prévia, e o sim parado não vale")
+    func segundoAppCarregando() async throws {
+        let cena = try Cena([abrirAgenda, fim, fim], entrada, apps: ["Agenda": agenda])
+        cena.comecar("abre a Agenda")
+        guard case .passo = try await cena.parada() else { throw Inesperado(cena.simulador.estado) }
+        cena.simulador.fiz()
+        let vazia = try await cena.previa()
+        // A leitura que confere o sim ainda é a que a pessoa viu, e a seguinte já traz o conteúdo.
+        await cena.mac.mostrar(antes: [entrada])
+        await cena.mac.mostrar([ItemLido.texto("Consulta às 15h")])
+        cena.simulador.aceitarEnvio()
+        let cheia = try await cena.previa()
+        #expect(cheia.anterior == vazia.conteudo && cheia.conteudo.texto == "Consulta às 15h")
+        #expect(cena.simulador.relatorio.chamadas.count == 1)
+        // Parar enquanto a ponte espera o app não deixa o sim valendo.
+        cena.simulador.aceitarEnvio()
+        while cena.simulador.estado != .esperandoOApp { await Task.yield() }
+        cena.simulador.parar()
+        cena.simulador.comecar("cuida da mensagem", em: agenda)
+        #expect(try await cena.previa().anterior == nil)
+        #expect(cena.simulador.relatorio.chamadas.isEmpty)
+    }
+
+    @Test("No teto de passos em outro app, continuar não pede a mesma prévia de novo")
+    func tetoNoSegundoApp() async throws {
+        let cena = try Cena(Array(repeating: abrirMensagem, count: 39) + [abrirAgenda, fim], entrada, apps: ["Agenda": agenda])
+        cena.comecar("abre a Agenda")
+        var agora = try await cena.parada()
+        while case .passo(let passo) = agora, passo.acao != .abrir("Agenda") {
+            agora = try await cena.fazer(entrada + [ItemLido.texto("Mensagem \(cena.simulador.feitos.count)")])
+        }
+        cena.simulador.fiz()
+        _ = try await cena.previa()
+        cena.simulador.aceitarEnvio()
+        #expect(try await cena.parada() == .limite)
+        cena.simulador.dizerSim()
+        #expect(try await cena.parada() == .semConfirmacao(motivo: nil))
     }
 
     @Test("O tempo no aviso e em cada passo é espera da pessoa, e não passa para o comando seguinte")

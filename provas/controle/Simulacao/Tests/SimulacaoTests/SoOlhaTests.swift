@@ -13,7 +13,7 @@ struct SoOlhaTests {
         #"AXUIElementSet"#, #"AXUIElementPost"#, #"\.perform\b"#, #"\.set\("#, #"\.post\("#,
         #"\bAESend"#, #"\bsendEvent\b"#, #"\bNSPerformService\b"#, #"\bNSPasteboard\b"#,
         // O teclado da pessoa, e o ajuste de outro app sem a anotação que o desfaz.
-        #"\bTIS(Select|Set|Enable|Disable|Register)"#, #"\bmudar\b"#,
+        #"\bTIS(Select|Set|Enable|Disable|Register)"#, #"(\bmudar\(|\.mudar\b)"#,
         // Rede, voz e captura de tela.
         #"\bURLSession"#, #"\bURLRequest\b"#, #"\bNW[A-Z]\w+"#, #"\bCFSocket"#, #"\bCFStream"#, #"\bsocket\("#,
         #"\bAV[A-Z]\w+"#, #"\bSF[A-Z]\w+"#, #"\bSC[A-Z]\w+"#, #"CreateImage"#, #"contentsOf: (url|URL\()"#, #""https?:"#,

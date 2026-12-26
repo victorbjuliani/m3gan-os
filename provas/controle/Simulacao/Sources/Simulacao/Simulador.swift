@@ -96,6 +96,10 @@ public final class Simulador {
 
     private var medido = Relatorio()
     private var aceitos: [AppDoMac] = []
+    /// A prévia que teve o sim, até a janela dela ir ao modelo ou a tarefa parar.
+    private var confirmada: PreviaDoEnvio?
+    /// Quantas vezes seguidas a janela mudou depois de um sim.
+    private var trocas = 0
     private var tarefa: TarefaEmAndamento?
     private var trabalho: Task<Void, Never>?
     private var soltura: Task<Bool, Never>?
@@ -119,7 +123,7 @@ public final class Simulador {
         trabalho?.cancel()
         if app != self.app { soltar() }
         (feitos, aviso, medido) = ([], nil, Relatorio())
-        (self.app, tarefa, comeco, vezDaPessoa) = (app, nil, .now, nil)
+        (self.app, tarefa, confirmada, trocas, comeco, vezDaPessoa) = (app, nil, nil, 0, .now, nil)
         do {
             switch try reconhecerFalaAAssistente(falaFinal: comando, appAtivo: app.nome) {
             case .comando(.apertar(let teclas)):
@@ -137,7 +141,8 @@ public final class Simulador {
     /// andamento o segura.
     public func aceitarEnvio() {
         guard case .previa(let vista) = estado else { return }
-        seguir(aceita: vista)
+        confirmada = vista
+        seguir()
     }
 
     /// A pessoa fez o passo ela mesma.
@@ -182,7 +187,7 @@ public final class Simulador {
         }
     }
 
-    private func seguir(comSim: Bool = false, aceita: PreviaDoEnvio? = nil) {
+    private func seguir(comSim: Bool = false) {
         fecharAVez()
         aviso = nil
         guard !bloqueio.impede(app) else { return acabar(.falhou, .appBloqueado(app)) }
@@ -190,7 +195,7 @@ public final class Simulador {
         let sim = comSim ? pergunta : nil
         pergunta = nil
         trabalhar { [self] in
-            do { try await conduzir(sim, aceita) } catch {
+            do { try await conduzir(sim) } catch {
                 if !Task.isCancelled { acabar(.falhou, .falhou(motivo: emTexto(error))) }
             }
         }
@@ -213,7 +218,7 @@ public final class Simulador {
 
     /// Lê e pergunta até chegar a vez da pessoa ou o fim. Antes de cada leitura e depois de cada
     /// espera, confere se ela parou.
-    private func conduzir(_ primeiro: UInt64?, _ aceita: PreviaDoEnvio?) async throws {
+    private func conduzir(_ primeiro: UInt64?) async throws {
         guard let tarefa else { return }
         var sim = primeiro
         while true {
@@ -237,15 +242,22 @@ public final class Simulador {
                 try Task.checkCancellation()
                 // Sem o pedido, a ponte recusou a tela inteira.
                 guard !conteudo.pedido.isEmpty else { return acabar(.parou, .nadaVai(motivo: conteudo.aviso ?? "")) }
-                let vista = aceita.flatMap { $0.app == app ? $0.conteudo : nil }
+                let vista = confirmada.flatMap { $0.app == app ? $0.conteudo : nil }
                 guard vista == conteudo else {
+                    if vista != nil { trocas += 1 }
+                    // Como na ponte, que também para na terceira.
+                    guard trocas < 3 else { return acabar(.parou, .parou(motivo: Self.naoParaDeMudar)) }
                     return passarAVez(.previa(PreviaDoEnvio(app: app, conteudo: conteudo, anterior: vista)))
                 }
-                // Vai esta leitura, sem outra no meio.
             }
+            // Vai esta leitura, sem outra no meio.
+            let chamadas = relatorio.chamadas.count
             let andamento = try await tarefa.proximo(tela: montada.tela, sim: sim)
-            // Só agora: um sim que parou ou falhou no caminho não vale para o comando seguinte.
-            if pelaPrevia { aceitos.append(app) }
+            // Enquanto a ponte só espera o app reagir, nada foi, e a leitura seguinte também é conferida.
+            if pelaPrevia, relatorio.chamadas.count > chamadas {
+                aceitos.append(app)
+                trocas = 0
+            }
             sim = nil
             (feitos, aviso) = (andamento.feitos, andamento.aviso)
             // Antes da próxima leitura, para a ponte saber de quem é o app que ela abriria.
@@ -281,6 +293,8 @@ public final class Simulador {
         }
     }
 
+    private static let naoParaDeMudar = "Parei porque a tela não para de mudar. Espere ela parar e peça outra vez."
+
     private func passarAVez(_ novo: Momento) {
         vezDaPessoa = .now
         medir()
@@ -289,6 +303,7 @@ public final class Simulador {
 
     private func acabar(_ resultado: Relatorio.Resultado, _ novo: Momento) {
         fecharAVez()
+        confirmada = nil
         medido.resultado = resultado
         // Tentar de novo é a vez dela.
         switch novo {
