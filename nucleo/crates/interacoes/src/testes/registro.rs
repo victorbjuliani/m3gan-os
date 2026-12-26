@@ -7,7 +7,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use rusqlite::Connection;
 
-use crate::banco::{ARQUIVO, Banco, PASSOS, do_arquivo, migrar};
+use crate::banco::{ARQUIVO, Banco, PASSOS, do_arquivo, lido, migrar};
 use crate::canal::Ordem;
 use crate::*;
 
@@ -1228,6 +1228,124 @@ fn ajustes_na_pagina_das_estranhas_voltam_para_a_deles() {
     assert_eq!(canal.ler().unwrap().ilegiveis, 1);
     canal.apagar_tudo(vec![]).unwrap();
     assert_eq!(canal.ler().unwrap().ilegiveis, 0);
+}
+
+/// Quatro pedidos numa lista que não se lê, porque a página conta uma linha a mais.
+fn com_a_lista_ilegivel(pausado: bool) -> (Pasta, CanalDaPessoa) {
+    let pasta = Pasta::nova();
+    let canal = pasta.abrir();
+    canal.definir_prazo(30, vec![]).unwrap();
+    for pedido in ["girassol", "tulipa", "hortelã", "cravo"] {
+        canal.registrar(canal.marcar(), Meio::Voz, pedido.into(), dados());
+    }
+    canal.ler().unwrap();
+    if pausado {
+        canal.pausar().unwrap();
+    }
+    drop(canal);
+    let mut bytes = fs::read(pasta.arquivo()).unwrap();
+    bytes[pagina(&pasta, "interacoes") + 4] += 1;
+    fs::write(pasta.arquivo(), bytes).unwrap();
+    let canal = CanalDaPessoa::abrir(&pasta.0).unwrap();
+    (pasta, canal)
+}
+
+#[test]
+fn da_para_apagar_a_lista_que_nao_se_le() {
+    for pausado in [false, true] {
+        let (pasta, canal) = com_a_lista_ilegivel(pausado);
+        assert!(canal.ler().is_err());
+        let estrago = Estrago {
+            ids: None,
+            tem_totais: false,
+            pausado,
+            respondeu: true,
+            perdeu_o_prazo: false,
+        };
+        assert_eq!(canal.estrago().unwrap(), Some(estrago));
+        let vistas = (1..=4).map(Id).collect();
+        assert!(matches!(canal.apagar_tudo(vistas), Err(Erro::Mudou)));
+        canal.apagar_sem_ver().unwrap();
+        assert_eq!(canal.estrago().unwrap(), None);
+        for texto in ["girassol", "tulipa", "hortelã", "cravo"] {
+            assert!(!pasta.contem(texto), "{texto}");
+        }
+        drop(canal);
+        let canal = CanalDaPessoa::abrir(&pasta.0).unwrap();
+        let ajustes = canal.ler().unwrap().ajustes;
+        assert!(ajustes.respondeu && ajustes.pausado == pausado);
+        assert_eq!(ajustes.prazo_em_dias, 30);
+        canal.retomar().unwrap();
+        let id = canal.registrar(canal.marcar(), Meio::Voz, "nova".into(), dados());
+        assert!(id > Id(4), "o número de um apagado voltou");
+        assert_eq!(pedidos(&canal), ["nova"]);
+    }
+}
+
+#[test]
+fn lista_que_se_le_nao_sai_sem_a_pessoa_ver() {
+    let pasta = Pasta::nova();
+    let canal = pasta.abrir();
+    canal.registrar(canal.marcar(), Meio::Voz, "girassol".into(), dados());
+    assert_eq!(canal.estrago().unwrap(), None);
+    assert!(matches!(canal.apagar_sem_ver(), Err(Erro::Mudou)));
+    assert_eq!(pedidos(&canal), ["girassol"]);
+}
+
+/// Estraga o registro aberto, por dentro.
+fn estragar_aberto(canal: &CanalDaPessoa, sql: &'static str) {
+    let rodar = move |banco: &mut Banco| Ok(banco.conexao.execute_batch(sql)?);
+    canal.porta.pedir(rodar).unwrap();
+}
+
+#[test]
+fn sem_a_linha_dos_ajustes_da_para_apagar_tudo_e_o_prazo_volta_ao_do_comeco() {
+    for pausado in [false, true] {
+        let pasta = Pasta::nova();
+        let canal = pasta.abrir();
+        canal.definir_prazo(30, vec![]).unwrap();
+        let id = canal.registrar(canal.marcar(), Meio::Voz, "girassol".into(), dados());
+        canal.ler().unwrap();
+        if pausado {
+            canal.pausar().unwrap();
+        }
+        estragar_aberto(&canal, "DELETE FROM ajustes");
+        let estrago = canal.estrago().unwrap().unwrap();
+        assert!(estrago.perdeu_o_prazo && !estrago.tem_totais);
+        assert_eq!((estrago.ids, estrago.pausado), (Some(vec![id]), pausado));
+        assert!(matches!(canal.apagar_tudo(vec![]), Err(Erro::Mudou)));
+        canal.apagar_tudo(vec![id]).unwrap();
+        assert!(!pasta.contem("girassol"));
+        let ajustes = canal.ler().unwrap().ajustes;
+        assert!(ajustes.respondeu && ajustes.pausado == pausado);
+        assert_eq!(ajustes.prazo_em_dias, 90);
+    }
+}
+
+/// Sem saber dos totais, a janela diz que eles saem.
+#[test]
+fn estrago_nas_outras_tabelas_nao_esconde_a_lista() {
+    for (sql, tem_totais) in [("DROP TABLE totais", true), ("DROP TABLE estranhas", false)] {
+        let pasta = Pasta::nova();
+        let canal = pasta.abrir();
+        estragar_aberto(&canal, sql);
+        let estrago = canal.estrago().unwrap().unwrap();
+        assert_eq!(estrago.ids, Some(vec![]), "{sql}");
+        assert!(!estrago.perdeu_o_prazo && estrago.tem_totais == tem_totais);
+    }
+}
+
+#[test]
+fn falha_do_disco_nao_e_estrago() {
+    let falha = |codigo| {
+        let erro = rusqlite::ffi::Error::new(codigo);
+        lido::<()>(Err(rusqlite::Error::SqliteFailure(erro, None).into()))
+    };
+    assert!(falha(rusqlite::ffi::SQLITE_IOERR).is_err());
+    assert!(matches!(falha(rusqlite::ffi::SQLITE_CORRUPT), Ok(None)));
+    let json = serde_json::from_str::<u8>("x").unwrap_err();
+    assert!(matches!(lido::<()>(Err(json.into())), Ok(None)));
+    assert!(lido::<()>(Err(Erro::Fechado)).is_err());
 }
 
 /// A sobra nos totais só aparece ao reabrir, porque o índice deles não a mostra.

@@ -179,6 +179,19 @@ pub struct Ajustes {
     pub respondeu: bool,
 }
 
+/// O que ainda se sabe de um registro que não se lê inteiro, por dano no arquivo.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Estrago {
+    /// Vazio se a lista não se lê.
+    pub ids: Option<Vec<Id>>,
+    /// Verdadeiro também quando não dá para saber.
+    pub tem_totais: bool,
+    pub pausado: bool,
+    pub respondeu: bool,
+    /// O prazo que a pessoa escolheu não se lê mais.
+    pub perdeu_o_prazo: bool,
+}
+
 /// Tudo o que está guardado, lido de uma vez.
 #[derive(Clone, PartialEq, Eq, Serialize)]
 pub struct Registro {

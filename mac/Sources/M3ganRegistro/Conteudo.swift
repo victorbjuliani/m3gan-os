@@ -33,6 +33,8 @@ extension JanelaDoRegistro {
         /// Sem `nao`, o `sim` é só uma saída, como "Tentar de novo". Vazio, não há botão.
         public var nao = ""
         public var sim = ""
+        /// Abre a pergunta de apagar tudo, ao lado de "Tentar de novo". Vazio, não há botão.
+        public var apagarTudo = ""
         public var apaga = false
     }
 
@@ -49,7 +51,8 @@ extension JanelaDoRegistro {
     public var faixa: Faixa {
         switch tela {
         case .abrindo: return Faixa(sinal: .amarelo, titulo: "Abrindo o registro", resumo: "")
-        case .semAcesso, .versaoMaisNova:
+        case .danificado where esperaResposta: break
+        case .semAcesso, .versaoMaisNova, .danificado:
             return Faixa(sinal: .vermelho, titulo: "Registro fora do ar", resumo: "")
         case .aberta: break
         }
@@ -84,7 +87,14 @@ extension JanelaDoRegistro {
                     "Atualize o app para ver os seus pedidos. Não mexi no arquivo.",
                     "Eu continuo funcionando, mas nada do que você pedir agora é guardado.",
                 ], sim: "Tentar de novo")
-        case .aberta: break
+        case .danificado where !esperaResposta:
+            return Quadro(
+                titulo: "Não consegui ler o registro",
+                paragrafos: [
+                    "O arquivo do registro está danificado. Eu continuo funcionando, mas nada do que você pedir agora é guardado.",
+                    "Se tentar de novo não resolver, você pode apagar tudo e começar com o registro vazio.",
+                ], sim: "Tentar de novo", apagarTudo: "Apagar tudo…")
+        case .danificado, .aberta: break
         }
         if let quadro = pergunta.flatMap(quadro(da:)) { return quadro }
         if vazia {
@@ -124,7 +134,7 @@ extension JanelaDoRegistro {
 
     func quadro(da pergunta: Pergunta) -> Quadro? {
         let pedidos = Textos.conta(somem, "pedido", "pedidos")
-        let temTotais = !registro.totais.isEmpty
+        let temTotais = dano?.temTotais ?? !registro.totais.isEmpty
         switch pergunta {
         case .apagar: return nil
         case .primeiraVez:
@@ -134,17 +144,25 @@ extension JanelaDoRegistro {
                     "Serve para você rever o que pediu, quanto demorou e quanto custou. O registro fica só neste Mac, e cada pedido é apagado depois de \(Textos.prazo(registro.prazo)). Você pode ver, apagar, exportar ou pausar quando quiser. Até você responder, não guardo nada."
                 ], pontos: Self.oQueFica, nao: "Não guardar", sim: "Guardar meus pedidos")
         case .apagarTudo:
+            let copias = "As cópias que você exportou e os backups deste Mac não são apagados."
+            if let dano, dano.pedidos == nil {
+                return Quadro(
+                    titulo: "Apagar o registro sem ver a lista?",
+                    paragrafos: [
+                        "Não sei dizer quantos pedidos estão no arquivo. Todos saem, com os totais dos meses antigos. Não dá para desfazer."
+                    ], pontos: [oQueContinua, copias], nao: "Não apagar", sim: "Apagar tudo",
+                    apaga: true)
+            }
             let some =
                 somem == 0
-                ? "Saem do arquivo os totais dos meses antigos."
+                ? temTotais
+                    ? "Saem do arquivo os totais dos meses antigos."
+                    : "O arquivo do registro começa de novo, vazio."
                 : "\(somem == 1 ? "Sai" : "Saem") do arquivo \(pedidos)\(temTotais ? " e os totais dos meses antigos" : "")."
             return Quadro(
                 titulo: "Apagar o registro inteiro?",
                 paragrafos: ["\(some) Não dá para desfazer."],
-                pontos: [
-                    "O registro continua \(registro.pausado ? "pausado" : "ligado"), e o prazo não muda.",
-                    "As cópias que você exportou e os backups deste Mac não são apagados.",
-                ], nao: "Não apagar", sim: "Apagar tudo", apaga: true)
+                pontos: [oQueContinua, copias], nao: "Não apagar", sim: "Apagar tudo", apaga: true)
         case .exportar:
             let texto = somem == 0 ? "" : "o texto de \(pedidos)\(temTotais ? ", " : " e ")"
             let totais = temTotais ? "os totais dos meses antigos e " : ""
@@ -163,6 +181,18 @@ extension JanelaDoRegistro {
                     "\(pedidos) \(somem == 1 ? "é mais antigo que isso e é apagado" : "são mais antigos que isso e são apagados") agora. Ficam só os totais do mês, e não dá para desfazer."
                 ], nao: "Manter o prazo de hoje", sim: "Mudar e apagar \(pedidos)", apaga: true)
         }
+    }
+
+    /// O que apagar tudo não muda.
+    private var oQueContinua: String {
+        if dano?.respondeu == false {
+            return
+                "Você ainda não disse se posso guardar os seus pedidos, e nada é guardado até lá."
+        }
+        let estado = (dano?.pausado ?? registro.pausado) ? "pausado" : "ligado"
+        return dano?.perdeuOPrazo == true
+            ? "O registro continua \(estado). Não consegui ler o prazo que você escolheu, e ele volta para \(Textos.prazo(90))."
+            : "O registro continua \(estado), e o prazo não muda."
     }
 
     /// O aviso do alto. O que acabou de acontecer vem antes da falha de gravação.

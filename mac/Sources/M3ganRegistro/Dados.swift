@@ -83,13 +83,31 @@ public struct VersaoMaisNova: Error {
     public init() {}
 }
 
+/// O arquivo abriu, mas está danificado e não se lê inteiro. Traz o que ainda se sabe dele.
+public struct Danificado: Error, Equatable {
+    /// `nil` se a lista não se lê.
+    public var pedidos: [Int64]?
+    /// Verdadeiro também quando não dá para saber.
+    public var temTotais: Bool
+    public var pausado: Bool
+    public var respondeu: Bool
+    public var perdeuOPrazo: Bool
+
+    public init(
+        pedidos: [Int64]?, temTotais: Bool, pausado: Bool, respondeu: Bool, perdeuOPrazo: Bool
+    ) {
+        (self.pedidos, self.temTotais, self.pausado) = (pedidos, temTotais, pausado)
+        (self.respondeu, self.perdeuOPrazo) = (respondeu, perdeuOPrazo)
+    }
+}
+
 /// Os pedidos não são mais os que a pessoa viu, e nada foi apagado.
 public struct Mudou: Error {
     public init() {}
 }
 
 /// Quem fala com o disco. Toda função espera a gravação e lança erro se ela falhar. `ler` lança
-/// `VersaoMaisNova` se o arquivo for de um app mais novo.
+/// `VersaoMaisNova` se o arquivo for de um app mais novo, e `Danificado` se ele não se lê inteiro.
 public protocol GuardaDoRegistro: Sendable {
     func ler() async throws -> Registro
     /// A resposta da primeira vez. Antes dela, nenhum pedido é guardado.
@@ -98,6 +116,8 @@ public protocol GuardaDoRegistro: Sendable {
     func apagar(_ id: Int64) async throws
     /// `vistos` são todos os pedidos que a pessoa viu. Lança `Mudou` se não forem mais os mesmos.
     func apagarTudo(vistos: [Int64]) async throws
+    /// Para quando a lista não se lê. Lança `Mudou` se ela se ler.
+    func apagarSemVer() async throws
     /// O registro inteiro, em JSON.
     func exportar() async throws -> String
     /// Mesmo se a gravação falhar, o registro fica pausado até o app fechar.

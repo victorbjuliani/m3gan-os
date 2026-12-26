@@ -88,6 +88,7 @@ public final class RegistroNoDisco: GuardaDoRegistro {
         let lido: Leitura
         do { lido = try await registro.ler() } catch {
             ilegivel = true
+            if let estrago = try? await registro.estrago() { throw Danificado(estrago) }
             throw error
         }
         ilegivel = false
@@ -109,6 +110,9 @@ public final class RegistroNoDisco: GuardaDoRegistro {
     public func apagar(_ id: Int64) async throws { _ = try await abre().apagar(id: id) }
     public func apagarTudo(vistos: [Int64]) async throws {
         try await traduz { try await abre().apagarTudo(vistos: vistos) }
+    }
+    public func apagarSemVer() async throws {
+        try await traduz { try await abre().apagarSemVer() }
     }
     public func exportar() async throws -> String { try await abre().exportar() }
     public func pausar() async throws { try await abre().pausar() }
@@ -175,6 +179,14 @@ extension Pedido.Resultado {
             case .recusado: .recusado
             case .travou: .travou
             }
+    }
+}
+
+extension Danificado {
+    fileprivate init(_ um: Estrago) {
+        self.init(
+            pedidos: um.ids, temTotais: um.temTotais, pausado: um.pausado,
+            respondeu: um.respondeu, perdeuOPrazo: um.perdeuOPrazo)
     }
 }
 

@@ -63,6 +63,10 @@
         func apagarTudo(vistos: [Int64]) async throws {
             try muda("apagar tudo") { ($0.pedidos, $0.totais) = ([], []) }
         }
+        func apagarSemVer() async throws {
+            try muda("apagar sem ver") { ($0.pedidos, $0.totais) = ([], []) }
+            erroAoLer = nil
+        }
         func exportar() async throws -> String { "{}" }
         func pausar() async throws { try muda("pausar") { $0.pausado = true } }
         func voltarAGuardar() async throws { try muda("voltar") { $0.pausado = false } }

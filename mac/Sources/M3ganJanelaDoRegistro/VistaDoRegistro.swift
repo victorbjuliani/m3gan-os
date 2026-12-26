@@ -365,6 +365,9 @@
                     Spacer()
                     if let quadro, !quadro.sim.isEmpty {
                         if !quadro.nao.isEmpty { nao(quadro.nao) }
+                        if !quadro.apagarTudo.isEmpty {
+                            Button(quadro.apagarTudo) { age { await janela.pede(.apagarTudo) } }
+                        }
                         Button(quadro.sim) { sim() }.buttonStyle(Botao(peso: janela.pesoDoSim))
                             // "Tentar de novo" é outro botão, para o foco dele não ficar num sim.
                             .id(quadro.nao.isEmpty)
@@ -410,7 +413,7 @@
         private var cedo: Bool { agora - trocou < cliqueDuplo }
 
         private func sim() {
-            if janela.tela == .aberta { return confirma() }
+            if janela.esperaResposta { return confirma() }
             age {
                 await janela.atualiza()
                 if janela.tela != .aberta { anuncia(janela.faixa.titulo) }

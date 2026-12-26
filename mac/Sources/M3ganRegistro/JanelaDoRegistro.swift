@@ -3,7 +3,7 @@ import Foundation
 /// O que a janela do registro mostra e o que cada botão faz. Quem desenha só lê e chama.
 @MainActor
 public final class JanelaDoRegistro {
-    public enum Tela: Sendable { case abrindo, semAcesso, versaoMaisNova, aberta }
+    public enum Tela: Sendable { case abrindo, semAcesso, versaoMaisNova, danificado, aberta }
 
     /// O que espera a resposta da pessoa. Só `responde` faz o que ela pergunta.
     public enum Pergunta: Equatable, Sendable {
@@ -18,6 +18,8 @@ public final class JanelaDoRegistro {
     public private(set) var tela = Tela.abrindo { didSet { aoMudar?() } }
     public private(set) var registro = Registro(
         pedidos: [], totais: [], pausado: false, prazo: 90, respondeu: false, falhas: 0)
+    /// O que ainda se sabe do arquivo, na tela `danificado`.
+    private(set) var dano: Danificado?
     public private(set) var pergunta: Pergunta? { didSet { aoMudar?() } }
     public private(set) var aviso: Aviso? { didSet { aoMudar?() } }
     /// O pedido com os detalhes à vista.
@@ -69,7 +71,8 @@ public final class JanelaDoRegistro {
         aviso = nil
         await ocupa {
             if case .apagar(let id) = nova { self.aberto = id }
-            guard await self.le() else {
+            _ = await self.le()
+            guard self.cabe(nova) else {
                 // Para quem escolheu o prazo, este já era o sim.
                 if case .prazo = nova { self.falhou(nova) }
                 return
@@ -102,8 +105,9 @@ public final class JanelaDoRegistro {
         var copia: String?
         await ocupa {
             if pergunta == .primeiraVez { return await self.responde(guardar: true) }
-            let ditos = self.contados
-            guard await self.le() else {
+            let (ditos, danoDito) = (self.contados, self.dano)
+            _ = await self.le()
+            guard self.cabe(pergunta) else {
                 if self.pergunta == pergunta { self.falhou(pergunta) }
                 return self.pergunta = nil
             }
@@ -115,8 +119,9 @@ public final class JanelaDoRegistro {
                 self.pergunta = nil
                 return self.aviso = Aviso(texto: Textos.jaNaoEstava, falhou: false)
             case .prazo where self.somem == 0: break
-            // Os pedidos mudaram desde a pergunta: ela volta com a conta nova, e nada é apagado.
-            default: guard self.contados == ditos else { return }
+            // Os pedidos mudaram desde a pergunta, ou o que se sabe deles: ela volta com a conta
+            // nova, e nada é apagado.
+            default: guard self.contados == ditos, self.dano == danoDito else { return }
             }
             self.pergunta = nil
             copia = await self.faz(pergunta)
@@ -140,8 +145,17 @@ public final class JanelaDoRegistro {
             ?? Aviso(texto: Textos.naoExportou, falhou: true)
     }
 
+    /// Com o arquivo danificado, a única pergunta é a de apagar tudo.
+    private func cabe(_ pergunta: Pergunta) -> Bool {
+        tela == .aberta || (tela == .danificado && pergunta == .apagarTudo)
+    }
+
+    /// Se o "sim" à vista responde a uma pergunta. Se não, ele só tenta ler de novo.
+    public var esperaResposta: Bool { pergunta.map(cabe) ?? false }
+
     /// Vale a conta do registro: o pedido vence no instante em que completa o prazo.
     private func quais(_ pergunta: Pergunta) -> Set<Int64> {
+        if let dano { return Set(dano.pedidos ?? []) }
         let hora = agora()
         let pedidos = registro.pedidos.filter { pedido in
             switch pergunta {
@@ -165,8 +179,9 @@ public final class JanelaDoRegistro {
             if !apagou, aberto == nil { aberto = id }
         case .apagarTudo:
             (aberto, busca) = (nil, "")
+            let semVer = dano != nil && dano?.pedidos == nil
             await tenta(certo: Textos.apagouTudo, errado: errado, deNovo: pergunta) {
-                try await $0.apagarTudo(vistos: vistos)
+                if semVer { try await $0.apagarSemVer() } else { try await $0.apagarTudo(vistos: vistos) }
             }
         case .prazo(let dias):
             await tenta(certo: Textos.mudou(oPrazoPara: dias), errado: errado, deNovo: pergunta) {
@@ -224,7 +239,8 @@ public final class JanelaDoRegistro {
         do { try await acao(guarda) } catch {
             (novo, gravou, mudou) = (Aviso(texto: errado, falhou: true), false, error is Mudou)
         }
-        if await le(), mudou, let deNovo, pergunta == nil {
+        _ = await le()
+        if mudou, let deNovo, cabe(deNovo), pergunta == nil {
             contados = quais(deNovo)
             (pergunta, novo) = (deNovo, nil)
         }
@@ -236,10 +252,14 @@ public final class JanelaDoRegistro {
         do {
             registro = try await guarda.ler()
             pergunta = registro.respondeu ? (pergunta == .primeiraVez ? nil : pergunta) : .primeiraVez
-            tela = .aberta
+            (tela, dano) = (.aberta, nil)
             return true
         } catch {
-            tela = error is VersaoMaisNova ? .versaoMaisNova : .semAcesso
+            dano = error as? Danificado
+            tela =
+                dano != nil ? .danificado : error is VersaoMaisNova ? .versaoMaisNova : .semAcesso
+            // A resposta volta a ser pedida quando o arquivo se ler.
+            if dano != nil, pergunta == .primeiraVez { pergunta = nil }
             return false
         }
     }

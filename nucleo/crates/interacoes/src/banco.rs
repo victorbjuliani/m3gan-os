@@ -12,7 +12,7 @@ use rusqlite::{Connection, ErrorCode, Params, Row, Transaction, params};
 
 use crate::canal::Erro;
 use crate::dados::{
-    Ajustes, Avaliacao, Dados, Id, Interacao, Marca, Origem, Total, desde_1970, em_ms,
+    Ajustes, Avaliacao, Dados, Estrago, Id, Interacao, Marca, Origem, Total, desde_1970, em_ms,
 };
 use crate::mascara::mascarar;
 
@@ -197,11 +197,34 @@ impl Banco {
         }
     }
 
+    /// Sem a lista, não há o que conferir nem por que aproveitar o arquivo.
+    pub(crate) fn apagar_sem_ver(&mut self) -> Result<(), Erro> {
+        if lido(self.listar())?.is_some() {
+            return Err(Erro::Mudou);
+        }
+        self.recomecar(PASSOS, self.o_que_fica()?)
+    }
+
+    pub(crate) fn estrago(&self) -> Result<Option<Estrago>, Erro> {
+        let (lista, totais) = (lido(self.listar())?, lido(self.totais())?);
+        let (ajustes, ilegiveis) = (lido(self.ajustes())?, lido(self.ilegiveis())?);
+        if lista.is_some() && totais.is_some() && ajustes.is_some() && ilegiveis.is_some() {
+            return Ok(None);
+        }
+        Ok(Some(Estrago {
+            ids: lista.map(|lista| lista.iter().map(|uma| uma.id).collect()),
+            tem_totais: totais.is_none_or(|totais| !totais.is_empty()),
+            pausado: self.pausado,
+            respondeu: self.respondeu,
+            perdeu_o_prazo: ajustes.is_none(),
+        }))
+    }
+
     pub(crate) fn o_que_fica(&self) -> Result<OQueFica, Erro> {
         Ok(OQueFica {
             pausado: self.pausado,
             respondeu: self.respondeu,
-            prazo_em_dias: self.ajustes()?.prazo_em_dias,
+            prazo_em_dias: lido(self.ajustes())?.map_or(PRAZO, |ajustes| ajustes.prazo_em_dias),
             ultimo_id: self.proximo_id()? - 1,
         })
     }
@@ -316,6 +339,19 @@ impl OQueFica {
         let sql = "INSERT INTO sqlite_sequence VALUES ('interacoes', ?1)";
         transacao.execute(sql, [self.ultimo_id])?;
         Ok(())
+    }
+}
+
+/// O de quem nunca escolheu, como em `esquema_2.sql`.
+const PRAZO: u16 = 90;
+
+/// Vazio se o arquivo não deixa ler. Uma falha do disco continua sendo erro.
+pub(crate) fn lido<T>(leitura: Result<T, Erro>) -> Result<Option<T>, Erro> {
+    match leitura {
+        Ok(lido) => Ok(Some(lido)),
+        Err(Erro::Json(_)) => Ok(None),
+        Err(Erro::Banco(erro)) if do_arquivo(&erro) => Ok(None),
+        Err(erro) => Err(erro),
     }
 }
 

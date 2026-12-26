@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use crate::banco::Banco;
 use crate::dados::{
-    Ajustes, Avaliacao, Dados, Id, Interacao, Marca, Meio, Origem, Registro, Total,
+    Ajustes, Avaliacao, Dados, Estrago, Id, Interacao, Marca, Meio, Origem, Registro, Total,
 };
 
 /// Com o app parado, de quanto em quanto tempo o prazo é conferido.
@@ -213,6 +213,11 @@ impl CanalDaPessoa {
         })
     }
 
+    /// Vazio se o registro se lê inteiro. Uma falha do disco é erro, e não estrago.
+    pub fn estrago(&self) -> Result<Option<Estrago>, Erro> {
+        self.porta.pedir(|banco| banco.estrago())
+    }
+
     /// Tudo o que está guardado, em JSON.
     pub fn exportar(&self) -> Result<String, Erro> {
         Ok(serde_json::to_string_pretty(&self.ler()?)?)
@@ -231,11 +236,17 @@ impl CanalDaPessoa {
     }
 
     /// Remove do arquivo as interações, os totais e o que não deu para ler. A pausa e o prazo
-    /// ficam. `vistas` são as interações que a pessoa viu que somem. Se não forem mais as mesmas,
+    /// ficam, mas um prazo que não se lê volta a 90 dias. `vistas` são as interações que a pessoa viu que somem. Se não forem mais as mesmas,
     /// nada é apagado, e o erro é [`Erro::Mudou`]. Com outro erro, algum texto pode ter ficado no
     /// arquivo, mesmo que a lista venha vazia.
     pub fn apagar_tudo(&self, vistas: Vec<Id>) -> Result<(), Erro> {
         self.porta.pedir(move |banco| banco.apagar_tudo(vistas))
+    }
+
+    /// Como [`Self::apagar_tudo`], quando a lista não se lê e a pessoa não tem o que ver. Se ela se
+    /// ler, nada é apagado, e o erro é [`Erro::Mudou`].
+    pub fn apagar_sem_ver(&self) -> Result<(), Erro> {
+        self.porta.pedir(|banco| banco.apagar_sem_ver())
     }
 
     /// Nada entra no registro até `retomar`, nem depois de reabrir o app.

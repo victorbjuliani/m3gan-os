@@ -86,6 +86,20 @@ actor GuardaDeMentira: GuardaDoRegistro {
         try await muda("apagar tudo") {
             ($0.pedidos, $0.totais, $0.ilegiveis) = ([], [], 0)
         }
+        if falhaAoLer is Danificado { falhaAoLer = nil }
+    }
+    private var conserta = false
+    /// A lista volta a se ler entre a leitura e a ordem.
+    func consertaNaOrdem() { conserta = true }
+    func apagarSemVer() async throws {
+        if conserta { falhaAoLer = nil }
+        antesDeMudar?(&registro)
+        antesDeMudar = nil
+        guard (falhaAoLer as? Danificado).map({ $0.pedidos == nil }) == true else { throw Mudou() }
+        try await muda("apagar sem ver") {
+            ($0.pedidos, $0.totais, $0.ilegiveis) = ([], [], 0)
+        }
+        falhaAoLer = nil
     }
     func exportar() async throws -> String {
         if falhaAoMudar { throw Quebrou() }
