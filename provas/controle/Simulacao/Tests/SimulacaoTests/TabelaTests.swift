@@ -210,14 +210,14 @@ struct TabelaTests {
         #expect(try await cena.parada() == .limite)
     }
 
-    @Test("O sim a um passo se perde numa prévia no meio, e o passo não segue")
+    @Test("O sim a um passo não vale para uma janela sem identidade, mesmo depois da prévia dela")
     func confirmarSemIdentidade() async throws {
         let (cena, _) = try await chegar(.confirmar)
         await cena.mac.trocarAFrente(soNome)
         cena.simulador.dizerSim()
         #expect(try await cena.previa().app == soNome)
         cena.simulador.aceitarEnvio()
-        // Sem o sim, o risco é checado de novo, e a ponte não o checa sem saber que app é.
+        // A ponte não checa o risco sem saber que app é, e para antes de usar o sim.
         #expect(try await cena.parada() == .parou(motivo: "Parei porque não consegui checar o risco do passo."))
     }
 
