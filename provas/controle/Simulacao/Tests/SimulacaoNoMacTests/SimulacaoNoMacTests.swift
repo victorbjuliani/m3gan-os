@@ -290,7 +290,7 @@ struct SimulacaoNoMacTests {
                 modeloDaDecisao: modelo, modeloDaConferencia: modelo, limiteDaConferencia: nil))
         let sessao = try Sessao(cerebro, bloqueio: Bloqueio(), pasta: pasta, envioLiberado: true)
         sessao.simulador.comecar("cuida desta janela", em: janela.app)
-        while sessao.simulador.estado == .pensando { try await Task.sleep(for: .milliseconds(20)) }
+        while [.pensando, .lendo].contains(sessao.simulador.estado) { try await Task.sleep(for: .milliseconds(20)) }
         guard case .previa(let vista) = sessao.simulador.estado else {
             Issue.record("Não parou na prévia: \(sessao.simulador.estado)")
             return
@@ -298,7 +298,7 @@ struct SimulacaoNoMacTests {
         #expect(vista.app == janela.app && vista.conteudo.elementos.contains { $0.nome == "Continuar" })
         #expect(sessao.simulador.relatorio.chamadas.isEmpty)
         sessao.simulador.aceitarEnvio()
-        while [.pensando, .esperandoOApp].contains(sessao.simulador.estado) {
+        while [.pensando, .esperandoOApp, .lendo, .enviou(janela.app)].contains(sessao.simulador.estado) {
             try await Task.sleep(for: .milliseconds(20))
         }
         let mostrado: ProximoPasso
@@ -320,7 +320,7 @@ struct SimulacaoNoMacTests {
         #expect(janela.programa.linha() == "desligado")
         #expect(sessao.simulador.estado == .parou(motivo: nil) && sessao.esc == nil, "O Esc ainda é escutado")
         sessao.simulador.comecar("cuida desta janela", em: janela.app)
-        while sessao.simulador.estado == .pensando { try await Task.sleep(for: .milliseconds(20)) }
+        while [.pensando, .lendo].contains(sessao.simulador.estado) { try await Task.sleep(for: .milliseconds(20)) }
         #expect(sessao.simulador.estado == .falhou(motivo: FaltaParaSimular.encerrada.description))
     }
 

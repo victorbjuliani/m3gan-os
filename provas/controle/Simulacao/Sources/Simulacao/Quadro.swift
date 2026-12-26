@@ -24,12 +24,16 @@ public struct Quadro: Equatable, Sendable {
 
     public var sinal = Sinal.osso
     public var status: String
+    /// Ao lado do status: se algo desta janela já saiu do Mac.
+    public var lado: String?
     public var titulo: String?
     public var textos: [String] = []
     /// O que vai em lista, com uma linha entre um e outro.
     public var pontos: [String] = []
     /// Se o pedido e os passos já feitos aparecem.
     public var comPassos = false
+    /// O que sairia do Mac, para a pessoa aceitar.
+    public var previa: QuadroDaPrevia?
     /// O próximo passo, que fica em destaque.
     public var passo: ProximoPasso?
     /// O que ela perguntaria antes de agir, e por quê.
@@ -55,6 +59,7 @@ extension Quadro {
     private static let fim = [
         Botao(texto: "Ver relatório", acao: .verRelatorio), novo,
     ]
+    private static let nadaFoi = "Nada enviado"
     private static let novo = Botao(texto: "Novo comando", acao: .novoComando)
     private static let naoLeioMais = "Não leio nem envio mais nada até você começar outro comando."
 
@@ -64,15 +69,31 @@ extension Quadro {
         let nome = app.nome
         switch momento {
         case .pronto: return nil
-        case .previa(let previa): self.init(avisoDeEnvio: previa.app)
-        case .naoEnviou(let outro):
-            self.init(status: "Cancelado", titulo: "Não enviei nada")
+        case .lendo:
+            self.init(sinal: .amarelo, status: "Lendo a janela", comPassos: true, botoes: [Self.parar])
+            textos = ["Estou lendo a janela do \(nome). Nada dela foi enviado ao Claude."]
+        case .previa(let previa):
+            let dela = QuadroDaPrevia(previa)
+            self.init(sinal: .vermelho, status: "Esperando a sua resposta", titulo: dela.titulo, textos: [dela.explicacao])
+            (self.previa, lado) = (dela, "Ainda não enviei")
+            botoes = [Botao(texto: "Enviar ao Claude", acao: .aceitarEnvio), Botao(texto: "Não enviar", acao: .parar)]
+        case .enviou(let outro):
+            self.init(sinal: .amarelo, status: "Pensando", titulo: "Enviei a janela ao Claude", comPassos: true, botoes: [Self.parar])
+            textos = [
+                "As próximas janelas do \(outro.nome) vão sem prévia. Para voltar a ver antes, feche a simulação e abra de novo."
+            ]
+            pontos = [
+                "Ler a janela", "Mostrar a prévia e receber o seu sim", "Decidir o próximo passo com o Claude", "Checar o risco",
+            ]
+        case .naoEnviou(let outro, let jaFoi):
+            self.init(status: "Cancelado", lado: jaFoi ? nil : Self.nadaFoi, titulo: jaFoi ? "Não enviei esta janela" : "Não enviei nada", comPassos: true)
             textos = [
                 "A prévia foi fechada, e nada dela ficou gravado no Mac. O \(outro.nome) continua sem o seu sim: se você tentar de novo, mostro outra prévia antes de enviar."
             ]
             botoes = [Botao(texto: "Tentar de novo", acao: .tentarDeNovo), Self.novo]
-        case .nadaVai(let motivo):
-            self.init(status: "Parou", titulo: "Não enviei nada desta janela", textos: [motivo], botoes: [Self.novo])
+        case .nadaVai(let motivo, let jaFoi):
+            self.init(
+                status: "Parou", lado: jaFoi ? nil : Self.nadaFoi, titulo: "Não enviei nada desta janela", textos: [motivo], comPassos: true, botoes: [Self.novo])
         case .envioTravado:
             self.init(sinal: .vermelho, status: "Falta uma coisa", titulo: "Ainda não envio janelas ao Claude")
             textos = [
@@ -170,24 +191,6 @@ extension Quadro {
         botoes = [Botao(texto: "Verificar de novo", acao: .comecar), Self.voltar]
     }
 
-    /// O texto da prévia entra aqui pela #268. Até lá, com a trava, ninguém o vê.
-    private init(avisoDeEnvio app: AppDoMac) {
-        self.init(sinal: .vermelho, status: "Esperando a sua resposta")
-        titulo = "Posso enviar o texto desta janela ao Claude?"
-        textos = [
-            "Vão para o Claude, da Anthropic, pela sua conta: o seu pedido e os textos da janela do \(app.comIdentidade). Nada desta janela saiu do Mac até agora.",
-            "O seu sim vale para este app, até você fechar a simulação. As chamadas usam o crédito da sua conta.",
-        ]
-        pontos = [
-            "Nunca leio campo de senha nem os gerenciadores de senha que conheço.",
-            "Em janela que fala de senha, código de acesso ou chave, só leio os nomes de botões, links, menus, campos e outros controles, e não o título dela.",
-            "Número de seis algarismos ou mais, número de cartão e chave comprida saem trocados por uma marca.",
-            "A imagem da tela não sai do Mac.",
-            "Um segredo escrito numa janela que não fala dele, ou no nome de um item que leio, pode chegar ao Claude. Se houver um à vista, não envie.",
-        ]
-        botoes = [Botao(texto: "Aceitar e enviar", acao: .aceitarEnvio), Botao(texto: "Não enviar", acao: .parar)]
-    }
-
     private init(falha motivo: String) {
         self.init(sinal: .vermelho, status: "Falta uma coisa", titulo: "Não consegui seguir", comPassos: true)
         textos = [Self.nesteApp(motivo), "O pedido e a chave continuam aqui."]
@@ -256,7 +259,7 @@ extension ProximoPasso {
 }
 
 /// "1.440", como se escreve em português.
-private func comMilhar(_ numero: Int) -> String {
+func comMilhar(_ numero: Int) -> String {
     numero < 1000 ? "\(numero)" : "\(numero / 1000).\(String(numero % 1000 + 1000).dropFirst())"
 }
 

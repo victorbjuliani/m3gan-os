@@ -106,7 +106,7 @@ struct TabelaTests {
         let certo =
             switch (lugar, estado) {
             case (.pronto, .pronto), (.travado, .envioTravado), (.passo, .passo), (.confirmar, .confirmar), (.atalho, .atalho): true
-            case (.lendoAPrevia, .pensando), (.conferindo, .pensando), (.noModelo, .pensando): true
+            case (.lendoAPrevia, .lendo), (.conferindo, .lendo), (.noModelo, .enviou): true
             case (.previa, .previa(let vista)): vista.anterior == nil
             case (.previaQueMudou, .previa(let vista)): vista.anterior != nil
             case (.esperandoOApp, .esperandoOApp), (.esperandoOSegundoApp, .esperandoOApp): true
@@ -144,7 +144,7 @@ struct TabelaTests {
         let depois = cena.simulador.estado
         switch lugar {
         case .atalho, .comandoSimples, .fim, .parou, .appBloqueado, .naoEnviou, .nadaVai: #expect(depois == antes)
-        case .previa, .previaQueMudou: #expect(depois == .naoEnviou(correio))
+        case .previa, .previaQueMudou: #expect(depois == .naoEnviou(correio, jaFoi: false))
         default: #expect(depois == .parou(motivo: nil))
         }
         // O que estava no meio não volta sozinho.

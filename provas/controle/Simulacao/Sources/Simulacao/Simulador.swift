@@ -25,6 +25,8 @@ public struct PreviaDoEnvio: Equatable, Sendable {
     /// Como a leitura o identificou.
     public let app: AppDoMac
     public let conteudo: Previa
+    /// Os passos que a tarefa já deu em outro app. Vão junto com esta janela.
+    public var feitos: [String] = []
     /// O que a pessoa tinha aceitado, se a janela mudou antes de ir.
     public let anterior: Previa?
 }
@@ -33,12 +35,17 @@ public enum Momento: Equatable, Sendable {
     case pronto
     /// O envio está travado, e nada é lido.
     case envioTravado(AppDoMac)
+    /// Lê a janela para montar a prévia, ou para conferir se ela ainda é a que a pessoa aceitou.
+    case lendo
     /// Nada desta janela saiu do Mac. A pessoa precisa aceitar.
     case previa(PreviaDoEnvio)
-    /// A pessoa não aceitou. `tentarDeNovo()` mostra outra prévia.
-    case naoEnviou(AppDoMac)
+    /// A primeira janela deste app foi para o modelo, que ainda não respondeu.
+    case enviou(AppDoMac)
+    /// A pessoa não aceitou. `tentarDeNovo()` mostra outra prévia. `jaFoi` diz se a janela de outro app
+    /// já tinha ido nesta tarefa.
+    case naoEnviou(AppDoMac, jaFoi: Bool)
     /// Desta janela, nada pode ir ao modelo.
-    case nadaVai(motivo: String)
+    case nadaVai(motivo: String, jaFoi: Bool)
     case pensando
     /// O app ainda está reagindo. Não há nada para a pessoa fazer.
     case esperandoOApp
@@ -110,6 +117,8 @@ public final class Simulador {
     private var trabalho: Task<Void, Never>?
     private var soltura: Task<Bool, Never>?
     private var pergunta: UInt64?
+    /// O passo que a pessoa acabou de fazer. A ponte só o conta quando o app reage ou o prazo acaba.
+    private var recente: String?
     private var comeco = ContinuousClock.now
     private var vezDaPessoa: ContinuousClock.Instant?
 
@@ -128,7 +137,7 @@ public final class Simulador {
     public func comecar(_ comando: String, em app: AppDoMac) {
         trabalho?.cancel()
         if app != self.app { soltar() }
-        (feitos, aviso, medido) = ([], nil, Relatorio())
+        (feitos, recente, aviso, medido) = ([], nil, nil, Relatorio())
         (self.app, tarefa, aceite, comeco, vezDaPessoa) = (app, nil, Aceite(), .now, nil)
         do {
             switch try reconhecerFalaAAssistente(falaFinal: comando, appAtivo: app.nome) {
@@ -155,6 +164,7 @@ public final class Simulador {
     public func fiz() {
         guard case .passo(let mostrado) = estado else { return }
         medido.passosFeitos += 1
+        recente = mostrado.intencao
         fecharAVez()
         guard case .abrir(let citado) = mostrado.acao else { return seguir() }
         // Agora a janela que interessa é a do app que ela abriu.
@@ -190,10 +200,12 @@ public final class Simulador {
         trabalho?.cancel()
         switch estado {
         case .atalho, .comandoSimples, .semConfirmacao, .parou, .appBloqueado, .naoEnviou, .nadaVai: break
-        case .previa(let vista): acabar(.parou, .naoEnviou(vista.app))
+        case .previa(let vista): acabar(.parou, .naoEnviou(vista.app, jaFoi: jaFoi))
         default: acabar(.parou, .parou(motivo: nil))
         }
     }
+
+    private var jaFoi: Bool { !relatorio.chamadas.isEmpty }
 
     private func seguir() {
         fecharAVez()
@@ -206,7 +218,7 @@ public final class Simulador {
                 if !Task.isCancelled { acabar(.falhou, .falhou(motivo: emTexto(error))) }
             }
         }
-        estado = .pensando
+        estado = aceitou(app) ? .pensando : .lendo
     }
 
     /// O ok vale para uma identidade. Só o nome não basta, porque outro app pode ter o mesmo.
@@ -247,15 +259,17 @@ public final class Simulador {
                 let conteudo = try await tarefa.previa(tela: montada.tela)
                 try Task.checkCancellation()
                 // Sem o pedido, a ponte recusou a tela inteira.
-                guard !conteudo.pedido.isEmpty else { return acabar(.parou, .nadaVai(motivo: conteudo.aviso ?? "")) }
+                guard !conteudo.pedido.isEmpty else { return acabar(.parou, .nadaVai(motivo: conteudo.aviso ?? "", jaFoi: jaFoi)) }
                 let vista = aceite.previa.flatMap { $0.app == app ? $0.conteudo : nil }
                 guard vista == conteudo else {
                     if aceite.previa != nil { aceite.trocas += 1 }
                     // Como na ponte, que também para na terceira.
                     guard aceite.trocas < 3 else { return acabar(.parou, .parou(motivo: Self.naoParaDeMudar)) }
-                    return passarAVez(.previa(PreviaDoEnvio(app: app, conteudo: conteudo, anterior: vista)))
+                    return passarAVez(.previa(PreviaDoEnvio(app: app, conteudo: conteudo, feitos: feitos + [recente].compactMap { $0 }, anterior: vista)))
                 }
             }
+            // Depois de um passo em outro app, a ponte ainda pode esperar por este antes de enviar.
+            if estado == .lendo { estado = pelaPrevia && recente == nil ? .enviou(app) : .pensando }
             // Vai esta leitura, sem outra no meio.
             let chamadas = relatorio.chamadas.count
             let andamento = try await tarefa.proximo(tela: montada.tela, sim: aceite.sim)
@@ -265,6 +279,7 @@ public final class Simulador {
                 aceite = Aceite()
             }
             aceite.sim = nil
+            if andamento.feitos.count > feitos.count { recente = nil }
             (feitos, aviso) = (andamento.feitos, andamento.aviso)
             // Antes da próxima leitura, para a ponte saber de quem é o app que ela abriria.
             if let citado = andamento.citado {
