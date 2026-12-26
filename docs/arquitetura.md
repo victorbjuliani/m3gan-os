@@ -18,7 +18,7 @@ O que o produto pretende ser está em [PRODUCT.md](../PRODUCT.md). As regras de 
 O destino é o provedor de IA configurado para cada papel, pela conta da própria pessoa. Um comando simples não envia nada. Quando o comando precisa do modelo, podem sair do Mac:
 
 - o pedido já transcrito e as instruções da assistente;
-- o nome do app e o título da janela;
+- o nome do app e, se a janela não fala de senha, o título dela;
 - a lista de botões, campos e textos de cada tela da tarefa, que inclui conteúdo de e-mail, página ou documento aberto;
 - o que a assistente já fez na tarefa e o que apareceu depois de cada ação;
 - a imagem da tela, quando a lista não basta;
@@ -27,7 +27,7 @@ O destino é o provedor de IA configurado para cada papel, pela conta da própri
 
 A decisão de cada ação e a conferência do fim vão para o Claude. Uma tarefa de cinco telas envia as cinco.
 
-O áudio e o registro de interações não são enviados. Campo de senha e os gerenciadores de senhas conhecidos nunca são lidos. Numa janela que fala de senha, código de acesso ou chave de API, só vão o título e os nomes de botões, links, menus e campos. No Outlook e no Mail, isso vale para cada mensagem, se a leitura as separar. A regra e o que ela não alcança estão no [AGENTS.md](../AGENTS.md#segurança).
+O áudio e o registro de interações não são enviados. Campo de senha e os gerenciadores de senhas conhecidos nunca são lidos. Numa janela que fala de senha, código de acesso ou chave de API, só vão os nomes de botões, links, abas, menus, campos, caixas de seleção, opções e controles deslizantes. O título não vai. No Outlook e no Mail, isso vale para cada mensagem, se a leitura as separar, e basta uma para o título não ir. A regra e o que ela não alcança estão no [AGENTS.md](../AGENTS.md#segurança).
 
 Dois envios dependem de decisão e estão em [Em aberto](#em-aberto): trechos do que ela aprendeu sobre a pessoa e o texto falado, se a voz de resposta vier da nuvem.
 

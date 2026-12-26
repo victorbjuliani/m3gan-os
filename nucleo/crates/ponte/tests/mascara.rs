@@ -111,6 +111,34 @@ async fn a_janela_que_fala_de_segredo_so_manda_nomes() {
     }
 }
 
+/// O título pode ser o assunto de uma mensagem ou o nome de um arquivo.
+#[tokio::test]
+async fn o_titulo_nao_vai_se_a_janela_fala_de_segredo() {
+    let tarefa = nova();
+    let ler = |tela| tarefa.clone().previa(tela);
+    let lida = ler(com("Conta margarida", &[], "Senha")).await.unwrap();
+    assert_eq!(lida.janela, "[oculto2]");
+    assert_eq!(lida.aviso.as_deref(), Some(JANELA));
+    // A mesma janela tem sempre a mesma marca, e outra tem outra.
+    let outra = ler(com("Conta violeta", &[], "Senha")).await.unwrap();
+    assert_ne!(outra.janela, lida.janela);
+    let de_novo = ler(com("Conta margarida", &[], "Senha")).await.unwrap();
+    assert_eq!(de_novo.janela, lida.janela);
+    // Sem nada além do título, ela também avisa.
+    let so_titulo = previa(com("Senha margarida", &[("botão", "", "Fechar")], "")).await;
+    assert_eq!(so_titulo.janela, "[oculto1]");
+    assert_eq!(so_titulo.aviso.as_deref(), Some(JANELA));
+    assert_eq!(nomes(&so_titulo), ["Fechar"]);
+
+    let comum = previa(com("Conta margarida", &[], "Oi")).await;
+    assert_eq!(
+        (comum.janela.as_str(), comum.aviso),
+        ("Conta margarida", None)
+    );
+    let sem_titulo = previa(com("", &[("botão", "", "Fechar")], "")).await;
+    assert_eq!((sem_titulo.janela.as_str(), sem_titulo.aviso), ("", None));
+}
+
 #[tokio::test]
 async fn codigo_chave_e_cartao_sozinhos_nao_ligam_a_regra() {
     for comum in [
@@ -221,7 +249,7 @@ async fn sem_nada_para_esconder_nao_ha_aviso() {
         ("item de menu", "", "Alterar senha"),
         ("campo", "Busca", " "),
     ];
-    let previa = previa(com("Conta", &itens, " \n")).await;
+    let previa = previa(com("", &itens, " \n")).await;
     assert_eq!(nomes(&previa), ["Alterar senha", " "]);
     assert_eq!(previa.aviso, None);
 }
@@ -230,7 +258,7 @@ async fn sem_nada_para_esconder_nao_ha_aviso() {
 async fn basta_um_campo_ou_uma_linha_escondida_para_avisar() {
     for (campo, texto) in [("Lisboa", ""), ("", "Lisboa")] {
         let itens = [("campo", "Senha", ""), ("campo", "Cidade", campo)];
-        let previa = previa(com("Conta", &itens, texto)).await;
+        let previa = previa(com("", &itens, texto)).await;
         assert_eq!(previa.aviso.as_deref(), Some(JANELA), "{campo} {texto}");
     }
 }
@@ -257,10 +285,7 @@ async fn palavra_com_jeito_de_senha_sai_dos_nomes() {
     ] {
         let tela = com(nome, &[("botão", "", nome), ("campo", "Senha", "")], "");
         let ligada = previa(tela).await;
-        assert_eq!(
-            (ligada.janela.as_str(), nomes(&ligada)[0]),
-            (esperado, esperado)
-        );
+        assert_eq!(nomes(&ligada)[0], esperado);
         let desligada = previa(com(nome, &[("botão", "", nome)], "")).await;
         assert_eq!(nomes(&desligada), [nome]);
     }
@@ -301,7 +326,7 @@ async fn o_nome_que_diz_a_senha_sai_inteiro() {
     let previa = previa(com("Conta", &itens, "")).await;
     assert_eq!(
         junto(&previa),
-        "Conta\ncampo|Senha: *|\nlink||Aviso: leia\nbotão||Isto é novo\n"
+        "[oculto1]\ncampo|Senha: *|\nlink||Aviso: leia\nbotão||Isto é novo\n"
     );
 }
 
@@ -445,7 +470,7 @@ async fn a_regra_continua_ligada_naquela_janela() {
     let com_senha = com("Entrar", &[("campo", "Senha", "")], "");
     assert_eq!(ler(com("Entrar", &[], FLOR)).await, FLOR);
     ler(com_senha).await;
-    assert_eq!(ler(com("Entrar", &[], FLOR)).await, "[oculto1]");
+    assert_ne!(ler(com("Entrar", &[], FLOR)).await, FLOR);
     assert_eq!(ler(com("Início", &[], FLOR)).await, FLOR);
     let de = |app: &str, identidade: Option<&str>, janela: &str| Tela {
         app: app.into(),
@@ -545,7 +570,10 @@ async fn no_correio_some_so_a_mensagem_que_fala_de_segredo() {
             identidade,
             ..vazias
         };
-        assert_eq!(nova().previa(vazias).await.unwrap().texto, "Oi");
+        // O título pode ser o assunto da mensagem que fala.
+        assert!(previa.janela.starts_with("[oculto"), "{}", previa.janela);
+        let vazias = nova().previa(vazias).await.unwrap();
+        assert_eq!((&*vazias.janela, &*vazias.texto), ("Entrada", "Oi"));
         assert_eq!(previa.aviso.as_deref(), Some(MENSAGEM));
     }
     // Em outro app, ou com o assunto no título da janela, some o texto inteiro.
@@ -993,6 +1021,17 @@ async fn a_pessoa_nunca_ve_uma_marca() {
     assert!(texto.contains("abrir o pedido •••"), "{texto}");
 }
 
+#[tokio::test]
+async fn o_motivo_nao_traz_o_titulo_escondido() {
+    let enviar = r#"{"intencao": "enviar", "acao": {"clicar": 1}}"#;
+    let (tarefa, _) = tarefa("envia", vec![diz(enviar)]);
+    let tela = com("Conta margarida", &[("botão", "", "Enviar")], "Senha");
+    let Agora::Confirmar { motivos, .. } = seguir(&tarefa, &tela, None).await.agora else {
+        panic!("não pediu o sim");
+    };
+    assert!(motivos[0].contains("janela “•••”"), "{motivos:?}");
+}
+
 /// A regra da senha liga entre as duas leituras. O que ela escondeu continua na janela, e a
 /// conferência não pode ler que sumiu. O que sumiu mesmo chega como sumido.
 #[tokio::test]
@@ -1056,9 +1095,9 @@ async fn uma_leitura_cortada_so_manda_os_nomes_e_a_seguinte_volta_ao_normal() {
         assert_eq!(nomes(&inteira), ["Salvar", "lírio", "tulipa"]);
         assert_eq!((inteira.texto.as_str(), inteira.aviso), (FLOR, None));
     }
-    // Com o jeito de uma senha, nem no título.
-    let titulo = previa(cortada(com("Conta rosa#48", &[], ""))).await;
-    assert_eq!(titulo.janela, "Conta [oculto1]");
+    // Não dá para saber se ela fala de senha: o título também não vai.
+    let titulo = previa(cortada(com("Conta", &[], ""))).await;
+    assert_eq!(titulo.janela, "[oculto1]");
 }
 
 #[tokio::test]
@@ -1406,7 +1445,7 @@ async fn o_titulo_escondido_so_na_leitura_cortada_nao_prova_uma_acao() {
     let previa = |tela| tarefa.clone().previa(tela);
     assert_eq!(previa(ler("")).await.unwrap().janela, "Conta rosa#48");
     let depois = previa(ler("Digite sua senha")).await.unwrap();
-    assert_eq!(depois.janela, "Conta [oculto2]");
+    assert_eq!(depois.janela, "[oculto2]");
 }
 
 /// A leitura traz o que está escrito no nome do campo, e o rótulo no detalhe.
