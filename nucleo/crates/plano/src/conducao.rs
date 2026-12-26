@@ -332,6 +332,21 @@ impl Conducao {
         }
     }
 
+    /// Refaz o que veio das telas anteriores e ainda vai ao modelo. A intenção pode citar o que ele
+    /// leu nelas.
+    fn rever(&mut self, esconder: &mut (dyn FnMut(&str) -> String + Send)) {
+        for feito in &mut self.feitos {
+            *feito = esconder(feito);
+        }
+        for passo in &mut self.provados {
+            let (Efeito::Janela(efeito) | Efeito::Aparece(efeito) | Efeito::Some(efeito)) =
+                &mut passo.efeito;
+            for texto in [&mut passo.intencao, efeito] {
+                *texto = esconder(texto);
+            }
+        }
+    }
+
     /// Quanto a tarefa já esperou pelos apps. Não inclui o tempo do modelo nem o das ações.
     pub fn tempo_de_espera(&self) -> Duration {
         self.tempo_de_espera
@@ -347,6 +362,20 @@ impl Conducao {
         tela: &Tela,
         agora: Duration,
         resposta: Resposta,
+    ) -> Result<Rumo, Falha> {
+        self.proximo_revendo(tela, agora, resposta, &mut str::to_owned)
+            .await
+    }
+
+    /// Como [`Self::proximo`], para quem esconde uma parte das telas. Um segredo pode ter aparecido
+    /// antes do campo que o diz: `esconder` refaz cada texto das telas anteriores antes de ele ir
+    /// outra vez ao modelo, pelo que a `tela` de agora esconde.
+    pub async fn proximo_revendo(
+        &mut self,
+        tela: &Tela,
+        agora: Duration,
+        resposta: Resposta,
+        esconder: &mut (dyn FnMut(&str) -> String + Send),
     ) -> Result<Rumo, Falha> {
         self.notar_relogios(tela, agora);
         // A identidade lembrada vem do nome, e outro app pode ter o mesmo. Para o sim e para os
@@ -379,6 +408,8 @@ impl Conducao {
             (Espera::Continuar, Resposta::Continuar) => (self.passos, self.parado) = (0, 0),
             _ => {}
         }
+        // Depois da reação, que acabou de guardar mais uma ação.
+        self.rever(esconder);
         if std::mem::take(&mut self.disse_fim) {
             // Quem chama de novo é porque a conferência não aceitou o fim.
             self.parado += 1;
