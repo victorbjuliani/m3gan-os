@@ -27,7 +27,6 @@ let package = Package(
                 "Simulacao", .product(name: "LeituraNoMac", package: "ProvaControle"),
                 .product(name: "M3ganApps", package: "mac"),
             ]),
-        // O app. Só a janela: os textos vêm de `Simulacao`.
         .executableTarget(
             name: "JanelaDaSimulacao", dependencies: ["SimulacaoNoMac"], resources: [.copy("Recursos")]),
         .testTarget(name: "JanelaDaSimulacaoTests", dependencies: ["JanelaDaSimulacao", "SimulacaoNoMac"]),

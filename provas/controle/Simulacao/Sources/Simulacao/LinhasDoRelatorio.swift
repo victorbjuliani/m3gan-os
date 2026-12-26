@@ -31,6 +31,9 @@ extension Relatorio {
         ]
     }
 
+    /// O que a tarefa já usou, para quem decide se continua.
+    public var gasto: [Quadro.Dado] { etapas.suffix(1).flatMap { [.init(nome: "Tempo", valor: $0.tempo), .init(nome: "Custo", valor: $0.custo)] } }
+
     public var notas: [String] {
         let semPreco = chamadas.filter { $0.dolares == nil }.count
         let faltou = semPreco == 0 ? "" : " Chamadas sem preço, fora da conta: \(semPreco) de \(chamadas.count)."

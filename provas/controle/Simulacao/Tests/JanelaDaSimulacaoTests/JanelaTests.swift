@@ -159,7 +159,9 @@ struct JanelaTests {
         let contas = Contas()
         contas.falhas = 2
         let modelo = novoModelo { try contas.abrir($0) }
+        (modelo.feitos, modelo.aviso) = (["Passo do comando anterior"], "Aviso anterior")
         await modelo.fazer(.comecar)
+        #expect(modelo.feitos.isEmpty && modelo.aviso == nil && modelo.appEmUso == outlook)
         #expect(modelo.quadro?.botoes.first?.acao == .tentarDeNovo && contas.falhas == 1)
         await modelo.fazer(.tentarDeNovo)
         #expect(modelo.quadro?.botoes.first?.acao == .tentarDeNovo && contas.falhas == 0)
@@ -276,6 +278,8 @@ struct JanelaTests {
         await modelo.fazer(.aceitarEnvio)
         #expect(modelo.quadro?.textos[0].contains("janela do Agenda") == true)
         #expect(try await parada(modelo).textos[0].contains("no Agenda") && modelo.app == outlook)
+        let aVista = try noLaco { try textos(modelo) }
+        #expect(aVista.contains("Agenda") && !aVista.contains("Outlook"))
         await modelo.fazer(.parar)
         await modelo.fazer(.novoComando)
         await modelo.fazer(.comecar)
@@ -428,6 +432,33 @@ struct JanelaTests {
         #expect(feitas == [.fizOPasso])
     }
 
+    @Test("Um clique no botão conta uma vez")
+    func clique() throws { try noLaco(aProvaDoClique) }
+    private func aProvaDoClique() throws {
+        NSApplication.shared.setActivationPolicy(.regular)
+        NSApplication.shared.finishLaunching()
+        let modelo = novoModelo()
+        modelo.mostrar(.passo(passo()), em: telas, envioLiberado: true)
+        var feitas: [Quadro.Acao] = []
+        let (janela, _) = abrir(Janela(modelo: modelo) { feitas.append($0) })
+        janela.makeKeyAndOrderFront(nil)
+        defer { janela.close() }
+        // O botão principal fica no canto de baixo, à direita. Aqui, a altura conta de baixo para cima.
+        for tipo in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            let mouse = try #require(
+                NSEvent.mouseEvent(
+                    with: tipo, location: NSPoint(x: 740, y: 33), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                    windowNumber: janela.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+            NSApplication.shared.postEvent(mouse, atStart: false)
+        }
+        // Quem recebe o primeiro pode buscar o segundo sozinho.
+        while let evento = NSApplication.shared.nextEvent(
+            matching: [.leftMouseDown, .leftMouseUp], until: .now + 0.5, inMode: .default, dequeue: true)
+        { NSApplication.shared.sendEvent(evento) }
+        RunLoop.main.run(until: .now + 0.1)
+        #expect(feitas == [.fizOPasso])
+    }
+
     @Test("Com muitos passos feitos, só o próximo passo rola a janela. O resto começa pelo título")
     func rolagem() throws { try noLaco(aProvaDaRolagem) }
     private func aProvaDaRolagem() throws {
@@ -455,8 +486,12 @@ struct JanelaTests {
     private func aProvaDoEspaco() throws {
         let modelo = novoModelo()
         modelo.mostrar(.confirmar(passo(["Envia."])), em: telas, envioLiberado: true)
+        var vezes = 0
         var feitas: Set<Quadro.Acao> = []
-        let (janela, _) = abrir(Janela(modelo: modelo) { feitas.insert($0) })
+        let (janela, _) = abrir(Janela(modelo: modelo) {
+            vezes += 1
+            feitas.insert($0)
+        })
         NSApplication.shared.setActivationPolicy(.regular)
         janela.makeKeyAndOrderFront(nil)
         defer { janela.close() }
@@ -474,6 +509,18 @@ struct JanelaTests {
             RunLoop.main.run(until: .now + 0.1)
         }
         #expect(feitas == [.dizerSim, .dizerNao])
+        // O foco continua no último botão. Segurar o espaço nele não repete a ação.
+        let antes = vezes
+        for repete in [false, true, true, true] {
+            let tecla = try #require(
+                NSEvent.keyEvent(
+                    with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                    windowNumber: janela.windowNumber, context: nil, characters: " ", charactersIgnoringModifiers: " ",
+                    isARepeat: repete, keyCode: 49))
+            janela.sendEvent(tecla)
+            RunLoop.main.run(until: .now + 0.05)
+        }
+        #expect(vezes == antes + 1)
     }
 
     @Test("Cada estado sai desenhado, em claro e escuro")
@@ -577,20 +624,24 @@ struct JanelaTests {
             #expect(quantas(parte, em: naVez) == 1, "\(parte)")
         }
         #expect(quantas("Eu perguntaria", em: naVez) == 0)
-        func ordem(_ textos: [String]) -> [Int?] { ["Eu iria", "Outlook e volte aqui"].map { parte in textos.firstIndex { $0.contains(parte) } } }
-        #expect(try #require(ordem(naVez)[0]) < #require(ordem(naVez)[1]))
         let escrever = ProximoPasso(intencao: "Escrever", acao: .escrever(alvo: "Mensagem", texto: "Oi"), alvo: passo().alvo, motivos: [])
         #expect(quantas("Eu escreveria na marca amarela.", em: try depois(de: .passo(escrever))) == 1)
         let pergunta = try depois(de: .confirmar(passo(["Clicar em “Enviar” manda a mensagem."])))
         for parte in ["Eu perguntaria", "Posso clicar em", "manda a mensagem.", "Isto é simulação."] { #expect(quantas(parte, em: pergunta) == 1, "\(parte)") }
-        let (antes, dados) = (pergunta.firstIndex { $0.contains("Isto é simulação.") }, pergunta.firstIndex(of: "Eu iria"))
-        #expect(try #require(antes) < #require(dados))
+        // O que fazer, e o aviso de que o passo é de verdade, vêm antes dos dados.
+        for (textos, frase) in [(naVez, "Outlook e volte aqui"), (pergunta, "Isto é simulação.")] {
+            let (antes, dados) = (textos.firstIndex { $0.contains(frase) }, textos.firstIndex(of: "Eu iria"))
+            #expect(try #require(antes) < #require(dados))
+        }
         let teclas = try depois(de: .atalho(TeclasMostradas(["cmd", "["], em: TecladoInventado())))
         for parte in ["resolvido no Mac", "Pedido", "Command + ["] { #expect(quantas(parte, em: teclas) == 1, "\(parte)") }
         let envio = try depois(de: .avisoDeEnvio(outlook))
         #expect(quantas("A imagem da tela não sai do Mac.", em: envio) == 1)
         for parte in ["Pedido", "Abrir o e-mail da Marina", "Aviso inventado."] { #expect(quantas(parte, em: envio) == 0, "\(parte)") }
-        #expect(quantas("Pedido", em: try depois(de: .limite)) == 1)
+        // Quem decide se continua vê o que a tarefa já gastou.
+        let teto = try depois(de: .limite)
+        for parte in ["Pedido", "Tempo", "Custo"] { #expect(teto.filter { $0 == parte }.count == 1, "\(parte)") }
+        #expect(!naVez.contains("Custo"))
     }
 
     @Test("O começo mostra o comando escolhido ou escrito, e o que falta")

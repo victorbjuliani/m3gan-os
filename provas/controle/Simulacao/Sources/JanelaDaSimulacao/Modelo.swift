@@ -106,7 +106,7 @@ final class Modelo {
 
     private func comecar() async {
         guard let app, motivoParaEsperar == nil else { return }
-        (abrindo, appEmUso) = (true, app)
+        (abrindo, appEmUso, feitos, aviso) = (true, app, [], nil)
         defer { abrindo = false }
         do {
             if aberta == nil || chaveAberta != chave {
