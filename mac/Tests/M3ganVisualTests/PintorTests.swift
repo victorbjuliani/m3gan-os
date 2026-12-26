@@ -170,6 +170,21 @@
                 "\(expressao)")
         }
 
+        @Test(
+            "Com o cosseno impreciso de outra placa de vídeo, cada estado continua igual ao protótipo",
+            arguments: Expressao.allCases)
+        func cossenoImpreciso(_ expressao: Expressao) throws {
+            // O erro que uma placa pode ter no cosseno, posto de propósito no giro da cabeça.
+            let certo = "float c = cos(a), s = sin(a);"
+            try #require(ShaderDoRosto.texto.components(separatedBy: certo).count == 2)
+            let texto = ShaderDoRosto.texto.replacingOccurrences(
+                of: certo, with: "float c = cos(a) - 1.5e-4, s = sin(a);")
+            let numeros = Pose(expressao, semMovimento: true).numeros(tamanho: SIMD2(256, 256))
+            try Self.confere(
+                try Foto(try Pintor(texto: texto), numeros),
+                FormaDoPrototipo.inteiro["\(expressao)"], "\(expressao) com o cosseno impreciso")
+        }
+
         @Test("Num desenho mais largo do que alto, o rosto não estica nem sai do meio")
         func largo() throws {
             try Self.confere(
