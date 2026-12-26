@@ -60,10 +60,13 @@
 
         /// Desenha os números na textura inteira e devolve o comando já enviado, para quem mede
         /// esperar o fim. `tela` é o quadro da camada, quando o desenho vai para a janela. Sem
-        /// os números de `NumeroDoRosto`, todos, devolve `nil` e não desenha.
+        /// os números de `NumeroDoRosto`, todos, devolve `nil` e não desenha. `aviso` recebe o
+        /// comando quando a placa o termina, numa thread dela. O Metal só aceita esse pedido
+        /// antes do envio, por isso ele entra aqui.
         @discardableResult
         func desenha(
-            _ numeros: [Float], em textura: MTLTexture, mostra tela: MTLDrawable? = nil
+            _ numeros: [Float], em textura: MTLTexture, mostra tela: MTLDrawable? = nil,
+            aoTerminar aviso: (@Sendable (MTLCommandBuffer) -> Void)? = nil
         ) -> MTLCommandBuffer? {
             // O shader lê um bloco de tamanho certo. Com menos, leria o que não foi enviado.
             guard numeros.count == NumeroDoRosto.allCases.count else { return nil }
@@ -82,6 +85,7 @@
                 comandos.present(tela)
                 mostrados += 1
             }
+            if let aviso { comandos.addCompletedHandler(aviso) }
             comandos.commit()
             desenhos += 1
             return comandos
