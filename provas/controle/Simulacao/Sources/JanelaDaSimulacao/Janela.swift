@@ -58,8 +58,7 @@ struct Janela: View {
             let novo = Botao(texto: "Novo comando", principal: salvo) { fazer(.novoComando) }
             let guardar = Botao(texto: salvo ? "Salvar outra cópia…" : "Salvar relatório…", principal: !salvo, acao: salvar)
             Spacer()
-            if salvo { guardar } else { novo }
-            if salvo { novo } else { guardar }
+            ForEach(salvo ? [guardar, novo] : [novo, guardar], id: \.texto) { $0 }
         } else if let quadro = modelo.quadro {
             if let dica = quadro.dicaDoEsc { Text(dica).foregroundStyle(.secondary) }
             Spacer()
