@@ -66,6 +66,61 @@ fn cada_mudanca_leva_estado_rotulo_cor_e_instante() {
     assert!(antes <= atual.instante && atual.instante <= SystemTime::now());
 }
 
+/// O botão e o lembrete de parar que a parte comum manda a etiqueta mostrar no estado.
+fn parar_na_parte_comum(estado: Estado) -> (Option<&'static str>, Option<&'static str>) {
+    let linha = estado.linha_de_parar();
+    (linha.botao(), linha.lembrete())
+}
+
+#[test]
+fn cada_mudanca_leva_o_que_a_etiqueta_mostra_sobre_parar_no_seu_estado() {
+    let assistente = Assistente::new().unwrap();
+    let ouvinte = quieto();
+    assistente.escutar(ouvinte.clone()).unwrap();
+    // O caminho passa pelos nove estados, e a linha muda a cada passagem.
+    let caminho = [
+        Evento::Ouvir,
+        Evento::Pensar,
+        Evento::Trabalhar(passo(1)),
+        Evento::PedirConfirmacao,
+        Evento::Confirmar(passo(2)),
+        Evento::Conferir,
+        Evento::TerminarConferencia { com_prova: false },
+        Evento::Conferir,
+        Evento::TerminarConferencia { com_prova: true },
+        Evento::Parar,
+        Evento::Ouvir,
+        Evento::Travar,
+    ];
+    let mut atuais = vec![assistente.atual().unwrap()];
+    for evento in caminho {
+        assistente.enviar(evento).unwrap();
+        atuais.push(assistente.atual().unwrap());
+    }
+    let entregues = ouvinte.recebidas.lock().unwrap();
+    assert_eq!(entregues.len(), atuais.len());
+
+    // Vale para o que `atual` devolve e para o que o ouvinte recebe.
+    let mut tipos = Vec::new();
+    for mudanca in atuais.iter().chain(entregues.iter()) {
+        let levou = (
+            mudanca.botao_de_parar.as_deref(),
+            mudanca.lembrete_de_parar.as_deref(),
+        );
+        assert_eq!(
+            levou,
+            parar_na_parte_comum(mudanca.estado),
+            "{:?}",
+            mudanca.estado
+        );
+        tipos.push((levou.0.is_some(), levou.1.is_some()));
+    }
+    // Os três tipos passaram pela ponte: botão e lembrete, só lembrete e nada.
+    for tipo in [(true, true), (false, true), (false, false)] {
+        assert!(tipos.contains(&tipo), "{tipo:?}");
+    }
+}
+
 #[test]
 fn evento_que_nao_vale_e_erro_e_nao_muda_nada() {
     let assistente = Assistente::new().unwrap();

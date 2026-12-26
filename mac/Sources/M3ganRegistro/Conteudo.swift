@@ -254,8 +254,8 @@ extension JanelaDoRegistro {
             }
         let lido =
             pedido.leuDeFora
-            ? "A tarefa leu e-mail, página ou documento. O texto lido não foi guardado."
-            : "Nenhum e-mail, página ou documento."
+            ? "Para fazer isto, mandei o texto de uma ou mais janelas ao modelo de IA. Ele não foi guardado aqui."
+            : "Nenhum texto de janela foi ao modelo de IA."
         var linhas = [
             Linha(nome: "Como chegou", valor: chegou),
             Linha(nome: "Resultado", valor: "\(nome). \(explicacao)"),
