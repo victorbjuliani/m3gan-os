@@ -1220,6 +1220,50 @@ async fn o_titulo_refeito_nao_prova_uma_acao() {
     }
 }
 
+/// O que uma tela mostrou à vista sai do que ainda vai ao modelo quando um campo passa a escondê-lo:
+/// da lista do que já foi feito e do que a conferência do fim lê. Sem o campo, tudo vai igual.
+#[tokio::test]
+async fn um_texto_antigo_perde_o_que_um_campo_passa_a_esconder() {
+    let ver = r#"{"intencao": "ver a margarida", "acao": {"clicar": 1}}"#;
+    let botao = |nome: &'static str| ("botão", "", nome);
+    let conta = |itens: &[(&str, &str, &str)]| com("Conta", itens, "");
+    let campo = ("campo", "Senha", FLOR);
+    let com_flor = conta(&[botao("Abrir"), botao("Ver margarida")]);
+    for (depois, escondeu) in [
+        (conta(&[botao("Abrir"), campo]), true),
+        (conta(&[botao("Abrir"), botao("Sair")]), false),
+    ] {
+        // Na primeira ordem, a flor aparece depois de uma ação. Na segunda, ela some com a última,
+        // que só é contada depois da leitura do campo.
+        for telas in [
+            [&conta(&[botao("Abrir")]), &com_flor],
+            [&com_flor, &conta(&[botao("Ver margarida")])],
+        ] {
+            let (tarefa, modelo) = tarefa_com(
+                "abre",
+                [ver, ver, FIM].map(diz).into(),
+                &[Resposta::Diz(2, 0.99)],
+            );
+            for tela in telas {
+                let andamento = seguir(&tarefa, tela, None).await;
+                let Agora::Agir { liberado, .. } = andamento.agora else {
+                    panic!("veio {}", nome(&andamento.agora));
+                };
+                liberado.tirar_se(false).unwrap();
+            }
+            let fim = seguir(&tarefa, &depois, None).await;
+            // A pessoa lê a intenção como sempre leu.
+            assert_eq!(fim.feitos, ["ver a margarida", "ver a margarida"]);
+            let pedido = modelo.pedidos.lock().unwrap()[2].clone();
+            let conferencia = modelo.conferencias.lock().unwrap()[0].clone();
+            for enviado in [pedido, conferencia] {
+                assert_eq!(enviado.contains(FLOR), !escondeu, "{enviado}");
+                assert_eq!(enviado.contains("ver a [oculto"), escondeu, "{enviado}");
+            }
+        }
+    }
+}
+
 /// As marcas são iguais nas duas telas, e o item é outro. Sem a regra da senha já era assim.
 #[tokio::test]
 async fn o_sim_nao_passa_para_um_item_que_so_difere_na_hora() {
