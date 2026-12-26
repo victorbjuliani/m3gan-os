@@ -25,18 +25,29 @@ public final class JanelaDoRegistro {
     /// Uma ação espera o disco. Até ela acabar, nenhuma outra começa.
     public private(set) var ocupada = false { didSet { aoMudar?() } }
     public var busca = "" {
-        didSet { if busca != oldValue { (aberto, aviso) = (nil, nil) } }
+        didSet {
+            if busca != oldValue {
+                (aberto, aviso) = (nil, nil)
+                largaOPedido()
+            }
+        }
     }
+    /// A pausa que não foi gravada acaba quando o app fecha.
+    public private(set) var pausaSoAteFechar = false { didSet { aoMudar?() } }
     public var aoMudar: (() -> Void)?
 
+    let calendario: Calendar
     let agora: () -> Date
     private let guarda: any GuardaDoRegistro
     /// Os pedidos que a pergunta contou, um por um: se sai um e entra outro, ela também volta.
     private var contados: Set<Int64> = []
     var somem: Int { contados.count }
 
-    public init(guarda: any GuardaDoRegistro, agora: @escaping () -> Date = Date.init) {
-        (self.guarda, self.agora) = (guarda, agora)
+    public init(
+        guarda: any GuardaDoRegistro, calendario: Calendar = .autoupdatingCurrent,
+        agora: @escaping () -> Date = Date.init
+    ) {
+        (self.guarda, self.calendario, self.agora) = (guarda, calendario, agora)
     }
 
     /// Ao abrir a janela, ao voltar para ela e no "Tentar de novo". Não mexe numa pergunta aberta.
@@ -47,12 +58,19 @@ public final class JanelaDoRegistro {
 
     public func abre(_ id: Int64) {
         (aberto, aviso) = (aberto == id ? nil : id, nil)
+        largaOPedido()
+    }
+
+    /// A pergunta de apagar um pedido vive dentro dele: se ele fecha, ela acaba, e é um não.
+    private func largaOPedido() {
+        if case .apagar = pergunta { pergunta = nil }
     }
 
     public func pede(_ nova: Pergunta) async {
         guard pergunta == nil else { return }
         aviso = nil
         await ocupa {
+            if case .apagar(let id) = nova { self.aberto = id }
             guard await self.le() else {
                 // Para quem escolheu o prazo, este já era o sim.
                 if case .prazo = nova { self.falhou(nova) }
@@ -65,6 +83,9 @@ public final class JanelaDoRegistro {
             case .prazo where self.somem == 0: _ = await self.faz(nova)
             case .apagar where self.somem == 0:
                 self.aviso = Aviso(texto: Textos.jaNaoEstava, falhou: false)
+            // O pedido fechou durante a leitura, ou a busca o esconde: vale como não.
+            case .apagar(let id)
+            where self.aberto != id || !self.achados.contains { $0.id == id }: break
             default: self.pergunta = nova
             }
         }
@@ -106,13 +127,17 @@ public final class JanelaDoRegistro {
     }
 
     public func pausa() async {
-        await controla(certo: nil, errado: Textos.pausaSoNaMemoria) { try await $0.pausar() }
+        let gravou = await controla(certo: nil, errado: Textos.pausaSoNaMemoria) {
+            try await $0.pausar()
+        }
+        if let gravou { pausaSoAteFechar = !gravou }
     }
 
     public func voltaAGuardar() async {
-        await controla(certo: Textos.voltou, errado: Textos.naoVoltou) {
+        let gravou = await controla(certo: Textos.voltou, errado: Textos.naoVoltou) {
             try await $0.voltarAGuardar()
         }
+        if gravou == true { pausaSoAteFechar = false }
     }
 
     /// O que aconteceu com o arquivo da cópia, que quem salva é a janela.
@@ -140,7 +165,10 @@ public final class JanelaDoRegistro {
         switch pergunta {
         case .apagar(let id):
             aberto = nil
-            await tenta(certo: Textos.apagouUm, errado: errado) { try await $0.apagar(id) }
+            let apagou = await tenta(certo: Textos.apagouUm, errado: errado) {
+                try await $0.apagar(id)
+            }
+            if !apagou, aberto == nil { aberto = id }
         case .apagarTudo:
             (aberto, busca) = (nil, "")
             await tenta(certo: Textos.apagouTudo, errado: errado) { try await $0.apagarTudo() }
@@ -170,26 +198,40 @@ public final class JanelaDoRegistro {
     }
 
     private func responde(guardar: Bool) async {
+        // A mesma falha de novo é um aviso novo.
+        aviso = nil
         await tenta(certo: nil, errado: falha(.primeiraVez)) {
             try await $0.responder(guardar: guardar)
         }
     }
 
+    /// Se a ordem foi gravada. `nil` quando ela nem saiu.
     private func controla(
         certo: String?, errado: String, _ acao: @Sendable (any GuardaDoRegistro) async throws -> Void
-    ) async {
-        guard tela == .aberta, pergunta == nil else { return }
-        await ocupa { await self.tenta(certo: certo, errado: errado, acao) }
+    ) async -> Bool? {
+        guard tela == .aberta, pergunta == nil else { return nil }
+        var gravou: Bool?
+        await ocupa {
+            // O aviso de antes sai primeiro: a mesma falha de novo é um aviso novo.
+            self.aviso = nil
+            gravou = await self.tenta(certo: certo, errado: errado, acao)
+        }
+        return gravou
     }
 
     /// Faz e lê de novo, para a janela mostrar o que ficou no arquivo, e não o que ela pediu.
+    @discardableResult
     private func tenta(
         certo: String?, errado: String, _ acao: @Sendable (any GuardaDoRegistro) async throws -> Void
-    ) async {
+    ) async -> Bool {
         var novo = certo.map { Aviso(texto: $0, falhou: false) }
-        do { try await acao(guarda) } catch { novo = Aviso(texto: errado, falhou: true) }
+        var gravou = true
+        do { try await acao(guarda) } catch {
+            (novo, gravou) = (Aviso(texto: errado, falhou: true), false)
+        }
         _ = await le()
         aviso = novo
+        return gravou
     }
 
     private func le() async -> Bool {
