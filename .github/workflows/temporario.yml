@@ -1,0 +1,51 @@
+name: Janela do registro no Mac (temporário)
+on:
+  push:
+    branches: [prova/apagar-sem-ler]
+permissions:
+  contents: read
+jobs:
+  mac:
+    name: Janela do registro
+    runs-on: macos-26-intel
+    timeout-minutes: 75
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Pacote só com a janela, sem a ponte
+        run: |
+          mkdir -p so/Sources/M3ganNucleo capturas
+          cp -r mac/Sources/M3ganRegistro mac/Sources/M3ganJanelaDoRegistro so/Sources/
+          mkdir so/Sources/M3ganPresenca && cp mac/Sources/M3ganPresenca/Paleta.swift so/Sources/M3ganPresenca/
+          echo 'public enum Cor: Sendable { case osso, amarelo, vermelho }' > so/Sources/M3ganNucleo/Cor.swift
+          mkdir -p so/Tests && cp -r mac/Tests/M3ganRegistroTests mac/Tests/M3ganJanelaDoRegistroTests so/Tests/
+          cat > so/Package.swift <<'F'
+          // swift-tools-version: 6.1
+          import PackageDescription
+          let package = Package(name: "So", platforms: [.macOS(.v13)], targets: [
+              .target(name: "M3ganNucleo"),
+              .target(name: "M3ganPresenca", dependencies: ["M3ganNucleo"]),
+              .target(name: "M3ganRegistro"),
+              .testTarget(name: "M3ganRegistroTests", dependencies: ["M3ganRegistro"]),
+              .target(name: "M3ganJanelaDoRegistro", dependencies: ["M3ganRegistro", "M3ganPresenca"]),
+              .testTarget(name: "M3ganJanelaDoRegistroTests", dependencies: ["M3ganJanelaDoRegistro", "M3ganRegistro"]),
+          ])
+          F
+      - run: CAPTURAS="$PWD/capturas" swift test --package-path so 2>&1 | grep -vE '^\[|^ld. warning'; exit ${PIPESTATUS[0]}
+        timeout-minutes: 20
+      - name: Todas as repetições
+        run: |
+          defaults write -g AppleKeyboardUIMode -int 2
+          REPETICOES=1 swift test --package-path so --filter RepeticaoTests 2>&1 | grep -E '✘|✔ Test|Test run'; exit ${PIPESTATUS[0]}
+        timeout-minutes: 30
+      - run: cd so && python3 ../.github/mutar.py
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: capturas
+          path: capturas/
+          retention-days: 2
