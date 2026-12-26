@@ -421,7 +421,10 @@
             if cedo { return }
             age(respondendo: .sim) {
                 if let copia = await janela.confirma() {
-                    switch salva(copia) {
+                    let salvou = salva(copia)
+                    // O painel some e deixa os botões do registro embaixo do cursor.
+                    trocou = agora
+                    switch salvou {
                     case .em(let arquivo): janela.salvou(arquivo)
                     case .falhou: janela.salvou(nil)
                     case .desistiu: break
