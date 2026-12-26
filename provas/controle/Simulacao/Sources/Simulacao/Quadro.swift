@@ -173,10 +173,10 @@ extension Quadro {
         ]
         pontos = [
             "Nunca leio campo de senha nem os gerenciadores de senha que conheço.",
-            "Em janela que fala de senha, código de acesso ou chave, só leio os nomes de botões, menus e campos.",
+            "Em janela que fala de senha, código de acesso ou chave, só leio os nomes de botões, links, menus, campos e outros controles, e não o título dela.",
             "Número de seis algarismos ou mais, número de cartão e chave comprida saem trocados por uma marca.",
             "A imagem da tela não sai do Mac.",
-            "Um segredo escrito numa janela que não fala dele pode chegar ao Claude. Se houver um à vista, não envie.",
+            "Um segredo escrito numa janela que não fala dele, ou no nome de um item que leio, pode chegar ao Claude. Se houver um à vista, não envie.",
         ]
         botoes = [Botao(texto: "Aceitar e enviar", acao: .aceitarEnvio), Botao(texto: "Não enviar", acao: .novoComando)]
     }
