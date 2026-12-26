@@ -53,20 +53,27 @@ extension Quadro {
     private static let parar = Botao(texto: "Parar", acao: .parar)
     private static let voltar = Botao(texto: "Voltar", acao: .novoComando)
     private static let fim = [
-        Botao(texto: "Ver relatório", acao: .verRelatorio), Botao(texto: "Novo comando", acao: .novoComando),
+        Botao(texto: "Ver relatório", acao: .verRelatorio), novo,
     ]
+    private static let novo = Botao(texto: "Novo comando", acao: .novoComando)
     private static let naoLeioMais = "Não leio nem envio mais nada até você começar outro comando."
 
     /// `nil` no começo, que é um formulário. `disseSim` é o passo a que a pessoa respondeu que sim, e
     /// `disseNao`, o que ela recusou. O sim não vale para outro passo que venha no lugar.
-    public init?(
-        _ momento: Momento, app: AppDoMac, envioLiberado: Bool, disseSim: ProximoPasso? = nil, disseNao: String? = nil
-    ) {
+    public init?(_ momento: Momento, app: AppDoMac, disseSim: ProximoPasso? = nil, disseNao: String? = nil) {
         let nome = app.nome
         switch momento {
         case .pronto: return nil
-        case .avisoDeEnvio(let outro) where envioLiberado: self.init(avisoDeEnvio: outro)
-        case .avisoDeEnvio:
+        case .previa(let previa): self.init(avisoDeEnvio: previa.app)
+        case .naoEnviou(let outro):
+            self.init(status: "Cancelado", titulo: "Não enviei nada")
+            textos = [
+                "A prévia foi fechada, e nada dela ficou gravado no Mac. O \(outro.nome) continua sem o seu sim: se você tentar de novo, mostro outra prévia antes de enviar."
+            ]
+            botoes = [Botao(texto: "Tentar de novo", acao: .tentarDeNovo), Self.novo]
+        case .nadaVai(let motivo):
+            self.init(status: "Parou", titulo: "Não enviei nada desta janela", textos: [motivo], botoes: [Self.novo])
+        case .envioTravado:
             self.init(sinal: .vermelho, status: "Falta uma coisa", titulo: "Ainda não envio janelas ao Claude")
             textos = [
                 "Antes do primeiro envio, preciso mostrar a você o que sai do Mac, e essa parte não está pronta. Até lá, nenhuma janela é lida nem enviada.",
@@ -163,7 +170,7 @@ extension Quadro {
         botoes = [Botao(texto: "Verificar de novo", acao: .comecar), Self.voltar]
     }
 
-    /// A prévia da #126 pode trocar este aviso. Ele fica só aqui.
+    /// O texto da prévia entra aqui pela #268. Até lá, com a trava, ninguém o vê.
     private init(avisoDeEnvio app: AppDoMac) {
         self.init(sinal: .vermelho, status: "Esperando a sua resposta")
         titulo = "Posso enviar o texto desta janela ao Claude?"
@@ -178,7 +185,7 @@ extension Quadro {
             "A imagem da tela não sai do Mac.",
             "Um segredo escrito numa janela que não fala dele, ou no nome de um item que leio, pode chegar ao Claude. Se houver um à vista, não envie.",
         ]
-        botoes = [Botao(texto: "Aceitar e enviar", acao: .aceitarEnvio), Botao(texto: "Não enviar", acao: .novoComando)]
+        botoes = [Botao(texto: "Aceitar e enviar", acao: .aceitarEnvio), Botao(texto: "Não enviar", acao: .parar)]
     }
 
     private init(falha motivo: String) {
