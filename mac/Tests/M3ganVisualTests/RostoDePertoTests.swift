@@ -14,8 +14,8 @@
         /// 8 da tira.
         static let frisoDaEsquerda = Recorte(x: 339, y: 156, largura: 16, altura: 8)
         static let frisoDaDireita = Recorte(x: 410, y: 156, largura: 16, altura: 8)
-        /// Uma tira em pé no meio da calota. Um anel a cruza na linha 8.
-        static let anel = Recorte(x: 380, y: 170, largura: 8, altura: 16)
+        /// Uma tira em pé no meio da calota, acima da máscara. Um anel a cruza na linha 8.
+        static let anel = Recorte(x: 380, y: 171, largura: 8, altura: 13)
         /// O meio do pescoço, logo abaixo do queixo, na parte que ainda não some.
         static let pescoco = Recorte(x: 380, y: 636, largura: 8, altura: 32)
         /// A fileira de dentes, com o queixo caído. Quatro divisões entre dentes caem nas colunas
@@ -27,17 +27,17 @@
         static let quebra = Recorte(x: 414, y: 556, largura: 20, altura: 2)
     }
 
-    /// Um risco escuro que atravessa um recorte.
-    struct Risco: CustomStringConvertible {
-        /// Quanto o pixel mais escuro de uma fileira fica abaixo da mediana dela. Vale a fileira
-        /// em que essa distância é a menor.
-        let desnivel: Int
-        /// As posições em que o pixel mais escuro caiu, de fileira em fileira.
+    /// Um traço claro que atravessa um recorte: a luz na borda de um friso ou de um anel.
+    struct Traco: CustomStringConvertible {
+        /// Quanto o pixel do traço fica acima da média dos dois que estão a dois pixels dele, um
+        /// de cada lado. Vale a fileira em que essa distância é a menor.
+        let destaque: Int
+        /// As posições em que o traço caiu, de fileira em fileira.
         let lugares: [Int]
 
         var description: String {
             let onde = lugares.map { "\($0)" }.joined(separator: " e ")
-            return "desnível de \(desnivel), na posição \(onde)"
+            return "destaque de \(destaque), na posição \(onde)"
         }
     }
 
@@ -58,20 +58,29 @@
             stride(from: 3, to: bytes.count, by: 4).map { Int(bytes[$0]) }.min() ?? 0
         }
 
-        /// Procura um risco escuro que atravessa o recorte de cima a baixo (`emPe`) ou de lado a
-        /// lado. Cada fileira que cruza o risco dá o pixel mais escuro dela.
-        func risco(emPe: Bool) -> Risco {
-            var desnivel = Int.max
+        /// Procura um traço claro que atravessa o recorte de cima a baixo (`emPe`) ou de lado a
+        /// lado. Cada fileira que cruza o traço dá o pixel que mais se destaca dos dois que estão
+        /// a dois pixels dele.
+        func traco(emPe: Bool) -> Traco {
+            var destaque = Int.max
             var lugares: Set<Int> = []
             for fileira in 0..<(emPe ? altura : largura) {
                 let niveis = (0..<(emPe ? largura : altura)).map {
                     emPe ? nivel($0, fileira) : nivel(fileira, $0)
                 }
-                let menor = niveis.min() ?? 0
-                desnivel = min(desnivel, niveis.sorted()[niveis.count / 2] - menor)
-                lugares.insert(niveis.firstIndex(of: menor) ?? 0)
+                var maior = Int.min
+                var lugar = 0
+                for i in 2..<(niveis.count - 2) {
+                    let acima = niveis[i] - (niveis[i - 2] + niveis[i + 2]) / 2
+                    if acima > maior {
+                        maior = acima
+                        lugar = i
+                    }
+                }
+                destaque = min(destaque, maior)
+                lugares.insert(lugar)
             }
-            return Risco(desnivel: desnivel, lugares: lugares.sorted())
+            return Traco(destaque: destaque, lugares: lugares.sorted())
         }
     }
 
@@ -80,31 +89,36 @@
         "Detalhes do rosto, de perto",
         .enabled(if: MTLCreateSystemDefaultDevice() != nil, "Esta máquina não tem Metal"))
     struct RostoDePertoTests {
-        // Medido é o valor do desenho certo no Mac da CI, numa placa de vídeo virtual. O outro
-        // número é o do mesmo desenho com o detalhe mais fraco ou fora do lugar. O limite fica
-        // entre os dois, mais perto do segundo onde o valor certo cai com o desenho deslocado uma
-        // fração de pixel. A folga é quanto o valor medido pode cair sem o teste reprovar.
+        // Medido é o valor do desenho certo no Mac da CI, numa placa de vídeo virtual. O limite
+        // fica no meio do caminho entre dois outros valores: o do desenho errado mais parecido
+        // que o teste tem de reprovar e o mais baixo do desenho certo feito com contas levemente
+        // diferentes, como em outra placa de vídeo: deslocado um quarto ou meio pixel, ou com
+        // outro passo do raio.
 
-        /// Quanto a parede de cada narina fica acima do vão. Medido: 80 e 74. Com uma narina só:
-        /// 36. Folga de 19.
-        static let contrasteDasNarinas = 55
-        /// Quanto a cor cai ao entrar no sulco. Medido: 34. Sem o sulco: 17. Folga de 9.
-        static let quedaDoSulco = 25
-        /// O desnível de cada friso. Medido: 23 e 23. Com o friso pela metade: 9 no da esquerda,
-        /// que reprova, e 12 no da direita, que passa. Folga de 12.
-        static let desnivelDoFriso = 11
-        /// O desnível do anel. Medido: 13. Com os anéis mais espaçados: 3. Folga de 7.
-        static let desnivelDoAnel = 6
-        /// Quanto um friso ou um anel pode fugir da posição 8. Medido: nada. Fora do lugar, o
-        /// friso foge 6.
-        static let folgaDoLugar = 3
-        /// Quanto a cor varia no pescoço. Medido: 11. Com a sanfona pela metade: 6. Folga de 3.
-        static let variacaoDaSanfona = 8
-        /// O degrau de cada divisão dos dentes. Medido: 23. Com a divisão rasa: 9. Folga de 7.
-        static let degrauDosDentes = 16
-        /// Quanto a máscara fica acima do dente miúdo e da calota. Medido: 59 e 60. Com o recorte
-        /// miúdo pela metade: 19. Folga de 21.
-        static let contrasteDaQuebra = 38
+        /// Quanto a parede de cada narina fica acima do vão. Medido: 95 e 91. Com contas
+        /// diferentes cai até 77. Com uma narina só: 63.
+        static let contrasteDasNarinas = 70
+        /// Quanto a cor cai ao entrar no sulco. Medido: 68. Com contas diferentes: 67. Sem o
+        /// sulco: 40.
+        static let quedaDoSulco = 53
+        /// O destaque do traço de cada friso. Medido: 68 e 65. Deslocado um quarto de pixel, o da
+        /// esquerda cai a 24. Com o friso pela metade, o da esquerda dá 2.
+        static let destaqueDoFriso = 13
+        /// O destaque do traço do anel. Medido: 97. Deslocado meio pixel: 70. Sem os anéis: 3.
+        static let destaqueDoAnel = 36
+        /// Quanto um friso ou um anel pode fugir da posição 8. Medido: nada. Deslocado meio
+        /// pixel, foge 1. Com os anéis mais espaçados, o anel foge 3. Fora do lugar, o friso foge
+        /// 4 ou mais.
+        static let folgaDoLugar = 2
+        /// Quanto a cor varia no pescoço. Medido: 38. Com contas diferentes: 36. Com a sanfona
+        /// pela metade: 11.
+        static let variacaoDaSanfona = 23
+        /// O degrau de cada divisão dos dentes. Medido: 118. Deslocado meio pixel: 62. Com a
+        /// divisão pintada com o dobro da largura: 17.
+        static let degrauDosDentes = 39
+        /// Quanto a máscara fica acima do dente miúdo e da calota. Medido: 50 e 40, e não cai com
+        /// contas diferentes. Com o recorte miúdo pela metade: 7.
+        static let contrasteDaQuebra = 23
         /// Quanto o meio do desenho largo pode fugir do quadrado. Medido: nada. Com o contorno
         /// medido pela largura: 128.
         static let folgaDoMeio = 8
@@ -145,25 +159,25 @@
             #expect(queda >= Self.quedaDoSulco, "sulco: a cor cai \(queda)")
         }
 
-        @Test("No alto da cabeça, cada friso da calota é um risco escuro em pé, no lugar dele")
+        @Test("No alto da cabeça, a luz pega a borda de cada friso da calota: um traço claro em pé")
         func frisos() throws {
             let tiras = [("esquerda", Recorte.frisoDaEsquerda), ("direita", Recorte.frisoDaDireita)]
             for (lado, tira) in tiras {
-                let risco = try deFrente(tira).risco(emPe: true)
-                print("Friso da \(lado): \(risco), limite \(Self.desnivelDoFriso)")
-                let noLugar = risco.lugares.allSatisfy { abs($0 - 8) <= Self.folgaDoLugar }
-                #expect(risco.desnivel >= Self.desnivelDoFriso, "friso da \(lado): \(risco)")
-                #expect(noLugar, "friso da \(lado) fora do lugar: \(risco)")
+                let traco = try deFrente(tira).traco(emPe: true)
+                print("Friso da \(lado): \(traco), limite \(Self.destaqueDoFriso)")
+                let noLugar = traco.lugares.allSatisfy { abs($0 - 8) <= Self.folgaDoLugar }
+                #expect(traco.destaque >= Self.destaqueDoFriso, "friso da \(lado): \(traco)")
+                #expect(noLugar, "friso da \(lado) fora do lugar: \(traco)")
             }
         }
 
-        @Test("No meio da calota, o anel é um risco escuro deitado, no lugar dele")
+        @Test("No meio da calota, a luz pega a borda do anel: um traço claro deitado, no lugar dele")
         func anel() throws {
-            let risco = try deFrente(.anel).risco(emPe: false)
-            print("Anel da calota: \(risco), limite \(Self.desnivelDoAnel)")
-            let noLugar = risco.lugares.allSatisfy { abs($0 - 8) <= Self.folgaDoLugar }
-            #expect(risco.desnivel >= Self.desnivelDoAnel, "anel: \(risco)")
-            #expect(noLugar, "anel fora do lugar: \(risco)")
+            let traco = try deFrente(.anel).traco(emPe: false)
+            print("Anel da calota: \(traco), limite \(Self.destaqueDoAnel)")
+            let noLugar = traco.lugares.allSatisfy { abs($0 - 8) <= Self.folgaDoLugar }
+            #expect(traco.destaque >= Self.destaqueDoAnel, "anel: \(traco)")
+            #expect(noLugar, "anel fora do lugar: \(traco)")
         }
 
         @Test("No pescoço, a sanfona faz a cor subir e descer de cima a baixo")

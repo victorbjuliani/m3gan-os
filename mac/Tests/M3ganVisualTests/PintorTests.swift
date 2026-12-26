@@ -16,6 +16,13 @@
         /// Um pedaço do fundo da boca no mesmo rosto, com o queixo caído. Fica ao lado dos dentes,
         /// na linha por onde um friso da calota passaria se descesse até ali.
         static let fundoDaBoca = Recorte(x: 344, y: 516, largura: 9, altura: 15)
+        /// O olho da esquerda no mesmo rosto, com a íris no meio do recorte.
+        static let iris = Recorte(x: 244, y: 312, largura: 128, altura: 128)
+        /// O lado do mesmo rosto por onde passam as rachaduras pintadas.
+        static let rachadura = Recorte(x: 228, y: 236, largura: 88, altura: 248)
+        /// Um pedaço da bochecha num rosto com 1536 pixels de altura e 448 de largura. De tão
+        /// perto, o craquelado do esmalte aparece.
+        static let craquelado = Recorte(x: 304, y: 960, largura: 64, altura: 64)
     }
 
     /// Guarda o que o aviso de término recebeu. A placa avisa de uma thread dela.
@@ -216,6 +223,45 @@
             try Self.confere(
                 try Foto(try Pintor(), numeros, recorte: recorte),
                 FormaDoPrototipo.dePerto[caso.testDescription], caso.testDescription)
+        }
+
+        /// Um rosto com números do material mexidos, ou visto de outro lado, e o recorte conferido.
+        struct Material: Sendable, CustomTestStringConvertible {
+            let nome: String
+            var largura = 768
+            var altura = 768
+            var recorte: Recorte?
+            let numeros: [NumeroDoRosto: Float]
+            var testDescription: String { nome }
+        }
+
+        @Test(
+            "O material acompanha os números da pose, e o rosto de costas e de perfil é o do protótipo",
+            arguments: [
+                // De costas aparece o adesivo da nuca. De perfil, o anel da orelha e o fio da
+                // calota, os dois acesos.
+                Material(
+                    nome: "costas", largura: 256, altura: 256,
+                    numeros: [.rotX: 3.14, .rotY: 0.03, .seam: 1, .under: 1]),
+                Material(
+                    nome: "perfil", largura: 256, altura: 256,
+                    numeros: [.rotX: -0.95, .rotY: 0.04, .glow: 0, .seam: 1, .level: 1, .under: 1]),
+                // O anel do olho girado, e o olho com menos escuro em volta, menos luz e mais halo.
+                Material(nome: "anelGirado", recorte: .iris, numeros: [.ring: 1]),
+                Material(
+                    nome: "olhoEscuro", recorte: .iris, numeros: [.dark: 0.3, .glow: 0.2, .halo: 1]),
+                // As rachaduras pintadas: nenhuma com `crack` em 0, os dois ramos com ele em 1.
+                Material(nome: "semRachadura", recorte: .rachadura, numeros: [.crack: 0]),
+                Material(nome: "rachaduraInteira", recorte: .rachadura, numeros: [.crack: 1]),
+                Material(
+                    nome: "craquelado", largura: 448, altura: 1536, recorte: .craquelado,
+                    numeros: [.crack: 1]),
+            ])
+        func material(_ caso: Material) throws {
+            let numeros = Self.numeros(caso.largura, caso.altura, caso.numeros)
+            try Self.confere(
+                try Foto(try Pintor(), numeros, recorte: caso.recorte),
+                FormaDoPrototipo.material[caso.nome], caso.nome)
         }
 
         @Test(
