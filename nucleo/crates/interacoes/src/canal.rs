@@ -232,7 +232,8 @@ impl CanalDaPessoa {
 
     /// Remove do arquivo as interações, os totais e o que não deu para ler. A pausa e o prazo
     /// ficam. `vistas` são as interações que a pessoa viu que somem. Se não forem mais as mesmas,
-    /// nada é apagado, e o erro é [`Erro::Mudou`].
+    /// nada é apagado, e o erro é [`Erro::Mudou`]. Com outro erro, algum texto pode ter ficado no
+    /// arquivo, mesmo que a lista venha vazia.
     pub fn apagar_tudo(&self, vistas: Vec<Id>) -> Result<(), Erro> {
         self.porta.pedir(move |banco| banco.apagar_tudo(vistas))
     }
