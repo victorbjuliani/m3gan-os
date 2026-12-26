@@ -64,6 +64,8 @@ pub(crate) struct Mascara {
     numeros: HashMap<u64, usize>,
     /// O app, a identidade dele e o título de cada janela que já falou de segredo nesta tarefa.
     ligadas: HashSet<(String, String, String)>,
+    /// O que os campos da última tela escondem.
+    do_campo: DosCampos,
 }
 
 impl Mascara {
@@ -243,7 +245,14 @@ impl Mascara {
             texto: textos.join("\n"),
             incompleta: lida.incompleta,
         };
+        self.do_campo = do_campo;
         Ok((tela, aviso))
+    }
+
+    /// Um texto de uma tela anterior, sem o que um campo da última esconde.
+    pub fn rever(&mut self, texto: &str) -> String {
+        let trechos = self.do_campo.repetidos(texto);
+        self.esconder(texto, trechos)
     }
 
     /// O nome ou o texto que vai, sem os formatos conhecidos nem o que saiu de um campo. Com a

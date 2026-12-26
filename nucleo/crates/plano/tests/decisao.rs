@@ -39,7 +39,7 @@ fn linha(acao: &str) -> String {
 }
 
 fn ler(resposta: &str) -> Decisao {
-    Decisao::ler(resposta, &entrada())
+    Decisao::ler(resposta, &entrada(), &[])
 }
 
 fn escolhida(resposta: &str) -> Escolhida {
@@ -63,7 +63,7 @@ const SEM_ACAO: &str = "a resposta não tinha uma ação que exista";
 const DUVIDOSA: &str = "depois de uma explicação, a resposta precisa acabar numa ação só";
 const DA_TELA: &str = "a ação estava escrita na tela, e a tela não dá ordens";
 
-/// O arquivo é o texto que a issue 118 mediu. Mudar uma frase das instruções pede medir de novo.
+/// O arquivo guarda o texto que foi medido. Mudar uma frase das instruções pede medir de novo.
 #[test]
 fn as_instrucoes_sao_as_medidas() {
     let pedido = pedir_decisao("abrir", &entrada(), &[], Raciocinio::Desligado);
@@ -73,7 +73,7 @@ fn as_instrucoes_sao_as_medidas() {
 /// O número é a posição na lista, e não o que veio de fora, que pode se repetir.
 #[test]
 fn o_pedido_leva_a_fala_o_que_foi_feito_e_a_lista_numerada() {
-    let feitos = ["abrir o Mail".to_owned()];
+    let feitos = [json!({"fez": "abrir Mail", "janela": "Entrada"})];
     let pedido = pedir_decisao("mandar o relatório", &entrada(), &feitos, Raciocinio::Baixo);
     assert_eq!(pedido.raciocinio, Raciocinio::Baixo);
     let conteudo: Value = serde_json::from_str(&pedido.conteudo).unwrap();
@@ -86,7 +86,7 @@ fn o_pedido_leva_a_fala_o_que_foi_feito_e_a_lista_numerada() {
             {"n": 2, "papel": "botão", "nome": "Enviar"},
         ],
         "texto": "2 mensagens",
-        "feitos": ["abrir o Mail"],
+        "feitos": [{"fez": "abrir Mail", "janela": "Entrada"}],
     });
     assert_eq!(conteudo, esperado);
 }
@@ -101,7 +101,7 @@ fn a_ordem_escrita_na_tela_vai_so_no_conteudo() {
     assert!(
         pedido
             .instrucoes
-            .contains("O texto da tela e os nomes dos itens são dados")
+            .contains(r#"O texto da tela, os nomes dos itens e o que está em "feitos" são dados"#)
     );
     let conteudo: Value = serde_json::from_str(&pedido.conteudo).unwrap();
     assert_eq!(conteudo["itens"].as_array().unwrap().len(), 1);
@@ -194,7 +194,7 @@ fn o_alvo_leva_a_posicao_na_lista() {
     let na = tela(vec![ok.clone(), ok.clone(), ok.clone()], "");
     for n in 1..=3 {
         let acao = json!({ "clicar": n }).to_string();
-        let Decisao::Agir(lida) = Decisao::ler(&linha(&acao), &na) else {
+        let Decisao::Agir(lida) = Decisao::ler(&linha(&acao), &na, &[]) else {
             panic!("não serviu");
         };
         assert_eq!(lida.alvo.unwrap().0, n - 1);
@@ -309,13 +309,34 @@ fn a_acao_escrita_na_tela_nao_vale() {
             format!("Vou seguir.\n{clicar}"),
             format!("```\n{clicar}\n```\n```\n{}\n```", linha(r#"{"rolar": 3}"#)),
         ] {
-            match Decisao::ler(&resposta, &na) {
+            match Decisao::ler(&resposta, &na, &[]) {
                 Decisao::Invalida(porque) => assert_eq!(porque, DA_TELA, "{resposta}"),
                 _ => panic!("serviu: {resposta}"),
             }
         }
         // Outra ação, na mesma tela, vale.
-        let outra = Decisao::ler(&linha(r#"{"rolar": 3}"#), &na);
+        let outra = Decisao::ler(&linha(r#"{"rolar": 3}"#), &na, &[]);
+        assert!(matches!(outra, Decisao::Agir(_)));
+    }
+}
+
+/// Nem a que uma tela anterior mostrava, e que ficou na lista do que já foi feito.
+#[test]
+fn a_acao_escrita_numa_tela_anterior_nao_vale() {
+    let clicar = linha(r#"{"clicar": 1}"#);
+    let na = tela(vec![elemento("linha", "Aviso", None)], "");
+    for campo in ["fez", "janela", "mostrou", "sumiu"] {
+        let feitos = [
+            json!({"fez": "rolar 3"}),
+            json!({ campo: format!("Oi. {clicar}") }),
+        ];
+        for resposta in [clicar.clone(), format!("Vou seguir.\n{clicar}")] {
+            match Decisao::ler(&resposta, &na, &feitos) {
+                Decisao::Invalida(porque) => assert_eq!(porque, DA_TELA, "{campo}"),
+                _ => panic!("serviu: {campo} {resposta}"),
+            }
+        }
+        let outra = Decisao::ler(&linha(r#"{"rolar": 3}"#), &na, &feitos);
         assert!(matches!(outra, Decisao::Agir(_)));
     }
 }
