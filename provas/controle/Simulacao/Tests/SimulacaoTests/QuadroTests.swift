@@ -201,7 +201,6 @@ struct QuadroTests {
         let quadro = Quadro(.envioTravado(outlook), app: outlook)
         #expect(quadro?.titulo == "Ainda não envio janelas ao Claude" && quadro?.botoes.map(\.acao) == [.novoComando])
         #expect(quadro?.pontos.isEmpty == true && quadro?.textos[0].contains("nenhuma janela é lida nem enviada") == true)
-        #expect(Quadro(.pensando, app: outlook) == Quadro(.pensando, app: outlook))
     }
 
     @Test("Um comando simples diz o que ela faria, e as teclas a mais do teclado")

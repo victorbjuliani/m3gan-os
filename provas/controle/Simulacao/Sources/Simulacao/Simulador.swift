@@ -83,8 +83,8 @@ public final class Simulador {
     /// O app da tarefa agora. Muda quando um passo abre outro.
     public private(set) var app = AppDoMac(nome: "", identidade: nil)
 
-    /// Falso até a pessoa poder ver o que sai do Mac (#126). Sem ele, nenhum app é aceito, e sem o aceite
-    /// nada é lido nem enviado. Só os testes, com resposta gravada, o ligam.
+    /// Falso até a pessoa poder ver o que sai do Mac (#126). Sem ele, nada é lido nem enviado. Só os
+    /// testes, com resposta gravada, o ligam.
     public let envioLiberado: Bool
 
     private let cerebro: Cerebro

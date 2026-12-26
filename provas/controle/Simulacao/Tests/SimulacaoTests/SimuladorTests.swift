@@ -254,6 +254,9 @@ struct SimuladorTests {
         cena.simulador.comecar("cuida da mensagem", em: correio)
         guard case .nadaVai(let motivo) = try await cena.parada() else { throw Inesperado(cena.simulador.estado) }
         #expect(motivo.contains("frase de recuperação"))
+        // O app é solto uma vez no começo, porque é outro, e uma no fim.
+        for _ in 0..<200 where await cena.mac.solturas < 2 { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(await cena.mac.solturas == 2 && cena.simulador.relatorio.resultado == .parou)
         cena.simulador.aceitarEnvio()
         cena.simulador.tentarDeNovo()
         cena.simulador.parar()
@@ -275,6 +278,25 @@ struct SimuladorTests {
             try await Task.sleep(for: .milliseconds(60))
             #expect(cena.simulador.estado == parada, "\(espera)")
         }
+    }
+
+    @Test("Parar enquanto a prévia é remontada depois do sim não deixa o sim valendo")
+    func pararRemontando() async throws {
+        let cena = try Cena([], [ItemLido.texto(String(repeating: "palavra ", count: 7_500))])
+        for espera in 0..<20 {
+            cena.simulador.comecar("cuida da mensagem", em: correio)
+            _ = try await cena.previa()
+            let lidos = await cena.mac.lidos.count
+            cena.simulador.aceitarEnvio()
+            while await cena.mac.lidos.count == lidos { await Task.yield() }
+            try await Task.sleep(for: .microseconds(espera * 500))
+            cena.simulador.parar()
+            try await Task.sleep(for: .milliseconds(100))
+            #expect(cena.simulador.estado == .parou(motivo: nil) && cena.simulador.relatorio.chamadas.isEmpty, "\(espera)")
+        }
+        // Nenhum desses sins vale para o comando seguinte.
+        cena.simulador.comecar("cuida da mensagem", em: correio)
+        _ = try await cena.previa()
     }
 
     @Test("Parar enquanto confere a prévia não envia")
@@ -589,10 +611,11 @@ struct PararTests {
     func semLerDepois() async throws {
         let cena = try Cena([abrirMensagem], entrada)
         cena.comecar()
+        try await cena.aceitar()
         cena.simulador.parar()
-        try await nadaMais(cena, depois: 0)
+        try await nadaMais(cena, depois: 1)
 
-        cena.simulador.comecar("cuida da mensagem", em: correio)
+        cena.comecar()
         _ = try await cena.parada()
         cena.simulador.fiz()
         while cena.simulador.estado != .esperandoOApp { await Task.yield() }
