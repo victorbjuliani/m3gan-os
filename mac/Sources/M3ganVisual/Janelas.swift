@@ -35,6 +35,32 @@
             didSet { acompanha() }
         }
 
+        /// O que as janelas mostram enquanto ela trabalha: a moldura no monitor da ação e a
+        /// marca no alvo do passo.
+        public struct Trabalho: Equatable, Sendable {
+            /// O monitor da ação, na ordem de `areas`.
+            public var monitor: Int
+            /// O alvo do passo atual, com a origem no canto de cima do monitor principal, como
+            /// em `areas`. `nil` entre um passo e outro.
+            public var alvo: CGRect?
+            /// O verbo do passo. `nil` na ação que ainda não tem verbo aprovado.
+            public var verbo: Verbo?
+
+            public init(monitor: Int, alvo: CGRect? = nil, verbo: Verbo? = nil) {
+                self.monitor = monitor
+                self.alvo = alvo
+                self.verbo = verbo
+            }
+        }
+
+        /// `nil` fora do trabalho. A troca vale na mesma chamada, sem animação: quem para a
+        /// tarefa põe `nil` aqui, e a moldura e a marca saem na hora. Esconder as janelas não
+        /// mexe neste valor.
+        public var trabalho: Trabalho? {
+            didSet { marca() }
+        }
+        private var vistaDoTrabalho: VistaDoTrabalho?
+
         /// O modo de teste liga com `--teste` na linha de comando do app.
         public convenience init(argumentos: [String] = ProcessInfo.processInfo.arguments) {
             self.init(teste: argumentos.contains("--teste")) {
@@ -116,6 +142,7 @@
                 janela.orderFrontRegardless()
                 return janela
             }
+            marca()
             guard teste else { return }
             controles = monitores.map {
                 let botao = Self.botaoDeTeste(em: $0.tela)
@@ -144,6 +171,28 @@
             paineis.forEach { $0.orderOut(nil) }
             paineis = []
             controles = []
+            marca()
+        }
+
+        /// Tira a moldura e a marca de onde estavam. Durante o trabalho, desenha as duas de novo
+        /// na janela do monitor da ação, por cima do que ela já mostra.
+        private func marca() {
+            vistaDoTrabalho?.removeFromSuperview()
+            vistaDoTrabalho = nil
+            let areas = areas
+            guard let trabalho, paineis.indices.contains(trabalho.monitor),
+                areas.indices.contains(trabalho.monitor),
+                let conteudo = paineis[trabalho.monitor].contentView
+            else { return }
+            // A vista mede a partir do canto de cima da janela, e as áreas e o alvo, a partir do
+            // canto de cima do monitor principal.
+            let janela = paineis[trabalho.monitor].frame
+            let (x, y) = (-janela.minX, janela.maxY - principal)
+            let vista = VistaDoTrabalho(
+                frame: conteudo.bounds, area: areas[trabalho.monitor].area.offsetBy(dx: x, dy: y),
+                alvo: trabalho.alvo?.offsetBy(dx: x, dy: y), verbo: trabalho.verbo)
+            conteudo.addSubview(vista)
+            vistaDoTrabalho = vista
         }
 
         /// Liga o mouse das janelas só com o ponteiro em cima de um controle.
@@ -185,7 +234,8 @@
 
         /// O que cada janela mostra no modo de teste, só para conferir o clique: um retângulo
         /// amarelo com um botão sem texto e sem ação, que fica marcado quando recebe o clique.
-        /// A etiqueta e a moldura vêm nas issues seguintes.
+        /// A etiqueta vem numa issue seguinte. A moldura e a marca não fazem parte do modo de
+        /// teste: aparecem com `trabalho`.
         private static func conteudoDeTeste(em tamanho: CGSize) -> NSView {
             let inteiro = CGRect(origin: .zero, size: tamanho)
             let fundo = NSView(frame: inteiro)
