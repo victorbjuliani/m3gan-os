@@ -20,7 +20,7 @@ struct Janela: View {
             }
             Divider()
             VStack(alignment: .leading, spacing: 10) {
-                if let previa = modelo.quadro?.previa { Text(comecoForte: previa.cobertura) }
+                if let previa = modelo.quadro?.previa { Text("\(Text(previa.cobertura).fontWeight(.semibold)) \(previa.semPausa)") }
                 HStack(spacing: 10) { rodape }
             }
             .padding(.horizontal, 20).padding(.vertical, 12)

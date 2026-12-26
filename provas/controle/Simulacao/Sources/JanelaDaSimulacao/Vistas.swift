@@ -77,19 +77,21 @@ private struct Ponto: View {
     var body: some View {
         HStack(spacing: 12) {
             if foi {
-                Text("✓").frame(width: 12)
+                Text("✓").foregroundStyle(Visual.acao).frame(width: 12)
+            } else if agora {
+                Rectangle().fill(Visual.amarelo).border(Visual.preto, width: 2).frame(width: 12, height: 12)
             } else {
-                Rectangle().fill(agora ? Visual.amarelo : .clear).border(agora ? Visual.preto : .secondary, width: 2).frame(width: 12, height: 12)
+                Rectangle().stroke(Visual.borda, lineWidth: 2).padding(1).frame(width: 12, height: 12)
             }
             Text(texto)
             Spacer()
             if agora { Text("agora") }
         }
-        .fontWeight(agora ? .semibold : .regular).foregroundStyle(agora ? .primary : .secondary).accessibilityElement(children: .combine)
+        .fontWeight(agora ? .semibold : .regular).foregroundStyle(agora ? Visual.acao : .secondary).accessibilityElement(children: .combine)
     }
 }
 
-struct Dados: View {
+private struct Dados: View {
     let dados: [Quadro.Dado]
 
     var body: some View {

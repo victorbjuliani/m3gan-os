@@ -143,9 +143,8 @@ extension JanelaTests {
         achar(NSTextField.self, em: try #require(janela.contentView)).first { $0.isEditable }
     }
 
-    /// As áreas escuras de cada linha da imagem, com 40 pontos ou mais, na parte que rola: a marca "oculto"
-    /// tem menos de 80, e um botão cheio, mais. Grava a captura, se pedida.
-    private func escuras(_ janela: NSWindow, _ nome: String) throws -> [[Int]] {
+    /// A janela como está agora. Grava a captura, se pedida.
+    private func imagem(_ janela: NSWindow, _ nome: String) throws -> Pixels {
         let vista = try #require(janela.contentView)
         let imagem = try #require(vista.bitmapImageRepForCachingDisplay(in: vista.bounds))
         vista.cacheDisplay(in: vista.bounds, to: imagem)
@@ -153,16 +152,12 @@ extension JanelaTests {
             try FileManager.default.createDirectory(at: pasta, withIntermediateDirectories: true)
             try imagem.representation(using: .png, properties: [:])?.write(to: pasta.appendingPathComponent("\(nome).png"))
         }
-        let pixels = Pixels(imagem: imagem, escala: imagem.pixelsWide / Int(vista.bounds.width))
-        return stride(from: 60, to: 530, by: 6).map { y in
-            let escura = (20..<840).map { (pixels.cor($0, y)?.redComponent ?? 1) < 0.2 }
-            return escura.split(separator: false).map(\.count).filter { $0 >= 40 }
-        }
+        return Pixels(imagem: imagem, escala: imagem.pixelsWide / Int(vista.bounds.width))
     }
 
-    /// Quantos botões cheios há lado a lado.
-    private func cheios(_ janela: NSWindow, _ nome: String) throws -> Int {
-        try escuras(janela, nome).map { $0.filter { $0 >= 80 }.count }.max() ?? 0
+    /// Quantos botões cheios há lado a lado, na parte da janela que rola.
+    private func cheios(_ pixels: Pixels) -> Int {
+        (60..<530).map { pixels.areas($0, escura: true).filter { (80..<400).contains($0) }.count }.max() ?? 0
     }
 
     @Test("A prévia mostra o pedido, o app, a janela, o tamanho e o que foi escondido, com a lista fechada")
@@ -208,7 +203,7 @@ extension JanelaTests {
         let trechos = Text.comecoForte("Escondi 1 trecho. No lugar vai só a marca oculto. Se vir um segredo, não envie.")
         let vistos = trechos.runs.map { (String(trechos.characters[$0.range]), $0.font != nil, $0.backgroundColor != nil) }
         #expect(vistos.map(\.0) == ["Escondi 1 trecho. ", "No lugar vai só a marca ", " oculto ", ". Se vir um segredo, não envie."])
-        #expect(vistos.map(\.1) == [true, false, false, false] && vistos.map(\.2) == [false, false, true, false])
+        #expect(vistos.map(\.1) == [true, false, true, false] && vistos.map(\.2) == [false, false, true, false])
         #expect(Text.comecoForte("Uma frase só").runs.count == 1)
     }
 
@@ -222,7 +217,7 @@ extension JanelaTests {
             #expect(comTexto > fechada, "O texto não abriu")
             try apertar("Recolher")
             #expect(try rolagem(janela).altura == fechada)
-            #expect(try cheios(janela, "previa-fechada") == 0)
+            #expect(cheios(try imagem(janela, "previa-fechada")) == 0)
             try apertar("Ver os 7 itens")
             #expect(try rolagem(janela).altura > fechada, "A lista já estava aberta")
             try irAoFim(janela)
@@ -241,8 +236,8 @@ extension JanelaTests {
             let onde = try ler()
             // A janela vai até o texto, e o filtro escolhido é o único botão cheio.
             #expect(try rolagem(janela).ate > 0, "Não foi até a parte escondida")
-            #expect(try cheios(janela, "previa-aberta") == 1)
-            #expect(try escuras(janela, "previa-aberta").contains { $0.contains { $0 < 80 } }, "A marca oculto some no claro")
+            let aberta = try imagem(janela, "previa-aberta")
+            #expect(cheios(aberta) == 1 && (60..<530).contains { aberta.temMarca($0, escura: true) })
             // Quem usa leitor de tela sabe qual filtro vale.
             for (nome, vale) in [("Com trecho oculto 1", true), ("Todos 7", false)] {
                 let filtro = try #require(LeituraDeTela.achar(nome))
@@ -253,10 +248,17 @@ extension JanelaTests {
             modelo.mostrar(previa(mudou, antes: comum), em: telas)
             RunLoop.main.run(until: .now + 0.3)
             #expect(try !ler().contains("Recolher"), "A janela nova começou aberta")
+            // Dos três itens, só o novo é cheio, com contorno preto.
+            try irAoFim(janela)
+            let nova = try imagem(janela, "previa-mudou-fim")
+            #expect(
+                (50..<540).contains { y in
+                    nova.amarelo(51, y) && nova.areas(y, escura: true).first == 1 && [24, 37].allSatisfy { nova.cor($0, y) == nova.cor(8, y) }
+                })
             try apertar("Ver os 3 itens")
             try irAoFim(janela)
-            let nova = try ler()
-            #expect(nova.contains("Novos 1") && nova.contains { $0.contains("Nova mensagem") }, "O filtro de antes ficou")
+            let depois = try ler()
+            #expect(depois.contains("Novos 1") && depois.contains { $0.contains("Nova mensagem") }, "O filtro de antes ficou")
             try apertar("Novos 1")
             try irAoFim(janela)
             #expect(try ler().contains { $0.contains("novo") && $0.contains("Rafael Pires") })

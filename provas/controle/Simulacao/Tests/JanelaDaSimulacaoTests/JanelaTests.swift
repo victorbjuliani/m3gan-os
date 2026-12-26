@@ -551,9 +551,20 @@ struct JanelaTests {
         let semMomento: [(String, Momento?)] = [
             ("comeco", nil), ("sem-chave", nil), ("sem-permissao", nil), ("relatorio", nil), ("relatorio-salvo", nil), ("abrindo", nil), ("muitos-passos", .passo(passo())),
         ]
-        for (nome, momento) in semMomento + previas.map({ ($0.0, Optional($0.1)) }) + estados.map({ ($0.0, Optional($0.1)) }) {
+        // Cada prévia segura o botão de enviar por um instante, e a captura mostra o botão pronto. Todas
+        // esperam juntas, antes de abrir janela: uma espera com janela aberta pode acabar com o processo.
+        var prontas: [String: Modelo] = [:]
+        for (nome, momento) in previas {
+            for tema in ["claro", "escuro"] {
+                let modelo = novoModelo()
+                modelo.mostrar(momento, em: telas)
+                prontas[nome + tema] = modelo
+            }
+        }
+        for modelo in prontas.values { while modelo.segurandoOEnvio { try await Task.sleep(for: .milliseconds(10)) } }
+        for (nome, momento) in semMomento + previas.map({ ($0.0, nil) }) + estados.map({ ($0.0, Optional($0.1)) }) {
             for (tema, aparencia) in [("claro", NSAppearance.Name.aqua), ("escuro", .darkAqua)] {
-                var modelo = novoModelo()
+                var modelo = prontas[nome + tema] ?? novoModelo()
                 modelo.feitos = ["Abrir o e-mail da Marina", "Escrever a confirmação"]
                 if nome == "sem-chave" { modelo.chave = "" }
                 if nome == "muitos-passos" { modelo.feitos = (1...12).map { "Passo inventado \($0)" } }
@@ -577,8 +588,6 @@ struct JanelaTests {
                     Task { await lento.fazer(.comecar) }
                     while !modelo.abrindo { await Task.yield() }
                 }
-                // Cada prévia segura o botão de enviar por um instante. A captura mostra o botão pronto.
-                while modelo.segurandoOEnvio { try await Task.sleep(for: .milliseconds(10)) }
                 let desenhar = Janela(modelo: modelo)
                 let (_, vista) = try noLaco { abrir(desenhar, aparencia) }
                 let imagem = try #require(vista.bitmapImageRepForCachingDisplay(in: vista.bounds))
@@ -620,25 +629,44 @@ struct JanelaTests {
         func ha(_ linha: (Int) -> Bool) -> Bool { (50..<540).contains(where: linha) }
         func fundo(_ x: Int, _ y: Int) -> Bool { pixels.cor(x, y) == pixels.cor(8, y) }
         func cheio(_ colunas: Range<Int>, _ y: Int) -> Bool { colunas.allSatisfy { !fundo($0, y) } }
+        func vazio(_ colunas: Range<Int>, _ y: Int) -> Bool { colunas.allSatisfy { fundo($0, y) } }
         func escuro(_ colunas: Range<Int>, _ y: Int) -> Bool { colunas.allSatisfy { (pixels.cor($0, y)?.redComponent ?? 1) < 0.2 } }
+        /// Onde começa a primeira seção, com a linha grossa de ponta a ponta.
+        let secao = (50..<540).first { y in escuro(24..<820, y) } ?? 640
         switch nome {
         case "previa-comum":
-            // Sete itens, com o último escondido.
-            #expect(ha { y in (0..<7).allSatisfy { cheio((21 + 12 * $0)..<(29 + 12 * $0), y) && fundo(31 + 12 * $0, y) } && escuro(93..<101, y) && !escuro(81..<89, y) && fundo(109, y) })
-            // A linha de 17 letras em cima da de 75, cada uma com o seu comprimento.
-            #expect(ha { cheio(393..<401, $0 - 6) && fundo(404, $0 - 6) && fundo(430, $0 - 6) && cheio(393..<436, $0) && fundo(439, $0) })
-            #expect(ha { y in (300..<700).contains { escuro($0..<($0 + 6), y) && escuro($0..<($0 + 6), y + 14) } }, "A marca oculto some no claro")
+            // Sete itens, com o último escondido. O comum é só contorno, e o escondido, cheio.
+            #expect(ha { y in (0..<6).allSatisfy { !fundo(20 + 13 * $0, y) && vazio((22 + 13 * $0)..<(28 + 13 * $0), y) } && escuro(98..<108, y) && fundo(110, y) })
+            // A linha de 17 letras em cima da de 75, cada uma com o seu comprimento, até a sexta.
+            #expect(
+                ha {
+                    cheio(393..<401, $0 - 6) && fundo(404, $0 - 6) && fundo(430, $0 - 6) && cheio(393..<436, $0) && fundo(439, $0)
+                        && cheio(393..<400, $0 + 24) && fundo(403, $0 + 24)
+                })
+            #expect(ha { pixels.temMarca($0, escura: true) }, "A marca oculto some no claro")
+            // Com pouco texto, a seção dele vem logo abaixo.
+            #expect(secao < 480, "\(secao)")
         case "previa-senha":
             // Texto todo escondido: uma barra escura. O aviso tem moldura.
             #expect(ha { escuro(394..<454, $0) && fundo(460, $0) } && ha { escuro(24..<820, $0) })
-        case "previa-mudou": #expect(ha { pixels.amarelo(49, $0) && !pixels.amarelo(37, $0) } && ha { escuro(24..<820, $0) })
+        case "previa-mudou": #expect(ha { escuro(24..<820, $0) })
         // Com muitos itens e muito texto, as marcas e as barras ficam menores, em colunas.
         case "previa-longa":
-            #expect(ha { y in (0..<48).allSatisfy { cheio((21 + 7 * $0)..<(24 + 7 * $0), y) && fundo(26 + 7 * $0, y) } })
+            #expect(ha { y in (0..<37).allSatisfy { !fundo(20 + 9 * $0, y) && vazio((22 + 9 * $0)..<(25 + 9 * $0), y) && fundo(28 + 9 * $0, y) } })
             #expect(ha { cheio(393..<415, $0) && fundo(418, $0) && fundo(420, $0) && cheio(423..<445, $0) && fundo(448, $0) })
+            #expect(secao < 530, "\(secao)")
         case "previa-enviada":
-            // A fase de agora tem a marca amarela, e só ela.
-            #expect((50..<540).filter { pixels.amarelo(26, $0) }.count == 8)
+            // A fase de agora tem a marca amarela, a letra escura e o negrito, e só ela.
+            let marcas = (50..<540).filter { pixels.amarelo(26, $0) }
+            #expect(marcas.count == 8)
+            let agora = marcas[4]
+            func letra(_ y: Int) -> (tinta: CGFloat, fim: Int) {
+                let area = (44..<700).flatMap { x in ((y - 6)...(y + 6)).map { (x, $0) } }.map { (pixels.cor($0.0, $0.1)?.redComponent ?? 1, $0.0) }
+                return (area.map(\.0).min() ?? 1, area.filter { $0.0 < 0.6 }.map(\.1).max() ?? 0)
+            }
+            #expect(letra(agora).tinta < 0.2 && letra(agora).fim > 312 && letra(agora + 38).tinta > 0.25 && letra(agora + 38).fim < 145, "\(letra(agora)) \(letra(agora + 38))")
+            // O contorno: preto na de agora, cinza na que falta.
+            #expect(escuro(20..<22, agora) && !fundo(20, agora + 38) && !escuro(20..<21, agora + 38) && vazio(23..<29, agora + 38))
         default: break
         }
     }
@@ -648,7 +676,8 @@ struct JanelaTests {
         func vermelho(_ x: Int, _ y: Int) -> CGFloat { pixels.cor(x, y)?.redComponent ?? 0.5 }
         switch nome {
         case "previa-comum":
-            #expect((280..<540).contains { y in (300..<700).contains { x in (x..<(x + 6)).allSatisfy { vermelho($0, y) > 0.8 && vermelho($0, y + 14) > 0.8 } } })
+            // Fora do cartão, que é claro e cortado pelas letras.
+            #expect((50..<540).contains { vermelho(24, $0) < 0.5 && pixels.temMarca($0, escura: false) }, "A marca oculto some no escuro")
         case "previa-senha":
             #expect((200..<340).contains { y in (101..<150).allSatisfy { vermelho($0, y) < 0.2 } && vermelho(175, y) > 0.8 })
         default: break
@@ -766,6 +795,13 @@ struct Pixels {
     let escala: Int
 
     func cor(_ x: Int, _ y: Int) -> NSColor? { imagem.colorAt(x: x * escala, y: y * escala)?.usingColorSpace(.sRGB) }
+    /// Quantos pontos seguidos cada área escura, ou clara, tem nesta linha.
+    func areas(_ y: Int, escura: Bool) -> [Int] {
+        (20..<840).map { x in cor(x, y).map { escura ? $0.redComponent < 0.2 : $0.redComponent > 0.8 } ?? false }
+            .split(separator: false).map(\.count)
+    }
+    /// A marca "oculto" é maior que qualquer traço de letra e menor que um botão ou um cartão.
+    func temMarca(_ y: Int, escura: Bool) -> Bool { areas(y, escura: escura).contains { (40..<80).contains($0) } }
     func amarelo(_ x: Int, _ y: Int) -> Bool {
         cor(x, y).map { $0.redComponent > 0.9 && $0.greenComponent > 0.7 && $0.blueComponent < 0.4 } ?? false
     }

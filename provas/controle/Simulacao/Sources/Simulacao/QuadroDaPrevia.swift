@@ -29,7 +29,9 @@ public struct QuadroDaPrevia: Equatable, Sendable {
         public let texto: String
     }
 
-    public let titulo, explicacao, cobertura: String
+    public let titulo, explicacao: String
+    /// O que o sim vale, e o que acontece por isso.
+    public let cobertura, semPausa: String
     public let app, identidade: String
     public let pedido, janela, texto: [Trecho]
     /// Por que o texto da janela não vai.
@@ -66,8 +68,8 @@ extension QuadroDaPrevia {
         (app, identidade) = (previa.app.nome, previa.app.identidade ?? "")
         (pedido, janela, texto) = (Self.trechos(dela.pedido), Self.trechos(dela.janela), Self.trechos(dela.texto))
         aviso = dela.aviso?.replacingOccurrences(of: "então não li o texto dela", with: "então o texto dela não vai")
-        cobertura =
-            "O sim vale para todas as janelas do \(app), até você fechar a simulação. As próximas vão ao Claude sem esta pausa."
+        cobertura = "O sim vale para todas as janelas do \(app), até você fechar a simulação."
+        semPausa = "As próximas vão ao Claude sem esta pausa."
 
         var sobram = Dictionary(grouping: antes?.elementos ?? [], by: Self.chave)
         itens = dela.elementos.map { um in

@@ -29,7 +29,7 @@ struct QuadroDaPreviaTests {
         let visto = quadro(conteudo(itens, texto: "Ligue para [oculto1] amanhã\ncedo"))
         #expect(visto.titulo == "Posso enviar esta janela ao Claude?")
         #expect(visto.explicacao == "Tudo o que vai desta janela para o Claude, da Anthropic, está nesta prévia.")
-        #expect(visto.cobertura == "O sim vale para todas as janelas do Mail, até você fechar a simulação. As próximas vão ao Claude sem esta pausa.")
+        #expect(visto.cobertura == "O sim vale para todas as janelas do Mail, até você fechar a simulação." && visto.semPausa == "As próximas vão ao Claude sem esta pausa.")
         #expect(visto.feitos.isEmpty)
         #expect(QuadroDaPrevia(PreviaDoEnvio(app: mail, conteudo: conteudo(), feitos: ["abrir"], anterior: nil)).feitos == ["abrir"])
         #expect(visto.app == "Mail" && visto.identidade == "com.apple.mail" && visto.aviso == nil && visto.mudancas.isEmpty)
