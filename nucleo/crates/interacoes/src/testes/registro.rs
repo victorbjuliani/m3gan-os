@@ -1230,6 +1230,20 @@ fn ajustes_na_pagina_das_estranhas_voltam_para_a_deles() {
     assert_eq!(canal.ler().unwrap().ilegiveis, 0);
 }
 
+/// A sobra nos totais só aparece ao reabrir, porque o índice deles não a mostra.
+#[test]
+fn nada_de_outra_tabela_sobra_nos_totais() {
+    for (tabela, outra) in [("totais", "sqlite_sequence"), ("ajustes", "totais")] {
+        let (pasta, canal) =
+            com_o_esquema_estragado(|bytes| dividir_a_pagina(bytes, tabela, outra));
+        canal.apagar_tudo(vec![]).unwrap();
+        drop(canal);
+        let canal = CanalDaPessoa::abrir(&pasta.0).unwrap();
+        let lido = canal.ler().unwrap();
+        assert_eq!((lido.ilegiveis, lido.totais.len()), (0, 0), "{tabela}");
+    }
+}
+
 /// Se parar depois de esvaziar, o registro fica sem resposta, e nunca com um sim.
 #[test]
 fn recomeco_interrompido_fica_sem_resposta() {
