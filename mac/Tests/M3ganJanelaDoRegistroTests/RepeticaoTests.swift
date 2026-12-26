@@ -92,9 +92,13 @@
                 ? GuardaDaVista.vazio(respondeu: caso.respondeu)
                 : GuardaDaVista.cheio(pausado: caso.pausado)
             let erro: any Error =
-                caso.danificado
-                ? GuardaDaVista.danificado
-                : caso.maisNova ? VersaoMaisNova() : GuardaDaVista.Quebrou()
+                if caso.danificado {
+                    GuardaDaVista.danificado
+                } else if caso.maisNova {
+                    VersaoMaisNova()
+                } else {
+                    GuardaDaVista.Quebrou()
+                }
             // Só o clique conta com a espera do clique duplo. Quem repete uma tecla devagar passa dela.
             let tela = try await JanelaAberta(
                 dados, erroAoLer: caso.conserta || caso.danificado ? erro : nil,
