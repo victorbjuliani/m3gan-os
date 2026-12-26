@@ -88,6 +88,8 @@ jobs:
         working-directory: nucleo
       - timeout-minutes: 10
         run: ./ponte.sh
+      # Sem este ajuste, desligado de fábrica, o Mac só dá o foco do teclado a campos de texto.
+      - run: defaults write -g AppleKeyboardUIMode -int 2
       - timeout-minutes: 7
         run: swift test 2>&1 | tee "$RUNNER_TEMP/testes.log"
         shell: bash
@@ -135,8 +137,8 @@ jobs:
           test "$(lipo -archs "$executavel")" = arm64
           strip "$executavel"
           tamanho=$(stat -f %z "$executavel")
-          echo "Executável para arm64: $tamanho bytes, com teto de 4900000." | tee -a "$GITHUB_STEP_SUMMARY"
-          test "$tamanho" -le 4900000
+          echo "Executável para arm64: $tamanho bytes, com teto de 6400000." | tee -a "$GITHUB_STEP_SUMMARY"
+          test "$tamanho" -le 6400000
       - *estado
 
   windows:

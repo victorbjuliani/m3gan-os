@@ -7,10 +7,10 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use serde::Serialize;
-
 use crate::banco::Banco;
-use crate::dados::{Ajustes, Avaliacao, Dados, Id, Interacao, Meio, Origem, Total};
+use crate::dados::{
+    Ajustes, Avaliacao, Dados, Id, Interacao, Marca, Meio, Origem, Registro, Total,
+};
 
 /// Com o app parado, de quanto em quanto tempo o prazo é conferido.
 pub(crate) const INTERVALO: Duration = Duration::from_secs(60 * 60);
@@ -28,14 +28,16 @@ pub enum Erro {
     VersaoMaisNova,
     #[error("o registro já foi fechado")]
     Fechado,
+    #[error("os pedidos mudaram desde que a pessoa os viu")]
+    Mudou,
 }
 
 type Gravacao = Box<dyn FnOnce(&Banco) -> Result<(), Erro> + Send>;
 type Controle = Box<dyn FnOnce(&mut Banco) + Send>;
 
 pub(crate) enum Ordem {
-    /// Guarda algo sobre a pessoa. Em pausa, é descartada. Ninguém espera, e a falha só é
-    /// contada.
+    /// Guarda algo sobre a pessoa. Em pausa, ou antes de ela responder, é descartada. Ninguém
+    /// espera, e a falha só é contada.
     Gravar(Gravacao),
     /// Controle da pessoa sobre o registro. Vale também em pausa, e quem pede espera a
     /// resposta.
@@ -47,6 +49,7 @@ pub(crate) enum Ordem {
 pub(crate) struct Porta {
     fila: Sender<Ordem>,
     proximo: AtomicI64,
+    fase: Arc<AtomicU64>,
     pub(crate) falhas: AtomicU64,
 }
 
@@ -61,9 +64,20 @@ impl Porta {
         self.mandar(Ordem::Gravar(Box::new(tarefa)));
     }
 
-    fn registrar(&self, origem: Origem, pedido: String, dados: Dados, corrige: Option<Id>) -> Id {
+    fn marcar(&self) -> Marca {
+        Marca(self.fase.load(Ordering::SeqCst))
+    }
+
+    fn registrar(
+        &self,
+        marca: Marca,
+        origem: Origem,
+        pedido: String,
+        dados: Dados,
+        corrige: Option<Id>,
+    ) -> Id {
         let id = Id(self.proximo.fetch_add(1, Ordering::Relaxed));
-        self.gravar(move |banco| banco.inserir(id, origem, &pedido, &dados, corrige));
+        self.gravar(move |banco| banco.inserir(marca, id, origem, &pedido, &dados, corrige));
         id
     }
 
@@ -89,10 +103,10 @@ fn trabalhar(mut banco: Banco, ordens: Receiver<Ordem>, porta: &Porta, intervalo
     };
     loop {
         let ordem = ordens.recv_timeout(intervalo);
-        // Antes da ordem, para nenhuma lista mostrar interação vencida.
+        // Antes da ordem, para nenhuma lista mostrar interação vencida depois da resposta.
         contar(banco.vencer());
         match ordem {
-            Ok(Ordem::Gravar(tarefa)) if !banco.pausado => contar(tarefa(&banco)),
+            Ok(Ordem::Gravar(tarefa)) if banco.guarda() => contar(tarefa(&banco)),
             Ok(Ordem::Gravar(_)) | Err(RecvTimeoutError::Timeout) => {}
             Ok(Ordem::Controlar(tarefa)) => tarefa(&mut banco),
             Ok(Ordem::Fechar) | Err(RecvTimeoutError::Disconnected) => return,
@@ -124,6 +138,7 @@ impl CanalDaPessoa {
         let porta = Arc::new(Porta {
             fila,
             proximo: AtomicI64::new(banco.proximo_id()?),
+            fase: banco.fase.clone(),
             falhas: AtomicU64::new(0),
         });
         let da_thread = porta.clone();
@@ -142,15 +157,28 @@ impl CanalDaPessoa {
         }
     }
 
+    /// Chamada quando a pessoa faz o pedido. O número da marca vai junto no fim da tarefa.
+    pub fn marcar(&self) -> Marca {
+        self.porta.marcar()
+    }
+
     /// Chamada no fim da tarefa. O número volta na hora, antes de gravar.
-    pub fn registrar(&self, meio: Meio, pedido: String, dados: Dados) -> Id {
-        self.porta.registrar(meio.into(), pedido, dados, None)
+    pub fn registrar(&self, marca: Marca, meio: Meio, pedido: String, dados: Dados) -> Id {
+        self.porta
+            .registrar(marca, meio.into(), pedido, dados, None)
     }
 
     /// Registra um pedido que corrige outro.
-    pub fn corrigir(&self, corrigida: Id, meio: Meio, pedido: String, dados: Dados) -> Id {
+    pub fn corrigir(
+        &self,
+        corrigida: Id,
+        marca: Marca,
+        meio: Meio,
+        pedido: String,
+        dados: Dados,
+    ) -> Id {
         self.porta
-            .registrar(meio.into(), pedido, dados, Some(corrigida))
+            .registrar(marca, meio.into(), pedido, dados, Some(corrigida))
     }
 
     pub fn avaliar(&self, id: Id, avaliacao: Avaliacao) {
@@ -173,22 +201,28 @@ impl CanalDaPessoa {
         self.porta.pedir(|banco| banco.totais())
     }
 
-    /// Tudo o que está guardado, em JSON.
-    pub fn exportar(&self) -> Result<String, Erro> {
-        #[derive(Serialize)]
-        struct Tudo {
-            interacoes: Vec<Interacao>,
-            totais: Vec<Total>,
-            ajustes: Ajustes,
-        }
-        let tudo = self.porta.pedir(|banco| {
-            Ok(Tudo {
+    /// Os pedidos, os totais e os ajustes de um mesmo momento.
+    pub fn ler(&self) -> Result<Registro, Erro> {
+        self.porta.pedir(|banco| {
+            Ok(Registro {
                 interacoes: banco.listar()?,
                 totais: banco.totais()?,
                 ajustes: banco.ajustes()?,
+                ilegiveis: banco.ilegiveis()?,
             })
-        })?;
-        Ok(serde_json::to_string_pretty(&tudo)?)
+        })
+    }
+
+    /// Tudo o que está guardado, em JSON.
+    pub fn exportar(&self) -> Result<String, Erro> {
+        Ok(serde_json::to_string_pretty(&self.ler()?)?)
+    }
+
+    /// Se a pessoa deixa o registro guardar. Até a primeira resposta, nada entra nele, e o que ela
+    /// pediu antes fica de fora. O não deixa o registro pausado. Em caso de erro, vale a resposta
+    /// anterior, se havia uma, com o registro em pausa até fechar o app.
+    pub fn responder(&self, guardar: bool) -> Result<(), Erro> {
+        self.porta.pedir(move |banco| banco.responder(guardar))
     }
 
     /// Remove do arquivo. Devolve falso se a interação já não existia.
@@ -196,9 +230,12 @@ impl CanalDaPessoa {
         self.porta.pedir(move |banco| banco.apagar(id))
     }
 
-    /// Remove do arquivo as interações e os totais. A pausa e o prazo ficam.
-    pub fn apagar_tudo(&self) -> Result<(), Erro> {
-        self.porta.pedir(|banco| banco.apagar_tudo())
+    /// Remove do arquivo as interações, os totais e o que não deu para ler. A pausa e o prazo
+    /// ficam. `vistas` são as interações que a pessoa viu que somem. Se não forem mais as mesmas,
+    /// nada é apagado, e o erro é [`Erro::Mudou`]. Com outro erro, algum texto pode ter ficado no
+    /// arquivo, mesmo que a lista venha vazia.
+    pub fn apagar_tudo(&self, vistas: Vec<Id>) -> Result<(), Erro> {
+        self.porta.pedir(move |banco| banco.apagar_tudo(vistas))
     }
 
     /// Nada entra no registro até `retomar`, nem depois de reabrir o app.
@@ -206,18 +243,18 @@ impl CanalDaPessoa {
         self.porta.pedir(|banco| banco.pausar(true))
     }
 
-    /// Pedido feito antes deste momento e ainda não registrado fica de fora, mesmo depois de
-    /// reabrir o app. Vale a hora do sistema: se ela estiver adiantada e for corrigida, os
-    /// pedidos novos ficam de fora até o app reabrir.
+    /// Não responde pela pessoa. Pedido marcado antes deste momento fica de fora.
     pub fn retomar(&self) -> Result<(), Erro> {
         self.porta.pedir(|banco| banco.pausar(false))
     }
 
     /// Passado o prazo, a interação é apagada e entra só nos totais do mês. Vale a hora do
-    /// sistema: com ela adiantada, as interações vencem antes. Em caso de erro, o prazo
+    /// sistema: com ela adiantada, as interações vencem antes. `vistas` são as que a pessoa viu
+    /// que vencem com o prazo novo, como em [`Self::apagar_tudo`]. Em caso de erro, o prazo
     /// anterior continua.
-    pub fn definir_prazo(&self, dias: u16) -> Result<(), Erro> {
-        self.porta.pedir(move |banco| banco.definir_prazo(dias))
+    pub fn definir_prazo(&self, dias: u16, vistas: Vec<Id>) -> Result<(), Erro> {
+        self.porta
+            .pedir(move |banco| banco.definir_prazo(dias, vistas))
     }
 
     pub fn ajustes(&self) -> Result<Ajustes, Erro> {
@@ -247,8 +284,13 @@ pub struct CanalDeFora {
 }
 
 impl CanalDeFora {
-    pub fn registrar(&self, pedido: String, dados: Dados) -> Id {
+    /// Chamada quando o pedido chega, como em [`CanalDaPessoa::marcar`].
+    pub fn marcar(&self) -> Marca {
+        self.porta.marcar()
+    }
+
+    pub fn registrar(&self, marca: Marca, pedido: String, dados: Dados) -> Id {
         self.porta
-            .registrar(Origem::OutroPrograma, pedido, dados, None)
+            .registrar(marca, Origem::OutroPrograma, pedido, dados, None)
     }
 }

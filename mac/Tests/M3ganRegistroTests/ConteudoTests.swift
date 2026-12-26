@@ -165,7 +165,7 @@ struct ConteudoTests {
                 "Como chegou: Você falou",
                 "Resultado: Sem confirmação. Os passos acabaram, e eu não confirmei se a tarefa terminou.",
                 "Passos: 4", "Tempo: 56,6 s", "Custo: US$ 0,0073",
-                "Conteúdo lido: A tarefa leu e-mail, página ou documento. O texto lido não foi guardado.",
+                "Conteúdo lido: Para fazer isto, mandei o texto de uma ou mais janelas ao modelo de IA. Ele não foi guardado aqui.",
                 "Sua avaliação: Boa", "Trabalho: Proposta Farol",
             ])
         pedido.nota = .ruim
@@ -173,7 +173,7 @@ struct ConteudoTests {
         pedido.leuDeFora = false
         #expect(
             janela.detalhes(pedido).contains(
-                .init(nome: "Conteúdo lido", valor: "Nenhum e-mail, página ou documento.")))
+                .init(nome: "Conteúdo lido", valor: "Nenhum texto de janela foi ao modelo de IA.")))
         pedido.apps = []
         #expect(janela.resumo(pedido) == "Sem confirmação.")
         pedido.apps = ["Safari", "Notas"]

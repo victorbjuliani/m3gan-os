@@ -4,15 +4,20 @@
 //! travas da issue 4 entrarem e a issue 114 aprovar um limite para a conferência do fim.
 
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Instant;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::time::{Duration, Instant};
 
-use plano::{Acao, Efeito, Elemento, Motivo, Passo, Planejador, Resposta, Tarefa, Volta};
-use risco::{Conferencia, Fim};
+use interacoes::Resultado;
+use plano::{
+    Acao, AppAberto, Conducao, Condutor, Duvida, Elemento, Escolhida, JaFeita, Motivo, Resposta,
+    Rumo,
+};
+use risco::{Conferencia, Fim, citar};
 
 use crate::cerebro::{Cancelamento, Cerebro, ErroCerebro, fora_da_tela};
-use crate::mascara::{Mascara, tem_marca};
-use crate::uso::{UsoDaChamada, Usos};
+use crate::mascara::{Mascara, sem_marca, tem_marca};
+use crate::registro::{Anotacao, Ficha};
+use crate::uso::UsoDaChamada;
 
 #[cfg(test)]
 mod testes;
@@ -22,8 +27,10 @@ pub struct Elemento {
     pub numero: u32,
     /// "botão", "campo", "link".
     pub papel: String,
+    /// Num campo, o que está escrito nele.
     pub nome: String,
-    /// O que separa dois elementos de mesmo nome, como a linha em que cada um está.
+    /// O que separa dois elementos de mesmo nome, como a linha em que cada um está. Num campo, o
+    /// rótulo. No alvo de um passo, o campo vem com os dois trocados.
     pub detalhe: Option<String>,
 }
 
@@ -32,7 +39,8 @@ pub struct Elemento {
 #[derive(Clone, uniffi::Record)]
 pub struct Tela {
     pub app: String,
-    /// A do app da frente, como `com.apple.iCal`. Vazia (`nil`) se não se sabe.
+    /// A do app da frente, como `com.apple.iCal`. Vazia (`nil`) se não se sabe. Sem ela, nada que
+    /// peça o sim é feito, e a tarefa para na terceira tentativa.
     pub identidade: Option<String>,
     pub janela: String,
     pub elementos: Vec<Elemento>,
@@ -82,40 +90,33 @@ pub enum Acao {
     Rolar(i32),
 }
 
-/// O que a tela precisa mostrar depois do passo.
-#[uniffi::remote(Enum)]
-pub enum Efeito {
-    Janela(String),
-    Aparece(String),
-    Some(String),
+/// O app que o macOS abriria para o que uma ação cita.
+#[uniffi::remote(Record)]
+pub struct AppAberto {
+    pub identidade: String,
+    /// Os nomes dele em cada idioma, como "Calendário" e "Calendar".
+    pub nomes: Vec<String>,
 }
 
-/// Um passo para mostrar à pessoa. Só um [`PassoLiberado`] pode ser executado.
+/// Uma ação para mostrar à pessoa. Só um [`PassoLiberado`] pode ser executado.
 #[derive(uniffi::Record)]
-pub struct PassoDoPlano {
+pub struct PassoMostrado {
     pub intencao: String,
     pub acao: Acao,
-    pub efeito: Efeito,
+    /// O elemento em que a ação mexe.
+    pub alvo: Option<Elemento>,
 }
 
-impl From<Passo> for PassoDoPlano {
-    fn from(passo: Passo) -> Self {
-        Self {
-            intencao: passo.intencao,
-            acao: passo.acao,
-            efeito: passo.efeito,
-        }
-    }
-}
-
-/// O que fazer agora e o que falta do plano, só para mostrar. Logo depois de planejar, é o plano
-/// inteiro.
+/// O que fazer agora e o que já foi feito.
 #[derive(uniffi::Record)]
 pub struct Andamento {
     pub agora: Agora,
-    pub faltam: Vec<PassoDoPlano>,
-    /// Quantos passos da tarefa já tiveram o efeito visto na tela.
-    pub provados: u32,
+    /// As ações feitas, em ordem, para mostrar. Nenhuma prova que a tarefa terminou.
+    pub feitos: Vec<String>,
+    /// O app ou o endereço que a próxima ação abre. Diga de quem ele é com
+    /// [`TarefaEmAndamento::identificar`] antes da próxima leitura. Sem isso, a pessoa pode ter
+    /// de confirmar um app que ela disse em outro idioma.
+    pub citado: Option<String>,
     /// Diz à pessoa que o texto da tela não foi lido, e por quê.
     pub aviso: Option<String>,
 }
@@ -129,53 +130,93 @@ pub enum Agora {
     /// Execute e chame de novo com a tela lida depois da ação.
     Agir {
         liberado: Arc<PassoLiberado>,
-        passo: PassoDoPlano,
-        /// O elemento em que o passo mexe, só para mostrar.
-        alvo: Option<Elemento>,
+        passo: PassoMostrado,
     },
-    /// Mostre o motivo à pessoa. O sim dela ainda não libera o passo.
+    /// Mostre à pessoa o passo e os motivos do sim, um por linha. Vem pelo menos um. O sim ainda
+    /// não libera o passo.
     Confirmar {
         pergunta: u64,
-        passo: PassoDoPlano,
-        alvo: Option<Elemento>,
-        motivo: String,
-    },
-    /// Pergunte à pessoa qual destes é o alvo.
-    Escolher {
-        pergunta: u64,
-        opcoes: Vec<Elemento>,
+        passo: PassoMostrado,
+        motivos: Vec<String>,
     },
     /// A tarefa chegou a um teto. O texto pergunta à pessoa se ela continua.
     Continuar { pergunta: u64, texto: String },
     /// A conferência achou prova de cada parte da tarefa. É o fim dela.
     Concluido,
-    /// O plano acabou, e não dá para saber se a tarefa terminou. Também é o fim dela. O motivo
+    /// O modelo diz que acabou, e não dá para saber se a tarefa terminou. Também é o fim dela. O motivo
     /// só vem se foi uma falha que impediu a conferência.
     SemConfirmacao { motivo: Option<String> },
     /// A tarefa parou. O texto diz à pessoa por quê.
     Parar { texto: String },
 }
 
-/// O que a pessoa respondeu à pergunta que viu. Se ela disse não, cancele a tarefa.
-#[derive(Clone, Copy, uniffi::Record)]
-pub struct RespostaDaPessoa {
-    /// O número que veio com a pergunta. Se ela já saiu da tela, a resposta é descartada.
-    pub pergunta: u64,
-    pub escolha: Escolha,
+/// Por que a ação pede o sim, na ordem em que a pessoa deve ler. O que veio da tela vai entre aspas.
+fn motivos(proxima: &Escolhida, duvida: Duvida) -> Vec<String> {
+    let feita = duvida.ja_feita.map(|JaFeita { intencao, mostrou }| {
+        let depois = match mostrou.trim() {
+            "" => String::new(),
+            texto => format!(" Depois, a tela mostrou {}.", citar(texto)),
+        };
+        let feita = o_que_e(proxima, &intencao);
+        format!("Já fiz isto uma vez: {feita}.{depois} Faço de novo?")
+    });
+    let parada = duvida.sem_efeito.map(|ultima| {
+        let proxima = o_que_e(proxima, &proxima.intencao);
+        format!("{} e não vi mudança. Posso {proxima}?", o_que_fiz(&ultima))
+    });
+    let motivos = [duvida.risco, feita, parada].into_iter().flatten();
+    motivos.map(|texto| sem_marca(&texto)).collect()
 }
 
-#[derive(Clone, Copy, uniffi::Enum)]
-pub enum Escolha {
-    Sim,
-    /// A posição na lista de [`Agora::Escolher`].
-    Opcao {
-        posicao: u32,
-    },
+fn nome(escolhida: &Escolhida) -> Option<&str> {
+    let nome = escolhida.alvo.as_ref().map(|(_, alvo)| alvo.nome.trim());
+    nome.filter(|nome| !nome.is_empty())
+}
+
+/// A ação pela intenção. Ao escrever, só o campo: a intenção pode repetir o texto, que pode ser uma
+/// senha.
+fn o_que_e(escolhida: &Escolhida, intencao: &str) -> String {
+    match (&escolhida.acao, nome(escolhida)) {
+        (Acao::Escrever { .. }, Some(nome)) => format!("escrever em {}", citar(nome)),
+        (Acao::Escrever { .. }, None) => "escrever num campo sem nome".into(),
+        _ => no_meio_da_frase(intencao),
+    }
+}
+
+fn o_que_fiz(ultima: &Escolhida) -> String {
+    match (&ultima.acao, nome(ultima)) {
+        (Acao::Clicar(_), Some(nome)) => format!("Cliquei em {}", citar(nome)),
+        (Acao::Clicar(_), None) => "Cliquei num item sem nome".into(),
+        (Acao::Escrever { .. }, Some(nome)) => format!("Escrevi em {}", citar(nome)),
+        (Acao::Escrever { .. }, None) => "Escrevi num campo sem nome".into(),
+        (Acao::Abrir(citado), _) => format!("Abri {}", citar(citado)),
+        (Acao::Apertar(teclas), _) if teclas.len() > 1 => "Apertei um atalho".into(),
+        (Acao::Apertar(_), _) => "Apertei uma tecla".into(),
+        (Acao::Rolar(_), _) => "Rolei a tela".into(),
+    }
+}
+
+/// A intenção que o modelo escreveu, sem a maiúscula do começo e a pontuação do fim.
+fn no_meio_da_frase(intencao: &str) -> String {
+    let citada = citar(intencao.trim().trim_end_matches(['.', '?', '!']));
+    let mut letras = citada.trim_matches(['“', '”']).chars();
+    let comeco = letras.next().into_iter().flat_map(char::to_lowercase);
+    comeco.chain(letras).collect()
+}
+
+impl From<Escolhida> for PassoMostrado {
+    fn from(escolhida: Escolhida) -> Self {
+        Self {
+            intencao: sem_marca(&escolhida.intencao),
+            acao: escolhida.acao,
+            alvo: escolhida.alvo.map(|(_, alvo)| alvo),
+        }
+    }
 }
 
 /// O único passo que pode ser executado. Só a ponte cria um, e ele vale uma vez, até a próxima
-/// leitura da tela ou o cancelamento. Quem executa recebe este tipo, e nunca uma [`Execucao`],
-/// que qualquer código pode montar.
+/// leitura da tela, o cancelamento ou a tarefa ser solta. Quem executa recebe este tipo, e nunca
+/// uma [`Execucao`], que qualquer código pode montar.
 #[derive(uniffi::Object)]
 pub struct PassoLiberado {
     numero: u64,
@@ -199,12 +240,15 @@ impl PassoLiberado {
         if cancelada {
             self.controle.cancelamento.cancelar()?;
         }
+        // Quem cancela espera isto, e o registro conta o passo que saiu.
+        let _em_chamada = self.controle.em_chamada();
         let liberado = &self.controle.liberado;
         let vale = liberado.compare_exchange(self.numero, 0, Ordering::SeqCst, Ordering::SeqCst);
         if self.controle.cancelamento.cancelado()? {
             return Err(ErroCerebro::Cancelado);
         }
         vale.map_err(|_| ErroCerebro::PassoVencido)?;
+        self.controle.ficha.agiu();
         Ok(Execucao {
             acao: self.acao.clone(),
             alvo: self.alvo.clone(),
@@ -216,6 +260,65 @@ struct Controle {
     cancelamento: Arc<Cancelamento>,
     /// O número do passo que pode ser executado. Zero é nenhum.
     liberado: AtomicU64,
+    /// Se há uma [`Chamada`]. Quem cancela no meio dela deixa o registro para ela, que ainda vai
+    /// contar o próprio uso.
+    em_chamada: Mutex<bool>,
+    ficha: Ficha,
+}
+
+impl Controle {
+    fn novo(ficha: Ficha) -> Arc<Self> {
+        Arc::new_cyclic(|este: &Weak<Self>| {
+            let este = este.clone();
+            Self {
+                cancelamento: Cancelamento::com(move || {
+                    let Some(este) = este.upgrade() else { return };
+                    let em_chamada = este.em_chamada();
+                    if *em_chamada {
+                        este.ficha.vai_acabar();
+                    } else {
+                        este.ficha.acabar(Resultado::Parado);
+                    }
+                }),
+                liberado: AtomicU64::new(0),
+                em_chamada: Mutex::new(false),
+                ficha,
+            }
+        })
+    }
+
+    fn em_chamada(&self) -> MutexGuard<'_, bool> {
+        let em_chamada = self.em_chamada.lock();
+        em_chamada.unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn entrar<'a>(&'a self, dentro: tokio::sync::MutexGuard<'a, Dentro>) -> Chamada<'a> {
+        *self.em_chamada() = true;
+        let controle = self;
+        Chamada { dentro, controle }
+    }
+}
+
+/// Uma leitura da tela em andamento. É solta depois do pedido ao modelo, com o uso dele já contado,
+/// e é aqui que a tarefa que acabou ou foi cancelada entra no registro.
+struct Chamada<'a> {
+    dentro: tokio::sync::MutexGuard<'a, Dentro>,
+    controle: &'a Controle,
+}
+
+impl Drop for Chamada<'_> {
+    fn drop(&mut self) {
+        let ficha = &self.controle.ficha;
+        let mut em_chamada = self.controle.em_chamada();
+        *em_chamada = false;
+        if let Some(resultado) = self.dentro.acabou {
+            ficha.acabar(resultado);
+        } else if self.controle.cancelamento.cancelado() == Ok(true) {
+            ficha.acabar(Resultado::Parado);
+        } else if std::thread::panicking() {
+            ficha.acabar(Resultado::Travou);
+        }
+    }
 }
 
 /// Os números não se repetem entre tarefas, para a resposta de uma não valer em outra.
@@ -229,9 +332,8 @@ fn numero() -> u64 {
 #[derive(uniffi::Object)]
 pub struct TarefaEmAndamento {
     dentro: tokio::sync::Mutex<Dentro>,
-    usos: Usos,
-    /// As identidades que chegaram desde a última leitura.
-    citados: Mutex<Vec<(String, Option<String>)>>,
+    /// Os apps que chegaram desde a última leitura.
+    citados: Mutex<Vec<(String, Option<AppAberto>)>>,
     controle: Arc<Controle>,
     /// Só avança, ao contrário da hora do dia.
     inicio: Instant,
@@ -244,17 +346,23 @@ const PASSO_COM_SEGREDO: &str = "Parei porque este passo usa um dado que eu esco
 
 struct Dentro {
     /// Até a primeira leitura, o pedido ainda não passou pela máscara, e a tarefa não o tem.
-    nova: Option<Arc<Planejador>>,
+    nova: Option<Arc<Condutor>>,
     mascara: Mascara,
-    /// O motivo, se a tarefa parou por causa de um segredo.
-    parou: Option<&'static str>,
+    /// O que dizer à pessoa, se a tarefa parou. Ela não segue mais.
+    parou: Option<String>,
     pedido: String,
-    tarefa: Tarefa,
+    tarefa: Conducao,
     conferencia: Conferencia,
     /// A pergunta que está na tela e o que o sim a ela quer dizer.
     pergunta: Option<(u64, Pergunta)>,
+    /// A leitura da pergunta aberta, como ela veio, e a hora dela. Não sai daqui.
+    vista: Option<(plano::Tela, Duration)>,
     /// O que a conferência disse, se a tarefa acabou.
     fim: Option<Fim>,
+    /// Como a tarefa entra no registro, se acabou ou parou.
+    acabou: Option<Resultado>,
+    /// Se a última leitura deu erro. Largada assim, a tarefa travou.
+    falhou: bool,
     /// Ligado durante cada chamada. Se já estava, um pânico deixou a tarefa pela metade.
     no_meio: bool,
 }
@@ -262,7 +370,6 @@ struct Dentro {
 #[derive(Clone, Copy)]
 enum Pergunta {
     Confirmar,
-    Escolher,
     Continuar,
 }
 
@@ -271,27 +378,34 @@ impl Cerebro {
     /// `pedido` é a fala da pessoa, e nunca um texto lido na tela. O que não pode ir ao modelo é
     /// escondido antes, e o nome de um elemento pode voltar como "[oculto1]". Quem mostra ou
     /// executa acha o elemento pelo número dele, para a pessoa ver o nome de verdade.
-    pub fn nova_tarefa(&self, pedido: String) -> Result<Arc<TarefaEmAndamento>, ErroCerebro> {
-        let usos = Usos::default();
-        let planejador = Arc::new(self.planejador(usos.medidor(false))?);
+    ///
+    /// Com `anotacao`, a tarefa entra no registro uma vez, quando acaba, para ou é cancelada. A que
+    /// ficou no meio entra quando este objeto é solto.
+    #[uniffi::method(default(anotacao = None))]
+    pub fn nova_tarefa(
+        &self,
+        pedido: String,
+        anotacao: Option<Arc<Anotacao>>,
+    ) -> Result<Arc<TarefaEmAndamento>, ErroCerebro> {
+        let ficha = Ficha::nova(anotacao, pedido.clone());
+        let condutor = Arc::new(self.condutor(ficha.usos.medidor(false))?);
         Ok(Arc::new(TarefaEmAndamento {
             dentro: tokio::sync::Mutex::new(Dentro {
                 mascara: Mascara::default(),
                 parou: None,
-                tarefa: Tarefa::nova(planejador.clone(), String::new()),
-                nova: Some(planejador),
+                tarefa: Conducao::nova(condutor.clone(), String::new()),
+                nova: Some(condutor),
                 pedido,
-                conferencia: self.conferencia(usos.medidor(true))?,
+                conferencia: self.conferencia(ficha.usos.medidor(true))?,
                 pergunta: None,
+                vista: None,
                 fim: None,
+                acabou: None,
+                falhou: false,
                 no_meio: false,
             }),
-            usos,
             citados: Mutex::default(),
-            controle: Arc::new(Controle {
-                cancelamento: Cancelamento::new()?,
-                liberado: AtomicU64::new(0),
-            }),
+            controle: Controle::novo(ficha),
             inicio: Instant::now(),
         }))
     }
@@ -299,14 +413,10 @@ impl Cerebro {
 
 #[uniffi::export]
 impl TarefaEmAndamento {
-    /// Diz de quem é o app que o macOS abriu, ou abriria, para `citado`: o app, o endereço ou a
-    /// janela que está num passo. Pode ser antes ou depois de executar. Sem saber, passe `nil`.
-    pub fn identificar(
-        &self,
-        citado: String,
-        identidade: Option<String>,
-    ) -> Result<(), ErroCerebro> {
-        self.citados().push((citado, identidade));
+    /// Diz qual app o macOS abriria para o [`Andamento::citado`]. Sem saber, passe `nil`: vale só o
+    /// nome igual.
+    pub fn identificar(&self, citado: String, app: Option<AppAberto>) -> Result<(), ErroCerebro> {
+        self.citados().push((citado, app));
         Ok(())
     }
 
@@ -320,7 +430,7 @@ impl TarefaEmAndamento {
     /// O uso de cada chamada ao modelo que já acabou. A de um pedido cancelado chega logo depois
     /// do cancelamento.
     pub fn usos(&self) -> Result<Vec<UsoDaChamada>, ErroCerebro> {
-        Ok(self.usos.todos())
+        Ok(self.controle.ficha.usos.todos())
     }
 
     pub fn cancelamento(&self) -> Result<Arc<Cancelamento>, ErroCerebro> {
@@ -343,7 +453,7 @@ impl TarefaEmAndamento {
                     aviso: aviso.map(Into::into),
                 },
                 Err(motivo) => Previa {
-                    aviso: Some(motivo.into()),
+                    aviso: Some(motivo),
                     ..Previa::default()
                 },
             })
@@ -351,51 +461,75 @@ impl TarefaEmAndamento {
         fora_da_tela(&cancelamento, previa).await
     }
 
-    /// No Swift, use `proximo(tela:resposta:)`, que cancela a tarefa se a `Task` for cancelada
-    /// durante a chamada. Uma falha do modelo ao planejar não acaba com a tarefa, e chamar de
+    /// No Swift, use `proximo(tela:sim:)`, que cancela a tarefa se a `Task` for cancelada
+    /// durante a chamada. `sim` é o número da pergunta que a pessoa aprovou. Se ela já saiu da
+    /// tela, ele é descartado. Se a pessoa disse não, cancele a tarefa. Enquanto ela pensa, não
+    /// chame: se a tela mudar, a pergunta se perde, e na terceira vez a tarefa para.
+    ///
+    /// Uma falha do modelo ao decidir não acaba com a tarefa, e chamar de
     /// novo tenta outra vez. Na conferência do fim, ela vira `SemConfirmacao`. Depois de
     /// `Interno`, a tarefa não segue mais.
     pub async fn proximo_ate(
         self: Arc<Self>,
         tela: Tela,
-        resposta: Option<RespostaDaPessoa>,
+        sim: Option<u64>,
     ) -> Result<Andamento, ErroCerebro> {
-        let agora = self.inicio.elapsed();
+        let lida = self.inicio.elapsed();
         let cancelamento = self.controle.cancelamento.clone();
         let proximo = async move {
-            let mut dentro = self.dentro.try_lock().map_err(|_| ErroCerebro::Ocupada)?;
+            let livre = self.dentro.try_lock().map_err(|_| ErroCerebro::Ocupada)?;
+            let mut chamada = self.controle.entrar(livre);
+            let dentro = &mut *chamada.dentro;
             self.controle.liberado.store(0, Ordering::SeqCst);
             if std::mem::replace(&mut dentro.no_meio, true) {
                 return Err(ErroCerebro::Interno);
             }
-            let tela = dentro.esconder(tela);
-            for (citado, identidade) in std::mem::take(&mut *self.citados()) {
-                dentro.tarefa.identificar(&citado, identidade);
+            // A mesma comparação de uma tela à vista. A escondida não diz se só a hora mudou.
+            let crua = como_veio(&tela);
+            if let Some((vista, hora)) = dentro.vista.take() {
+                let passou = lida.saturating_sub(hora);
+                dentro.tarefa.conferir_a_pergunta(&vista, &crua, passou);
+                dentro.vista = Some((vista, hora));
             }
-            let resposta = dentro.traduzir(resposta);
+            let tela = dentro.esconder(tela);
+            // Só aqui, porque a máscara leva tempo. Sobra o instante entre conferir e o pedido sair.
+            if self.controle.cancelamento.cancelado()? {
+                return Err(ErroCerebro::Cancelado);
+            }
+            for (citado, app) in std::mem::take(&mut *self.citados()) {
+                dentro.tarefa.identificar(&citado, app);
+            }
+            let resposta = dentro.traduzir(sim);
             let aviso = tela.as_ref().ok().and_then(|(_, aviso)| *aviso);
             let agora = match (dentro.fim, tela) {
                 (Some(fim), _) => Ok(acabar(fim)),
                 (None, Err(motivo)) => {
-                    dentro.parou = Some(motivo);
-                    let texto = motivo.into();
-                    Ok(Agora::Parar { texto })
+                    dentro.acabou.get_or_insert(Resultado::Recusado);
+                    dentro.parou = Some(motivo.clone());
+                    Ok(Agora::Parar { texto: motivo })
                 }
-                (None, Ok((tela, _))) => {
-                    match dentro.tarefa.proximo(&tela, agora, resposta).await {
-                        Ok(volta) => Ok(dentro.mostrar(volta, &tela, &self.controle).await),
+                (None, Ok((mut tela, _))) => {
+                    let identidade = tela.identidade.as_deref();
+                    self.controle.ficha.passou_por(identidade);
+                    rotulo_no_nome(&mut tela.elementos);
+                    match dentro.tarefa.proximo(&tela, lida, resposta).await {
+                        Ok(rumo) => Ok(dentro.mostrar(rumo, &tela, &self.controle).await),
                         Err(falha) => Err(falha),
                     }
                 }
             };
             dentro.no_meio = false;
+            dentro.vista = match &agora {
+                Ok(Agora::Confirmar { .. }) => dentro.vista.take().or(Some((crua, lida))),
+                _ => None,
+            };
+            dentro.falhou = agora.is_err();
             let agora = agora?;
-            let faltam = dentro.tarefa.passos().cloned().map(Into::into).collect();
-            let provados = dentro.tarefa.provados().len() as u32;
+            let feitos = dentro.tarefa.historia().iter();
             Ok(Andamento {
                 agora,
-                faltam,
-                provados,
+                feitos: feitos.map(|feito| sem_marca(feito)).collect(),
+                citado: dentro.tarefa.citado().map(Into::into),
                 aviso: aviso.map(Into::into),
             })
         };
@@ -403,45 +537,50 @@ impl TarefaEmAndamento {
     }
 }
 
+impl Drop for TarefaEmAndamento {
+    fn drop(&mut self) {
+        let dentro = self.dentro.get_mut();
+        let resultado = match () {
+            _ if dentro.parou.is_some() => Resultado::Recusado,
+            _ if dentro.falhou => Resultado::Travou,
+            _ => Resultado::Parado,
+        };
+        // O passo que ainda não saiu deixa de valer, porque não entraria no registro.
+        let _em_chamada = self.controle.em_chamada();
+        self.controle.liberado.store(0, Ordering::SeqCst);
+        self.controle.ficha.acabar(resultado);
+    }
+}
+
 impl TarefaEmAndamento {
-    fn citados(&self) -> MutexGuard<'_, Vec<(String, Option<String>)>> {
+    fn citados(&self) -> MutexGuard<'_, Vec<(String, Option<AppAberto>)>> {
         self.citados.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
 impl Dentro {
-    /// O pedido, só na primeira vez, e a tela. Depois de parar por causa de um segredo, nenhuma
-    /// outra tela é lida.
-    fn esconder(
-        &mut self,
-        tela: Tela,
-    ) -> Result<(plano::Tela, Option<&'static str>), &'static str> {
-        if let Some(planejador) = self.nova.take() {
+    /// O pedido, só na primeira vez, e a tela. Depois de parar, nenhuma outra tela é lida.
+    fn esconder(&mut self, tela: Tela) -> Result<(plano::Tela, Option<&'static str>), String> {
+        if let Some(condutor) = self.nova.take() {
             let pedido = self.mascara.pedido(&self.pedido);
-            self.parou = pedido.is_none().then_some(PEDIDO_COM_SEGREDO);
+            self.parou = pedido.is_none().then(|| PEDIDO_COM_SEGREDO.into());
             self.pedido = pedido.unwrap_or_default();
-            self.tarefa = Tarefa::nova(planejador, self.pedido.clone());
+            self.tarefa = Conducao::nova(condutor, self.pedido.clone());
         }
-        self.parou.map_or(Ok(()), Err)?;
-        let somem = self.tarefa.passos().map(|passo| match &passo.efeito {
-            Efeito::Some(texto) => Some(texto.clone()),
-            Efeito::Janela(_) | Efeito::Aparece(_) => None,
-        });
-        self.mascara.tela(tela, &somem.collect::<Vec<_>>())
+        self.parou.clone().map_or(Ok(()), Err)?;
+        let titulo = self.mascara.titulo(&tela);
+        let tela = self.mascara.tela(tela);
+        if let Ok((tela, _)) = &tela {
+            self.tarefa.identificar_o_titulo(titulo, &tela.janela);
+        }
+        tela.map_err(Into::into)
     }
 
     /// Cada pergunta vale até a próxima leitura da tela.
-    fn traduzir(&mut self, resposta: Option<RespostaDaPessoa>) -> Resposta {
-        let pergunta = self.pergunta.take();
-        let Some((RespostaDaPessoa { pergunta, escolha }, (atual, tipo))) = resposta.zip(pergunta)
-        else {
-            return Resposta::Nenhuma;
-        };
-        match (tipo, escolha) {
-            _ if pergunta != atual => Resposta::Nenhuma,
-            (Pergunta::Confirmar, Escolha::Sim) => Resposta::Sim,
-            (Pergunta::Continuar, Escolha::Sim) => Resposta::Continuar,
-            (Pergunta::Escolher, Escolha::Opcao { posicao }) => Resposta::Opcao(posicao as usize),
+    fn traduzir(&mut self, sim: Option<u64>) -> Resposta {
+        match self.pergunta.take() {
+            Some((atual, Pergunta::Confirmar)) if sim == Some(atual) => Resposta::Sim,
+            Some((atual, Pergunta::Continuar)) if sim == Some(atual) => Resposta::Continuar,
             _ => Resposta::Nenhuma,
         }
     }
@@ -452,49 +591,35 @@ impl Dentro {
         numero
     }
 
-    async fn mostrar(
-        &mut self,
-        volta: Volta,
-        tela: &plano::Tela,
-        controle: &Arc<Controle>,
-    ) -> Agora {
-        match volta {
-            Volta::Agir(passo, _) | Volta::Confirmar(passo, ..) if usa_escondido(&passo) => {
-                self.parou = Some(PASSO_COM_SEGREDO);
-                Agora::Parar {
-                    texto: PASSO_COM_SEGREDO.into(),
-                }
+    async fn mostrar(&mut self, rumo: Rumo, tela: &plano::Tela, controle: &Arc<Controle>) -> Agora {
+        match rumo {
+            Rumo::Agir(passo) | Rumo::Confirmar(passo, _) if usa_escondido(&passo.acao) => {
+                self.parou = Some(PASSO_COM_SEGREDO.into());
+                self.acabou = Some(Resultado::Recusado);
+                let texto = PASSO_COM_SEGREDO.into();
+                Agora::Parar { texto }
             }
-            Volta::OlharDeNovo => Agora::OlharDeNovo,
-            Volta::Esperar => Agora::Esperar,
-            Volta::Agir(passo, alvo) => {
+            Rumo::OlharDeNovo => Agora::OlharDeNovo,
+            Rumo::Esperar => Agora::Esperar,
+            Rumo::Agir(passo) => {
                 let numero = numero();
                 controle.liberado.store(numero, Ordering::SeqCst);
                 let controle = controle.clone();
+                let passo = PassoMostrado::from(passo);
                 let liberado = Arc::new(PassoLiberado {
                     numero,
                     acao: passo.acao.clone(),
-                    alvo: alvo.clone(),
+                    alvo: passo.alvo.clone(),
                     controle,
                 });
-                let passo = passo.into();
-                Agora::Agir {
-                    liberado,
-                    passo,
-                    alvo,
-                }
+                Agora::Agir { liberado, passo }
             }
-            Volta::Confirmar(passo, alvo, motivo) => Agora::Confirmar {
+            Rumo::Confirmar(passo, duvida) => Agora::Confirmar {
                 pergunta: self.perguntar(Pergunta::Confirmar),
+                motivos: motivos(&passo, duvida),
                 passo: passo.into(),
-                alvo,
-                motivo,
             },
-            Volta::Perguntar(opcoes) => Agora::Escolher {
-                pergunta: self.perguntar(Pergunta::Escolher),
-                opcoes,
-            },
-            Volta::Conferir { assentou } => {
+            Rumo::Conferir { assentou } => {
                 // Uma tela que ainda muda não prova o fim.
                 let tela = assentou.then_some(tela);
                 let provados = self.tarefa.provados();
@@ -503,26 +628,51 @@ impl Dentro {
                     .conferir(&self.pedido, provados, tela)
                     .await;
                 self.fim = (fim != Fim::Falta).then_some(fim);
+                self.acabou = match fim {
+                    Fim::Concluida(_) => Some(Resultado::Concluido),
+                    Fim::SemConfirmacao(_) => Some(Resultado::SemConfirmacao),
+                    Fim::Falta => None,
+                };
                 acabar(fim)
             }
-            Volta::Parar(motivo) => {
-                let texto = motivo.texto();
+            Rumo::Parar(motivo) => {
+                let texto = sem_marca(&motivo.texto());
+                self.acabou = match motivo {
+                    // Espera a pessoa dizer se continua.
+                    Motivo::Teto { .. } => None,
+                    Motivo::Recusado(_) => Some(Resultado::Recusado),
+                    // A ação foi feita, e a tela não mostrou o que ela fez.
+                    Motivo::SemResposta(_) => Some(Resultado::SemConfirmacao),
+                    _ => Some(Resultado::Travou),
+                };
                 match motivo {
                     Motivo::Teto { .. } => Agora::Continuar {
                         pergunta: self.perguntar(Pergunta::Continuar),
                         texto,
                     },
-                    _ => Agora::Parar { texto },
+                    _ => {
+                        self.parou = Some(texto.clone());
+                        Agora::Parar { texto }
+                    }
                 }
             }
         }
     }
 }
 
+/// Quem conduz a tarefa espera o rótulo do campo no nome dele, que não muda quando se escreve.
+fn rotulo_no_nome(elementos: &mut [Elemento]) {
+    for um in elementos.iter_mut().filter(|um| um.papel == "campo") {
+        let rotulo = um.detalhe.take().unwrap_or_default();
+        let escrito = std::mem::replace(&mut um.nome, rotulo);
+        um.detalhe = (!escrito.is_empty()).then_some(escrito);
+    }
+}
+
 fn acabar(fim: Fim) -> Agora {
     match fim {
         Fim::Concluida(_) => Agora::Concluido,
-        // A tarefa segue, com outro plano.
+        // A tarefa segue, com outra decisão.
         Fim::Falta => Agora::OlharDeNovo,
         Fim::SemConfirmacao(falha) => Agora::SemConfirmacao {
             motivo: falha.map(|falha| falha.to_string()),
@@ -530,10 +680,26 @@ fn acabar(fim: Fim) -> Agora {
     }
 }
 
+/// A leitura inteira, com cada mensagem e os itens dela no texto, para comparar com outra.
+fn como_veio(tela: &Tela) -> plano::Tela {
+    let mut texto = tela.texto.clone();
+    for uma in &tela.mensagens {
+        texto += &format!("\n{:?} {}", uma.elementos, uma.texto);
+    }
+    plano::Tela {
+        app: tela.app.clone(),
+        identidade: tela.identidade.clone(),
+        janela: tela.janela.clone(),
+        elementos: tela.elementos.clone(),
+        texto,
+        incompleta: tela.incompleta,
+    }
+}
+
 /// Se o passo escreveria ou abriria um texto que foi escondido. O original não volta: as regras
 /// de risco não o viram.
-fn usa_escondido(passo: &Passo) -> bool {
-    match &passo.acao {
+fn usa_escondido(acao: &Acao) -> bool {
+    match acao {
         Acao::Abrir(texto) | Acao::Escrever { texto, .. } => tem_marca(texto),
         Acao::Clicar(_) | Acao::Apertar(_) | Acao::Rolar(_) => false,
     }

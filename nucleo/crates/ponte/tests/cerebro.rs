@@ -1,4 +1,3 @@
-use std::collections::HashMap;
 use std::future::pending;
 use std::pin::pin;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -21,14 +20,9 @@ const SONNET: &str = "claude-sonnet-5-6";
 const CHAVE: &str = "sk-inventada-1234567890";
 const PRAZO: Duration = Duration::from_secs(5);
 
-fn configuracao(limite: Option<f64>) -> ConfiguracaoDoCerebro {
+fn configuracao() -> ConfiguracaoDoCerebro {
     ConfiguracaoDoCerebro {
-        modelo_do_plano: HAIKU.into(),
-        modelo_da_escolha: HAIKU.into(),
-        limites: limite
-            .map(|limite| (HAIKU.into(), limite))
-            .into_iter()
-            .collect(),
+        modelo_da_decisao: HAIKU.into(),
         modelo_da_conferencia: HAIKU.into(),
         // Valor de teste. Nenhum limite da conferência foi aprovado.
         limite_da_conferencia: Some(0.9),
@@ -97,7 +91,7 @@ fn cena(preparo: Preparo) -> Cena {
     Cena {
         aviso: falso.aviso.clone(),
         livre: falso.livre.clone(),
-        cerebro: Cerebro::com(vec![Arc::new(falso)], configuracao(Some(0.9))).unwrap(),
+        cerebro: Cerebro::com(vec![Arc::new(falso)], configuracao()).unwrap(),
         comecou,
         soltou,
     }
@@ -176,16 +170,14 @@ impl Provedor for Falso {
 
 #[tokio::test]
 async fn liga_com_o_claude_sem_usar_a_rede() {
-    Cerebro::ligar(CHAVE.into(), configuracao(Some(0.9)))
-        .await
-        .unwrap();
+    Cerebro::ligar(CHAVE.into(), configuracao()).await.unwrap();
 }
 
 #[test]
 fn ligar_nao_ocupa_a_thread_de_quem_chama() {
     // Uma máquina parada bem na hora pode terminar antes da primeira consulta, mas não sempre.
     let pendente = (0..20).any(|_| {
-        let mut ligar = pin!(Cerebro::ligar(CHAVE.into(), configuracao(Some(0.9))));
+        let mut ligar = pin!(Cerebro::ligar(CHAVE.into(), configuracao()));
         let mut contexto = Context::from_waker(Waker::noop());
         ligar.as_mut().poll(&mut contexto).is_pending()
     });
@@ -193,62 +185,22 @@ fn ligar_nao_ocupa_a_thread_de_quem_chama() {
 }
 
 #[tokio::test]
-async fn limite_que_falta_ou_nao_serve_e_recusado_ao_ligar() {
-    let outro = HashMap::from([(SONNET.to_string(), 0.9)]);
-    let mut casos: Vec<_> = [None, Some(0.0), Some(-0.1), Some(1.01), Some(f64::NAN)]
-        .map(configuracao)
-        .into();
-    casos.push(ConfiguracaoDoCerebro {
-        limites: outro,
-        ..configuracao(None)
-    });
-    for caso in casos {
-        let limites = format!("{:?}", caso.limites);
-        let erro = Cerebro::ligar(CHAVE.into(), caso).await.err().unwrap();
-        let modelo = HAIKU.into();
-        assert_eq!(erro, ErroCerebro::SemLimite { modelo }, "{limites}");
-        let texto = "O modelo claude-haiku-5-5 está sem um limite de confiança entre 0 e 1 na configuração.";
-        assert_eq!(erro.to_string(), texto);
-    }
-    for limite in [0.01, 1.0] {
-        Cerebro::ligar(CHAVE.into(), configuracao(Some(limite)))
-            .await
-            .unwrap();
-    }
-}
-
-#[tokio::test]
 async fn cada_papel_usa_o_modelo_da_configuracao() {
-    // O Sonnet sempre raciocina: serve para o plano e não para a escolha.
-    let no_plano = |limites: &[&str]| ConfiguracaoDoCerebro {
-        modelo_do_plano: SONNET.into(),
-        modelo_da_escolha: HAIKU.into(),
-        limites: limites
-            .iter()
-            .map(|modelo| (modelo.to_string(), 0.9))
-            .collect(),
-        ..configuracao(None)
+    // O Sonnet sempre raciocina: serve para decidir e não para conferir o fim.
+    let com = |decisao: &str, conferencia: &str| ConfiguracaoDoCerebro {
+        modelo_da_decisao: decisao.into(),
+        modelo_da_conferencia: conferencia.into(),
+        ..configuracao()
     };
     let (falso, _comecos, _soltos) = falso(Preparo::Responder);
     let pedidos = falso.fichas.clone();
-    Cerebro::com(vec![Arc::new(falso)], no_plano(&[HAIKU])).unwrap();
-    assert_eq!(pedidos.lock().unwrap()[..2], [SONNET, HAIKU]);
-
-    // Só o de quem escolhe precisa de limite.
-    Cerebro::ligar(CHAVE.into(), no_plano(&[HAIKU]))
-        .await
-        .unwrap();
-    let erro = Cerebro::ligar(CHAVE.into(), no_plano(&[SONNET])).await;
-    let modelo = HAIKU.into();
-    assert_eq!(erro.err(), Some(ErroCerebro::SemLimite { modelo }));
-
-    let na_escolha = ConfiguracaoDoCerebro {
-        modelo_do_plano: HAIKU.into(),
-        modelo_da_escolha: SONNET.into(),
-        ..no_plano(&[SONNET, HAIKU])
-    };
-    let erro = Cerebro::ligar(CHAVE.into(), na_escolha).await;
-    assert_eq!(erro.err(), Some(Falha::Configuracao.into()));
+    Cerebro::com(vec![Arc::new(falso)], com(SONNET, HAIKU)).unwrap();
+    let usados = pedidos.lock().unwrap().clone();
+    assert!(usados.first().unwrap() == SONNET && usados.last().unwrap() == HAIKU);
+    for (decisao, conferencia) in [("", HAIKU), (HAIKU, SONNET)] {
+        let erro = Cerebro::ligar(CHAVE.into(), com(decisao, conferencia)).await;
+        assert_eq!(erro.err(), Some(Falha::Configuracao.into()), "{decisao}");
+    }
 }
 
 #[tokio::test]
@@ -256,7 +208,7 @@ async fn a_conferencia_do_fim_exige_o_modelo_e_recusa_limite_invalido() {
     let com = |modelo: &str, limite: Option<f64>| ConfiguracaoDoCerebro {
         modelo_da_conferencia: modelo.into(),
         limite_da_conferencia: limite,
-        ..configuracao(Some(0.9))
+        ..configuracao()
     };
     for limite in [0.0, -1.0, 0.5, 1.01, f64::NAN] {
         let erro = Cerebro::ligar(CHAVE.into(), com(HAIKU, Some(limite))).await;
@@ -296,7 +248,7 @@ async fn a_chave_nao_aparece_no_erro() {
         "sk-inventada\nx",
         "sk-inventação",
     ] {
-        let erro = Cerebro::ligar(chave.into(), configuracao(Some(0.9)))
+        let erro = Cerebro::ligar(chave.into(), configuracao())
             .await
             .err()
             .unwrap();

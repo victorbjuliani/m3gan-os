@@ -10,21 +10,18 @@ use modelo::{
     Tarifa,
 };
 use plano::{
-    Configuracao, Decisor, Elemento, Planejador, Proposta, Resposta, Risco, SemAvaliacao, Tarefa,
-    Tela, Volta,
+    AppAberto, Conducao, Condutor, ConfiguracaoDaConducao, Decisor, Duvida, Elemento, Proposta,
+    Resposta, Risco, Rumo, SemAvaliacao, Tela,
 };
+use serde_json::Value;
 
 pub type Linhas = Vec<Result<String, Falha>>;
 pub type Planos = Vec<Result<Linhas, Falha>>;
-type Escolher = Box<dyn Fn(&Pergunta) -> Result<Escolha, Falha> + Send + Sync>;
-type Avaliar = Box<dyn Fn(&Proposta) -> Result<Risco, SemAvaliacao> + Send + Sync>;
 
-/// Responde os planos na ordem e guarda o que recebeu.
+/// Responde as decisões na ordem e guarda o que recebeu.
 pub struct Modelo {
     planos: Mutex<VecDeque<Result<Linhas, Falha>>>,
-    escolher: Escolher,
     pub pedidos: Mutex<Vec<(String, String, Raciocinio)>>,
-    pub perguntas: Mutex<Vec<(String, String, Vec<String>)>>,
 }
 
 struct Pedacos(std::vec::IntoIter<Result<String, Falha>>);
@@ -79,95 +76,143 @@ impl Provedor for Modelo {
     fn escolher<'a>(
         &'a self,
         _: &'a str,
-        pergunta: &'a Pergunta,
+        _: &'a Pergunta,
         _: &'a mut Medicao,
     ) -> Futuro<'a, Escolha> {
-        Box::pin(async move {
-            // Dá a vez, como uma chamada de rede daria.
-            tokio::task::yield_now().await;
-            self.perguntas.lock().unwrap().push((
-                pergunta.pedido.instrucoes.clone(),
-                pergunta.pedido.conteudo.clone(),
-                pergunta.opcoes.clone(),
-            ));
-            (self.escolher)(pergunta)
-        })
+        panic!("a condução não usa a escolha")
     }
 }
 
-/// Guarda, de cada avaliação, a intenção, o número do elemento e o pedido.
-pub struct Regras {
-    avaliar: Avaliar,
-    pub vistos: Mutex<Vec<(String, Option<u32>, String)>>,
+pub fn modelo(planos: Planos) -> Arc<Modelo> {
+    Arc::new(Modelo {
+        planos: Mutex::new(planos.into()),
+        pedidos: Mutex::default(),
+    })
 }
 
+pub const PEDIDO: &str = "mandar a proposta para a Marina";
+
+/// Pede o sim para "Enviar" e recusa "Terminal". Guarda o começo e a identidade do que se abre.
+#[derive(Default)]
+pub struct Regras(pub Mutex<Vec<(Option<String>, Option<String>)>>);
+
 impl Decisor for Regras {
-    fn avaliar(&self, proposta: &Proposta) -> Result<Risco, SemAvaliacao> {
-        self.vistos.lock().unwrap().push((
-            proposta.passo.intencao.clone(),
-            proposta.elemento.map(|elemento| elemento.numero),
-            proposta.pedido.to_owned(),
-        ));
-        (self.avaliar)(proposta)
+    fn avaliar(
+        &self,
+        proposta: &Proposta,
+        comeco: Option<&str>,
+        aberto: Option<&AppAberto>,
+    ) -> Result<Risco, SemAvaliacao> {
+        assert_eq!(proposta.pedido, PEDIDO);
+        let aberto = aberto.map(|app| format!("{} {:?}", app.identidade, app.nomes));
+        let visto = (comeco.map(Into::into), aberto);
+        self.0.lock().unwrap().push(visto);
+        let intencao = &proposta.passo.intencao;
+        let nome = proposta.elemento.map(|elemento| elemento.nome.as_str());
+        Ok(match (intencao.as_str(), nome) {
+            ("abrir Terminal", _) => Risco::Recusar("mexer no Terminal".into()),
+            ("sem resposta", _) => return Err(SemAvaliacao),
+            ("enviar", _) | (_, Some("Enviar" | "Senha")) => {
+                Risco::Confirmar("isto envia algo".into())
+            }
+            _ => Risco::Livre,
+        })
     }
 }
 
 pub struct Cena {
     pub modelo: Arc<Modelo>,
     pub regras: Arc<Regras>,
-    pub tarefa: Tarefa,
+    pub conducao: Conducao,
     pub agora: Duration,
 }
 
-pub fn modelo(
-    planos: Planos,
-    escolher: impl Fn(&Pergunta) -> Result<Escolha, Falha> + Send + Sync + 'static,
-) -> Arc<Modelo> {
-    Arc::new(Modelo {
-        planos: Mutex::new(planos.into()),
-        escolher: Box::new(escolher),
-        pedidos: Mutex::default(),
-        perguntas: Mutex::default(),
-    })
+pub fn acao(intencao: &str, acao: &str) -> String {
+    format!(r#"{{"intencao": "{intencao}", "acao": {acao}}}"#)
 }
 
-pub fn configuracao(rapido: bool, limites: &str) -> Configuracao {
-    com_tetos(rapido, limites, "{}")
+pub fn clicar(n: u32) -> String {
+    acao(&format!("clicar no {n}"), &format!(r#"{{"clicar": {n}}}"#))
 }
 
-pub fn com_tetos(rapido: bool, limites: &str, tetos: &str) -> Configuracao {
-    let papel = r#"{"provedor": "teste", "modelo": "m"}"#;
-    serde_json::from_str(&format!(
-        r#"{{"modelos": {{"plano": {papel}, "escolha": {papel}}},
-            "caminho_rapido": {rapido}, "limites": {limites}, "tetos": {tetos}}}"#
-    ))
-    .unwrap()
+pub fn rolar() -> String {
+    acao("descer", r#"{"rolar": 3}"#)
 }
 
-pub fn regras(
-    avaliar: impl Fn(&Proposta) -> Result<Risco, SemAvaliacao> + Send + Sync + 'static,
-) -> Arc<Regras> {
-    Arc::new(Regras {
-        avaliar: Box::new(avaliar),
-        vistos: Mutex::default(),
-    })
+pub fn fim() -> String {
+    r#"{"fim": "pronto"}"#.into()
 }
 
-pub const PEDIDO: &str = "mandar a proposta para a Marina";
-
-pub fn cena(modelo: Arc<Modelo>, regras: Arc<Regras>, rapido: bool) -> Cena {
-    cena_com(modelo, regras, configuracao(rapido, r#"{"m": 0.9}"#))
+pub fn ligar(modelo: Arc<Modelo>, regras: Arc<dyn Decisor>, passos: u32) -> Conducao {
+    ligar_com(sem_prazos(passos), modelo, regras)
 }
 
-pub fn cena_com(modelo: Arc<Modelo>, regras: Arc<Regras>, configuracao: Configuracao) -> Cena {
-    let provedores: [Arc<dyn Provedor>; 1] = [modelo.clone()];
-    let planejador = Planejador::ligar(configuracao, &provedores, Arc::new(|_| {}), regras.clone());
-    let planejador = Arc::new(planejador.ok().unwrap());
+fn sem_prazos(passos: u32) -> ConfiguracaoDaConducao {
+    let papel = serde_json::json!({"provedor": "teste", "modelo": "m"});
+    serde_json::from_value(serde_json::json!({"modelo": papel, "passos": passos})).unwrap()
+}
+
+fn ligar_com(
+    configuracao: ConfiguracaoDaConducao,
+    modelo: Arc<Modelo>,
+    regras: Arc<dyn Decisor>,
+) -> Conducao {
+    let condutor = Condutor::ligar(configuracao, &[modelo], Arc::new(|_| {}), regras);
+    Conducao::nova(Arc::new(condutor.ok().unwrap()), PEDIDO.into())
+}
+
+pub fn cena_de(respostas: Planos, passos: u32) -> Cena {
+    montar(sem_prazos(passos), respostas)
+}
+
+pub fn cena_com(configuracao: ConfiguracaoDaConducao, respostas: &[String]) -> Cena {
+    let respostas = respostas
+        .iter()
+        .map(|linha| plano(std::slice::from_ref(linha)));
+    montar(configuracao, respostas.collect())
+}
+
+fn montar(configuracao: ConfiguracaoDaConducao, respostas: Planos) -> Cena {
+    let modelo = modelo(respostas);
+    let regras = Arc::new(Regras::default());
     Cena {
+        conducao: ligar_com(configuracao, modelo.clone(), regras.clone()),
         modelo,
         regras,
-        tarefa: Tarefa::nova(planejador, PEDIDO.into()),
         agora: Duration::from_secs(100),
+    }
+}
+
+pub fn cena(respostas: &[String]) -> Cena {
+    cena_com(sem_prazos(40), respostas)
+}
+
+/// O rumo em texto. Os tipos não têm `Debug` de propósito.
+pub fn contar(rumo: Result<Rumo, Falha>) -> String {
+    match rumo {
+        Err(falha) => format!("falha {falha:?}"),
+        Ok(Rumo::OlharDeNovo) => "olhar".into(),
+        Ok(Rumo::Esperar) => "esperar".into(),
+        Ok(Rumo::Agir(escolhida)) => format!("agir: {}", escolhida.intencao),
+        Ok(Rumo::Confirmar(escolhida, duvida)) => {
+            let Duvida {
+                risco,
+                ja_feita,
+                sem_efeito,
+            } = duvida;
+            let parte = |nome: &str, texto: Option<String>| {
+                texto.map_or(String::new(), |texto| format!(" [{nome}: {texto}]"))
+            };
+            let porque = parte("risco", risco)
+                + &parte(
+                    "já feita",
+                    ja_feita.map(|j| j.intencao + " > " + &j.mostrou),
+                )
+                + &parte("sem efeito", sem_efeito.map(|ultima| ultima.intencao));
+            format!("confirmar: {}{porque}", escolhida.intencao)
+        }
+        Ok(Rumo::Conferir { assentou }) => format!("conferir {assentou}"),
+        Ok(Rumo::Parar(motivo)) => format!("parar: {}", motivo.texto()),
     }
 }
 
@@ -175,63 +220,35 @@ impl Cena {
     /// Uma leitura só, tantos milissegundos depois da anterior.
     pub async fn ler(&mut self, tela: &Tela, depois: u64, resposta: Resposta) -> String {
         self.agora += Duration::from_millis(depois);
-        contar(self.tarefa.proximo(tela, self.agora, resposta).await)
+        contar(self.conducao.proximo(tela, self.agora, resposta).await)
     }
 
-    /// Lê a mesma tela a cada segundo enquanto a tarefa esperar o app.
-    pub async fn proximo(&mut self, tela: &Tela, resposta: Resposta) -> String {
-        let mut volta = self.ler(tela, 1000, resposta).await;
-        for _ in 0..20 {
-            if volta != "esperar" {
-                return volta;
-            }
-            volta = self.ler(tela, 1000, Resposta::Nenhuma).await;
-        }
-        panic!("a espera não termina")
-    }
-
-    /// Relê a mesma tela enquanto a tarefa pedir.
+    /// Lê a mesma tela até a condução pedir algo além de olhar ou esperar.
     pub async fn seguir(&mut self, tela: &Tela) -> String {
-        for _ in 0..20 {
-            let volta = self.proximo(tela, Resposta::Nenhuma).await;
-            if volta != "olhar" {
-                return volta;
+        for _ in 0..100 {
+            let rumo = self.ler(tela, 100, Resposta::Nenhuma).await;
+            if rumo != "olhar" && rumo != "esperar" {
+                return rumo;
             }
         }
-        panic!("só pede para olhar de novo")
+        panic!("a tarefa não sai do lugar")
     }
 
-    pub fn planos(&self) -> usize {
+    pub async fn sim(&mut self, tela: &Tela) -> String {
+        self.ler(tela, 100, Resposta::Sim).await
+    }
+
+    pub fn pedidos(&self) -> usize {
         self.modelo.pedidos.lock().unwrap().len()
     }
 
-    pub fn escolhas(&self) -> usize {
-        self.modelo.perguntas.lock().unwrap().len()
-    }
-}
-
-/// A volta em texto, para comparar. Os tipos não têm `Debug` de propósito.
-pub fn contar(volta: Result<Volta, Falha>) -> String {
-    let numero = |elemento: Option<Elemento>| elemento.map_or(0, |elemento| elemento.numero);
-    match volta {
-        Err(falha) => format!("falha {falha:?}"),
-        Ok(Volta::OlharDeNovo) => "olhar".into(),
-        Ok(Volta::Agir(passo, elemento)) => {
-            format!("agir {} em {}", passo.intencao, numero(elemento))
-        }
-        Ok(Volta::Confirmar(passo, elemento, motivo)) => format!(
-            "confirmar {} em {}: {motivo}",
-            passo.intencao,
-            numero(elemento)
-        ),
-        Ok(Volta::Perguntar(opcoes)) => {
-            let numeros: Vec<_> = opcoes.iter().map(|o| o.numero.to_string()).collect();
-            format!("perguntar {}", numeros.join(" "))
-        }
-        Ok(Volta::Esperar) => "esperar".into(),
-        Ok(Volta::Conferir { assentou: true }) => "conferir".into(),
-        Ok(Volta::Conferir { assentou: false }) => "conferir sem assentar".into(),
-        Ok(Volta::Parar(motivo)) => format!("parar: {}", motivo.texto()),
+    /// O que o modelo leu em "feitos" no último pedido, e se ele pensou.
+    pub fn feitos(&self) -> (Vec<String>, bool) {
+        let pedidos = self.modelo.pedidos.lock().unwrap();
+        let (_, conteudo, raciocinio) = pedidos.last().unwrap();
+        let conteudo: Value = serde_json::from_str(conteudo).unwrap();
+        let feitos = serde_json::from_value(conteudo["feitos"].clone()).unwrap();
+        (feitos, *raciocinio != Raciocinio::Desligado)
     }
 }
 
@@ -250,25 +267,13 @@ pub fn tela(janela: &str, nomes: &[&str], texto: &str) -> Tela {
         }
     });
     Tela {
-        identidade: None,
+        incompleta: false,
+        identidade: Some("com.apple.mail".into()),
         app: "Mail".into(),
         janela: janela.into(),
         elementos: elementos.collect(),
         texto: texto.into(),
     }
-}
-
-/// Um passo que clica em `alvo` e espera ler `efeito`.
-pub fn clicar(alvo: &str, efeito: &str) -> String {
-    passo(
-        alvo,
-        &format!(r#"{{"clicar": "{alvo}"}}"#),
-        &format!(r#"{{"aparece": "{efeito}"}}"#),
-    )
-}
-
-pub fn passo(intencao: &str, acao: &str, efeito: &str) -> String {
-    format!(r#"{{"intencao": "{intencao}", "acao": {acao}, "efeito": {efeito}}}"#)
 }
 
 /// O modelo devolve o plano em pedaços, com cada linha inteira.
@@ -277,16 +282,4 @@ pub fn plano(linhas: &[String]) -> Result<Linhas, Falha> {
         .iter()
         .map(|linha| Ok(format!("{linha}\n")))
         .collect())
-}
-
-pub fn sem_escolha(_: &Pergunta) -> Result<Escolha, Falha> {
-    panic!("não devia perguntar")
-}
-
-pub fn opcao(opcao: Option<usize>, confianca: f64) -> Result<Escolha, Falha> {
-    Ok(Escolha { opcao, confianca })
-}
-
-pub fn livre(_: &Proposta) -> Result<Risco, SemAvaliacao> {
-    Ok(Risco::Livre)
 }

@@ -1,15 +1,15 @@
 //! O que cada chamada ao modelo gastou.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use modelo::{Desfecho, Medidor, Papel, Uso};
+use modelo::{Desfecho, Falha, Medidor, Uso};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
 pub enum PapelDaChamada {
-    Plano,
-    /// A escolha rápida de onde clicar.
-    Escolha,
+    /// A próxima ação, a cada tela.
+    Decisao,
     /// A conferência do fim.
     Conferencia,
 }
@@ -44,17 +44,19 @@ pub struct UsoDaChamada {
 
 /// As chamadas de uma tarefa, na ordem em que acabaram.
 #[derive(Clone, Default)]
-pub(crate) struct Usos(Arc<Mutex<Vec<UsoDaChamada>>>);
+pub(crate) struct Usos(Arc<Mutex<Vec<UsoDaChamada>>>, Arc<AtomicBool>);
 
 impl Usos {
-    /// A conferência do fim usa o papel de escolha da caixa `modelo`, e aqui ele se separa.
     pub fn medidor(&self, conferencia: bool) -> Medidor {
         let usos = self.clone();
         Arc::new(move |uso: Uso| {
-            let papel = match uso.papel {
-                _ if conferencia => PapelDaChamada::Conferencia,
-                Papel::Plano => PapelDaChamada::Plano,
-                Papel::Escolha => PapelDaChamada::Escolha,
+            if !matches!(uso.desfecho, Desfecho::Falhou(Falha::SemConexao)) {
+                usos.1.store(true, Ordering::SeqCst);
+            }
+            let papel = if conferencia {
+                PapelDaChamada::Conferencia
+            } else {
+                PapelDaChamada::Decisao
             };
             let desfecho = match uso.desfecho {
                 Desfecho::Concluida => DesfechoDaChamada::Concluida,
@@ -76,6 +78,11 @@ impl Usos {
                 custo: uso.custo,
             });
         })
+    }
+
+    /// Se algum pedido pode ter saído deste computador. Só não saiu o que não abriu a conexão.
+    pub fn enviou(&self) -> bool {
+        self.1.load(Ordering::SeqCst)
     }
 
     pub fn todos(&self) -> Vec<UsoDaChamada> {

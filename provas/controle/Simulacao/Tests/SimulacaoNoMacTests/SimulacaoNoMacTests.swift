@@ -41,6 +41,13 @@ final class Programa: @unchecked Sendable {
         return poll(&espera, 1, 1_000) == 0
     }
 
+    /// Com ele suspenso, como num Mac lento. O que chega nesse tempo ele só recebe depois.
+    func parada<T>(_ fazer: () -> T) -> T {
+        kill(processo.processIdentifier, SIGSTOP)
+        defer { kill(processo.processIdentifier, SIGCONT) }
+        return fazer()
+    }
+
     /// Sem o `waitUntilExit`, que já travou a suíte da leitura depois de um `await`.
     func fechar() {
         processo.terminate()
@@ -102,38 +109,87 @@ final class JanelaAberta {
 struct SimulacaoNoMacTests {
     private let pasta = FileManager.default.temporaryDirectory.appendingPathComponent("pasta-\(UUID().uuidString)")
 
-    /// No app da frente, como a pessoa, ou direto em um programa.
-    private func apertar(_ tecla: CGKeyCode, em programa: Programa? = nil) {
-        for desce in [true, false] {
-            let evento = CGEvent(keyboardEventSource: nil, virtualKey: tecla, keyDown: desce)
-            if let programa { evento?.postToPid(programa.processo.processIdentifier) } else { evento?.post(tap: .cghidEventTap) }
+    /// No app da frente, como a pessoa, ou direto em um programa. Fica fora da thread da tela, que
+    /// outras suítes usam: esperar a vez nela pode levar mais que os 0,6 s dos dois Esc.
+    /// Devolve o tempo entre a primeira tecla e a última.
+    @discardableResult
+    nonisolated private func apertar(_ teclas: [CGKeyCode], aCada espera: useconds_t = 50_000, em programa: Programa? = nil) -> Duration {
+        ContinuousClock().measure {
+            for (vez, tecla) in teclas.enumerated() {
+                if vez > 0 { usleep(espera) }
+                for desce in [true, false] {
+                    let evento = CGEvent(keyboardEventSource: nil, virtualKey: tecla, keyDown: desce)
+                    if let programa {
+                        evento?.postToPid(programa.processo.processIdentifier)
+                    } else {
+                        evento?.post(tap: .cghidEventTap)
+                    }
+                }
+            }
         }
     }
 
+    /// Repete enquanto o Mac não consegue apertar os dois a tempo: só um par rápido prova a parada.
+    nonisolated private func parRapido(_ par: () -> Duration) -> Duration {
+        var levou = par()
+        for _ in 0..<5 where levou > .seconds(0.6) { levou = par() }
+        return levou
+    }
+
     @Test("Dois Esc em outro app param a simulação, e um Esc com outra tecla no meio não")
-    func esc() async throws {
+    nonisolated func esc() throws {
         let escuta = try Programa(produto("EscutaDeTeste", em: "../../"))
         defer { escuta.fechar() }
         #expect(escuta.linha() == "pronta")
-        for (teclas, para) in [([53, 124, 53, 124], false), ([53, 53], true)] as [([CGKeyCode], Bool)] {
-            for tecla in teclas {
-                apertar(tecla)
-                try await Task.sleep(for: .milliseconds(50))
-            }
-            #expect(escuta.calado() != para, "\(teclas)")
-        }
+        let comOutra = parRapido { apertar([53, 124, 53, 124]) }
+        #expect(comOutra <= .seconds(0.6) && escuta.calado(), "\(comOutra) da primeira tecla à última")
+        let levou = parRapido { apertar([53, 53]) }
+        // A parada vem em até um segundo.
+        #expect(!escuta.calado(), "\(levou) entre os dois Esc")
         #expect(escuta.linha() == "parou" && escuta.calado())
     }
 
     @Test("Dois Esc na janela do próprio app também param")
-    func escNoProprioApp() async throws {
+    nonisolated func escNoProprioApp() throws {
         let escuta = try Programa(produto("EscutaDeTeste", em: "../../"))
         defer { escuta.fechar() }
         #expect(escuta.linha() == "pronta")
-        for _ in 0..<2 {
-            apertar(53, em: escuta)
-            try await Task.sleep(for: .milliseconds(50))
+        let levou = parRapido { apertar([53, 53], em: escuta) }
+        #expect(!escuta.calado(), "\(levou) entre os dois Esc")
+        #expect(escuta.linha() == "parou")
+    }
+
+    @Test("Dois Esc rápidos param, mesmo que a escuta receba o segundo um segundo depois")
+    nonisolated func escAtrasado() throws {
+        let escuta = try Programa(produto("EscutaDeTeste", em: "../../"))
+        defer { escuta.fechar() }
+        #expect(escuta.linha() == "pronta")
+        let levou = parRapido {
+            // Desfaz o par com o último Esc da vez anterior.
+            apertar([124])
+            let inicio = ContinuousClock.now
+            apertar([53])
+            usleep(100_000)
+            return escuta.parada {
+                apertar([53])
+                let fim = ContinuousClock.now
+                usleep(1_000_000)
+                return fim - inicio
+            }
         }
+        #expect(escuta.linha() == "parou", "\(levou) entre os dois Esc")
+    }
+
+    @Test("Dois Esc com 0,8 s entre eles não param, mesmo que a escuta receba os dois juntos")
+    nonisolated func escLento() throws {
+        let escuta = try Programa(produto("EscutaDeTeste", em: "../../"))
+        defer { escuta.fechar() }
+        #expect(escuta.linha() == "pronta")
+        let levou = escuta.parada { apertar([53, 53], aCada: 800_000) }
+        #expect(escuta.calado(), "\(levou) entre os dois Esc")
+        // Ela estava recebendo as teclas: dois rápidos param.
+        let rapido = parRapido { apertar([124, 53, 53]) }
+        #expect(!escuta.calado(), "\(rapido) da primeira tecla à última")
         #expect(escuta.linha() == "parou")
     }
 
@@ -187,9 +243,9 @@ struct SimulacaoNoMacTests {
     func quemAbre() async throws {
         let leitor = try LeitorDaJanela(pasta: pasta, bloqueio: Bloqueio())
         let safari = await leitor.quemAbre("Safari")
-        #expect(safari?.identidade == "com.apple.Safari")
+        #expect(safari?.app.identidade == "com.apple.Safari" && safari?.nomes.isEmpty == false)
         let navegador = await leitor.quemAbre("https://example.com")
-        #expect(navegador?.identidade != nil && navegador?.nome.contains("example") == false, "\(String(describing: navegador))")
+        #expect(navegador?.app.identidade != nil && navegador?.app.nome.contains("example") == false, "\(String(describing: navegador))")
         #expect(await leitor.quemAbre("Programa que não existe") == nil)
         #expect(NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.Safari").isEmpty)
     }
@@ -221,12 +277,17 @@ struct SimulacaoNoMacTests {
         let janela = try JanelaAberta(electron: true)
         defer { janela.fechar() }
         let modelo = "claude-haiku-5-5"
-        let passo = #"{"intencao": "seguir", "acao": {"clicar": "Continuar"}, "efeito": {"some": "Continuar"}}"#
-        let provedor = try ProvedorDeProva(preparo: .responder, plano: [passo])
+        // O modelo de mentira escolhe pelo número do item, que depende do que o macOS mostra.
+        let antes = try LeitorDaJanela(pasta: pasta, bloqueio: Bloqueio())
+        let itens = try await antes.janela(de: janela.app).itens.filter { $0.tipo != .texto }
+        let numero = try #require(itens.firstIndex { $0.nome == "Continuar" }) + 1
+        #expect(await antes.soltar())
+        #expect(janela.programa.linha() == "ligado" && janela.programa.linha() == "desligado")
+        let decisao = #"{"intencao": "seguir", "acao": {"clicar": \#(numero)}}"#
+        let provedor = try ProvedorDeProva(preparo: .responder, decisoes: [decisao])
         let cerebro = try provedor.cerebro(
             configuracao: ConfiguracaoDoCerebro(
-                modeloDoPlano: modelo, modeloDaEscolha: modelo, limites: [modelo: 0.9], modeloDaConferencia: modelo,
-                limiteDaConferencia: nil))
+                modeloDaDecisao: modelo, modeloDaConferencia: modelo, limiteDaConferencia: nil))
         let sessao = try Sessao(cerebro, bloqueio: Bloqueio(), pasta: pasta)
         sessao.simulador.comecar("cuida desta janela", em: janela.app)
         #expect(sessao.simulador.estado == .avisoDeEnvio(janela.app))
@@ -234,14 +295,14 @@ struct SimulacaoNoMacTests {
         while [.pensando, .esperandoOApp].contains(sessao.simulador.estado) {
             try await Task.sleep(for: .milliseconds(20))
         }
-        let mostrado: PassoMostrado
+        let mostrado: ProximoPasso
         switch sessao.simulador.estado {
         case .passo(let passo), .confirmar(let passo): mostrado = passo
         default:
             Issue.record("\(sessao.simulador.estado)")
             return
         }
-        #expect(mostrado.achado?.nome == "Continuar" && mostrado.achado?.posicao != nil)
+        #expect(mostrado.alvo?.nome == "Continuar" && mostrado.alvo?.posicao != nil)
         #expect(sessao.simulador.aviso?.contains("não li o texto") == true)
         #expect(janela.programa.linha() == "ligado")
         // Parar já desfaz o ajuste, e o comando seguinte o liga de novo.
@@ -293,12 +354,11 @@ struct SimulacaoNoMacTests {
 
     @Test("Soltar a sessão sem encerrar também para")
     func semEncerrar() async throws {
-        let provedor = try ProvedorDeProva(preparo: .responder, plano: [])
+        let provedor = try ProvedorDeProva(preparo: .responder, decisoes: [])
         let modelo = "claude-haiku-5-5"
         let cerebro = try provedor.cerebro(
             configuracao: ConfiguracaoDoCerebro(
-                modeloDoPlano: modelo, modeloDaEscolha: modelo, limites: [modelo: 0.9], modeloDaConferencia: modelo,
-                limiteDaConferencia: nil))
+                modeloDaDecisao: modelo, modeloDaConferencia: modelo, limiteDaConferencia: nil))
         var sessao: Sessao? = try Sessao(cerebro, bloqueio: Bloqueio(), pasta: pasta)
         let simulador = try #require(sessao?.simulador)
         simulador.comecar("cuida desta janela", em: AppDoMac(nome: "Inventado", identidade: "com.exemplo.inventado"))

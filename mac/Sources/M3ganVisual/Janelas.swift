@@ -23,6 +23,8 @@
         private var pintor: Pintor?
         /// Por que o rosto não aparece no modo de teste, quando não aparece. O app segue sem ele.
         private(set) var erroDoRosto: ErroDoRosto?
+        /// Escreve uma linha na saída de erro. Vem de fora para o teste ler o que saiu.
+        private let escreve: @MainActor (String) -> Void
         private(set) var paineis: [JanelaTransparente] = []
         private(set) var relogio: Timer?
         private var aviso: NSObjectProtocol?
@@ -32,6 +34,32 @@
         public internal(set) var controles: [CGRect] = [] {
             didSet { acompanha() }
         }
+
+        /// O que as janelas mostram enquanto ela trabalha: a moldura no monitor da ação e a
+        /// marca no alvo do passo.
+        public struct Trabalho: Equatable, Sendable {
+            /// O monitor da ação, na ordem de `areas`.
+            public var monitor: Int
+            /// O alvo do passo atual, com a origem no canto de cima do monitor principal, como
+            /// em `areas`. `nil` entre um passo e outro.
+            public var alvo: CGRect?
+            /// O verbo do passo. `nil` na ação que ainda não tem verbo aprovado.
+            public var verbo: Verbo?
+
+            public init(monitor: Int, alvo: CGRect? = nil, verbo: Verbo? = nil) {
+                self.monitor = monitor
+                self.alvo = alvo
+                self.verbo = verbo
+            }
+        }
+
+        /// `nil` fora do trabalho. A troca vale na mesma chamada, sem animação: quem para a
+        /// tarefa põe `nil` aqui, e a moldura e a marca saem na hora. Esconder as janelas não
+        /// mexe neste valor.
+        public var trabalho: Trabalho? {
+            didSet { marca() }
+        }
+        private var vistaDoTrabalho: VistaDoTrabalho?
 
         /// O modo de teste liga com `--teste` na linha de comando do app.
         public convenience init(argumentos: [String] = ProcessInfo.processInfo.arguments) {
@@ -47,10 +75,14 @@
             rosto: @escaping @MainActor () throws(ErroDoRosto) -> Pintor = {
                 () throws(ErroDoRosto) in try Pintor()
             },
+            escreve: @escaping @MainActor (String) -> Void = { linha in
+                FileHandle.standardError.write(Data((linha + "\n").utf8))
+            },
             monitores: @escaping @MainActor () -> [Monitor]
         ) {
             self.teste = teste
             fabrica = rosto
+            self.escreve = escreve
             self.monitores = monitores
         }
 
@@ -89,7 +121,10 @@
             let monitores = monitores()
             // O shader é compilado uma vez só, na primeira vez em que o rosto vai aparecer.
             if teste, pintor == nil, erroDoRosto == nil {
-                do throws(ErroDoRosto) { pintor = try fabrica() } catch { erroDoRosto = error }
+                do throws(ErroDoRosto) { pintor = try fabrica() } catch {
+                    erroDoRosto = error
+                    escreve(Self.linha(error))
+                }
             }
             paineis = monitores.enumerated().map { indice, monitor in
                 let janela = JanelaTransparente(quadro: monitor.tela)
@@ -107,6 +142,7 @@
                 janela.orderFrontRegardless()
                 return janela
             }
+            marca()
             guard teste else { return }
             controles = monitores.map {
                 let botao = Self.botaoDeTeste(em: $0.tela)
@@ -116,12 +152,47 @@
             }
         }
 
+        /// O erro do rosto numa linha só, para quem abriu o app com `--teste` e não viu o rosto.
+        /// O texto do Metal vem com uma linha por erro.
+        static func linha(_ erro: ErroDoRosto) -> String {
+            switch erro {
+            case .semMetal:
+                "O rosto não aparece: a máquina não tem placa de vídeo que o Metal use."
+            case .shader(let texto):
+                "O rosto não aparece: o shader não compilou. "
+                    + texto.split(whereSeparator: \.isNewline)
+                    .map { $0.trimmingCharacters(in: .whitespaces) }.joined(separator: " ")
+            }
+        }
+
         /// Os controles das janelas fechadas deixam de valer, para nenhum clique ficar preso
         /// num lugar onde já não há controle.
         private func fecha() {
             paineis.forEach { $0.orderOut(nil) }
             paineis = []
             controles = []
+            marca()
+        }
+
+        /// Tira a moldura e a marca de onde estavam. Durante o trabalho, desenha as duas de novo
+        /// na janela do monitor da ação, por cima do que ela já mostra.
+        private func marca() {
+            vistaDoTrabalho?.removeFromSuperview()
+            vistaDoTrabalho = nil
+            let areas = areas
+            guard let trabalho, paineis.indices.contains(trabalho.monitor),
+                areas.indices.contains(trabalho.monitor),
+                let conteudo = paineis[trabalho.monitor].contentView
+            else { return }
+            // A vista mede a partir do canto de cima da janela, e as áreas e o alvo, a partir do
+            // canto de cima do monitor principal.
+            let janela = paineis[trabalho.monitor].frame
+            let (x, y) = (-janela.minX, janela.maxY - principal)
+            let vista = VistaDoTrabalho(
+                frame: conteudo.bounds, area: areas[trabalho.monitor].area.offsetBy(dx: x, dy: y),
+                alvo: trabalho.alvo?.offsetBy(dx: x, dy: y), verbo: trabalho.verbo)
+            conteudo.addSubview(vista)
+            vistaDoTrabalho = vista
         }
 
         /// Liga o mouse das janelas só com o ponteiro em cima de um controle.
@@ -163,7 +234,8 @@
 
         /// O que cada janela mostra no modo de teste, só para conferir o clique: um retângulo
         /// amarelo com um botão sem texto e sem ação, que fica marcado quando recebe o clique.
-        /// A etiqueta e a moldura vêm nas issues seguintes.
+        /// A etiqueta vem numa issue seguinte. A moldura e a marca não fazem parte do modo de
+        /// teste: aparecem com `trabalho`.
         private static func conteudoDeTeste(em tamanho: CGSize) -> NSView {
             let inteiro = CGRect(origin: .zero, size: tamanho)
             let fundo = NSView(frame: inteiro)

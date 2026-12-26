@@ -1,7 +1,8 @@
 //! Um provedor de mentira, para o Swift provar o cancelamento e os erros sem usar a rede.
 
-use std::sync::Arc;
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use modelo::{
     Escolha, Falha, Ficha, Fluxo, Futuro, Medicao, Pedido, Pergunta, Preco, Provedor, Tarifa,
@@ -11,8 +12,8 @@ use tokio::sync::Notify;
 use crate::cerebro::{Cerebro, ConfiguracaoDoCerebro, ErroCerebro};
 
 /// O que o provedor faz quando o cérebro prepara a conexão ou pede uma escolha. Ao responder,
-/// escolhe sempre a primeira opção. `Prender` vale também para o plano, que para depois das
-/// linhas dadas.
+/// escolhe sempre a primeira opção. `Prender` vale também para a decisão, que para depois da
+/// linha dada.
 #[derive(Clone, Copy, uniffi::Enum)]
 pub enum Preparo {
     Responder,
@@ -27,20 +28,20 @@ pub enum Preparo {
 #[derive(uniffi::Object)]
 pub struct ProvedorDeProva {
     preparo: Preparo,
-    /// As linhas de todo plano.
-    plano: Vec<String>,
+    /// Uma por pedido, em ordem.
+    decisoes: Mutex<VecDeque<String>>,
     abertos: Arc<AtomicU32>,
     liberado: Notify,
 }
 
 #[uniffi::export]
 impl ProvedorDeProva {
-    #[uniffi::constructor(default(plano = []))]
-    pub fn new(preparo: Preparo, plano: Vec<String>) -> Result<Arc<Self>, ErroCerebro> {
+    #[uniffi::constructor(default(decisoes = []))]
+    pub fn new(preparo: Preparo, decisoes: Vec<String>) -> Result<Arc<Self>, ErroCerebro> {
         let abertos = Arc::default();
         Ok(Arc::new(Self {
             preparo,
-            plano,
+            decisoes: Mutex::new(decisoes.into()),
             abertos,
             liberado: Notify::new(),
         }))
@@ -87,6 +88,11 @@ impl ProvedorDeProva {
         }
     }
 
+    fn proxima(&self) -> Option<String> {
+        let mut decisoes = self.decisoes.lock().unwrap_or_else(PoisonError::into_inner);
+        decisoes.pop_front()
+    }
+
     fn abrir(&self) -> Aberto {
         self.abertos.fetch_add(1, Ordering::SeqCst);
         Aberto(self.abertos.clone())
@@ -94,7 +100,7 @@ impl ProvedorDeProva {
 }
 
 struct Linhas {
-    linhas: std::vec::IntoIter<String>,
+    linha: Option<String>,
     preso: bool,
     _aberto: Aberto,
 }
@@ -102,7 +108,7 @@ struct Linhas {
 impl Fluxo for Linhas {
     fn proximo<'a>(&'a mut self, _: &'a mut Medicao) -> Futuro<'a, Option<String>> {
         Box::pin(async {
-            let linha = self.linhas.next();
+            let linha = self.linha.take();
             if linha.is_none() && self.preso {
                 std::future::pending::<()>().await;
             }
@@ -139,7 +145,7 @@ impl Provedor for ProvedorDeProva {
     fn planejar<'a>(&'a self, _: &'a str, _: &'a Pedido) -> Futuro<'a, Box<dyn Fluxo>> {
         Box::pin(async {
             Ok(Box::new(Linhas {
-                linhas: self.plano.clone().into_iter(),
+                linha: self.proxima(),
                 preso: matches!(self.preparo, Preparo::Prender),
                 _aberto: self.abrir(),
             }) as Box<dyn Fluxo>)

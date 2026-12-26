@@ -18,6 +18,18 @@
         static let fundoDaBoca = Recorte(x: 344, y: 516, largura: 9, altura: 15)
     }
 
+    /// Guarda o que o aviso de término recebeu. A placa avisa de uma thread dela.
+    final class Avisos: @unchecked Sendable {
+        private let trava = NSLock()
+        private var lista: [(comando: ObjectIdentifier, certo: Bool)] = []
+
+        var recebidos: [(comando: ObjectIdentifier, certo: Bool)] { trava.withLock { lista } }
+
+        func anota(_ comando: ObjectIdentifier, _ certo: Bool) {
+            trava.withLock { lista.append((comando: comando, certo: certo)) }
+        }
+    }
+
     /// O desenho lido de volta. A leitura fica só no teste: o `Pintor` não lê pixel.
     @MainActor
     struct Foto {
@@ -303,6 +315,76 @@
             #expect(Self.erro(com: texto) == .shader("O texto não tem as funções cantos e rosto."))
         }
 
+        @Test(
+            "A medição não vale se a placa não termina um quadro com sucesso, o de preparo inclusive",
+            arguments: [1, 2, 301])
+        func medicaoComErro(_ ruim: Int) throws {
+            let pintor = try Pintor()
+            var conferidos = 0
+            let estatistica = pintor.mede(lado: 64) { _ in
+                conferidos += 1
+                return conferidos != ruim
+            }
+            #expect(estatistica == nil)
+            // A medição para no quadro que falhou. O primeiro é o de preparo.
+            #expect(conferidos == ruim)
+            #expect(pintor.desenhos == ruim)
+        }
+
+        @Test("Com todos os quadros terminados, a medição confere os 301 e traz o preparo à parte")
+        func medicaoConferida() throws {
+            let pintor = try Pintor()
+            var conferidos = 0
+            let medida = pintor.mede(lado: 64) { comandos in
+                conferidos += 1
+                return Pintor.terminou(comandos.status)
+            }
+            let estatistica = try #require(medida)
+            #expect(conferidos == 301)
+            #expect(estatistica.quadros == 300 && estatistica.preparo > 0)
+        }
+
+        @Test("Dos estados de um comando, só o de terminado sem erro conta como terminado")
+        func terminou() {
+            // O estado de erro é o que a placa dá ao comando que ela não conseguiu terminar.
+            let estados: [MTLCommandBufferStatus] = [
+                .notEnqueued, .enqueued, .committed, .scheduled, .completed, .error,
+            ]
+            let terminados = estados.filter { Pintor.terminou($0) }
+            #expect(terminados == [MTLCommandBufferStatus.completed])
+        }
+
+        @Test("O comando que a placa terminou conta como terminado, e o que nunca foi enviado, não")
+        func terminouDeVerdade() throws {
+            let pintor = try Pintor()
+            let textura = try Self.textura(pintor)
+            let feito = try #require(pintor.desenha(Self.numeros(8, 8), em: textura))
+            feito.waitUntilCompleted()
+            #expect(Pintor.terminou(feito.status))
+            // Um comando que nunca foi enviado não chega à placa.
+            let parado = try #require(pintor.aparelho.makeCommandQueue()?.makeCommandBuffer())
+            #expect(!Pintor.terminou(parado.status))
+        }
+
+        @Test("O aviso de término pedido no desenho chega com o comando, quando a placa termina")
+        func avisoDeTermino() throws {
+            let pintor = try Pintor()
+            let textura = try Self.textura(pintor)
+            let avisos = Avisos()
+            let chegou = DispatchSemaphore(value: 0)
+            let enviado = pintor.desenha(Self.numeros(8, 8), em: textura) { terminado in
+                avisos.anota(ObjectIdentifier(terminado), Pintor.terminou(terminado.status))
+                chegou.signal()
+            }
+            let comandos = try #require(enviado)
+            // A placa avisa de uma thread dela, então esperar aqui não trava o aviso.
+            #expect(chegou.wait(timeout: .now() + 20) == .success)
+            let recebidos = avisos.recebidos
+            #expect(recebidos.count == 1)
+            #expect(recebidos.first?.comando == ObjectIdentifier(comandos))
+            #expect(recebidos.first?.certo == true)
+        }
+
         @Test("O medidor desenha 300 quadros e só devolve os tempos")
         func medicao() throws {
             let pintor = try Pintor()
@@ -315,6 +397,7 @@
                 #expect(estatistica.quadros == 300)
                 #expect(estatistica.mediana > 0)
                 #expect(estatistica.pior >= estatistica.mediana)
+                #expect(estatistica.preparo > 0)
                 // Um desenho antes, que prepara a placa e fica fora da conta, e os 300 medidos.
                 #expect(pintor.desenhos == 301 * (vez + 1))
                 print(

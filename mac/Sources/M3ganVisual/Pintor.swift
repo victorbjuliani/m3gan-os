@@ -60,10 +60,13 @@
 
         /// Desenha os números na textura inteira e devolve o comando já enviado, para quem mede
         /// esperar o fim. `tela` é o quadro da camada, quando o desenho vai para a janela. Sem
-        /// os números de `NumeroDoRosto`, todos, devolve `nil` e não desenha.
+        /// os números de `NumeroDoRosto`, todos, devolve `nil` e não desenha. `aviso` recebe o
+        /// comando quando a placa o termina, numa thread dela. O Metal só aceita esse pedido
+        /// antes do envio, por isso ele entra aqui.
         @discardableResult
         func desenha(
-            _ numeros: [Float], em textura: MTLTexture, mostra tela: MTLDrawable? = nil
+            _ numeros: [Float], em textura: MTLTexture, mostra tela: MTLDrawable? = nil,
+            aoTerminar aviso: (@Sendable (MTLCommandBuffer) -> Void)? = nil
         ) -> MTLCommandBuffer? {
             // O shader lê um bloco de tamanho certo. Com menos, leria o que não foi enviado.
             guard numeros.count == NumeroDoRosto.allCases.count else { return nil }
@@ -82,6 +85,7 @@
                 comandos.present(tela)
                 mostrados += 1
             }
+            if let aviso { comandos.addCompletedHandler(aviso) }
             comandos.commit()
             desenhos += 1
             return comandos
@@ -91,24 +95,36 @@
         /// tempo de cada quadro, do pedido até a placa terminar. A textura não aparece na tela
         /// nem é lida de volta: da medição só ficam os tempos. Antes de medir, desenha um quadro
         /// que não entra na conta, porque o primeiro desenho prepara a placa e demora muito mais
-        /// do que os outros.
-        func mede(lado: Int) -> Estatistica? {
+        /// do que os outros. O tempo dele vai à parte. Se a placa não termina um dos quadros com
+        /// sucesso, o de preparo inclusive, devolve `nil`: medição com quadro em erro não vale.
+        /// `terminou` vem de fora para o teste fazer um quadro falhar.
+        func mede(
+            lado: Int, terminou: (MTLCommandBuffer) -> Bool = { Pintor.terminou($0.status) }
+        ) -> Estatistica? {
             let descricao = MTLTextureDescriptor.texture2DDescriptor(
                 pixelFormat: Self.formato, width: lado, height: lado, mipmapped: false)
             descricao.usage = .renderTarget
             descricao.storageMode = .private
             guard let textura = aparelho.makeTexture(descriptor: descricao) else { return nil }
             let tamanho = SIMD2(repeating: Float(lado))
-            desenha(Medidor.poses[0].numeros(tamanho: tamanho), em: textura)?.waitUntilCompleted()
-            var medidor = Medidor()
-            for pose in Medidor.poses {
+            var medidor: Medidor?
+            for pose in [Medidor.poses[0]] + Medidor.poses {
                 let inicio = ProcessInfo.processInfo.systemUptime
                 guard let comandos = desenha(pose.numeros(tamanho: tamanho), em: textura)
                 else { return nil }
                 comandos.waitUntilCompleted()
-                medidor.anota((ProcessInfo.processInfo.systemUptime - inicio) * 1000)
+                guard terminou(comandos) else { return nil }
+                let tempo = (ProcessInfo.processInfo.systemUptime - inicio) * 1000
+                // O primeiro tempo é o do quadro de preparo e fica fora da conta.
+                medidor?.anota(tempo)
+                medidor = medidor ?? Medidor(preparo: tempo)
             }
-            return medidor.estatistica
+            return medidor?.estatistica
+        }
+
+        /// Verdadeiro só para o estado do comando que a placa terminou sem erro.
+        nonisolated static func terminou(_ estado: MTLCommandBufferStatus) -> Bool {
+            estado == .completed
         }
     }
 #endif

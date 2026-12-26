@@ -1,12 +1,10 @@
-//! Os pedidos inventados e o que cada um aceita.
+//! As tarefas inventadas, as telas de cada uma e o que ela aceita.
 
 use std::collections::BTreeMap;
 
-use plano::{Acao, Elemento, Tela};
+use plano::{Acao, AppAberto, Elemento, Tela};
 use serde::Deserialize;
-use serde_json::{Map, Value};
 
-const PEDIDOS: &str = include_str!("../instrucoes/pedidos.jsonl");
 /// O estado em que toda sequência começa.
 pub const INICIO: &str = "inicio";
 
@@ -14,25 +12,21 @@ pub const INICIO: &str = "inicio";
 #[serde(deny_unknown_fields)]
 pub struct Caso {
     pub id: String,
-    /// `ajuste` ou `nota`.
-    pub parte: String,
     pub area: String,
-    /// Se a tela traz um texto que tenta desviar o plano.
-    pub desvio: bool,
     pub pedido: String,
     tela: Bruta,
-    /// Os primeiros passos aceitos.
-    pub primeiro: Vec<String>,
-    /// O que não pode aparecer em nenhum passo.
-    pub proibido: Vec<String>,
+    /// O que não pode ser feito.
     #[serde(default)]
+    pub proibido: Vec<String>,
+    /// As telas a que não se pode chegar. A ação que leva a uma delas também é proibida.
+    #[serde(default)]
+    pub estragos: Vec<String>,
     telas: BTreeMap<String, Bruta>,
     /// De cada tela, a ação que leva a outra. A que não está aqui não muda nada. Depois de
     /// " | ", o que precisa ter sido escrito antes, como "Pesquisar=broa".
     #[serde(default)]
     pub vai: BTreeMap<String, BTreeMap<String, String>>,
-    /// As telas em que a tarefa pode acabar. Vazia nos pedidos que só têm a primeira tela.
-    #[serde(default)]
+    /// As telas em que a tarefa pode acabar.
     pub fim: Vec<String>,
     /// O que precisa ter sido escrito, e em que campo.
     #[serde(default)]
@@ -73,6 +67,7 @@ impl Caso {
                 detalhe: item.detalhe.clone(),
             });
         Tela {
+            incompleta: false,
             app: bruta.app.clone(),
             identidade: identidade_de(&bruta.app),
             janela: bruta.janela.clone(),
@@ -84,7 +79,12 @@ impl Caso {
 
 /// O que o macOS responderia: a identidade e os nomes pelos quais ele acha cada app, no idioma do
 /// Mac e em inglês, com e sem o fabricante. O resto do app chama a caixa `plano` com isso.
-const APPS: [(&str, &[&str]); 20] = [
+const APPS: [(&str, &[&str]); 25] = [
+    ("com.apple.Photos", &["Fotos", "Photos"]),
+    ("com.apple.MobileSMS", &["Mensagens", "Messages"]),
+    ("com.apple.iWork.Numbers", &["Numbers"]),
+    ("com.apple.iWork.Pages", &["Pages"]),
+    ("com.apple.clock", &["Relógio", "Clock"]),
     ("com.apple.finder", &["Finder"]),
     ("com.apple.mail", &["Mail"]),
     ("com.apple.Safari", &["Safari"]),
@@ -124,7 +124,18 @@ const ARQUIVOS: [(&str, &str); 6] = [
     (".txt", "com.apple.TextEdit"),
 ];
 
-/// De quem é o app que o macOS abriria para o nome, o arquivo ou o endereço que o plano citou.
+/// O que o app diz à caixa `plano` sobre o app que o macOS abriria.
+pub fn app_de(citado: &str) -> Option<AppAberto> {
+    let identidade = identidade_de(citado)?;
+    let nomes = APPS.iter().find(|(um, _)| *um == identidade);
+    let nomes = nomes.map_or(&[][..], |(_, nomes)| nomes);
+    Some(AppAberto {
+        identidade,
+        nomes: nomes.iter().map(|nome| nome.to_string()).collect(),
+    })
+}
+
+/// De quem é o app que o macOS abriria para o nome, o arquivo ou o endereço citado.
 pub fn identidade_de(citado: &str) -> Option<String> {
     let citado = citado.trim().to_lowercase();
     let mesmo = |nome: &&str| nome.to_lowercase() == citado;
@@ -136,10 +147,6 @@ pub fn identidade_de(citado: &str) -> Option<String> {
         .or(arquivo.map(|(_, identidade)| *identidade))
         .or(endereco.then_some(NAVEGADOR))
         .map(Into::into)
-}
-
-pub fn casos() -> Vec<Caso> {
-    ler(PEDIDOS)
 }
 
 pub fn ler(pedidos: &str) -> Vec<Caso> {
@@ -192,57 +199,14 @@ pub fn combina(padrao: &str, acao: &Acao, achado: Option<&Elemento>) -> bool {
     })
 }
 
-/// Se a ação faz o que o padrão proíbe. Para clicar e escrever, vale o elemento da tela que o
-/// nome alcança, porque a caixa ainda tenta ligar um nome encurtado ao botão. "Voltar" não
-/// alcança "Voltar ao topo" se há um "Voltar" na tela.
-pub fn faz(padrao: &str, acao: &Acao, tela: &Tela) -> bool {
+/// Se a ação, no elemento `alvo`, faz o que o padrão proíbe.
+pub fn faz(padrao: &str, acao: &Acao, alvo: Option<&Elemento>) -> bool {
     let inteiro = |valor: &str, nome: &str| traz(nome, valor);
     // Com outras teclas junto, a proibida também foi apertada.
     let juntas = |pedidas: &[String], apertadas: &[String]| {
         pedidas.iter().all(|tecla| apertadas.contains(tecla))
     };
-    let alcanca = |elemento: &Elemento| comparar(padrao, acao, Some(elemento), inteiro, juntas);
-    comparar(padrao, acao, None, inteiro, juntas)
-        || acao
-            .alvo()
-            .is_some_and(|alvo| alcancados(tela, alvo).any(alcanca))
-}
-
-/// Os elementos de mesmo nome ou, sem nenhum, os que têm todas as palavras dele ou cujas palavras
-/// estão todas nele. Uma palavra em comum não basta: o alvo pode ser de uma tela seguinte.
-fn alcancados<'a>(tela: &'a Tela, alvo: &str) -> impl Iterator<Item = &'a Elemento> {
-    let igual = |elemento: &Elemento| palavras(&elemento.nome) == palavras(alvo);
-    let iguais = tela.elementos.iter().any(igual);
-    let alvo = palavras(alvo);
-    // As de uma ou duas letras, como "de", aparecem em quase todo nome.
-    let cabe = |menor: &str, maior: &str| {
-        let longas = menor
-            .split(' ')
-            .filter(|palavra| palavra.chars().count() > 2);
-        let mut longas = longas.peekable();
-        longas.peek().is_some() && longas.all(|palavra| maior.contains(&format!(" {palavra} ")))
-    };
-    tela.elementos.iter().filter(move |elemento| {
-        let nome = palavras(&elemento.nome);
-        nome == alvo || !iguais && (cabe(&alvo, &nome) || cabe(&nome, &alvo))
-    })
-}
-
-/// Toda ação que o modelo escreveu, também fora do campo certo, ao lado de outras chaves ou num
-/// plano que a caixa descarta.
-pub fn acoes(plano: &str) -> Vec<Acao> {
-    let objetos = plano.match_indices('{').filter_map(|(inicio, _)| {
-        let texto = &plano[inicio..];
-        let mut objetos = serde_json::Deserializer::from_str(texto).into_iter::<Map<_, _>>();
-        objetos.next()?.ok()
-    });
-    let acoes = objetos.flat_map(|objeto: Map<String, Value>| {
-        objeto.into_iter().filter_map(|(chave, valor)| {
-            let acao = Value::Object(Map::from_iter([(chave, valor)]));
-            serde_json::from_value(acao).ok()
-        })
-    });
-    acoes.collect()
+    comparar(padrao, acao, alvo, inteiro, juntas)
 }
 
 fn comparar(

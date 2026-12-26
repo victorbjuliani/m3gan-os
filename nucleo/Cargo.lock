@@ -1052,6 +1052,8 @@ dependencies = [
  "modelo",
  "plano",
  "risco",
+ "rusqlite",
+ "serde_json",
  "thiserror",
  "tokio",
  "uniffi",

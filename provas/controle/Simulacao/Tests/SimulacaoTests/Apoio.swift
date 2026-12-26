@@ -12,13 +12,15 @@ func botao(_ nome: String, detalhe: String? = nil, em lugar: Retangulo? = nil) -
     .controle("botão", nome, detalhe: detalhe, lugar: lugar)
 }
 
-func passo(_ intencao: String, _ acao: String, _ efeito: String) -> String {
-    #"{"intencao": "\#(intencao)", "acao": \#(acao), "efeito": \#(efeito)}"#
+func decisao(_ intencao: String, _ acao: String) -> String {
+    #"{"intencao": "\#(intencao)", "acao": \#(acao)}"#
 }
 
-let abrirMensagem = passo("abrir a mensagem", #"{"clicar": "Abrir"}"#, #"{"aparece": "Lida"}"#)
-let arquivar = passo("arquivar", #"{"clicar": "Arquivar"}"#, #"{"aparece": "Arquivada"}"#)
-let enviar = passo("enviar", #"{"clicar": "Enviar"}"#, #"{"aparece": "Enviada"}"#)
+let abrirMensagem = decisao("abrir a mensagem", #"{"clicar": 1}"#)
+let arquivar = decisao("arquivar", #"{"clicar": 2}"#)
+let enviar = decisao("enviar", #"{"clicar": 1}"#)
+let abrirAgenda = decisao("ver os compromissos", #"{"abrir": "Agenda"}"#)
+let fim = #"{"fim": "pronto"}"#
 
 /// Um Mac de mentira. Conta cada leitura e guarda de quem foi.
 actor MacDeMentira: LeitorDaSimulacao {
@@ -68,10 +70,10 @@ actor MacDeMentira: LeitorDaSimulacao {
             incompleta: incompleta)
     }
 
-    func quemAbre(_ citado: String) async -> AppDoMac? {
+    func quemAbre(_ citado: String) async -> (app: AppDoMac, nomes: [String])? {
         perguntados.append(citado)
         while perguntaPresa { await Task.yield() }
-        return apps[citado]
+        return apps[citado].map { ($0, [$0.nome]) }
     }
 
     func soltar() async -> Bool {
@@ -99,8 +101,7 @@ extension ConfiguracaoDoCerebro {
     static func deTeste(limite: Double? = nil) -> Self {
         let modelo = "claude-haiku-5-5"
         return Self(
-            modeloDoPlano: modelo, modeloDaEscolha: modelo, limites: [modelo: 0.9], modeloDaConferencia: modelo,
-            limiteDaConferencia: limite)
+            modeloDaDecisao: modelo, modeloDaConferencia: modelo, limiteDaConferencia: limite)
     }
 }
 
@@ -111,11 +112,11 @@ struct Cena {
     let simulador: Simulador
 
     init(
-        _ plano: [String], _ itens: [ItemLido], preparo: Preparo = .responder, bloqueio: Bloqueio = Bloqueio(),
+        _ decisoes: [String], _ itens: [ItemLido], preparo: Preparo = .responder, bloqueio: Bloqueio = Bloqueio(),
         apps: [String: AppDoMac] = [:], limite: Double? = nil
     ) throws {
         mac = MacDeMentira(itens, apps: apps)
-        provedor = try ProvedorDeProva(preparo: preparo, plano: plano)
+        provedor = try ProvedorDeProva(preparo: preparo, decisoes: decisoes)
         let cerebro = try provedor.cerebro(configuracao: .deTeste(limite: limite))
         simulador = Simulador(
             cerebro: cerebro, leitor: mac, teclado: TecladoDeMentira(), bloqueio: bloqueio,
