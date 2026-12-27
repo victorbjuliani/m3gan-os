@@ -4,6 +4,15 @@
     import SwiftUI
     import UniformTypeIdentifiers
 
+    /// O que o app muda no painel do macOS. O de verdade só funciona num app aberto, e o teste usa outro.
+    @MainActor
+    protocol PainelDeSalvar: AnyObject {
+        var nameFieldStringValue: String { get set }
+        var allowedContentTypes: [UTType] { get set }
+    }
+
+    extension NSSavePanel: PainelDeSalvar {}
+
     /// Abre a janela do registro, uma só, e lê o arquivo cada vez que a pessoa volta para ela. Quem
     /// chama guarda este objeto: a janela não o segura.
     @MainActor
@@ -20,14 +29,13 @@
                 let vista = NSHostingController(
                     rootView: VistaDoRegistro(registro) { [weak self] copia in
                         await self?.salva(copia) ?? .desistiu
-                    })
-                // O tamanho mínimo é o da janela, e não o do que está desenhado nela.
-                vista.sizingOptions = []
+                    }
+                    // O tamanho mínimo da janela vem daqui: ela refaz o dela a cada desenho.
+                    .frame(minWidth: 560, minHeight: 420))
                 let nova = NSWindow(contentViewController: vista)
                 nova.title = "Registro"
                 nova.styleMask = [.titled, .closable, .miniaturizable, .resizable]
                 nova.isReleasedWhenClosed = false
-                nova.contentMinSize = NSSize(width: 560, height: 420)
                 nova.setContentSize(NSSize(width: 860, height: 640))
                 nova.center()
                 nova.delegate = self
@@ -46,16 +54,15 @@
         /// O painel prende só esta janela, e o resto do app continua respondendo.
         private func salva(_ copia: String) async -> VistaDoRegistro.Salvou {
             guard let janela else { return .desistiu }
-            let painel = Self.painel()
+            let painel = NSSavePanel()
+            Self.prepara(painel, em: Date())
             let resposta = await painel.beginSheetModal(for: janela)
             return Self.grava(copia, em: painel.url, resposta: resposta)
         }
 
-        static func painel(em dia: Date = Date()) -> NSSavePanel {
-            let painel = NSSavePanel()
+        static func prepara(_ painel: any PainelDeSalvar, em dia: Date) {
             painel.nameFieldStringValue = Copia.nome(em: dia)
             painel.allowedContentTypes = [.json]
-            return painel
         }
 
         /// O painel tem um lugar mesmo quando a pessoa desiste dele.

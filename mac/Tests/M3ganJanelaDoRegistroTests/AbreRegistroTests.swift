@@ -7,6 +7,12 @@
     @testable import M3ganJanelaDoRegistro
 
     @MainActor
+    private final class Painel: PainelDeSalvar {
+        var nameFieldStringValue = ""
+        var allowedContentTypes: [UTType] = []
+    }
+
+    @MainActor
     @Suite("Abrir a janela do registro", .serialized)
     struct AbreRegistroTests {
         @Test("Há uma janela só, com título, e ela volta depois de fechada")
@@ -55,7 +61,8 @@
 
         @Test("O painel sugere o nome com o dia, e só grava se a pessoa mandar")
         func painel() throws {
-            let painel = AbreRegistro.painel(em: GuardaDaVista.agora)
+            let painel = Painel()
+            AbreRegistro.prepara(painel, em: GuardaDaVista.agora)
             #expect(painel.nameFieldStringValue.hasPrefix("registro-2026-12-2"))
             #expect(painel.allowedContentTypes == [.json])
             let lugar = FileManager.default.temporaryDirectory
