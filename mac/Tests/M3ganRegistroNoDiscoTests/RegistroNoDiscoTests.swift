@@ -261,14 +261,16 @@ struct RegistroNoDiscoTests {
             try await naPasta { pasta in
                 let registro = registro(pasta)
                 try await registro.responder(guardar: true)
-                for numero in 1...20 { try pede(registro, "pedido \(numero)") }
+                for numero in 1...200 { try pede(registro, "pedido \(numero)") }
+                // A saída espera esta mesma gravação, e o limite não corta um Mac lento.
+                _ = registro.fecha(limite: .seconds(60))
                 var respostas: [Bool] = []
-                let saida = SaidaDoApp(registro) { respostas.append(gravou("pedido 20", em: pasta)) }
+                let saida = SaidaDoApp(registro) { respostas.append(gravou("pedido 200", em: pasta)) }
                 #expect(saida.applicationShouldTerminate(.shared) == .terminateLater)
                 #expect(respostas == [])
                 andaSoOLaco { !respostas.isEmpty }
                 #expect(respostas == [true])
-                #expect(try await self.registro(pasta).ler().pedidos.count == 20)
+                #expect(try await self.registro(pasta).ler().pedidos.count == 200)
             }
             #expect(SaidaDoApp(nil).applicationShouldTerminate(.shared) == .terminateNow)
         }
@@ -278,12 +280,14 @@ struct RegistroNoDiscoTests {
             try await naPasta { pasta in
                 let registro = registro(pasta)
                 try await registro.responder(guardar: true)
-                for numero in 1...20 { try pede(registro, "pedido \(numero)") }
+                for numero in 1...200 { try pede(registro, "pedido \(numero)") }
+                // A saída espera esta mesma gravação, e o limite não corta um Mac lento.
+                _ = registro.fecha(limite: .seconds(60))
                 let saida = SaidaDoApp(registro) {}
                 #expect(saida.applicationShouldTerminate(.shared) == .terminateLater)
                 saida.applicationWillTerminate(
                     Notification(name: NSApplication.willTerminateNotification))
-                #expect(gravou("pedido 20", em: pasta))
+                #expect(gravou("pedido 200", em: pasta))
             }
         }
 
