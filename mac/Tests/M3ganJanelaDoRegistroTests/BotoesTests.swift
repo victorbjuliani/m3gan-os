@@ -611,6 +611,8 @@
             try await Task.sleep(for: .seconds(3.1))
             try await tela.aperta("Escolher onde salvar…")
             #expect(tela.copias.count == 1)
+            // O painel fecha, e o intervalo do clique que o abriu já passou.
+            try await Task.sleep(for: .seconds(3.3))
             try await tela.aperta("Voltar a guardar")
             #expect(await !tela.guarda.feitos.contains("voltar"))
         }
