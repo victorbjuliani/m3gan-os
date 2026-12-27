@@ -59,6 +59,17 @@
             }
         }
 
+        @Test("Se o macOS não der o painel, a janela diz que não salvou, e o app continua")
+        func semPainel() async throws {
+            _ = NSApplication.shared
+            let abre = AbreRegistro(guarda: GuardaDaVista(GuardaDaVista.cheio()))
+            abre.criaPainel = { nil }
+            #expect(await abre.salva("{}") == .falhou)
+            abre.mostra()
+            #expect(await abre.salva("{}") == .falhou)
+            abre.janela?.close()
+        }
+
         @Test("O painel sugere o nome com o dia, e só grava se a pessoa mandar")
         func painel() throws {
             let painel = Painel()

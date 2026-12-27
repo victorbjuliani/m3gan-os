@@ -19,6 +19,12 @@
     public final class AbreRegistro: NSObject, NSWindowDelegate {
         private let registro: JanelaDoRegistro
         private(set) var janela: NSWindow?
+        /// O painel é de outro processo do macOS. Se ele não responde, `savePanel` volta vazio, o que
+        /// `NSSavePanel()` não deixa ver, e usar o painel derrubaria o app.
+        var criaPainel: @MainActor () -> NSSavePanel? = {
+            let painel = NSSavePanel.perform(NSSelectorFromString("savePanel"))
+            return painel?.takeUnretainedValue() as? NSSavePanel
+        }
 
         public init(guarda: any GuardaDoRegistro) {
             registro = JanelaDoRegistro(guarda: guarda)
@@ -52,9 +58,8 @@
         }
 
         /// O painel prende só esta janela, e o resto do app continua respondendo.
-        private func salva(_ copia: String) async -> VistaDoRegistro.Salvou {
-            guard let janela else { return .falhou }
-            let painel = NSSavePanel()
+        func salva(_ copia: String) async -> VistaDoRegistro.Salvou {
+            guard let janela, let painel = criaPainel() else { return .falhou }
             Self.prepara(painel, em: Date())
             let resposta = await painel.beginSheetModal(for: janela)
             let lugar = painel.url
