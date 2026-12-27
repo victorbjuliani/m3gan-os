@@ -264,6 +264,21 @@
             #expect(tela.botoes == ["Pausar o registro"])
         }
 
+        @Test("Se só sobram itens que não se leem, o botão que o aviso indica está lá")
+        func soIlegiveis() async throws {
+            var dados = GuardaDaVista.cheio()
+            (dados.pedidos, dados.totais, dados.ilegiveis) = ([], [], 1)
+            let tela = try await JanelaAberta(dados)
+            #expect(tela.botoes == ["Apagar tudo…", "Pausar o registro"])
+            try await tela.aperta("Apagar tudo…")
+            #expect(
+                tela.textos.contains(
+                    "O arquivo do registro começa de novo, vazio. Não dá para desfazer."))
+            try await tela.aperta("Apagar tudo")
+            #expect(await tela.guarda.feitos == ["apagar tudo"])
+            #expect(tela.botoes == ["Pausar o registro"])
+        }
+
         @Test("Na largura mínima, o nome de cada botão cabe numa linha")
         func estreita() async throws {
             let larga = try await JanelaAberta(GuardaDaVista.cheio())

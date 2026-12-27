@@ -50,7 +50,7 @@ let package = Package(
         // As janelas e o desenho do rosto. Do conteúdo, o Linux só compila o texto do shader.
         .target(name: "M3ganVisual", dependencies: ["M3ganPresenca"]),
         .testTarget(name: "M3ganVisualTests", dependencies: ["M3ganVisual", "M3ganPresenca"]),
-        // O app. Por enquanto, só abre as janelas.
+        // O app. Por enquanto, abre as janelas e o registro.
         .executableTarget(
             name: "M3gan", dependencies: ["M3ganVisual", "M3ganPresenca", "M3ganRegistroNoDisco"]),
     ]

@@ -381,8 +381,10 @@
         }
 
         @ViewBuilder private var doRegistro: some View {
-            if !janela.vazia {
+            if janela.temOQueApagar {
                 Button("Apagar tudo…") { larga { await janela.pede(.apagarTudo) } }
+            }
+            if !janela.vazia {
                 Button("Exportar…") { larga { await janela.pede(.exportar) } }
             }
             // Um botão só, que troca de nome, para o foco ficar nele.

@@ -14,9 +14,9 @@ import M3ganRegistro
 public final class RegistroNoDisco: GuardaDoRegistro {
     private let pasta: String
     private let nomeDoApp: @Sendable (String) -> String?
-    private var aberto: Ponte.Registro?
-    private var abrindo: Task<Ponte.Registro, any Error>?
-    private var fechado = false
+    private var aberto: SoltaFora<Ponte.Registro>?
+    private var abrindo: Task<SoltaFora<Ponte.Registro>, any Error>?
+    private var saida: Task<Void, Never>?
     /// Quando a leitura falha, a janela diz que nada é guardado até ela dar certo.
     private var ilegivel = false
 
@@ -34,22 +34,30 @@ public final class RegistroNoDisco: GuardaDoRegistro {
     /// Chame na hora em que a pessoa faz o pedido, e passe o que voltar à tarefa ou ao comando. Não
     /// espera o disco: se o arquivo não estiver aberto, volta `nil`, e o pedido segue sem registro.
     public func anota(_ meio: Meio, quando: Date = Date()) -> Anotacao? {
-        ilegivel ? nil : try? aberto?.anotar(meio: meio, quando: quando)
+        ilegivel ? nil : try? aberto?.usa { try $0.anotar(meio: meio, quando: quando) }
     }
 
     /// Chame antes de o app sair, depois de cancelar as tarefas. O registro já fecha aqui, e a tarefa
     /// que volta acaba quando o que falta está gravado, ou depois de `limite`, para o app sempre
-    /// conseguir sair. Ela não passa pela thread da tela, que pode estar esperando por ela.
+    /// conseguir sair. Quem chamar de novo espera a mesma gravação.
     public func fecha(limite: Duration = .seconds(5)) -> Task<Void, Never> {
+        if let saida { return saida }
+        // Um arquivo que ainda abre não tem pedido nenhum para gravar.
         let ultimo = aberto
-        (aberto, fechado) = (nil, true)
-        return Task.detached {
-            // Um arquivo que ainda abre não tem pedido nenhum para gravar.
-            guard let ultimo else { return }
+        aberto = nil
+        let saida = Self.espera(limite) { _ = try? await ultimo?.faz { try await $0.esvaziar() } }
+        self.saida = saida
+        return saida
+    }
+
+    /// Acaba com o trabalho ou no limite. Não passa pela thread da tela, que pode esperar por ela.
+    nonisolated static func espera(
+        _ limite: Duration, _ trabalho: @escaping @Sendable () async -> Void
+    ) -> Task<Void, Never> {
+        Task.detached {
             let (fins, fim) = AsyncStream.makeStream(of: Void.self)
-            // Soltar o registro também espera o disco, e quem solta é esta tarefa.
             Task.detached {
-                try? await ultimo.esvaziar()
+                await trabalho()
                 fim.yield()
             }
             let relogio = Task {
@@ -62,15 +70,16 @@ public final class RegistroNoDisco: GuardaDoRegistro {
     }
 
     /// Só uma abertura por vez. A que falha é tentada de novo na próxima vez.
-    private func abre() async throws -> Ponte.Registro {
-        if fechado { throw ErroRegistro.SemAcesso }
+    private func abre() async throws -> SoltaFora<Ponte.Registro> {
+        if saida != nil { throw ErroRegistro.SemAcesso }
         if let aberto { return aberto }
         let pasta = pasta
-        let abertura = abrindo ?? Task { try await Ponte.Registro.abrir(pasta: pasta) }
+        let abertura =
+            abrindo ?? Task.detached { SoltaFora(try await Ponte.Registro.abrir(pasta: pasta)) }
         abrindo = abertura
         defer { if abrindo == abertura { abrindo = nil } }
         let novo = try await traduz { try await abertura.value }
-        if !fechado { aberto = novo }
+        if saida == nil { aberto = novo }
         return novo
     }
 
@@ -86,9 +95,10 @@ public final class RegistroNoDisco: GuardaDoRegistro {
     public func ler() async throws -> M3ganRegistro.Registro {
         let registro = try await abre()
         let lido: Leitura
-        do { lido = try await registro.ler() } catch {
+        do { lido = try await registro.faz { try await $0.ler() } } catch {
             ilegivel = true
-            if let estrago = try? await registro.estrago() { throw Danificado(estrago) }
+            let estrago = try? await registro.faz { try await $0.estrago() }
+            if let estrago { throw Danificado(estrago) }
             throw error
         }
         ilegivel = false
@@ -98,28 +108,31 @@ public final class RegistroNoDisco: GuardaDoRegistro {
         let nomes = await Task.detached {
             Dictionary(uniqueKeysWithValues: ids.map { ($0, nomeDoApp($0) ?? $0) })
         }.value
-        return M3ganRegistro.Registro(
-            pedidos: lido.interacoes.map { Pedido($0, nomes: nomes) },
-            totais: lido.totais.map(M3ganRegistro.Total.init),
-            pausado: lido.ajustes.pausado, pausaSoAteFechar: lido.ajustes.pausaSoAteFechar,
-            prazo: Int(lido.ajustes.prazoEmDias), respondeu: lido.ajustes.respondeu,
-            falhas: Int(clamping: lido.falhas), ilegiveis: Int(clamping: lido.ilegiveis))
+        return M3ganRegistro.Registro(lido, nomes: nomes)
     }
 
-    public func responder(guardar: Bool) async throws { try await abre().responder(guardar: guardar) }
-    public func apagar(_ id: Int64) async throws { _ = try await abre().apagar(id: id) }
+    public func responder(guardar: Bool) async throws {
+        try await abre().faz { try await $0.responder(guardar: guardar) }
+    }
+    public func apagar(_ id: Int64) async throws {
+        try await abre().faz { _ = try await $0.apagar(id: id) }
+    }
     public func apagarTudo(vistos: [Int64]) async throws {
-        try await traduz { try await abre().apagarTudo(vistos: vistos) }
+        try await traduz { try await abre().faz { try await $0.apagarTudo(vistos: vistos) } }
+    }
+    public func exportar() async throws -> String { try await abre().faz { try await $0.exportar() } }
+    public func pausar() async throws { try await abre().faz { try await $0.pausar() } }
+    public func voltarAGuardar() async throws {
+        try await abre().faz { try await $0.voltarAGuardar() }
     }
     public func apagarSemVer() async throws {
-        try await traduz { try await abre().apagarSemVer() }
+        try await traduz { try await abre().faz { try await $0.apagarSemVer() } }
     }
-    public func exportar() async throws -> String { try await abre().exportar() }
-    public func pausar() async throws { try await abre().pausar() }
-    public func voltarAGuardar() async throws { try await abre().voltarAGuardar() }
     public func mudarPrazo(dias: Int, vistos: [Int64]) async throws {
         guard let dias = UInt16(exactly: dias) else { throw ErroRegistro.Falhou }
-        try await traduz { try await abre().mudarPrazo(dias: dias, vistos: vistos) }
+        try await traduz {
+            try await abre().faz { try await $0.mudarPrazo(dias: dias, vistos: vistos) }
+        }
     }
 
     /// Como o Finder mostra o app.
@@ -143,6 +156,33 @@ public final class RegistroNoDisco: GuardaDoRegistro {
         try FileManager.default.createDirectory(
             at: pasta, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         return pasta.path
+    }
+}
+
+/// Guarda o registro e o solta fora da thread da tela, porque soltar o último espera o disco. Quem
+/// está na thread da tela só fica com isto, e nunca com o registro. O que se `faz` corre fora dela.
+final class SoltaFora<Coisa: AnyObject & Sendable>: Sendable {
+    private let coisa: Unmanaged<Coisa>
+
+    init(_ coisa: Coisa) { self.coisa = .passRetained(coisa) }
+    deinit {
+        Task.detached { [coisa] in coisa.release() }
+    }
+
+    func usa<T>(_ ordem: (Coisa) throws -> T) rethrows -> T { try ordem(coisa.takeUnretainedValue()) }
+    func faz<T: Sendable>(_ ordem: @Sendable (Coisa) async throws -> T) async rethrows -> T {
+        try await ordem(coisa.takeUnretainedValue())
+    }
+}
+
+extension M3ganRegistro.Registro {
+    init(_ lido: Leitura, nomes: [String: String]) {
+        self.init(
+            pedidos: lido.interacoes.map { Pedido($0, nomes: nomes) },
+            totais: lido.totais.map(M3ganRegistro.Total.init),
+            pausado: lido.ajustes.pausado, pausaSoAteFechar: lido.ajustes.pausaSoAteFechar,
+            prazo: Int(lido.ajustes.prazoEmDias), respondeu: lido.ajustes.respondeu,
+            falhas: Int(clamping: lido.falhas), ilegiveis: Int(clamping: lido.ilegiveis))
     }
 }
 

@@ -8,15 +8,13 @@ import Testing
 /// o app num Mac.
 @Suite("Sem pedido de permissão")
 struct SemPermissaoTests {
-    static let modulos: Set<String> = [
-        "AppKit", "M3ganNucleo", "M3ganPresenca", "M3ganRegistro", "M3ganRegistroNoDisco",
-        "M3ganVisual", "Metal",
-    ]
+    static let modulos: Set<String> = ["AppKit", "M3ganPresenca", "M3ganVisual", "Metal"]
 
     /// Os alvos que a procura lê, com o que cada um importa além da lista.
     static let alvos: [(nome: String, importa: Set<String>)] = [
-        ("M3gan", []), ("M3ganVisual", []), ("M3ganRegistro", ["Foundation"]),
-        ("M3ganRegistroNoDisco", ["Foundation"]), ("M3ganNucleo", ["Foundation", "Ponte"]),
+        ("M3gan", ["M3ganRegistroNoDisco"]), ("M3ganVisual", []),
+        ("M3ganRegistro", ["Foundation"]), ("M3ganNucleo", ["Foundation", "Ponte"]),
+        ("M3ganRegistroNoDisco", ["Foundation", "M3ganNucleo", "M3ganRegistro"]),
     ]
 
     /// Nomes que não entram, nem em comentário.

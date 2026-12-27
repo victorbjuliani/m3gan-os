@@ -65,7 +65,7 @@
             try muda("apagar \(id)") { $0.pedidos.removeAll { $0.id == id } }
         }
         func apagarTudo(vistos: [Int64]) async throws {
-            try muda("apagar tudo") { ($0.pedidos, $0.totais) = ([], []) }
+            try muda("apagar tudo") { ($0.pedidos, $0.totais, $0.ilegiveis) = ([], [], 0) }
         }
         func apagarSemVer() async throws {
             try muda("apagar sem ver") { ($0.pedidos, $0.totais) = ([], []) }

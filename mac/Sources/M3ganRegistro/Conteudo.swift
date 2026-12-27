@@ -47,6 +47,8 @@ extension JanelaDoRegistro {
     ]
 
     public var vazia: Bool { registro.pedidos.isEmpty && registro.totais.isEmpty }
+    /// O que não se lê também sai com "Apagar tudo".
+    public var temOQueApagar: Bool { !vazia || registro.ilegiveis > 0 }
 
     public var faixa: Faixa {
         switch tela {
@@ -65,7 +67,7 @@ extension JanelaDoRegistro {
             sinal: registro.pausado ? .pausa : .osso,
             titulo: registro.pausado ? "Registro pausado" : "Registro ligado",
             resumo: quantos == 0
-                ? "Nenhum pedido guardado"
+                ? (registro.ilegiveis > 0 ? "" : "Nenhum pedido guardado")
                 : Textos.conta(quantos, "pedido guardado", "pedidos guardados"))
     }
 

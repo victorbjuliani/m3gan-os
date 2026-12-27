@@ -90,6 +90,18 @@ struct AcoesTests {
         }
     }
 
+    @Test("Se o que ia vencer já saiu, o prazo muda sem perguntar de novo")
+    func venceuNaHora() async {
+        let (janela, guarda) = await Exemplo.janela()
+        await janela.pede(.prazo(30))
+        #expect(janela.pergunta == .prazo(30) && janela.somem == 2)
+        await guarda.naProximaOrdem { $0.pedidos.removeAll { [4, 5].contains($0.id) } }
+        await janela.confirma()
+        #expect(janela.pergunta == nil && janela.registro.prazo == 30)
+        #expect(janela.aviso == .init(texto: Textos.mudou(oPrazoPara: 30), falhou: false))
+        #expect(await guarda.feitos == ["prazo 30"])
+    }
+
     @Test("Se os pedidos mudaram e o arquivo não se lê mais, não há o que perguntar")
     func mudouESumiu() async {
         let (janela, guarda) = await Exemplo.janela()
