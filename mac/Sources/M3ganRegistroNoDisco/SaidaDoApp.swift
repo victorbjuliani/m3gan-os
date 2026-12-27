@@ -32,5 +32,17 @@
             }
             return .terminateLater
         }
+
+        /// Se o próprio app manda sair de novo durante a espera, o AppKit sai sem perguntar. Só aqui a
+        /// thread da tela espera o que falta. Na saída comum, já está gravado.
+        public func applicationWillTerminate(_ aviso: Notification) {
+            guard let fim = registro?.fecha() else { return }
+            let gravou = DispatchSemaphore(value: 0)
+            Task.detached {
+                await fim.value
+                gravou.signal()
+            }
+            gravou.wait()
+        }
     }
 #endif

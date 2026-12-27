@@ -250,21 +250,41 @@ struct RegistroNoDiscoTests {
             }
         }
 
+        /// Lido direto do arquivo, porque abrir o registro esperaria a gravação.
+        private func gravou(_ texto: String, em pasta: String) -> Bool {
+            let arquivo = URL(fileURLWithPath: pasta).appendingPathComponent("interacoes.sqlite3")
+            return (try? Data(contentsOf: arquivo))?.range(of: Data(texto.utf8)) != nil
+        }
+
         @Test("O app só sai depois de gravar, e abre de novo com tudo")
         func saida() async throws {
             try await naPasta { pasta in
                 let registro = registro(pasta)
                 try await registro.responder(guardar: true)
                 for numero in 1...20 { try pede(registro, "pedido \(numero)") }
-                var respostas = 0
-                let saida = SaidaDoApp(registro) { respostas += 1 }
+                var respostas: [Bool] = []
+                let saida = SaidaDoApp(registro) { respostas.append(gravou("pedido 20", em: pasta)) }
                 #expect(saida.applicationShouldTerminate(.shared) == .terminateLater)
-                #expect(respostas == 0)
-                andaSoOLaco { respostas > 0 }
-                #expect(respostas == 1)
+                #expect(respostas == [])
+                andaSoOLaco { !respostas.isEmpty }
+                #expect(respostas == [true])
                 #expect(try await self.registro(pasta).ler().pedidos.count == 20)
             }
             #expect(SaidaDoApp(nil).applicationShouldTerminate(.shared) == .terminateNow)
+        }
+
+        @Test("Se o app sai sem esperar a resposta, o que falta é gravado antes")
+        func saidaSemEspera() async throws {
+            try await naPasta { pasta in
+                let registro = registro(pasta)
+                try await registro.responder(guardar: true)
+                for numero in 1...20 { try pede(registro, "pedido \(numero)") }
+                let saida = SaidaDoApp(registro) {}
+                #expect(saida.applicationShouldTerminate(.shared) == .terminateLater)
+                saida.applicationWillTerminate(
+                    Notification(name: NSApplication.willTerminateNotification))
+                #expect(gravou("pedido 20", em: pasta))
+            }
         }
 
         @Test("O nome do app é o que o Mac mostra, e quem não está instalado não tem nome")
