@@ -188,7 +188,7 @@ struct RegistroNoDiscoTests {
         let sinal = um?.usa { $0.sinal }
         um = nil
         sinal?.signal()
-        #expect(saiu.wait(timeout: .now() + 60) == .success)
+        #expect(saiu.wait(timeout: .now() + 30) == .success)
     }
 
     @Test("O que a ponte lê chega inteiro à janela")
@@ -242,6 +242,14 @@ struct RegistroNoDiscoTests {
     }
 
     #if canImport(AppKit)
+        /// A fila da thread da tela fica parada, e só o laço de eventos anda, como na saída real.
+        private func andaSoOLaco(ate acabou: () -> Bool) {
+            let fim = Date(timeIntervalSinceNow: 60)
+            while !acabou(), Date() < fim {
+                RunLoop.main.run(mode: .modalPanel, before: Date(timeIntervalSinceNow: 0.05))
+            }
+        }
+
         @Test("O app só sai depois de gravar, e abre de novo com tudo")
         func saida() async throws {
             try await naPasta { pasta in
@@ -252,11 +260,7 @@ struct RegistroNoDiscoTests {
                 let saida = SaidaDoApp(registro) { respostas += 1 }
                 #expect(saida.applicationShouldTerminate(.shared) == .terminateLater)
                 #expect(respostas == 0)
-                // Com a fila da thread da tela parada, só o laço de eventos anda, como na saída real.
-                let fim = Date(timeIntervalSinceNow: 60)
-                while respostas == 0, Date() < fim {
-                    RunLoop.main.run(mode: .modalPanel, before: Date(timeIntervalSinceNow: 0.05))
-                }
+                andaSoOLaco { respostas > 0 }
                 #expect(respostas == 1)
                 #expect(try await self.registro(pasta).ler().pedidos.count == 20)
             }
