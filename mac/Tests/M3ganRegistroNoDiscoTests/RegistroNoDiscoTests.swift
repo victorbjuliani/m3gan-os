@@ -23,6 +23,15 @@ struct RegistroNoDiscoTests {
         RegistroNoDisco(pasta: pasta) { $0 == "com.exemplo.Agenda" ? "Agenda" : nil }
     }
 
+    /// Abre um arquivo que acabou de fechar. Quem o solta é outra thread, um pouco depois.
+    private func reabre(_ pasta: String) async -> RegistroNoDisco {
+        let registro = registro(pasta)
+        for _ in 0..<30 {
+            if (try? await registro.ler()) != nil { break }
+        }
+        return registro
+    }
+
     /// Um comando que a pessoa pediu há tantos dias.
     private func pede(
         _ registro: RegistroNoDisco, _ pedido: String, app: String? = nil, dias: Double = 0,
@@ -139,38 +148,47 @@ struct RegistroNoDiscoTests {
             let antes = registro(pasta)
             try await antes.responder(guardar: true)
             for numero in 1...20 { try pede(antes, "pedido \(numero)") }
-            await antes.fecha(limite: .seconds(60)).value
+            antes.limite = .seconds(60)
+            await antes.fecha().value
             // Fechado, não anota nem abre de novo.
             #expect(antes.anota(.voz) == nil)
             await #expect(throws: (any Error).self) { try await antes.ler() }
 
-            let depois = registro(pasta)
-            #expect(try await depois.ler().pedidos.count == 20)
+            #expect(try await reabre(pasta).ler().pedidos.count == 20)
         }
     }
 
     @Test("Fechar de novo espera a mesma gravação")
     func fecharDuasVezes() async throws {
         try await naPasta { pasta in
-            let antes = registro(pasta)
-            try await antes.responder(guardar: true)
-            for numero in 1...20 { try pede(antes, "pedido \(numero)") }
-            _ = antes.fecha(limite: .seconds(60))
-            await antes.fecha().value
-            #expect(try await registro(pasta).ler().pedidos.count == 20)
+            let registro = registro(pasta)
+            await registro.inicia()
+            #expect(registro.fecha() == registro.fecha())
         }
     }
 
     @Test("Com uma gravação que não acaba, o app sai no limite", .timeLimit(.minutes(2)))
-    func limite() async {
-        let (nunca, fim) = AsyncStream.makeStream(of: Void.self)
-        await RegistroNoDisco.espera(.milliseconds(1)) { for await _ in nunca {} }.value
-        fim.finish()
+    func limite() async throws {
+        try await naPasta { pasta in
+            let registro = registro(pasta)
+            #expect(registro.limite == .seconds(5))
+            await registro.inicia()
+            let (nunca, fim) = AsyncStream.makeStream(of: Void.self)
+            registro.grava = { _ in for await _ in nunca {} }
+            registro.limite = .milliseconds(1)
+            await registro.fecha().value
+            fim.finish()
+        }
     }
 
     @Test("Com tudo gravado, o app não espera o limite", .timeLimit(.minutes(2)))
-    func semEsperar() async {
-        await RegistroNoDisco.espera(.seconds(86400)) {}.value
+    func semEsperar() async throws {
+        try await naPasta { pasta in
+            let registro = registro(pasta)
+            await registro.inicia()
+            registro.limite = .seconds(86400)
+            await registro.fecha().value
+        }
     }
 
     /// Só sai da memória depois do `sinal`. Quem a solta na thread que daria o sinal espera à toa.
@@ -262,15 +280,15 @@ struct RegistroNoDiscoTests {
                 let registro = registro(pasta)
                 try await registro.responder(guardar: true)
                 for numero in 1...200 { try pede(registro, "pedido \(numero)") }
-                // A saída espera esta mesma gravação, e o limite não corta um Mac lento.
-                _ = registro.fecha(limite: .seconds(60))
+                // Para o limite não cortar a gravação num Mac lento.
+                registro.limite = .seconds(60)
                 var respostas: [Bool] = []
                 let saida = SaidaDoApp(registro) { respostas.append(gravou("pedido 200", em: pasta)) }
                 #expect(saida.applicationShouldTerminate(.shared) == .terminateLater)
                 #expect(respostas == [])
                 andaSoOLaco { !respostas.isEmpty }
                 #expect(respostas == [true])
-                #expect(try await self.registro(pasta).ler().pedidos.count == 200)
+                #expect(try await reabre(pasta).ler().pedidos.count == 200)
             }
             #expect(SaidaDoApp(nil).applicationShouldTerminate(.shared) == .terminateNow)
         }
@@ -281,8 +299,8 @@ struct RegistroNoDiscoTests {
                 let registro = registro(pasta)
                 try await registro.responder(guardar: true)
                 for numero in 1...200 { try pede(registro, "pedido \(numero)") }
-                // A saída espera esta mesma gravação, e o limite não corta um Mac lento.
-                _ = registro.fecha(limite: .seconds(60))
+                // Para o limite não cortar a gravação num Mac lento.
+                registro.limite = .seconds(60)
                 let saida = SaidaDoApp(registro) {}
                 #expect(saida.applicationShouldTerminate(.shared) == .terminateLater)
                 saida.applicationWillTerminate(
@@ -307,8 +325,7 @@ struct RegistroNoDiscoTests {
             await registro.fecha().value
             await abertura.value
             #expect(registro.anota(.voz) == nil)
-            let outra = self.registro(pasta)
-            let lido = try await outra.ler()
+            let lido = try await reabre(pasta).ler()
             #expect(!lido.respondeu)
         }
     }
@@ -369,7 +386,11 @@ struct RegistroNoDiscoTests {
 
             let registro = registro(pasta)
             let janela = JanelaDoRegistro(guarda: registro)
-            await registro.inicia()
+            // Quem solta o arquivo de antes é outra thread, um pouco depois.
+            for _ in 0..<30 {
+                await registro.inicia()
+                if registro.anota(.voz) != nil { break }
+            }
             #expect(registro.anota(.voz) != nil)
             await janela.atualiza()
             #expect(janela.tela == .semAcesso)

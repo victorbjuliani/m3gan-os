@@ -102,6 +102,16 @@ struct AcoesTests {
         #expect(await guarda.feitos == ["prazo 30"])
     }
 
+    @Test("Se todos os pedidos já saíram, apagar os totais ainda pede um sim novo")
+    func sobramOsTotais() async {
+        let (janela, guarda) = await Exemplo.janela()
+        await janela.pede(.apagarTudo)
+        await guarda.naProximaOrdem { $0.pedidos.removeAll() }
+        await janela.confirma()
+        #expect(janela.pergunta == .apagarTudo && janela.somem == 0 && janela.aviso == nil)
+        #expect(await guarda.feitos == [] && !janela.registro.totais.isEmpty)
+    }
+
     @Test("Se os pedidos mudaram e o arquivo não se lê mais, não há o que perguntar")
     func mudouESumiu() async {
         let (janela, guarda) = await Exemplo.janela()
