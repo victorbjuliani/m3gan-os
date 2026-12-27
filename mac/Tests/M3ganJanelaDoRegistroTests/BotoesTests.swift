@@ -12,7 +12,7 @@
     final class JanelaAberta {
         let registro: JanelaDoRegistro
         let guarda: GuardaDaVista
-        let janela: NSWindow
+        nonisolated(unsafe) let janela: NSWindow
         private let vista: NSView
         private(set) var copias: [String] = []
         private(set) var falas: [String] = []
@@ -56,10 +56,34 @@
             try await assenta()
         }
 
+        /// Aberta, a janela continua sendo desenhada enquanto os outros testes rodam.
+        deinit {
+            nonisolated(unsafe) let janela = janela
+            Task { @MainActor in janela.close() }
+        }
+
+        /// O que muda quando uma ação começa, acaba ou leva o foco a outro lugar.
+        private func momento() async -> [String] {
+            [
+                "\(registro.tela) \(String(describing: registro.pergunta)) \(registro.ocupada)",
+                "\(String(describing: registro.aviso)) \(String(describing: registro.aberto))",
+                "\(registro.busca) \(registro.registro.pausado) \(registro.registro.pedidos.count)",
+                "\(falas.count) \(vozes.count) \(copias.count)",
+                "\(await guarda.leituras) \(await guarda.feitos)",
+            ]
+        }
+
+        /// Espera a janela parar de mudar por três voltas da thread da tela. A ação de um botão entra
+        /// na fila dela antes da primeira volta acabar. Com o disco preso, a ação não acaba, e a
+        /// espera vai até o fim.
         func assenta() async throws {
-            for _ in 0..<5 {
+            var (antes, paradas) = (await momento(), 0)
+            for _ in 0..<20 where paradas < 3 {
                 vista.layoutSubtreeIfNeeded()
-                try await Task.sleep(for: .milliseconds(20))
+                try await Task.sleep(for: .milliseconds(5))
+                let agora = await momento()
+                paradas = agora == antes && !registro.ocupada ? paradas + 1 : 0
+                antes = agora
             }
         }
 
