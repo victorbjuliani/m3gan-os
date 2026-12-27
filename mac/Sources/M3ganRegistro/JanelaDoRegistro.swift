@@ -238,6 +238,8 @@ public final class JanelaDoRegistro {
         }
         if await le(), mudou, let deNovo, pergunta == nil {
             contados = quais(deNovo)
+            // O que ia vencer já saiu sozinho, e mudar o prazo não apaga mais nada.
+            if case .prazo = deNovo, somem == 0 { return await faz(deNovo) == nil }
             (pergunta, novo) = (deNovo, nil)
         }
         aviso = novo

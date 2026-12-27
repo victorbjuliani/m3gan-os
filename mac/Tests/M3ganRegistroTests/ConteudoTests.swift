@@ -272,6 +272,20 @@ struct ConteudoTests {
         #expect(falha.recado?.texto.hasPrefix("Não consegui gravar") == true)
     }
 
+    @Test("Se só sobram itens que não se leem, dá para apagar tudo, e a pergunta não inventa conta")
+    func soIlegiveis() async {
+        var registro = Exemplo.registro([], totais: [])
+        #expect(await !Exemplo.janela(registro).0.temOQueApagar)
+        registro.ilegiveis = 1
+        let (janela, _) = await Exemplo.janela(registro)
+        #expect(janela.vazia && janela.temOQueApagar && janela.faixa.resumo.isEmpty)
+        await janela.pede(.apagarTudo)
+        #expect(janela.quadro?.paragrafos == ["Não dá para desfazer."])
+        await janela.confirma()
+        #expect(!janela.temOQueApagar && janela.faixa.resumo == "Nenhum pedido guardado")
+        #expect(await Exemplo.janela(Exemplo.registro([])).0.temOQueApagar)
+    }
+
     @Test("O registro pausado diz o que a pausa faz")
     func pausado() async {
         let (janela, _) = await Exemplo.janela(Exemplo.registro(pausado: true))

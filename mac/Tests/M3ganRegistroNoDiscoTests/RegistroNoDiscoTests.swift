@@ -1,3 +1,6 @@
+#if canImport(AppKit)
+    import AppKit
+#endif
 import Foundation
 import M3ganNucleo
 import M3ganRegistro
@@ -22,9 +25,10 @@ struct RegistroNoDiscoTests {
 
     /// Um comando que a pessoa pediu há tantos dias.
     private func pede(
-        _ registro: RegistroNoDisco, _ pedido: String, app: String? = nil, dias: Double = 0
+        _ registro: RegistroNoDisco, _ pedido: String, app: String? = nil, dias: Double = 0,
+        meio: Meio = .voz
     ) throws {
-        let anotacao = registro.anota(.voz, quando: Date(timeIntervalSinceNow: -86400 * dias))
+        let anotacao = registro.anota(meio, quando: Date(timeIntervalSinceNow: -86400 * dias))
         try #require(anotacao).comando(pedido: pedido, app: app, feito: true)
     }
 
@@ -62,7 +66,7 @@ struct RegistroNoDiscoTests {
             await janela.atualiza()
             await janela.confirma()
             try pede(registro, "abre a agenda", app: "com.exemplo.Agenda")
-            try pede(registro, "abre o outro", app: "com.exemplo.Sumido")
+            try pede(registro, "abre o outro", app: "com.exemplo.Sumido", meio: .texto)
             let antigo = try #require(
                 registro.anota(.voz, quando: Date(timeIntervalSinceNow: -86400 * 100)))
             try await Task.sleep(for: .milliseconds(100))
@@ -71,7 +75,8 @@ struct RegistroNoDiscoTests {
             let pedidos = janela.registro.pedidos
             #expect(pedidos.map(\.apps) == [["com.exemplo.Sumido"], ["Agenda"]])
             #expect(pedidos.map(\.texto) == ["abre o outro", "abre a agenda"])
-            #expect(pedidos.allSatisfy { $0.origem == .voz && $0.resultado == .semConfirmacao })
+            #expect(pedidos.map(\.origem) == [.texto, .voz])
+            #expect(pedidos.allSatisfy { $0.resultado == .semConfirmacao })
             #expect(pedidos.allSatisfy { $0.custo == 0 && $0.passos == 1 && !$0.leuDeFora })
             let total = try #require(janela.registro.totais.first)
             #expect(total.pedidos == 1 && total.custo == 0 && total.semCusto == 0)
@@ -134,7 +139,7 @@ struct RegistroNoDiscoTests {
             let antes = registro(pasta)
             try await antes.responder(guardar: true)
             for numero in 1...20 { try pede(antes, "pedido \(numero)") }
-            await antes.fecha().value
+            await antes.fecha(limite: .seconds(60)).value
             // Fechado, não anota nem abre de novo.
             #expect(antes.anota(.voz) == nil)
             await #expect(throws: (any Error).self) { try await antes.ler() }
@@ -144,28 +149,126 @@ struct RegistroNoDiscoTests {
         }
     }
 
-    @Test("Com muito a gravar, o app não espera mais que o limite para sair")
-    func limite() async throws {
+    @Test("Fechar de novo espera a mesma gravação")
+    func fecharDuasVezes() async throws {
         try await naPasta { pasta in
-            let registro = registro(pasta)
-            try await registro.responder(guardar: true)
-            for numero in 1...100 { try pede(registro, "pedido \(numero)") }
-            let comecou = ContinuousClock.now
-            let saida = registro.fecha(limite: .milliseconds(1))
-            // Os outros testes prendem a thread da tela, então a conta é feita fora dela.
-            let (levou, resto) = try await Task.detached {
-                await saida.value
-                let saiu = ContinuousClock.now
-                // Só a espera acaba. Sem limite, a mesma fila leva muito mais.
-                while (try? await Ponte.Registro.abrir(pasta: pasta)) == nil {
-                    try #require(ContinuousClock.now - saiu < .seconds(50))
-                    try await Task.sleep(for: .milliseconds(10))
-                }
-                return (saiu - comecou, ContinuousClock.now - saiu)
-            }.value
-            #expect(levou < resto)
+            let antes = registro(pasta)
+            try await antes.responder(guardar: true)
+            for numero in 1...20 { try pede(antes, "pedido \(numero)") }
+            _ = antes.fecha(limite: .seconds(60))
+            await antes.fecha().value
+            #expect(try await registro(pasta).ler().pedidos.count == 20)
         }
     }
+
+    @Test("Com uma gravação que não acaba, o app sai no limite", .timeLimit(.minutes(2)))
+    func limite() async {
+        let (nunca, fim) = AsyncStream.makeStream(of: Void.self)
+        await RegistroNoDisco.espera(.milliseconds(1)) { for await _ in nunca {} }.value
+        fim.finish()
+    }
+
+    @Test("Com tudo gravado, o app não espera o limite", .timeLimit(.minutes(2)))
+    func semEsperar() async {
+        await RegistroNoDisco.espera(.seconds(86400)) {}.value
+    }
+
+    /// Só sai da memória depois do `sinal`. Quem a solta na thread que daria o sinal espera à toa.
+    private final class Sonda: Sendable {
+        let sinal = DispatchSemaphore(value: 0)
+        let saiu: DispatchSemaphore
+        init(_ saiu: DispatchSemaphore) { self.saiu = saiu }
+        deinit { if sinal.wait(timeout: .now() + 5) == .success { saiu.signal() } }
+    }
+
+    @Test("Soltar o registro não espera o disco na thread da tela")
+    func soltaFora() {
+        let saiu = DispatchSemaphore(value: 0)
+        var um: SoltaFora<Sonda>? = SoltaFora(Sonda(saiu))
+        let sinal = um?.usa { $0.sinal }
+        um = nil
+        sinal?.signal()
+        #expect(saiu.wait(timeout: .now() + 60) == .success)
+    }
+
+    @Test("O que a ponte lê chega inteiro à janela")
+    func conversao() {
+        let quando = Date(timeIntervalSince1970: 1_798_113_600)
+        func pedido(
+            _ id: Int64, _ origem: Ponte.Origem, _ resultado: Ponte.Resultado,
+            nota: Avaliacao? = nil
+        ) -> Interacao {
+            Interacao(
+                id: id, origem: origem, pedido: "pedido \(id)",
+                dados: Dados(
+                    quando: quando, apps: ["com.exemplo.Agenda"], passos: 4, resultado: resultado,
+                    duracao: 2.5, custoEmMicrodolares: 70, leuDeFora: id == 1),
+                corrige: id == 1 ? 9 : nil, avaliacao: nota, trabalho: id == 1 ? "lista" : nil)
+        }
+        let lido = M3ganRegistro.Registro(
+            Leitura(
+                interacoes: [
+                    pedido(1, .voz, .concluido, nota: .boa), pedido(2, .texto, .parado, nota: .ruim),
+                    pedido(3, .outroPrograma, .recusado), pedido(4, .voz, .travou),
+                    pedido(5, .voz, .semConfirmacao),
+                ],
+                totais: [
+                    Ponte.Total(
+                        mes: "2026-09", origem: .voz, resultado: .concluido, quantidade: 3, passos: 8,
+                        duracaoEmMs: 1500, custoEmMicrodolares: 210, semCusto: 2)
+                ],
+                ajustes: Ajustes(
+                    pausado: true, pausaSoAteFechar: true, prazoEmDias: 30, respondeu: true),
+                ilegiveis: 5, falhas: 6), nomes: ["com.exemplo.Agenda": "Agenda"])
+        #expect(
+            lido.pedidos.first
+                == Pedido(
+                    id: 1, quando: quando, origem: .voz, texto: "pedido 1", apps: ["Agenda"],
+                    passos: 4, resultado: .concluido, duracao: 2.5, custo: 70, leuDeFora: true,
+                    corrige: 9, nota: .boa, trabalho: "lista"))
+        #expect(lido.pedidos.map(\.origem) == [.voz, .texto, .outroPrograma, .voz, .voz])
+        #expect(
+            lido.pedidos.map(\.resultado)
+                == [.concluido, .parado, .recusado, .travou, .semConfirmacao])
+        #expect(lido.pedidos.map(\.nota) == [.boa, .ruim, nil, nil, nil])
+        #expect(lido.pedidos.last?.leuDeFora == false && lido.pedidos.last?.corrige == nil)
+        #expect(
+            lido.totais == [
+                M3ganRegistro.Total(
+                    mes: "2026-09", pedidos: 3, passos: 8, duracao: 1.5, custo: 210, semCusto: 2)
+            ])
+        #expect(lido.pausado && lido.pausaSoAteFechar && lido.respondeu && lido.prazo == 30)
+        #expect(lido.falhas == 6 && lido.ilegiveis == 5)
+    }
+
+    #if canImport(AppKit)
+        @Test("O app só sai depois de gravar, e abre de novo com tudo")
+        func saida() async throws {
+            try await naPasta { pasta in
+                let registro = registro(pasta)
+                try await registro.responder(guardar: true)
+                for numero in 1...20 { try pede(registro, "pedido \(numero)") }
+                var respostas = 0
+                let saida = SaidaDoApp(registro) { respostas += 1 }
+                #expect(saida.applicationShouldTerminate(.shared) == .terminateLater)
+                #expect(respostas == 0)
+                // Com a fila da thread da tela parada, só o laço de eventos anda, como na saída real.
+                let fim = Date(timeIntervalSinceNow: 60)
+                while respostas == 0, Date() < fim {
+                    RunLoop.main.run(mode: .modalPanel, before: Date(timeIntervalSinceNow: 0.05))
+                }
+                #expect(respostas == 1)
+                #expect(try await self.registro(pasta).ler().pedidos.count == 20)
+            }
+            #expect(SaidaDoApp(nil).applicationShouldTerminate(.shared) == .terminateNow)
+        }
+
+        @Test("O nome do app é o que o Mac mostra, e quem não está instalado não tem nome")
+        func nome() {
+            #expect(RegistroNoDisco.nome("com.apple.finder") == "Finder")
+            #expect(RegistroNoDisco.nome("com.exemplo.NaoExiste") == nil)
+        }
+    #endif
 
     @Test("Fechar enquanto o arquivo ainda abre não o deixa aberto")
     func fecharAbrindo() async throws {

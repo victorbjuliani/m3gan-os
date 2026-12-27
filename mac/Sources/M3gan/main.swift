@@ -1,4 +1,4 @@
-// O app. Por enquanto, só abre uma janela transparente em cada monitor, vazia sem `--teste`.
+// O app. Por enquanto, abre uma janela transparente em cada monitor, vazia sem `--teste`, e o registro.
 #if canImport(AppKit)
     import AppKit
     import M3ganRegistroNoDisco

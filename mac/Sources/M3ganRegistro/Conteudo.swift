@@ -45,6 +45,8 @@ extension JanelaDoRegistro {
     ]
 
     public var vazia: Bool { registro.pedidos.isEmpty && registro.totais.isEmpty }
+    /// O que não se lê também sai com "Apagar tudo".
+    public var temOQueApagar: Bool { !vazia || registro.ilegiveis > 0 }
 
     public var faixa: Faixa {
         switch tela {
@@ -62,7 +64,7 @@ extension JanelaDoRegistro {
             sinal: registro.pausado ? .pausa : .osso,
             titulo: registro.pausado ? "Registro pausado" : "Registro ligado",
             resumo: quantos == 0
-                ? "Nenhum pedido guardado"
+                ? (registro.ilegiveis > 0 ? "" : "Nenhum pedido guardado")
                 : Textos.conta(quantos, "pedido guardado", "pedidos guardados"))
     }
 
@@ -136,11 +138,11 @@ extension JanelaDoRegistro {
         case .apagarTudo:
             let some =
                 somem == 0
-                ? "Saem do arquivo os totais dos meses antigos."
-                : "\(somem == 1 ? "Sai" : "Saem") do arquivo \(pedidos)\(temTotais ? " e os totais dos meses antigos" : "")."
+                ? (temTotais ? "Saem do arquivo os totais dos meses antigos. " : "")
+                : "\(somem == 1 ? "Sai" : "Saem") do arquivo \(pedidos)\(temTotais ? " e os totais dos meses antigos" : ""). "
             return Quadro(
                 titulo: "Apagar o registro inteiro?",
-                paragrafos: ["\(some) Não dá para desfazer."],
+                paragrafos: ["\(some)Não dá para desfazer."],
                 pontos: [
                     "O registro continua \(registro.pausado ? "pausado" : "ligado"), e o prazo não muda.",
                     "As cópias que você exportou e os backups deste Mac não são apagados.",
