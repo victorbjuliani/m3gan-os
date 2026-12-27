@@ -21,9 +21,9 @@ struct CopiaTests {
     func nome() {
         let virada = Exemplo.data(2026, 1, 5, 23, 59)
         #expect(
-            Copia.nome(em: virada, calendario: Exemplo.calendario) == "registro-2026-01-05.json")
+            Copia.nome(em: virada, fuso: Exemplo.calendario.timeZone) == "registro-2026-01-05.json")
         #expect(
-            Copia.nome(em: Exemplo.agora, calendario: Exemplo.calendario)
+            Copia.nome(em: Exemplo.agora, fuso: Exemplo.calendario.timeZone)
                 == "registro-2026-12-24.json")
     }
 
@@ -35,6 +35,71 @@ struct CopiaTests {
             #expect(try String(contentsOf: lugar, encoding: .utf8) == "{\"pedidos\": \"ação\"}")
             #expect(try permissao(lugar) == 0o600)
             #expect(try FileManager.default.contentsOfDirectory(atPath: pasta.path) == ["meu.json"])
+        }
+    }
+
+    @Test("O arquivo da cópia nasce fechado aos outros, vazio e fora da pasta escolhida")
+    func nasceFechado() throws {
+        try naPasta { pasta in
+            let (novo, arquivo) = try Copia.cria(para: pasta.appendingPathComponent("meu.json"))
+            let lugar = novo.deletingLastPathComponent()
+            defer { try? FileManager.default.removeItem(at: lugar) }
+            #expect(try permissao(novo) == 0o600)
+            #expect(try Data(contentsOf: novo).isEmpty)
+            #expect(!lugar.path.hasPrefix(pasta.path))
+            try arquivo.close()
+        }
+    }
+
+    @Test("Com sucesso ou não, nada com os pedidos sobra na outra pasta")
+    func semSobra() throws {
+        try naPasta { pasta in
+            for lugar in [pasta.appendingPathComponent("meu.json"), URL(fileURLWithPath: "/dev")] {
+                let (novo, arquivo) = try Copia.cria(para: pasta.appendingPathComponent("meu.json"))
+                try? Copia.grava("novo", por: novo, arquivo, em: lugar)
+                let sobrou = novo.deletingLastPathComponent().path
+                #expect(!FileManager.default.fileExists(atPath: sobrou), "\(lugar.path)")
+            }
+        }
+    }
+
+    #if os(macOS)
+        @Test("A cópia não herda da pasta a lista de quem mais pode ler")
+        func semListaHerdada() throws {
+            try naPasta { pasta in
+                func roda(_ programa: String, _ termos: [String]) throws -> String {
+                    let (processo, cano) = (Process(), Pipe())
+                    processo.executableURL = URL(fileURLWithPath: programa)
+                    (processo.arguments, processo.standardOutput) = (termos, cano)
+                    try processo.run()
+                    processo.waitUntilExit()
+                    return String(decoding: cano.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+                }
+                let regra = "everyone allow read,file_inherit,directory_inherit"
+                _ = try roda("/bin/chmod", ["+a", regra, pasta.path])
+                // A regra vale para quem nasce na pasta.
+                let comum = pasta.appendingPathComponent("comum")
+                try Data().write(to: comum)
+                #expect(try roda("/bin/ls", ["-le", comum.path]).contains("everyone"))
+                let lugar = pasta.appendingPathComponent("meu.json")
+                try Copia.grava("novo", em: lugar)
+                let lista = try roda("/bin/ls", ["-le", lugar.path])
+                #expect(lista.hasPrefix("-rw-------") && !lista.contains("everyone"), "\(lista)")
+            }
+        }
+    #endif
+
+    @Test("O arquivo antigo sai do lugar inteiro, sem ser escrito por cima")
+    func antigoInteiro() throws {
+        try naPasta { pasta in
+            let lugar = pasta.appendingPathComponent("meu.json")
+            try Data("antigo".utf8).write(to: lugar)
+            // Outro nome para o mesmo arquivo.
+            let outro = pasta.appendingPathComponent("outro nome")
+            try FileManager.default.linkItem(at: lugar, to: outro)
+            try Copia.grava("novo", em: lugar)
+            #expect(try String(contentsOf: lugar, encoding: .utf8) == "novo")
+            #expect(try String(contentsOf: outro, encoding: .utf8) == "antigo")
         }
     }
 

@@ -4,7 +4,8 @@
     import SwiftUI
     import UniformTypeIdentifiers
 
-    /// Abre a janela do registro, uma só, e lê o arquivo cada vez que a pessoa volta para ela.
+    /// Abre a janela do registro, uma só, e lê o arquivo cada vez que a pessoa volta para ela. Quem
+    /// chama guarda este objeto: a janela não o segura.
     @MainActor
     public final class AbreRegistro: NSObject, NSWindowDelegate {
         private let registro: JanelaDoRegistro
@@ -16,7 +17,12 @@
 
         public func mostra() {
             if janela == nil {
-                let vista = NSHostingController(rootView: VistaDoRegistro(registro, salva: Self.salva))
+                let vista = NSHostingController(
+                    rootView: VistaDoRegistro(registro) { [weak self] copia in
+                        await self?.salva(copia) ?? .desistiu
+                    })
+                // O tamanho mínimo é o da janela, e não o do que está desenhado nela.
+                vista.sizingOptions = []
                 let nova = NSWindow(contentViewController: vista)
                 nova.title = "Registro"
                 nova.styleMask = [.titled, .closable, .miniaturizable, .resizable]
@@ -29,22 +35,34 @@
             }
             NSApplication.shared.activate(ignoringOtherApps: true)
             janela?.makeKeyAndOrderFront(nil)
+            // O Mac pode não dar o teclado à janela, e ela abre lendo mesmo assim.
+            Task { await registro.atualiza() }
         }
 
         public func windowDidBecomeKey(_ aviso: Notification) {
             Task { await registro.atualiza() }
         }
 
-        private static func salva(_ copia: String) -> VistaDoRegistro.Salvou {
-            let painel = NSSavePanel()
-            painel.nameFieldStringValue = Copia.nome(em: Date())
-            painel.allowedContentTypes = [.json]
-            return grava(copia, em: painel.runModal() == .OK ? painel.url : nil)
+        /// O painel prende só esta janela, e o resto do app continua respondendo.
+        private func salva(_ copia: String) async -> VistaDoRegistro.Salvou {
+            guard let janela else { return .desistiu }
+            let painel = Self.painel()
+            let resposta = await painel.beginSheetModal(for: janela)
+            return Self.grava(copia, em: painel.url, resposta: resposta)
         }
 
-        /// Sem lugar, a pessoa desistiu do painel.
-        static func grava(_ copia: String, em lugar: URL?) -> VistaDoRegistro.Salvou {
-            guard let lugar else { return .desistiu }
+        static func painel(em dia: Date = Date()) -> NSSavePanel {
+            let painel = NSSavePanel()
+            painel.nameFieldStringValue = Copia.nome(em: dia)
+            painel.allowedContentTypes = [.json]
+            return painel
+        }
+
+        /// O painel tem um lugar mesmo quando a pessoa desiste dele.
+        static func grava(
+            _ copia: String, em lugar: URL?, resposta: NSApplication.ModalResponse
+        ) -> VistaDoRegistro.Salvou {
+            guard resposta == .OK, let lugar else { return .desistiu }
             do { try Copia.grava(copia, em: lugar) } catch { return .falhou }
             return .em(lugar.lastPathComponent)
         }

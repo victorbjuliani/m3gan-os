@@ -2,30 +2,43 @@ import Foundation
 
 /// A cópia do registro no lugar que a pessoa escolheu.
 public enum Copia {
-    /// O nome que a janela sugere, com o dia de hoje.
-    public static func nome(em dia: Date, calendario: Calendar = .current) -> String {
+    /// O nome que a janela sugere, com o dia de hoje, mesmo que o Mac use outro calendário.
+    public static func nome(em dia: Date, fuso: TimeZone = .current) -> String {
+        var calendario = Calendar(identifier: .gregorian)
+        calendario.timeZone = fuso
         let partes = calendario.dateComponents([.year, .month, .day], from: dia)
         let numeros = [partes.year, partes.month, partes.day].map { $0 ?? 0 }
         let data = numeros.map { $0 < 10 ? "0\($0)" : "\($0)" }.joined(separator: "-")
         return "registro-\(data).json"
     }
 
-    /// Só o usuário do Mac lê e muda o arquivo, desde o primeiro byte. Ele nasce ao lado, com
-    /// outro nome, e só toma o lugar do antigo depois de inteiro.
+    /// Só o usuário do Mac lê e muda o arquivo, desde o primeiro byte. Ele nasce noutra pasta e só
+    /// toma o lugar do antigo depois de inteiro.
     public static func grava(_ texto: String, em lugar: URL) throws {
-        let novo = lugar.deletingLastPathComponent()
-            .appendingPathComponent(".registro-\(UUID().uuidString)")
-        // `open` já cria o arquivo fechado aos outros; mudar a permissão depois deixaria uma brecha.
+        let (novo, arquivo) = try cria(para: lugar)
+        try grava(texto, por: novo, arquivo, em: lugar)
+    }
+
+    /// Com sucesso ou não, a pasta do arquivo novo some.
+    static func grava(_ texto: String, por novo: URL, _ arquivo: FileHandle, em lugar: URL) throws {
+        defer { try? FileManager.default.removeItem(at: novo.deletingLastPathComponent()) }
+        try arquivo.write(contentsOf: Data(texto.utf8))
+        try arquivo.synchronize()
+        try arquivo.close()
+        guard rename(novo.path, lugar.path) == 0 else { throw CocoaError(.fileWriteUnknown) }
+    }
+
+    /// Um arquivo vazio, numa pasta só da pessoa e no mesmo disco. Na pasta que ela escolheu, ele
+    /// herdaria a lista de quem mais pode ler, que vale mesmo com a permissão 600.
+    static func cria(para lugar: URL) throws -> (URL, FileHandle) {
+        let pasta = try FileManager.default.url(
+            for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: lugar, create: true)
+        let novo = pasta.appendingPathComponent("registro.json")
         let aberto = open(novo.path, O_WRONLY | O_CREAT | O_EXCL, 0o600)
-        guard aberto >= 0 else { throw CocoaError(.fileWriteUnknown) }
-        do {
-            let arquivo = FileHandle(fileDescriptor: aberto, closeOnDealloc: true)
-            try arquivo.write(contentsOf: Data(texto.utf8))
-            try arquivo.close()
-            guard rename(novo.path, lugar.path) == 0 else { throw CocoaError(.fileWriteUnknown) }
-        } catch {
-            try? FileManager.default.removeItem(at: novo)
-            throw error
+        guard aberto >= 0 else {
+            try? FileManager.default.removeItem(at: pasta)
+            throw CocoaError(.fileWriteUnknown)
         }
+        return (novo, FileHandle(fileDescriptor: aberto, closeOnDealloc: true))
     }
 }
