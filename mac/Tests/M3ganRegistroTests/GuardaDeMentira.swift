@@ -154,7 +154,7 @@ enum Exemplo {
         JanelaDoRegistro, GuardaDeMentira
     ) {
         let guarda = GuardaDeMentira(registro, agora: agora)
-        let janela = JanelaDoRegistro(guarda: guarda) { agora }
+        let janela = JanelaDoRegistro(guarda: guarda, calendario: calendario) { agora }
         await janela.atualiza()
         return (janela, guarda)
     }
