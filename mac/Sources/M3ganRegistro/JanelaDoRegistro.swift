@@ -165,7 +165,10 @@ public final class JanelaDoRegistro {
         switch pergunta {
         case .apagar(let id):
             aberto = nil
-            await tenta(certo: Textos.apagouUm, errado: errado) { try await $0.apagar(id) }
+            let apagou = await tenta(certo: Textos.apagouUm, errado: errado) {
+                try await $0.apagar(id)
+            }
+            if !apagou, aberto == nil { aberto = id }
         case .apagarTudo:
             (aberto, busca) = (nil, "")
             await tenta(certo: Textos.apagouTudo, errado: errado) { try await $0.apagarTudo() }
@@ -195,6 +198,8 @@ public final class JanelaDoRegistro {
     }
 
     private func responde(guardar: Bool) async {
+        // A mesma falha de novo é um aviso novo.
+        aviso = nil
         await tenta(certo: nil, errado: falha(.primeiraVez)) {
             try await $0.responder(guardar: guardar)
         }
@@ -206,7 +211,11 @@ public final class JanelaDoRegistro {
     ) async -> Bool? {
         guard tela == .aberta, pergunta == nil else { return nil }
         var gravou: Bool?
-        await ocupa { gravou = await self.tenta(certo: certo, errado: errado, acao) }
+        await ocupa {
+            // O aviso de antes sai primeiro: a mesma falha de novo é um aviso novo.
+            self.aviso = nil
+            gravou = await self.tenta(certo: certo, errado: errado, acao)
+        }
         return gravou
     }
 

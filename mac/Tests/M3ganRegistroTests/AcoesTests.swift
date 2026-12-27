@@ -32,6 +32,11 @@ struct AcoesTests {
         await janela.confirma()
         #expect(janela.pergunta == .primeiraVez)
         #expect(janela.aviso == .init(texto: Textos.naoGravouAResposta, falhou: true))
+        // A mesma falha de novo passa por um instante sem aviso, para ser falada outra vez.
+        var sumiu = false
+        janela.aoMudar = { sumiu = sumiu || janela.aviso == nil }
+        await janela.desiste()
+        #expect(sumiu && janela.aviso?.texto == Textos.naoGravouAResposta)
     }
 
     @Test("Apagar um só acontece depois do sim, e só nele")
@@ -110,6 +115,16 @@ struct AcoesTests {
         await janela.confirma()
         #expect(janela.registro.pedidos.count == 7)
         #expect(janela.aviso == .init(texto: Textos.naoApagouUm, falhou: true))
+        // Ele volta a abrir, para a pessoa tentar de novo, a menos que ela já olhe outro.
+        #expect(janela.aberto == 12)
+        await janela.pede(.apagar(12))
+        await guarda.prende()
+        let sim = Task { await janela.confirma() }
+        #expect(await guarda.ficaPresa())
+        janela.abre(9)
+        await guarda.solta()
+        _ = await sim.value
+        #expect(janela.aberto == 9)
     }
 
     @Test("Se apagar tudo falhar, os pedidos e os totais continuam, e o aviso diz isso")
@@ -256,8 +271,12 @@ struct AcoesTests {
         await janela.pausa()
         #expect(janela.aviso == .init(texto: Textos.pausaSoNaMemoria, falhou: true))
         #expect(janela.registro.pausado)
+        var sumiu = false
+        janela.aoMudar = { sumiu = sumiu || janela.aviso == nil }
         await janela.voltaAGuardar()
         #expect(janela.aviso == .init(texto: Textos.naoVoltou, falhou: true))
+        // Entre um aviso e outro igual há um instante sem nenhum, e o segundo também é falado.
+        #expect(sumiu)
         #expect(janela.registro.pausado)
     }
 
