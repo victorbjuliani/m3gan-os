@@ -74,9 +74,8 @@ public final class RegistroNoDisco: GuardaDoRegistro {
         if saida != nil { throw ErroRegistro.SemAcesso }
         if let aberto { return aberto }
         let pasta = pasta
-        let abertura = 
-            abrindo
-            ?? Task.detached { SoltaFora(try await Ponte.Registro.abrir(pasta: pasta)) }
+        let abertura =
+            abrindo ?? Task.detached { SoltaFora(try await Ponte.Registro.abrir(pasta: pasta)) }
         abrindo = abertura
         defer { if abrindo == abertura { abrindo = nil } }
         let novo = try await traduz { try await abertura.value }
@@ -119,9 +118,7 @@ public final class RegistroNoDisco: GuardaDoRegistro {
     public func apagarTudo(vistos: [Int64]) async throws {
         try await traduz { try await abre().faz { try await $0.apagarTudo(vistos: vistos) } }
     }
-    public func exportar() async throws -> String {
-        try await abre().faz { try await $0.exportar() }
-    }
+    public func exportar() async throws -> String { try await abre().faz { try await $0.exportar() } }
     public func pausar() async throws { try await abre().faz { try await $0.pausar() } }
     public func voltarAGuardar() async throws {
         try await abre().faz { try await $0.voltarAGuardar() }
@@ -158,18 +155,16 @@ public final class RegistroNoDisco: GuardaDoRegistro {
 }
 
 /// Guarda o registro e o solta fora da thread da tela, porque soltar o último espera o disco. Quem
-/// está na thread da tela só fica com isto, e nunca com o registro.
+/// está na thread da tela só fica com isto, e nunca com o registro. O que se `faz` corre fora dela.
 final class SoltaFora<Coisa: AnyObject & Sendable>: Sendable {
     private let coisa: Unmanaged<Coisa>
 
     init(_ coisa: Coisa) { self.coisa = .passRetained(coisa) }
     deinit {
-        let coisa = coisa
-        Task.detached { coisa.release() }
+        Task.detached { [coisa] in coisa.release() }
     }
 
     func usa<T>(_ ordem: (Coisa) throws -> T) rethrows -> T { try ordem(coisa.takeUnretainedValue()) }
-    /// A ordem corre fora da thread da tela.
     func faz<T: Sendable>(_ ordem: @Sendable (Coisa) async throws -> T) async rethrows -> T {
         try await ordem(coisa.takeUnretainedValue())
     }
