@@ -151,15 +151,19 @@ struct RegistroNoDiscoTests {
             try await registro.responder(guardar: true)
             for numero in 1...100 { try pede(registro, "pedido \(numero)") }
             let comecou = ContinuousClock.now
-            await registro.fecha(limite: .milliseconds(1)).value
-            let levou = ContinuousClock.now - comecou
-            // Só a espera acaba. Sem limite, a mesma fila leva muito mais.
-            let resto = ContinuousClock.now
-            while (try? await Ponte.Registro.abrir(pasta: pasta)) == nil {
-                try #require(ContinuousClock.now - resto < .seconds(50))
-                try await Task.sleep(for: .milliseconds(10))
-            }
-            #expect(levou < ContinuousClock.now - resto)
+            let saida = registro.fecha(limite: .milliseconds(1))
+            // Os outros testes prendem a thread da tela, então a conta é feita fora dela.
+            let (levou, resto) = try await Task.detached {
+                await saida.value
+                let saiu = ContinuousClock.now
+                // Só a espera acaba. Sem limite, a mesma fila leva muito mais.
+                while (try? await Ponte.Registro.abrir(pasta: pasta)) == nil {
+                    try #require(ContinuousClock.now - saiu < .seconds(50))
+                    try await Task.sleep(for: .milliseconds(10))
+                }
+                return (saiu - comecou, ContinuousClock.now - saiu)
+            }.value
+            #expect(levou < resto)
         }
     }
 
