@@ -101,6 +101,58 @@ struct AcoesTests {
         #expect(await guarda.feitos == [])
     }
 
+    @Test("Quem volta com uma pergunta aberta vê a lista nova assim que ela acaba")
+    func voltaComPergunta() async {
+        for pergunta in [JanelaDoRegistro.Pergunta.apagarTudo, .exportar, .prazo(30), .apagar(12)] {
+            let (janela, guarda) = await Exemplo.janela()
+            await janela.pede(pergunta)
+            let antes = await guarda.leituras
+            await guarda.naProximaLeitura {
+                $0.pedidos.append(
+                    Exemplo.pedido(3, Exemplo.data(2026, 12, 24, 8, 50), "um pedido novo"))
+            }
+            await janela.atualiza()
+            #expect(await guarda.leituras == antes)
+            #expect(janela.pergunta == pergunta && janela.registro.pedidos.count == 7)
+            await janela.desiste()
+            #expect(await guarda.leituras == antes + 1)
+            #expect(janela.registro.pedidos.count == 8)
+            // Lido uma vez, não falta mais nada.
+            await janela.pede(pergunta)
+            await janela.desiste()
+            #expect(await guarda.leituras == antes + 2)
+        }
+    }
+
+    @Test("Quem volta e desiste enquanto o sim ainda lê também vê a lista nova")
+    func voltaDuranteOSim() async {
+        let (janela, guarda) = await Exemplo.janela()
+        await janela.pede(.apagarTudo)
+        let antes = await guarda.leituras
+        await guarda.prendeLeitura()
+        async let sim = janela.confirma()
+        #expect(await guarda.ficaPresa())
+        await janela.atualiza()
+        await janela.desiste()
+        await guarda.solta()
+        _ = await sim
+        #expect(await guarda.leituras == antes + 2 && janela.pergunta == nil)
+        #expect(await guarda.feitos == [])
+    }
+
+    @Test("Fechar o pedido também é um não, e a lista nova aparece")
+    func fechaComPergunta() async throws {
+        let (janela, guarda) = await Exemplo.janela()
+        await janela.pede(.apagar(12))
+        await janela.atualiza()
+        let antes = await guarda.leituras
+        janela.abre(12)
+        for _ in 0..<1000 where await guarda.leituras == antes {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(await guarda.leituras == antes + 1)
+    }
+
     @Test("Um não que chega enquanto o sim ainda lê o arquivo vale, e nada é apagado")
     func naoDuranteALeitura() async {
         let (janela, guarda) = await Exemplo.janela()

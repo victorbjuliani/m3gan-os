@@ -42,6 +42,8 @@ public final class JanelaDoRegistro {
     /// Os pedidos que a pergunta contou, um por um: se sai um e entra outro, ela também volta.
     private var contados: Set<Int64> = []
     var somem: Int { contados.count }
+    /// A pessoa voltou para a janela com uma pergunta aberta, e a leitura ficou para depois dela.
+    private var faltaLer = false
 
     public init(
         guarda: any GuardaDoRegistro, calendario: Calendar = .autoupdatingCurrent,
@@ -50,9 +52,10 @@ public final class JanelaDoRegistro {
         (self.guarda, self.calendario, self.agora) = (guarda, calendario, agora)
     }
 
-    /// Ao abrir a janela, ao voltar para ela e no "Tentar de novo". Não mexe numa pergunta aberta.
+    /// Ao abrir a janela, ao voltar para ela e no "Tentar de novo". Não mexe numa pergunta aberta: lê
+    /// quando ela acabar.
     public func atualiza() async {
-        guard pergunta == nil || pergunta == .primeiraVez else { return }
+        guard pergunta == nil || pergunta == .primeiraVez else { return faltaLer = true }
         await ocupa { _ = await self.le() }
     }
 
@@ -63,7 +66,13 @@ public final class JanelaDoRegistro {
 
     /// A pergunta de apagar um pedido vive dentro dele: se ele fecha, ela acaba, e é um não.
     private func largaOPedido() {
-        if case .apagar = pergunta { pergunta = nil }
+        guard case .apagar = pergunta else { return }
+        pergunta = nil
+        Task { await leOQueFalta() }
+    }
+
+    private func leOQueFalta() async {
+        if faltaLer { await atualiza() }
     }
 
     public func pede(_ nova: Pergunta) async {
@@ -94,7 +103,10 @@ public final class JanelaDoRegistro {
 
     /// O não de qualquer pergunta. Na primeira vez, "Não guardar" também é uma resposta.
     public func desiste() async {
-        guard pergunta == .primeiraVez else { return pergunta = nil }
+        guard pergunta == .primeiraVez else {
+            pergunta = nil
+            return await leOQueFalta()
+        }
         await ocupa { await self.responde(guardar: false) }
     }
 
@@ -249,6 +261,7 @@ public final class JanelaDoRegistro {
     }
 
     private func le() async -> Bool {
+        faltaLer = false
         do {
             registro = try await guarda.ler()
             pergunta = registro.respondeu ? (pergunta == .primeiraVez ? nil : pergunta) : .primeiraVez
@@ -269,5 +282,6 @@ public final class JanelaDoRegistro {
         ocupada = true
         await trabalho()
         ocupada = false
+        await leOQueFalta()
     }
 }
