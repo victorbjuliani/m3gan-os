@@ -30,7 +30,9 @@ public enum Copia {
 
     /// Um arquivo vazio, numa pasta só da pessoa e no mesmo disco. Na pasta que ela escolheu, ele
     /// herdaria a lista de quem mais pode ler, que vale mesmo com a permissão 600.
-    static func cria(para lugar: URL) throws -> (URL, FileHandle) {
+    static func cria(
+        para lugar: URL, fecha: (URL) -> Bool = { Copia.fecha($0) }
+    ) throws -> (URL, FileHandle) {
         let pasta = try FileManager.default.url(
             for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: lugar, create: true)
         let novo = pasta.appendingPathComponent("registro.json")
@@ -43,15 +45,20 @@ public enum Copia {
     }
 
     /// Num disco externo, essa pasta também herda a lista da raiz dele. Sem a lista e fechada, nada
-    /// que nasce dentro dela é de mais ninguém. Num disco que não guarda listas, não há o que tirar.
-    static func fecha(_ pasta: URL) -> Bool {
-        guard chmod(pasta.path, 0o700) == 0 else { return false }
+    /// que nasce dentro dela é de mais ninguém. Um disco que não guarda listas não tem o que tirar, e
+    /// num que ignora o dono dos arquivos nada disto vale: ali todos os usuários do Mac leem tudo.
+    static func fecha(_ pasta: URL, tira: (URL) -> Int32 = tiraALista) -> Bool {
+        chmod(pasta.path, 0o700) == 0 && [0, ENOTSUP].contains(tira(pasta))
+    }
+
+    /// Zero, ou o erro do sistema.
+    static func tiraALista(_ pasta: URL) -> Int32 {
         #if canImport(Darwin)
             let vazia = acl_init(1)
             defer { acl_free(UnsafeMutableRawPointer(vazia)) }
-            return acl_set_file(pasta.path, ACL_TYPE_EXTENDED, vazia) == 0 || errno == ENOTSUP
+            return acl_set_file(pasta.path, ACL_TYPE_EXTENDED, vazia) == 0 ? 0 : errno
         #else
-            return true
+            return 0
         #endif
     }
 }

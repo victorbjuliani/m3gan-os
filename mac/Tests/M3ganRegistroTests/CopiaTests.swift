@@ -52,6 +52,24 @@ struct CopiaTests {
         }
     }
 
+    @Test("Se a pasta não puder ser fechada, nada é gravado, e ela some")
+    func semFechar() throws {
+        try naPasta { pasta in
+            #expect(Copia.fecha(pasta) { _ in 0 } && Copia.fecha(pasta) { _ in ENOTSUP })
+            #expect(!Copia.fecha(pasta) { _ in EPERM })
+            #expect(!Copia.fecha(pasta.appendingPathComponent("nenhuma")) { _ in 0 })
+            var dela: URL?
+            #expect(throws: CocoaError.self) {
+                try Copia.cria(para: pasta.appendingPathComponent("meu.json")) {
+                    dela = $0
+                    return false
+                }
+            }
+            let sobrou = try #require(dela).path
+            #expect(!FileManager.default.fileExists(atPath: sobrou))
+        }
+    }
+
     @Test("Com sucesso ou não, nada com os pedidos sobra na outra pasta")
     func semSobra() throws {
         try naPasta { pasta in

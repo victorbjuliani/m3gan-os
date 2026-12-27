@@ -94,6 +94,22 @@ struct AcoesTests {
         }
     }
 
+    @Test("Quem volta e desiste enquanto o sim ainda lê também vê a lista nova")
+    func voltaDuranteOSim() async {
+        let (janela, guarda) = await Exemplo.janela()
+        await janela.pede(.apagarTudo)
+        let antes = await guarda.leituras
+        await guarda.prendeLeitura()
+        async let sim = janela.confirma()
+        #expect(await guarda.ficaPresa())
+        await janela.atualiza()
+        await janela.desiste()
+        await guarda.solta()
+        _ = await sim
+        #expect(await guarda.leituras == antes + 2 && janela.pergunta == nil)
+        #expect(await guarda.feitos == [])
+    }
+
     @Test("Fechar o pedido também é um não, e a lista nova aparece")
     func fechaComPergunta() async throws {
         let (janela, guarda) = await Exemplo.janela()

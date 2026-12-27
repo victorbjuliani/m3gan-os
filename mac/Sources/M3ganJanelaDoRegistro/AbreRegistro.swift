@@ -28,7 +28,7 @@
             if janela == nil {
                 let vista = NSHostingController(
                     rootView: VistaDoRegistro(registro) { [weak self] copia in
-                        await self?.salva(copia) ?? .desistiu
+                        await self?.salva(copia) ?? .falhou
                     }
                     // O tamanho mínimo da janela vem daqui: ela refaz o dela a cada desenho.
                     .frame(minWidth: 560, minHeight: 420))
@@ -53,11 +53,13 @@
 
         /// O painel prende só esta janela, e o resto do app continua respondendo.
         private func salva(_ copia: String) async -> VistaDoRegistro.Salvou {
-            guard let janela else { return .desistiu }
+            guard let janela else { return .falhou }
             let painel = NSSavePanel()
             Self.prepara(painel, em: Date())
             let resposta = await painel.beginSheetModal(for: janela)
-            return Self.grava(copia, em: painel.url, resposta: resposta)
+            let lugar = painel.url
+            // Um pendrive lento não prende a thread da tela.
+            return await Task.detached { Self.grava(copia, em: lugar, resposta: resposta) }.value
         }
 
         static func prepara(_ painel: any PainelDeSalvar, em dia: Date) {
@@ -66,7 +68,7 @@
         }
 
         /// O painel tem um lugar mesmo quando a pessoa desiste dele.
-        static func grava(
+        nonisolated static func grava(
             _ copia: String, em lugar: URL?, resposta: NSApplication.ModalResponse
         ) -> VistaDoRegistro.Salvou {
             guard resposta == .OK, let lugar else { return .desistiu }

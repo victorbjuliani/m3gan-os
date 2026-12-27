@@ -264,5 +264,6 @@ public final class JanelaDoRegistro {
         ocupada = true
         await trabalho()
         ocupada = false
+        await leOQueFalta()
     }
 }
