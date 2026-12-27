@@ -109,13 +109,16 @@
             var vozes = tela.vozes.count
             switch gesto {
             case .espaco, .retorno:
-                let achou = { tela.comFoco.first.map { $0 == botao || $0.contains(botao + ",") } == true }
-                var caminho: [String] = []
-                for _ in 0..<40 where !achou() {
-                    try await tela.tecla("\t", 48)
-                    caminho.append(tela.comFoco.joined(separator: "+"))
+                // Achar o foco percorre a janela inteira: uma vez por Tab.
+                let e = { (foco: [String]) in
+                    foco.first.map { $0 == botao || $0.contains(botao + ",") } == true
                 }
-                try #require(achou(), "o teclado não chega a \(botao): \(caminho)")
+                var caminho = [tela.comFoco]
+                while !e(caminho.last!), caminho.count <= 40 {
+                    try await tela.tecla("\t", 48)
+                    caminho.append(tela.comFoco)
+                }
+                try #require(e(caminho.last!), "o teclado não chega a \(botao): \(caminho)")
                 vozes = tela.vozes.count
                 for vez in 0..<4 {
                     try await gesto == .espaco ? tela.tecla(" ", 49) : tela.tecla("\r", 36)

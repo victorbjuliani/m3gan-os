@@ -44,11 +44,11 @@
         /// Fala com quem usa o VoiceOver, sem mexer no foco.
         private let anuncia: @MainActor (String) -> Void
         /// Pergunta à pessoa onde salvar a cópia e grava. Se ela desistir, nada aparece.
-        private let salva: @MainActor (String) -> Salvou
+        private let salva: @MainActor (String) async -> Salvou
 
         public init(
             _ janela: JanelaDoRegistro, anuncia: @escaping @MainActor (String) -> Void = Self.anuncia,
-            salva: @escaping @MainActor (String) -> Salvou
+            salva: @escaping @MainActor (String) async -> Salvou
         ) {
             _observada = StateObject(wrappedValue: Observada(janela))
             _antes = State(initialValue: Self.momento(janela))
@@ -421,7 +421,7 @@
             if cedo { return }
             age(respondendo: .sim) {
                 if let copia = await janela.confirma() {
-                    let salvou = salva(copia)
+                    let salvou = await salva(copia)
                     // O painel some e deixa os botões do registro embaixo do cursor.
                     trocou = agora
                     switch salvou {
