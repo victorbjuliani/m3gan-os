@@ -58,6 +58,10 @@ struct CopiaTests {
             #expect(Copia.fecha(pasta) { _ in 0 } && Copia.fecha(pasta) { _ in ENOTSUP })
             #expect(!Copia.fecha(pasta) { _ in EPERM })
             #expect(!Copia.fecha(pasta.appendingPathComponent("nenhuma")) { _ in 0 })
+            #if canImport(Darwin)
+                #expect(Copia.tiraALista(pasta) == 0)
+                #expect(Copia.tiraALista(pasta.appendingPathComponent("nenhuma")) == ENOENT)
+            #endif
             var dela: URL?
             #expect(throws: CocoaError.self) {
                 try Copia.cria(para: pasta.appendingPathComponent("meu.json")) {

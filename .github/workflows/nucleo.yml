@@ -91,7 +91,10 @@ jobs:
       # Sem este ajuste, desligado de fábrica, o Mac só dá o foco do teclado a campos de texto.
       - run: defaults write -g AppleKeyboardUIMode -int 2
       - timeout-minutes: 7
-        run: swift test 2>&1 | tee "$RUNNER_TEMP/testes.log"
+        run: swift build --build-tests
+      # Só os testes, já compilados. O maior tempo medido foi de 198 segundos.
+      - timeout-minutes: 5
+        run: swift test --skip-build 2>&1 | tee "$RUNNER_TEMP/testes.log"
         shell: bash
       - *fim
       - &estado
