@@ -34,11 +34,24 @@ public enum Copia {
         let pasta = try FileManager.default.url(
             for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: lugar, create: true)
         let novo = pasta.appendingPathComponent("registro.json")
-        let aberto = open(novo.path, O_WRONLY | O_CREAT | O_EXCL, 0o600)
+        let aberto = fecha(pasta) ? open(novo.path, O_WRONLY | O_CREAT | O_EXCL, 0o600) : -1
         guard aberto >= 0 else {
             try? FileManager.default.removeItem(at: pasta)
             throw CocoaError(.fileWriteUnknown)
         }
         return (novo, FileHandle(fileDescriptor: aberto, closeOnDealloc: true))
+    }
+
+    /// Num disco externo, essa pasta também herda a lista da raiz dele. Sem a lista e fechada, nada
+    /// que nasce dentro dela é de mais ninguém. Num disco que não guarda listas, não há o que tirar.
+    static func fecha(_ pasta: URL) -> Bool {
+        guard chmod(pasta.path, 0o700) == 0 else { return false }
+        #if canImport(Darwin)
+            let vazia = acl_init(1)
+            defer { acl_free(UnsafeMutableRawPointer(vazia)) }
+            return acl_set_file(pasta.path, ACL_TYPE_EXTENDED, vazia) == 0 || errno == ENOTSUP
+        #else
+            return true
+        #endif
     }
 }

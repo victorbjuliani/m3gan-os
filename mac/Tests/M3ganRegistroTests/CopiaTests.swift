@@ -45,6 +45,7 @@ struct CopiaTests {
             let lugar = novo.deletingLastPathComponent()
             defer { try? FileManager.default.removeItem(at: lugar) }
             #expect(try permissao(novo) == 0o600)
+            #expect(try permissao(lugar) == 0o700)
             #expect(try Data(contentsOf: novo).isEmpty)
             #expect(!lugar.path.hasPrefix(pasta.path))
             try arquivo.close()
@@ -85,6 +86,11 @@ struct CopiaTests {
                 try Copia.grava("novo", em: lugar)
                 let lista = try roda("/bin/ls", ["-le", lugar.path])
                 #expect(lista.hasPrefix("-rw-------") && !lista.contains("everyone"), "\(lista)")
+                // Num disco externo, a pasta do arquivo novo também herda a regra.
+                #expect(Copia.fecha(pasta))
+                let depois = pasta.appendingPathComponent("depois")
+                try Data().write(to: depois)
+                #expect(try !roda("/bin/ls", ["-le", depois.path]).contains("everyone"))
             }
         }
     #endif

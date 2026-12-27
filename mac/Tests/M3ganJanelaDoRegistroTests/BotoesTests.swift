@@ -42,7 +42,7 @@
                 self?.falas.append(fala)
             } salva: { [weak self] copia in
                 self?.copias.append(copia)
-                Thread.sleep(forTimeInterval: painelAberto)
+                try? await Task.sleep(for: .seconds(painelAberto))
                 return salvou
             }
             conteudo.cliqueDuplo = cliqueDuplo
