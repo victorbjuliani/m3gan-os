@@ -23,7 +23,7 @@
 
     /// O desenho da janela do registro. O que ela diz e faz vem de `JanelaDoRegistro`.
     public struct VistaDoRegistro: View {
-        public enum Salvou: Sendable { case em(String), falhou, desistiu }
+        public enum Salvou: Equatable, Sendable { case em(String), falhou, desistiu }
 
         enum Resposta { case sim, nao }
         enum Foco: Hashable { case faixa, titulo, busca, nao, pede }
@@ -44,11 +44,11 @@
         /// Fala com quem usa o VoiceOver, sem mexer no foco.
         private let anuncia: @MainActor (String) -> Void
         /// Pergunta à pessoa onde salvar a cópia e grava. Se ela desistir, nada aparece.
-        private let salva: @MainActor (String) -> Salvou
+        private let salva: @MainActor (String) async -> Salvou
 
         public init(
             _ janela: JanelaDoRegistro, anuncia: @escaping @MainActor (String) -> Void = Self.anuncia,
-            salva: @escaping @MainActor (String) -> Salvou
+            salva: @escaping @MainActor (String) async -> Salvou
         ) {
             _observada = StateObject(wrappedValue: Observada(janela))
             _antes = State(initialValue: Self.momento(janela))
@@ -421,7 +421,10 @@
             if cedo { return }
             age(respondendo: .sim) {
                 if let copia = await janela.confirma() {
-                    switch salva(copia) {
+                    let salvou = await salva(copia)
+                    // O painel some e deixa os botões do registro embaixo do cursor.
+                    trocou = agora
+                    switch salvou {
                     case .em(let arquivo): janela.salvou(arquivo)
                     case .falhou: janela.salvou(nil)
                     case .desistiu: break
