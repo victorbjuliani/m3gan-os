@@ -1282,6 +1282,55 @@ fn prazo_menor_nunca_leva_pedido_novo_nem_deixa_o_que_venceu() {
     assert!(deram_certo > 0 && falharam > 0, "{deram_certo}, {falharam}");
 }
 
+/// Sem a hora de um pedido, não dá para saber se ficou o que não venceu. Na dúvida, nada muda. Ao abrir,
+/// uma hora assim já sai da lista, então aqui ela se estraga com o registro aberto.
+#[test]
+fn hora_estragada_ou_ausente_nao_deixa_o_prazo_mudar() {
+    for hora in ["NULL", "'ontem'", "x'00'"] {
+        for (qual, vence) in [(1, true), (2, false)] {
+            let pasta = Pasta::nova();
+            let canal = pasta.abrir();
+            for dias in [40, 1, 40] {
+                let quando = SystemTime::now() - Duration::from_secs(dias * 86_400);
+                let dados = Dados { quando, ..dados() };
+                canal.registrar(canal.marcar(), Meio::Voz, "girassol".into(), dados);
+            }
+            canal.ler().unwrap();
+            let estragar = move |banco: &mut Banco| {
+                // A tabela de verdade não aceita uma hora assim.
+                Ok(banco.conexao.execute_batch(&format!(
+                    "PRAGMA foreign_keys = OFF;
+                     CREATE TABLE copia AS SELECT * FROM interacoes;
+                     DROP TABLE interacoes;
+                     ALTER TABLE copia RENAME TO interacoes;
+                     UPDATE interacoes SET quando = {hora} WHERE id = {qual};"
+                ))?)
+            };
+            canal.porta.pedir(estragar).unwrap();
+            let vistas = [1, 3].into_iter().filter(|id| !vence || *id != qual);
+            let feito = canal.definir_prazo(30, vistas.map(Id).collect());
+            assert!(matches!(feito, Err(Erro::Banco(_))), "{hora}, {qual}");
+            let contar = |banco: &mut Banco| {
+                let sql = "SELECT (SELECT count(*) FROM interacoes), (SELECT count(*) FROM totais),
+                    (SELECT prazo_em_dias FROM ajustes)";
+                let ler = |linha: &rusqlite::Row<'_>| {
+                    Ok((
+                        linha.get::<_, i64>(0)?,
+                        linha.get::<_, i64>(1)?,
+                        linha.get::<_, i64>(2)?,
+                    ))
+                };
+                Ok(banco.conexao.query_row(sql, [], ler)?)
+            };
+            assert_eq!(
+                canal.porta.pedir(contar).unwrap(),
+                (3, 0, 90),
+                "{hora}, {qual}"
+            );
+        }
+    }
+}
+
 /// O gatilho estragado só falha ao gravar. Sem a primeira resposta, apagar não a inventa.
 #[test]
 fn gatilho_estragado_nao_impede_de_apagar_tudo() {
