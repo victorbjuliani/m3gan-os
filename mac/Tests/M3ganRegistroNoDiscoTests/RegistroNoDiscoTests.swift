@@ -423,6 +423,36 @@ struct RegistroNoDiscoTests {
         }
     }
 
+    @Test("Com dois pedidos de número igual no arquivo, o primeiro sim apaga tudo")
+    func numeroRepetido() async throws {
+        try await naPasta { pasta in
+            let antes = registro(pasta)
+            try await antes.responder(guardar: true)
+            for numero in 1...4 { try pede(antes, "girassol \(numero)") }
+            antes.limite = .seconds(60)
+            await antes.fecha().value
+            // Na segunda página, o último pedido passa a ter o número do anterior, que vem logo depois
+            // do tamanho dele.
+            let lugar = URL(fileURLWithPath: pasta).appendingPathComponent("interacoes.sqlite3")
+            var arquivo = try Data(contentsOf: lugar)
+            var onde = 4096 + Int(arquivo[4096 + 14]) << 8 + Int(arquivo[4096 + 15])
+            while arquivo[onde] & 0x80 != 0 { onde += 1 }
+            try #require(arquivo[onde + 1] == 4)
+            arquivo[onde + 1] = 3
+            try arquivo.write(to: lugar)
+
+            let janela = JanelaDoRegistro(guarda: await reabre(pasta))
+            await janela.atualiza()
+            #expect(janela.registro.pedidos.count == 4)
+            await janela.pede(.apagarTudo)
+            #expect(
+                janela.quadro?.paragrafos == ["Saem do arquivo 4 pedidos. Não dá para desfazer."])
+            await janela.confirma()
+            #expect(janela.vazia && janela.pergunta == nil && janela.aviso?.falhou == false)
+            #expect(try Data(contentsOf: lugar).range(of: Data("girassol".utf8)) == nil)
+        }
+    }
+
     @Test("Duas leituras ao mesmo tempo abrem o arquivo uma vez só")
     func juntas() async throws {
         try await naPasta { pasta in

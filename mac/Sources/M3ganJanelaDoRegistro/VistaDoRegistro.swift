@@ -230,8 +230,8 @@
                     VStack(alignment: .leading, spacing: 0) {
                         secao(dia.titulo)
                         Tom.tinta.frame(height: 2).padding(.top, 6)
-                        ForEach(dia.pedidos) { pedido in
-                            item(pedido)
+                        ForEach(dia.linhas, id: \.chave) { linha in
+                            item(linha.pedido)
                             risco
                         }
                     }

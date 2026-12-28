@@ -79,7 +79,7 @@ actor GuardaDeMentira: GuardaDoRegistro {
         antesDeMudar = nil
         if quebraDepois { falhaAoLer = Quebrou() }
         let somem = registro.pedidos.filter(some).map(\.id)
-        if Set(vistos) != Set(somem) { throw Mudou() }
+        if vistos.sorted() != somem.sorted() { throw Mudou() }
     }
     func apagarTudo(vistos: [Int64]) async throws {
         try confere(vistos) { _ in true }

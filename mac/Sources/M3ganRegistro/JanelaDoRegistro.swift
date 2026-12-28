@@ -39,8 +39,9 @@ public final class JanelaDoRegistro {
     let calendario: Calendar
     let agora: () -> Date
     private let guarda: any GuardaDoRegistro
-    /// Os pedidos que a pergunta contou, um por um: se sai um e entra outro, ela também volta.
-    private var contados: Set<Int64> = []
+    /// Os pedidos que a pergunta contou, um por um: se sai um e entra outro, ela também
+    /// volta. Num arquivo danificado, dois podem ter o mesmo número.
+    private var contados: [Int64] = []
     var somem: Int { contados.count }
     /// A pessoa voltou para a janela com uma pergunta aberta, e a leitura ficou para depois dela.
     private var faltaLer = false
@@ -166,8 +167,8 @@ public final class JanelaDoRegistro {
     public var esperaResposta: Bool { pergunta.map(cabe) ?? false }
 
     /// Vale a conta do registro: o pedido vence no instante em que completa o prazo.
-    private func quais(_ pergunta: Pergunta) -> Set<Int64> {
-        if let dano { return Set(dano.pedidos ?? []) }
+    private func quais(_ pergunta: Pergunta) -> [Int64] {
+        if let dano { return dano.pedidos ?? [] }
         let hora = agora()
         let pedidos = registro.pedidos.filter { pedido in
             switch pergunta {
@@ -177,11 +178,11 @@ public final class JanelaDoRegistro {
             case .primeiraVez: false
             }
         }
-        return Set(pedidos.map(\.id))
+        return pedidos.map(\.id)
     }
 
     private func faz(_ pergunta: Pergunta) async -> String? {
-        let (errado, vistos) = (falha(pergunta), Array(contados))
+        let (errado, vistos) = (falha(pergunta), contados)
         switch pergunta {
         case .apagar(let id):
             aberto = nil

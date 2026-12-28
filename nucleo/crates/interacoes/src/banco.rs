@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime};
 
 use rusqlite::config::DbConfig;
-use rusqlite::{Connection, ErrorCode, Params, Row, Transaction, params};
+use rusqlite::{Connection, ErrorCode, Params, Row, Transaction, params, params_from_iter};
 
 use crate::canal::Erro;
 use crate::dados::{
@@ -290,9 +290,24 @@ impl Banco {
         let transacao = self.conexao.transaction()?;
         transacao.execute("UPDATE ajustes SET prazo_em_dias = ?1", [dias])?;
         let agora = SystemTime::now();
-        let vencidas = format!("SELECT id FROM interacoes WHERE {VENCIDAS} ORDER BY id");
+        // Como em `apagar_tudo`, o `+` ordena de fato.
+        let vencidas = format!("SELECT id FROM interacoes WHERE {VENCIDAS} ORDER BY +id");
         conferir(&transacao, &vencidas, [desde_1970(agora)], vistas)?;
+        // Num arquivo danificado, o `DELETE` pode levar outro pedido junto, ou no lugar do que venceu. Só
+        // vale se ficou exatamente o que não venceu, e a hora distingue os dois mesmo com número e texto
+        // iguais. Não é `Mudou`: perguntar de novo daria no mesmo.
+        let horas = |onde: &str, valores: &[i64]| -> rusqlite::Result<Vec<i64>> {
+            let sql = format!("SELECT quando FROM interacoes {onde}");
+            let mut consulta = transacao.prepare(&sql)?;
+            consulta
+                .query_map(params_from_iter(valores), |linha| linha.get(0))?
+                .collect()
+        };
+        let ficam = horas(&format!("WHERE NOT ({VENCIDAS})"), &[desde_1970(agora)])?;
         trocar_por_totais(&transacao, agora)?;
+        if horas("", &[])? != ficam {
+            return Err(rusqlite::Error::StatementChangedRows(ficam.len()).into());
+        }
         Ok(transacao.commit()?)
     }
 
