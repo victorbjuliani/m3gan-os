@@ -196,13 +196,24 @@ impl Mascara {
         campos.sort_by_key(|(ordem, _)| *ordem);
         let mut do_campo = DosCampos::com(&self.resumo);
         let mut segredo = DosCampos::com(&self.resumo);
+        let mut entre = DosCampos::com(&self.resumo);
         for (ordem, um) in campos {
             do_campo.guardar(&um.nome, ordem < 2);
             if ordem < 2 || partes_de(um).iter().any(|parte| falam[*parte]) {
                 segredo.guardar(&um.nome, ordem < 2);
+                // O texto antigo já veio sem os formatos conhecidos. O que há entre eles também conta.
+                let palavras: Vec<_> = um.nome.split_whitespace().collect();
+                let com_numero = |uma: &&str| uma.contains(|letra: char| letra.is_ascii_digit());
+                // Uma palavra curta sozinha, num texto comprido, apagaria "para" ou "foi" à toa.
+                let curta = |trecho: &[&str]| trecho.len() == 1 && trecho[0].chars().count() < 5;
+                let vale = |trecho: &&[&str]| !curta(trecho) || palavras.len() < 4;
+                for trecho in palavras.split(com_numero).filter(vale) {
+                    entre.guardar(&trecho.join(" "), false);
+                }
             }
         }
         self.dos_campos.juntar(segredo);
+        self.dos_campos.juntar(entre);
         // Só aqui: numa prévia, a tarefa segue depois da recusa, e já sabe o que ela mostrou.
         recusa.map_or(Ok(()), Err)?;
         let mut escondeu = vec![false; textos.len()];

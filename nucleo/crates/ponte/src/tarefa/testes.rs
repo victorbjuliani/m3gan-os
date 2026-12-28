@@ -579,3 +579,71 @@ fn o_efeito_enorme_nao_e_examinado_inteiro() {
         assert!(enorme < curto * 4, "{curto:?} {enorme:?}");
     });
 }
+
+/// O texto antigo já veio sem os formatos conhecidos. O campo que o repete é reconhecido pelo que há
+/// entre eles, e uma marca nunca fica pela metade.
+#[test]
+fn o_campo_com_um_numero_no_meio_e_reconhecido_no_texto_antigo() {
+    na_ponte(|| {
+        let ler = |mascara: &mut Mascara, janela: &str, itens: &[_], texto: &str| {
+            let tela = Tela {
+                app: "Notas".into(),
+                identidade: Some("com.exemplo.notas".into()),
+                janela: janela.into(),
+                elementos: botao_e(itens),
+                texto: texto.into(),
+                mensagens: vec![],
+                incompleta: false,
+            };
+            mascara.tela(tela).unwrap().0.texto
+        };
+        for (repetido, rotulo) in [
+            ("rosa margarida 529.982.247-25 lilás azul", "Endereço"),
+            ("529.982.247-25 margarida", "Endereço"),
+            ("margarida 7", "Endereço"),
+            ("kb xq 529.982.247-25 mv margarida", "Senha"),
+        ] {
+            let mut mascara = Mascara::default();
+            let texto = format!("Um aviso {repetido}, e fim");
+            let texto = ler(&mut mascara, "Conta", &[], &texto);
+            let mostrado = Mostrado(texto, mascara.esta.clone());
+            assert!(ainda_vai(&mut mascara, &mostrado));
+            let campo = [("campo", rotulo, repetido)];
+            ler(&mut mascara, "Outra", &campo, "Esta é a sua senha");
+            assert!(!ainda_vai(&mut mascara, &mostrado), "{repetido}");
+            // O que não é do campo continua.
+            let antigo = Antigo {
+                texto: &mostrado.0,
+                origem: &mostrado.1,
+                corte: Some(300),
+            };
+            let visto = mascara.rever(antigo);
+            assert!(visto.starts_with("Um aviso [oculto"), "{visto}");
+            assert!(
+                visto.ends_with(", e fim") && !visto.contains("[["),
+                "{visto}"
+            );
+        }
+        // Num campo comprido, uma palavra curta entre dois números não sai do resto. Num curto, sai.
+        for (repetido, visto) in [
+            ("Dia 3 foi 5 e pronto", "A Ana foi à feira"),
+            ("Ana 7", "A [oculto2] foi à feira"),
+            ("Dia 3 feira 5 e pronto", "A Ana foi à [oculto2]"),
+            // De um trecho com mais palavras, só ele inteiro.
+            ("Dia 3 feira nova 5 e pronto", "A Ana foi à feira"),
+        ] {
+            let mut mascara = Mascara::default();
+            let texto = ler(&mut mascara, "Conta", &[], "A Ana foi à feira");
+            let origem = mascara.esta.clone();
+            let campo = [("campo", "Nota", repetido)];
+            ler(&mut mascara, "Outra", &campo, "Esta é a sua senha");
+            let antigo = Antigo {
+                texto: &texto,
+                origem: &origem,
+                corte: Some(300),
+            };
+            let sem_numero = |texto: &str| texto.replace(|letra: char| letra.is_ascii_digit(), "");
+            assert_eq!(sem_numero(&mascara.rever(antigo)), sem_numero(visto));
+        }
+    });
+}
