@@ -26,3 +26,12 @@ uniffi = { version = "=0.33.0", default-features = false }
 opt-level = "s"
 lto = true
 codegen-units = 1
+
+# Estas ocupam menos assim, e o tempo quase não muda. O `rustls` e o `hyper-util` ficam de fora: com
+# eles na lista, a máscara ou a checagem de risco leva mais tempo. As de busca de texto também ficam.
+[profile.release.package.h2]
+opt-level = "z"
+[profile.release.package.hyper]
+opt-level = "z"
+[profile.release.package.reqwest]
+opt-level = "z"
