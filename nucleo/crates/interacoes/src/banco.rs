@@ -290,7 +290,8 @@ impl Banco {
         let transacao = self.conexao.transaction()?;
         transacao.execute("UPDATE ajustes SET prazo_em_dias = ?1", [dias])?;
         let agora = SystemTime::now();
-        let vencidas = format!("SELECT id FROM interacoes WHERE {VENCIDAS} ORDER BY id");
+        // Como em `apagar_tudo`, o `+` ordena de fato.
+        let vencidas = format!("SELECT id FROM interacoes WHERE {VENCIDAS} ORDER BY +id");
         conferir(&transacao, &vencidas, [desde_1970(agora)], vistas)?;
         trocar_por_totais(&transacao, agora)?;
         Ok(transacao.commit()?)

@@ -102,6 +102,27 @@ struct AcoesTests {
         #expect(await guarda.feitos == ["prazo 30"])
     }
 
+    @Test("Dois pedidos com o mesmo número contam como dois, e saem com o primeiro sim")
+    func numeroRepetido() async {
+        let velho = Exemplo.data(2026, 10, 1, 9, 0)
+        let pedidos = [Exemplo.pedido(3, velho, "um"), Exemplo.pedido(3, velho, "outro")]
+        for pergunta in [JanelaDoRegistro.Pergunta.apagarTudo, .prazo(30)] {
+            let (janela, guarda) = await Exemplo.janela(Exemplo.registro(pedidos))
+            await janela.pede(pergunta)
+            #expect(janela.somem == 2)
+            // Se um deles sai sozinho, a conta é outra, e a pergunta volta.
+            await guarda.naProximaLeitura { $0.pedidos.removeLast() }
+            await janela.confirma()
+            #expect(janela.pergunta == pergunta && janela.somem == 1)
+            await guarda.naProximaLeitura { $0.pedidos = pedidos }
+            await janela.confirma()
+            #expect(janela.pergunta == pergunta && janela.somem == 2)
+            #expect(await guarda.feitos == [])
+            await janela.confirma()
+            #expect(await guarda.feitos.count == 1 && janela.pergunta == nil)
+        }
+    }
+
     @Test("Se todos os pedidos já saíram, apagar os totais ainda pede um sim novo")
     func sobramOsTotais() async {
         let (janela, guarda) = await Exemplo.janela()

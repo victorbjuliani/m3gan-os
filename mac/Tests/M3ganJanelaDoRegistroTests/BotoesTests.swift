@@ -279,6 +279,21 @@
             #expect(tela.botoes == ["Pausar o registro"])
         }
 
+        @Test("Dois pedidos com o mesmo número aparecem os dois, e a pergunta conta os dois")
+        func numeroRepetido() async throws {
+            var dados = GuardaDaVista.cheio()
+            let um = dados.pedidos[0]
+            var outro = um
+            outro.texto = "o outro com o mesmo número"
+            (dados.pedidos, dados.totais) = ([um, outro], [])
+            let tela = try await JanelaAberta(dados)
+            #expect(tela.textos.contains(um.texto) && tela.textos.contains(outro.texto))
+            try await tela.aperta("Apagar tudo…")
+            #expect(tela.textos.contains("Saem do arquivo 2 pedidos. Não dá para desfazer."))
+            try await tela.aperta("Apagar tudo")
+            #expect(await tela.guarda.feitos == ["apagar tudo"])
+        }
+
         @Test("Na largura mínima, o nome de cada botão cabe numa linha")
         func estreita() async throws {
             let larga = try await JanelaAberta(GuardaDaVista.cheio())

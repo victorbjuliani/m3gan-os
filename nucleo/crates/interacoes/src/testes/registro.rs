@@ -1175,6 +1175,88 @@ fn falha_que_nao_e_do_arquivo_nao_recomeca() {
     assert!(!pasta.contem("girassol") && !pasta.contem("Margarida"));
 }
 
+/// Troca o número de um pedido na página. O SQLite não confere se ele se repete nem se está em ordem.
+fn trocar_o_numero(bytes: &mut [u8], pagina: usize, de: u8, para: u8) {
+    let dois =
+        |bytes: &[u8], onde: usize| usize::from(bytes[onde]) << 8 | usize::from(bytes[onde + 1]);
+    for qual in 0..dois(bytes, pagina + 3) {
+        // O número vem depois do tamanho, que ocupa mais um byte enquanto o bit do alto estiver ligado.
+        let mut onde = pagina + dois(bytes, pagina + 8 + 2 * qual);
+        while bytes[onde] & 0x80 != 0 {
+            onde += 1;
+        }
+        if bytes[onde + 1] == de {
+            bytes[onde + 1] = para;
+            return;
+        }
+    }
+    panic!("não achei o pedido {de}");
+}
+
+/// Dois pedidos com o mesmo número, ou um fora de ordem, saem com o primeiro sim da pessoa.
+#[test]
+fn numero_repetido_ou_fora_de_ordem_nao_impede_de_apagar() {
+    for (de, para) in [(4, 3), (1, 9)] {
+        for prazo in [false, true] {
+            let pasta = Pasta::nova();
+            let canal = pasta.abrir();
+            for pedido in ["girassol", "tulipa", "hortelã", "cravo"] {
+                let quando = SystemTime::now() - Duration::from_secs(40 * 86_400);
+                let velho = Dados { quando, ..dados() };
+                canal.registrar(canal.marcar(), Meio::Voz, pedido.into(), velho);
+            }
+            canal.ler().unwrap();
+            drop(canal);
+            let mut bytes = fs::read(pasta.arquivo()).unwrap();
+            trocar_o_numero(&mut bytes, pagina(&pasta, "interacoes"), de, para);
+            fs::write(pasta.arquivo(), bytes).unwrap();
+            let canal = CanalDaPessoa::abrir(&pasta.0).unwrap();
+            let vistas: Vec<_> = canal
+                .ler()
+                .unwrap()
+                .interacoes
+                .iter()
+                .map(|um| um.id)
+                .collect();
+            assert_eq!(vistas.len(), 4, "{de}, {para}, {vistas:?}");
+            let apagar = |vistas| match prazo {
+                true => canal.definir_prazo(30, vistas),
+                false => canal.apagar_tudo(vistas),
+            };
+            let menos_uma = vistas[1..].to_vec();
+            assert!(matches!(apagar(menos_uma), Err(Erro::Mudou)));
+            apagar(vistas).unwrap();
+            let sobra = canal.ler().unwrap().interacoes;
+            assert!(sobra.is_empty(), "{de}, {para}, {prazo}");
+            for texto in ["girassol", "tulipa", "hortelã", "cravo"] {
+                assert!(!pasta.contem(texto), "{texto}");
+            }
+        }
+    }
+}
+
+/// O gatilho estragado só falha ao gravar. Sem a primeira resposta, apagar não a inventa.
+#[test]
+fn gatilho_estragado_nao_impede_de_apagar_tudo() {
+    let pasta = Pasta::nova();
+    let canal = pasta.abrir();
+    canal.registrar(canal.marcar(), Meio::Voz, "girassol".into(), dados());
+    let vistas = canal.listar().unwrap().iter().map(|um| um.id).collect();
+    estragar_aberto(&canal, "UPDATE ajustes SET respondeu = 0");
+    drop(canal);
+    let mut bytes = fs::read(pasta.arquivo()).unwrap();
+    let onde = bytes.windows(10).position(|trecho| trecho == b"NEW.origem");
+    bytes[onde.unwrap() + 8] = b'u';
+    fs::write(pasta.arquivo(), bytes).unwrap();
+    let canal = CanalDaPessoa::abrir(&pasta.0).unwrap();
+    assert!(!canal.ler().unwrap().ajustes.respondeu);
+    canal.apagar_tudo(vistas).unwrap();
+    assert!(!pasta.contem("girassol"));
+    assert!(!canal.ler().unwrap().ajustes.respondeu);
+    canal.registrar(canal.marcar(), Meio::Voz, "tulipa".into(), dados());
+    assert!(canal.ler().unwrap().interacoes.is_empty());
+}
+
 /// Um registro sem pedidos, com o esquema estragado.
 fn com_o_esquema_estragado(estragar: impl Fn(&mut [u8])) -> (Pasta, CanalDaPessoa) {
     let pasta = Pasta::nova();
