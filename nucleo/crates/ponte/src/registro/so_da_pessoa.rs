@@ -15,9 +15,11 @@ macro_rules! so_da_pessoa {
 
 so_da_pessoa! {
     Ler: "ler()",
+    Estrago: "estrago()",
     Responder: "responder(true)",
     Apagar: "apagar(interacoes::Id(1))",
     ApagarTudo: "apagar_tudo(vec![])",
+    ApagarSemVer: "apagar_sem_ver()",
     Exportar: "exportar()",
     Pausar: "pausar()",
     VoltarAGuardar: "voltar_a_guardar()",

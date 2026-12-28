@@ -9,7 +9,8 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use interacoes::{
-    Ajustes, App, Avaliacao, CanalDaPessoa, Dados, Erro, Id, Interacao, Origem, Resultado, Total,
+    Ajustes, App, Avaliacao, CanalDaPessoa, Dados, Erro, Estrago, Id, Interacao, Origem, Resultado,
+    Total,
 };
 
 use super::{ErroRegistro, Registro, no_disco};
@@ -86,6 +87,15 @@ pub struct Ajustes {
     pub respondeu: bool,
 }
 
+#[uniffi::remote(Record)]
+pub struct Estrago {
+    pub ids: Option<Vec<Id>>,
+    pub tem_totais: bool,
+    pub pausado: bool,
+    pub respondeu: bool,
+    pub perdeu_o_prazo: bool,
+}
+
 /// O registro inteiro, de um momento só.
 #[derive(uniffi::Record)]
 pub struct Leitura {
@@ -116,6 +126,12 @@ impl Registro {
         .await
     }
 
+    /// O que ainda se sabe do registro, quando `ler` falha por dano no arquivo. Vazio se ele se lê
+    /// inteiro. Uma falha do disco é erro.
+    pub async fn estrago(self: Arc<Self>) -> Result<Option<Estrago>, ErroRegistro> {
+        self.mandar(CanalDaPessoa::estrago).await
+    }
+
     /// Se a pessoa deixa guardar o que ela pede. Antes da primeira resposta, nada entra.
     pub async fn responder(self: Arc<Self>, guardar: bool) -> Result<(), ErroRegistro> {
         self.mandar(move |canal| canal.responder(guardar)).await
@@ -132,6 +148,12 @@ impl Registro {
     /// vazia.
     pub async fn apagar_tudo(self: Arc<Self>, vistos: Vec<Id>) -> Result<(), ErroRegistro> {
         self.mandar(move |canal| canal.apagar_tudo(vistos)).await
+    }
+
+    /// Como [`Self::apagar_tudo`], para quando a lista não se lê. Se ela se ler, nada é apagado, e
+    /// o erro é `Mudou`.
+    pub async fn apagar_sem_ver(self: Arc<Self>) -> Result<(), ErroRegistro> {
+        self.mandar(CanalDaPessoa::apagar_sem_ver).await
     }
 
     /// Tudo o que está guardado, em JSON.

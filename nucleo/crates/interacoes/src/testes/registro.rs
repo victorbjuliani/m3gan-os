@@ -7,7 +7,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use rusqlite::Connection;
 
-use crate::banco::{ARQUIVO, Banco, PASSOS, do_arquivo, migrar};
+use crate::banco::{ARQUIVO, Banco, PASSOS, do_arquivo, lido, migrar};
 use crate::canal::Ordem;
 use crate::*;
 
@@ -1228,6 +1228,250 @@ fn ajustes_na_pagina_das_estranhas_voltam_para_a_deles() {
     assert_eq!(canal.ler().unwrap().ilegiveis, 1);
     canal.apagar_tudo(vec![]).unwrap();
     assert_eq!(canal.ler().unwrap().ilegiveis, 0);
+}
+
+/// Quatro pedidos numa lista que não se lê, porque a página conta uma linha a mais.
+fn com_a_lista_ilegivel(pausado: bool) -> (Pasta, CanalDaPessoa) {
+    com_a_lista_ilegivel_depois_de(|canal| {
+        if pausado {
+            canal.pausar().unwrap();
+        }
+    })
+}
+
+fn com_a_lista_ilegivel_depois_de(ultima: impl Fn(&CanalDaPessoa)) -> (Pasta, CanalDaPessoa) {
+    let pasta = Pasta::nova();
+    let canal = pasta.abrir();
+    canal.definir_prazo(30, vec![]).unwrap();
+    for pedido in ["girassol", "tulipa", "hortelã", "cravo"] {
+        canal.registrar(canal.marcar(), Meio::Voz, pedido.into(), dados());
+    }
+    canal.ler().unwrap();
+    ultima(&canal);
+    drop(canal);
+    let mut bytes = fs::read(pasta.arquivo()).unwrap();
+    bytes[pagina(&pasta, "interacoes") + 4] += 1;
+    fs::write(pasta.arquivo(), bytes).unwrap();
+    let canal = CanalDaPessoa::abrir(&pasta.0).unwrap();
+    (pasta, canal)
+}
+
+#[test]
+fn da_para_apagar_a_lista_que_nao_se_le() {
+    for pausado in [false, true] {
+        let (pasta, canal) = com_a_lista_ilegivel(pausado);
+        assert!(canal.ler().is_err());
+        let estrago = Estrago {
+            ids: None,
+            tem_totais: false,
+            pausado,
+            respondeu: true,
+            perdeu_o_prazo: false,
+        };
+        assert_eq!(canal.estrago().unwrap(), Some(estrago));
+        let vistas = (1..=4).map(Id).collect();
+        assert!(matches!(canal.apagar_tudo(vistas), Err(Erro::Mudou)));
+        canal.apagar_sem_ver().unwrap();
+        assert_eq!(canal.estrago().unwrap(), None);
+        for texto in ["girassol", "tulipa", "hortelã", "cravo"] {
+            assert!(!pasta.contem(texto), "{texto}");
+        }
+        drop(canal);
+        let canal = CanalDaPessoa::abrir(&pasta.0).unwrap();
+        let ajustes = canal.ler().unwrap().ajustes;
+        assert!(ajustes.respondeu && ajustes.pausado == pausado);
+        assert_eq!(ajustes.prazo_em_dias, 30);
+        canal.retomar().unwrap();
+        let id = canal.registrar(canal.marcar(), Meio::Voz, "nova".into(), dados());
+        assert!(id > Id(4), "o número de um apagado voltou");
+        assert_eq!(pedidos(&canal), ["nova"]);
+    }
+}
+
+/// Apagar não responde pela pessoa.
+#[test]
+fn sem_a_primeira_resposta_apagar_sem_ver_nao_vira_um_sim() {
+    let (pasta, canal) = com_a_lista_ilegivel_depois_de(|canal| {
+        estragar_aberto(canal, "UPDATE ajustes SET respondeu = 0, pausado = 1");
+    });
+    assert!(!canal.estrago().unwrap().unwrap().respondeu);
+    canal.apagar_sem_ver().unwrap();
+    assert!(!pasta.contem("girassol"));
+    let ninguem_guarda = |canal: &CanalDaPessoa| {
+        canal.registrar(canal.marcar(), Meio::Voz, "nova".into(), dados());
+        let lido = canal.ler().unwrap();
+        assert!(!lido.ajustes.respondeu && lido.interacoes.is_empty());
+    };
+    ninguem_guarda(&canal);
+    drop(canal);
+    ninguem_guarda(&CanalDaPessoa::abrir(&pasta.0).unwrap());
+}
+
+#[test]
+fn lista_que_se_le_nao_sai_sem_a_pessoa_ver() {
+    let pasta = Pasta::nova();
+    let canal = pasta.abrir();
+    canal.registrar(canal.marcar(), Meio::Voz, "girassol".into(), dados());
+    assert_eq!(canal.estrago().unwrap(), None);
+    assert!(matches!(canal.apagar_sem_ver(), Err(Erro::Mudou)));
+    assert_eq!(pedidos(&canal), ["girassol"]);
+}
+
+/// Estraga o registro aberto, por dentro.
+fn estragar_aberto(canal: &CanalDaPessoa, sql: &'static str) {
+    let rodar = move |banco: &mut Banco| Ok(banco.conexao.execute_batch(sql)?);
+    canal.porta.pedir(rodar).unwrap();
+}
+
+#[test]
+fn sem_a_linha_dos_ajustes_da_para_apagar_tudo_e_o_prazo_volta_ao_do_comeco() {
+    for pausado in [false, true] {
+        let pasta = Pasta::nova();
+        let canal = pasta.abrir();
+        canal.definir_prazo(30, vec![]).unwrap();
+        let id = canal.registrar(canal.marcar(), Meio::Voz, "girassol".into(), dados());
+        canal.ler().unwrap();
+        if pausado {
+            canal.pausar().unwrap();
+        }
+        estragar_aberto(&canal, "DELETE FROM ajustes");
+        let estrago = canal.estrago().unwrap().unwrap();
+        assert!(estrago.perdeu_o_prazo && !estrago.tem_totais);
+        assert_eq!((estrago.ids, estrago.pausado), (Some(vec![id]), pausado));
+        assert!(matches!(canal.apagar_tudo(vec![]), Err(Erro::Mudou)));
+        canal.apagar_tudo(vec![id]).unwrap();
+        assert!(!pasta.contem("girassol"));
+        let ajustes = canal.ler().unwrap().ajustes;
+        assert!(ajustes.respondeu && ajustes.pausado == pausado);
+        assert_eq!(ajustes.prazo_em_dias, 90);
+    }
+}
+
+/// Sem saber dos totais, a janela diz que eles saem.
+#[test]
+fn estrago_nas_outras_tabelas_nao_esconde_a_lista() {
+    for (sql, tem_totais) in [("DROP TABLE totais", true), ("DROP TABLE estranhas", false)] {
+        let pasta = Pasta::nova();
+        let canal = pasta.abrir();
+        estragar_aberto(&canal, sql);
+        let estrago = canal.estrago().unwrap().unwrap();
+        assert_eq!(estrago.ids, Some(vec![]), "{sql}");
+        assert!(!estrago.perdeu_o_prazo && estrago.tem_totais == tem_totais);
+    }
+}
+
+/// Num arquivo bom, sem uma tabela ou sem um índice, apagar tudo funciona e não responde pela pessoa.
+#[test]
+fn apagar_tudo_nao_muda_a_resposta() {
+    for respondeu in [true, false] {
+        for sql in [
+            "",
+            "DROP TABLE totais",
+            "DROP TABLE estranhas",
+            "DROP TABLE ajustes",
+            "DROP INDEX totais_chave",
+        ] {
+            let pasta = Pasta::nova();
+            let canal = pasta.abrir();
+            let id = canal.registrar(canal.marcar(), Meio::Voz, "girassol".into(), dados());
+            canal.ler().unwrap();
+            let estragar = move |banco: &mut Banco| {
+                let sql = format!("UPDATE ajustes SET respondeu = {respondeu}; {sql}");
+                banco.respondeu = respondeu;
+                Ok(banco.conexao.execute_batch(&sql)?)
+            };
+            canal.porta.pedir(estragar).unwrap();
+            assert!(matches!(canal.apagar_tudo(vec![]), Err(Erro::Mudou)));
+            canal.apagar_tudo(vec![id]).unwrap();
+            assert!(!pasta.contem("girassol"), "{sql}");
+            let conferir = |canal: &CanalDaPessoa| {
+                assert_eq!(canal.estrago().unwrap(), None, "{sql}");
+                assert_eq!(canal.ler().unwrap().ajustes.respondeu, respondeu, "{sql}");
+            };
+            conferir(&canal);
+            drop(canal);
+            conferir(&CanalDaPessoa::abrir(&pasta.0).unwrap());
+        }
+    }
+}
+
+/// Faz falhar, como um disco que falha, todo comando que comece por `sql`. Vazio desliga.
+fn parar_no_comando(canal: &CanalDaPessoa, sql: &'static str) {
+    use rusqlite::ffi;
+    use std::cell::Cell;
+    thread_local!(static COMANDO: Cell<&'static str> = const { Cell::new("") });
+    unsafe extern "C" fn parar(banco: *mut std::ffi::c_void) -> std::ffi::c_int {
+        let sql = COMANDO.get();
+        // SAFETY: é a conexão em que este aviso foi ligado, e os comandos da lista estão abertos.
+        unsafe {
+            let mut um = ffi::sqlite3_next_stmt(banco.cast(), std::ptr::null_mut());
+            while !um.is_null() {
+                let texto = ffi::sqlite3_sql(um);
+                if !sql.is_empty()
+                    && !texto.is_null()
+                    && ffi::sqlite3_stmt_busy(um) != 0
+                    && std::ffi::CStr::from_ptr(texto)
+                        .to_bytes()
+                        .starts_with(sql.as_bytes())
+                {
+                    return 1;
+                }
+                um = ffi::sqlite3_next_stmt(banco.cast(), um);
+            }
+        }
+        0
+    }
+    let ligar = move |banco: &mut Banco| {
+        COMANDO.set(sql);
+        // SAFETY: a conexão está aberta e fica nesta thread até o fim do registro.
+        unsafe {
+            let conexao = banco.conexao.handle();
+            ffi::sqlite3_progress_handler(conexao, 1, Some(parar), conexao.cast());
+        }
+        Ok(())
+    };
+    canal.porta.pedir(ligar).unwrap();
+}
+
+/// Um registro bom não é apagado nem perde o prazo porque o disco falhou uma vez.
+#[test]
+fn falha_do_disco_na_leitura_nao_apaga_nem_vira_estrago() {
+    let pasta = Pasta::nova();
+    let canal = pasta.abrir();
+    canal.definir_prazo(30, vec![]).unwrap();
+    let id = canal.registrar(canal.marcar(), Meio::Voz, "girassol".into(), dados());
+    canal.ler().unwrap();
+    for sql in [
+        "SELECT * FROM interacoes",
+        "SELECT * FROM totais",
+        "SELECT prazo_em_dias",
+        "SELECT count(*) FROM estranhas",
+    ] {
+        parar_no_comando(&canal, sql);
+        assert!(canal.estrago().is_err(), "{sql}");
+    }
+    parar_no_comando(&canal, "SELECT * FROM interacoes");
+    assert!(canal.apagar_sem_ver().is_err());
+    parar_no_comando(&canal, "SELECT prazo_em_dias");
+    assert!(canal.apagar_tudo(vec![id]).is_err());
+    parar_no_comando(&canal, "DELETE FROM interacoes");
+    assert!(canal.apagar_tudo(vec![id]).is_err());
+    parar_no_comando(&canal, "");
+    let lido = canal.ler().unwrap();
+    assert_eq!((lido.interacoes.len(), lido.ajustes.prazo_em_dias), (1, 30));
+}
+
+#[test]
+fn falha_do_disco_nao_e_estrago() {
+    let falha = |codigo| {
+        let erro = rusqlite::ffi::Error::new(codigo);
+        lido::<()>(Err(rusqlite::Error::SqliteFailure(erro, None).into()))
+    };
+    assert!(falha(rusqlite::ffi::SQLITE_IOERR).is_err());
+    assert!(matches!(falha(rusqlite::ffi::SQLITE_CORRUPT), Ok(None)));
+    let json = serde_json::from_str::<u8>("x").unwrap_err();
+    assert!(matches!(lido::<()>(Err(json.into())), Ok(None)));
+    assert!(lido::<()>(Err(Erro::Fechado)).is_err());
 }
 
 /// A sobra nos totais só aparece ao reabrir, porque o índice deles não a mostra.
