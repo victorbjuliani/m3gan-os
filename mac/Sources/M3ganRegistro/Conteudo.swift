@@ -13,6 +13,16 @@ extension JanelaDoRegistro {
     public struct Dia: Equatable, Sendable {
         public let titulo: String
         public let pedidos: [Pedido]
+
+        /// Num arquivo danificado, dois pedidos podem ter o mesmo número. Com a vez dele na chave, cada
+        /// um tem a sua linha.
+        public var linhas: [(chave: String, pedido: Pedido)] {
+            var vezes: [Int64: Int] = [:]
+            return pedidos.map { pedido in
+                vezes[pedido.id, default: 0] += 1
+                return ("\(pedido.id) \(vezes[pedido.id]!)", pedido)
+            }
+        }
     }
 
     public struct Linha: Equatable, Sendable {

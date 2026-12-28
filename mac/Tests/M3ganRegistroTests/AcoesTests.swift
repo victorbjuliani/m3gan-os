@@ -108,6 +108,9 @@ struct AcoesTests {
         let pedidos = [Exemplo.pedido(3, velho, "um"), Exemplo.pedido(3, velho, "outro")]
         for pergunta in [JanelaDoRegistro.Pergunta.apagarTudo, .prazo(30)] {
             let (janela, guarda) = await Exemplo.janela(Exemplo.registro(pedidos))
+            let linhas = janela.dias.flatMap(\.linhas)
+            #expect(linhas.map(\.pedido.texto) == ["um", "outro"])
+            #expect(linhas.map(\.chave) == ["3 1", "3 2"])
             await janela.pede(pergunta)
             #expect(janela.somem == 2)
             // Se um deles sai sozinho, a conta é outra, e a pergunta volta.
