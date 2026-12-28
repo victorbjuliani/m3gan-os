@@ -138,7 +138,7 @@ async fn passos_da_conferencia(acoes: &[(&str, u32)], telas: &[&str]) -> Value {
     loop {
         agora += Duration::from_secs(1);
         assert!(agora < Duration::from_secs(60), "a tarefa não acaba");
-        let rumo = conducao.proximo(&atual, agora, resposta).await;
+        let rumo = conducao.proximo(&atual, agora, resposta, &mut igual).await;
         resposta = Resposta::Nenhuma;
         match rumo {
             Ok(Rumo::Agir(_)) => atual = telas.next().unwrap(),
@@ -157,7 +157,7 @@ async fn passos_da_conferencia(acoes: &[(&str, u32)], telas: &[&str]) -> Value {
     let conferencia = Conferencia::ligar(configuracao, &provedores, medidor);
     let conferencia = conferencia.ok().unwrap();
     let fim = conferencia
-        .conferir(PEDIDO, conducao.provados(), Some(&atual))
+        .conferir(PEDIDO, &conducao.provados(&mut igual), Some(&atual))
         .await;
     assert_eq!(fim, Fim::SemConfirmacao(None));
     let perguntas = modelo.perguntas.lock().unwrap();
@@ -187,4 +187,9 @@ async fn a_copia_sem_prova_nao_chega_como_provada() {
     let telas = ["", "", "PENDRIVE foi ejetado"];
     let passos = passos_da_conferencia(&[(COPIAR, 1), (EJETAR, 2)], &telas).await;
     assert_eq!(passos, json!([provado(EJETAR, "PENDRIVE foi ejetado")]));
+}
+
+/// Quem não esconde nada.
+fn igual(antigo: plano::Antigo) -> String {
+    antigo.texto.to_owned()
 }

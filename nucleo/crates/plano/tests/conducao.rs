@@ -8,8 +8,8 @@ use std::time::Duration;
 use comum::*;
 use modelo::Falha;
 use plano::{
-    Acao, AppAberto, Condutor, ConfiguracaoDaConducao, Decisor, Efeito, Escolhida, Proposta,
-    Resposta, Risco, Rumo, SemAvaliacao, Tela, provou,
+    Acao, Antigo, AppAberto, Condutor, ConfiguracaoDaConducao, Decisor, Efeito, Escolhida, Origem,
+    Proposta, Resposta, Risco, Rumo, SemAvaliacao, Tela, provou,
 };
 use serde_json::Value;
 
@@ -773,7 +773,7 @@ async fn cada_acao_provada_leva_o_que_apareceu_depois_dela() {
         let mut cena = cena(&[clicar(1), fim()]);
         cena.seguir(&antes).await;
         cena.seguir(&depois).await;
-        let provados = cena.conducao.provados();
+        let provados = cena.conducao.provados(&mut igual);
         assert_eq!(provados.len(), usize::from(efeito.is_some()));
         if let Some(efeito) = efeito {
             assert_eq!(provados[0].intencao, "clicar no 1");
@@ -1235,9 +1235,10 @@ async fn soltar_a_decisao_no_meio_nao_perde_nem_libera_nada() {
     let depois = mensagem("");
     cena.ler(&depois, 100, Resposta::Nenhuma).await;
     cena.agora += Duration::from_millis(100);
+    let mut esconder = igual;
     tokio::select! {
         biased;
-        _ = cena.conducao.proximo(&depois, cena.agora, Resposta::Nenhuma) => panic!("não esperou"),
+        _ = cena.conducao.proximo(&depois, cena.agora, Resposta::Nenhuma, &mut esconder) => panic!("não esperou"),
         () = std::future::ready(()) => {}
     }
     assert_eq!(cena.pedidos(), 2);
@@ -1373,7 +1374,7 @@ async fn o_que_apareceu_sai_numa_linha_so() {
     let depois = tela("Entrada", &["Abrir", "Novo\nitem |  Ana  Lima "], "");
     cena.seguir(&depois).await;
     let apareceu = Efeito::Aparece("botão: Novo item (Ana Lima)".into());
-    assert!(cena.conducao.provados()[0].efeito == apareceu);
+    assert!(cena.conducao.provados(&mut igual)[0].efeito == apareceu);
 }
 
 #[tokio::test]
@@ -1653,7 +1654,7 @@ async fn uma_leitura_cortada_nao_prova_a_acao() {
         assert_eq!(cena.seguir(outra).await, pergunta);
         let historia = cena.conducao.historia();
         assert_eq!(historia, ["clicar no 1, mas não vi o resultado"]);
-        assert!(cena.conducao.provados().is_empty());
+        assert!(cena.conducao.provados(&mut igual).is_empty());
     }
     // As duas inteiras, com a mesma mudança, provam.
     let mut cena = cena(&[clicar(1), rolar()]);
@@ -1670,7 +1671,7 @@ async fn a_janela_nova_e_o_valor_do_campo_provam_tambem_numa_leitura_cortada() {
     let nova = cortada(&mensagem("Oi"));
     assert_eq!(cena.seguir(&nova).await, "conferir false");
     assert_eq!(cena.conducao.historia(), ["clicar no 1"]);
-    let Efeito::Janela(titulo) = &cena.conducao.provados()[0].efeito else {
+    let Efeito::Janela(titulo) = &cena.conducao.provados(&mut igual)[0].efeito else {
         panic!("outro efeito")
     };
     assert_eq!(titulo, "Mensagem");
@@ -1683,7 +1684,7 @@ async fn a_janela_nova_e_o_valor_do_campo_provam_tambem_numa_leitura_cortada() {
     assert_eq!(cena.seguir(&depois).await, "agir: descer");
     assert_eq!(cena.conducao.historia(), ["escrever"]);
     // O que apareceu ou sumiu fora do campo pode ser só o corte.
-    let efeito = &cena.conducao.provados()[0].efeito;
+    let efeito = &cena.conducao.provados(&mut igual)[0].efeito;
     assert!(matches!(efeito, Efeito::Aparece(texto) if texto.is_empty()));
 }
 
@@ -1718,9 +1719,190 @@ async fn o_efeito_tem_tamanho_fixo_em_qualquer_forma() {
         cena.seguir(&antes).await;
         cena.seguir(&depois).await;
         let (Efeito::Janela(texto) | Efeito::Aparece(texto) | Efeito::Some(texto)) =
-            &cena.conducao.provados()[0].efeito;
+            &cena.conducao.provados(&mut igual)[0].efeito;
         assert_eq!(texto.chars().count(), 300);
     }
+}
+
+/// Uma leitura com este título e este número.
+fn de(qual: u64) -> Origem {
+    Origem {
+        titulo: qual,
+        leitura: qual,
+        ..Origem::default()
+    }
+}
+
+/// Tudo o que veio de uma tela anterior passa por quem esconde, com a janela de onde veio, na hora de
+/// ir ao modelo. O que é guardado e as frases do código ficam como estavam.
+#[tokio::test]
+async fn o_que_veio_de_outra_tela_passa_por_quem_esconde() {
+    let da = |janela: &str, nomes: &[&str]| tela(janela, nomes, "");
+    let (conta, rosa) = (da("Conta", &["Abrir"]), da("Conta", &["Abrir", "Ver rosa"]));
+    let outra = da("Rosa rosa", &["Abrir"]);
+    let ver = || acao("ver a rosa (a tela não mudou)", r#"{"clicar": 1}"#);
+    // O que a tela mostra depois da ação, a forma do efeito e a janela de onde ele veio.
+    for (antes, depois, esperado, de_onde) in [
+        (&conta, &rosa, Efeito::Aparece("botão: Ver •".into()), 2),
+        (&rosa, &conta, Efeito::Some("botão: Ver •".into()), 1),
+        (&conta, &outra, Efeito::Janela("Rosa •".into()), 2),
+    ] {
+        let mut cena = cena(&[ver(), fim()]);
+        for (titulo, tela) in [(1, antes), (2, depois)] {
+            cena.conducao
+                .identificar_a_leitura(de(titulo), &tela.janela);
+            cena.seguir(tela).await;
+        }
+        let mut vistos = Vec::new();
+        let provados = cena.conducao.provados(&mut |antigo| {
+            vistos.push((antigo.corte, antigo.origem.titulo));
+            antigo.texto.replace("rosa", "•")
+        });
+        assert!(provados[0].efeito == esperado);
+        assert_eq!(provados[0].intencao, "ver a • (a tela não mudou)");
+        assert_eq!(vistos, [(Some(300), de_onde), (None, 1)]);
+        // Guardado inteiro, e escondido só na cópia.
+        assert_eq!(
+            cena.conducao.provados(&mut igual)[0].intencao,
+            "ver a rosa (a tela não mudou)"
+        );
+    }
+    // Com o teto de uma ação, continuar repete a que não teve efeito, e ela não sai de novo.
+    let respostas = [ver(), ver(), fim()].map(|linha| plano(&[linha]));
+    let mut cena = cena_de(respostas.into(), 1);
+    let mut agora = Duration::ZERO;
+    // A leitura de cada intenção que foi ao modelo, e as em que ele decidiu.
+    let (mut lidas, mut decisoes) = (vec![], vec![]);
+    for leitura in 1..=60 {
+        agora += Duration::from_millis(100);
+        cena.conducao.identificar_a_leitura(de(leitura), "Conta");
+        let mut esconder = |antigo: Antigo| {
+            lidas.push(antigo.origem.leitura);
+            antigo.texto.replace("rosa", "•").replace("tela", "•")
+        };
+        let conducao = &mut cena.conducao;
+        let rumo = conducao.proximo(&conta, agora, Resposta::Continuar, &mut esconder);
+        if contar(rumo.await) == "olhar" {
+            decisoes.push(leitura);
+        }
+    }
+    assert_eq!(lidas[lidas.len() - 2..], decisoes);
+    let esperados = [
+        "ver a • (a • não mudou) (a tela não mudou)",
+        "(não repetido, porque não mudou a tela: ver a • (a • não mudou))",
+    ];
+    assert_eq!(cena.feitos().0, esperados);
+}
+
+/// A intenção leva a leitura em que o modelo a escreveu, e não a que liberou a ação nem a que contou o
+/// que houve. A janela pode passar a falar de senha entre elas.
+#[tokio::test]
+async fn cada_intencao_leva_a_leitura_em_que_foi_escrita() {
+    let abrir = || acao("abrir", r#"{"abrir": "Notas"}"#);
+    let (a, provou) = (entrada(""), mensagem(""));
+    let outra = tela("Outra", &["Abrir", "Enviar", "Senha"], "");
+    for (decisoes, depois, esperados) in [
+        (vec![clicar(1), fim()], &provou, vec!["clicar no 1 de 1"]),
+        (
+            vec![abrir(), fim()],
+            &outra,
+            vec!["abrir de 1 (a tela mudou, mas não mostrou o resultado)"],
+        ),
+        (
+            vec![abrir(), fim()],
+            &a,
+            vec!["abrir de 1 (a tela não mudou)"],
+        ),
+    ] {
+        let mut cena = cena(&decisoes);
+        let mut numero = 0;
+        for (lida, chega) in [(&a, "agir"), (depois, "conferir")] {
+            loop {
+                numero += 1;
+                cena.agora += Duration::from_millis(1500);
+                cena.conducao
+                    .identificar_a_leitura(de(numero), &lida.janela);
+                let mut esconder =
+                    |antigo: Antigo| format!("{} de {}", antigo.texto, antigo.origem.leitura);
+                let agora = cena.agora;
+                let conducao = &mut cena.conducao;
+                let rumo = conducao.proximo(lida, agora, Resposta::Nenhuma, &mut esconder);
+                let rumo = contar(rumo.await);
+                if rumo.starts_with(chega) {
+                    break;
+                }
+                assert!(numero < 40, "{rumo}");
+            }
+        }
+        assert_eq!(cena.feitos().0, esperados);
+        let mut esconder = |antigo: Antigo| antigo.origem.leitura.to_string();
+        let provados = cena.conducao.provados(&mut esconder);
+        assert!(provados.iter().all(|passo| passo.intencao == "1"));
+    }
+}
+
+/// Quando a tarefa acaba, só fica o que a pessoa lê.
+#[tokio::test]
+async fn a_tarefa_que_acabou_esquece_o_que_leu() {
+    let mut cena = cena(&[clicar(1), clicar(1), fim()]);
+    let (a, b) = (entrada(""), mensagem(""));
+    cena.seguir(&a).await;
+    cena.seguir(&b).await;
+    assert_eq!(cena.feitos().0, ["clicar no 1"]);
+    assert_eq!(cena.conducao.provados(&mut igual).len(), 1);
+    cena.conducao.esquecer();
+    assert!(cena.conducao.provados(&mut igual).is_empty());
+    assert_eq!(cena.conducao.historia(), ["clicar no 1"]);
+    cena.seguir(&a).await;
+    assert!(cena.feitos().0.is_empty());
+}
+
+/// O número do título é a janela. O app é o mesmo como no sim, também sem nome nem identidade.
+#[test]
+fn a_janela_de_uma_leitura_e_comparada_pelo_app_e_pelo_titulo() {
+    let da = |app: &str, identidade: Option<&str>, titulo| Origem {
+        app: app.into(),
+        identidade: identidade.map(Into::into),
+        titulo,
+        leitura: titulo,
+        escondida: false,
+    };
+    let notas = da("Notas", Some("com.exemplo.notas"), 1);
+    for (outra, mesma) in [
+        (da("Notes", Some("COM.exemplo.notas "), 1), true),
+        (da("notas", None, 1), true),
+        (da("Notas", Some("com.outro.app"), 1), false),
+        (da("Notes", None, 1), false),
+        (da("Notas", Some("com.exemplo.notas"), 2), false),
+    ] {
+        assert_eq!(notas.mesma_janela(&outra), mesma);
+        assert_eq!(outra.mesma_janela(&notas), mesma);
+    }
+    assert!(da("", None, 1).mesma_janela(&da("", None, 1)));
+}
+
+/// O texto guardado fica inteiro na memória. Sem `Debug`, ele não sai num log nem numa falha de
+/// teste, e o compilador não deixa imprimir o tipo que o tem.
+#[test]
+fn o_texto_guardado_nao_tem_como_ser_impresso() {
+    struct Tipo<T>(std::marker::PhantomData<T>);
+    trait Imprime {
+        const IMPRIME: bool = false;
+    }
+    impl<T> Imprime for Tipo<T> {}
+    // Esta só existe para quem tem `Debug`, e ganha da outra.
+    impl<T: std::fmt::Debug> Tipo<T> {
+        const IMPRIME: bool = true;
+    }
+    let guardam = [
+        Tipo::<plano::Conducao>::IMPRIME,
+        Tipo::<plano::Passo>::IMPRIME,
+        Tipo::<Efeito>::IMPRIME,
+        Tipo::<Tela>::IMPRIME,
+        Tipo::<Antigo<'static>>::IMPRIME,
+    ];
+    assert_eq!(guardam, [false; 5]);
+    assert_eq!([Tipo::<String>::IMPRIME], [true]);
 }
 
 /// O app na frente prova numa leitura cortada, e a pergunta repetida não cita o que só faltava.
@@ -1735,7 +1917,7 @@ async fn o_app_na_frente_prova_na_cortada_e_a_repetida_nao_cita_o_que_faltava() 
     let pergunta = "confirmar: enviar [risco: isto envia algo] [já feita: enviar > ]";
     assert_eq!(cena.seguir(&inteira).await, pergunta);
     assert_eq!(cena.conducao.historia(), ["enviar"]);
-    assert!(cena.conducao.provados()[0].acao == Acao::Abrir("Mail".into()));
+    assert!(cena.conducao.provados(&mut igual)[0].acao == Acao::Abrir("Mail".into()));
 }
 
 #[tokio::test]
@@ -1747,7 +1929,7 @@ async fn a_duvida_traz_a_acao_sem_efeito_com_o_item() {
         cena.agora += Duration::from_millis(100);
         let rumo = cena
             .conducao
-            .proximo(&a, cena.agora, Resposta::Nenhuma)
+            .proximo(&a, cena.agora, Resposta::Nenhuma, &mut igual)
             .await;
         if let Ok(Rumo::Confirmar(_, duvida)) = rumo {
             let ultima = duvida.sem_efeito.unwrap();
@@ -1769,11 +1951,8 @@ async fn as_acoes_provadas_vem_na_ordem_em_que_foram_feitas() {
     ] {
         cena.seguir(&tela).await;
     }
-    let intencoes = cena
-        .conducao
-        .provados()
-        .iter()
-        .map(|passo| passo.intencao.as_str());
+    let provados = cena.conducao.provados(&mut igual);
+    let intencoes = provados.iter().map(|passo| passo.intencao.as_str());
     assert_eq!(
         intencoes.collect::<Vec<_>>(),
         ["clicar no 1", "clicar no 2"]
@@ -1822,28 +2001,30 @@ async fn o_titulo_trocado_nao_e_uma_janela_nova() {
     let (antes, depois) = (com("Conta rosa"), com("Conta [oculto1]"));
     for outro in [false, true] {
         let mut cena = cena(&[clicar(1), rolar(), rolar()]);
-        cena.conducao.identificar_o_titulo(1, "Conta rosa");
+        cena.conducao.identificar_a_leitura(de(1), "Conta rosa");
         assert_eq!(cena.seguir(&antes).await, "agir: clicar no 1");
         let titulo = if outro { 2 } else { 1 };
         cena.conducao
-            .identificar_o_titulo(titulo, "Conta [oculto1]");
+            .identificar_a_leitura(de(titulo), "Conta [oculto1]");
         // Também depois da espera, com a ação que não mudou a tela.
         let duvida = "confirmar: descer [sem efeito: clicar no 1]";
         let esperado = if outro { "agir: descer" } else { duvida };
         assert_eq!(cena.seguir(&depois).await, esperado);
-        assert_eq!(cena.conducao.provados().len(), usize::from(outro));
+        assert_eq!(cena.conducao.provados(&mut igual).len(), usize::from(outro));
     }
 
     // Entre a decisão e a ação, entre a pergunta e o sim, e depois de uma ação sem efeito.
     let mut cena = cena(&[clicar(1), clicar(2)]);
-    cena.conducao.identificar_o_titulo(1, "Conta rosa");
+    cena.conducao.identificar_a_leitura(de(1), "Conta rosa");
     cena.ler(&antes, 100, Resposta::Nenhuma).await;
-    cena.conducao.identificar_o_titulo(1, "Conta [oculto1]");
+    cena.conducao
+        .identificar_a_leitura(de(1), "Conta [oculto1]");
     let rumo = cena.ler(&depois, 100, Resposta::Nenhuma).await;
     assert_eq!(rumo, "agir: clicar no 1");
     let pergunta = "confirmar: clicar no 2 [risco: isto envia algo] [sem efeito: clicar no 1]";
     assert_eq!(cena.seguir(&depois).await, pergunta);
-    cena.conducao.identificar_o_titulo(1, "Conta [oculto2]");
+    cena.conducao
+        .identificar_a_leitura(de(1), "Conta [oculto2]");
     let rumo = cena.sim(&com("Conta [oculto2]")).await;
     assert_eq!(rumo, "agir: clicar no 2");
 }
@@ -1857,11 +2038,11 @@ async fn a_acao_sem_efeito_guarda_a_janela_em_que_ficou() {
     for (fim, qual) in [(vazia, 1), (com("Conta [oculto1]"), 2)] {
         let mut cena = cena(&[clicar(1), rolar(), rolar()]);
         let conta = com("Conta [oculto1]");
-        cena.conducao.identificar_o_titulo(1, &conta.janela);
+        cena.conducao.identificar_a_leitura(de(1), &conta.janela);
         assert_eq!(cena.seguir(&conta).await, "agir: clicar no 1");
-        cena.conducao.identificar_o_titulo(2, &fim.janela);
+        cena.conducao.identificar_a_leitura(de(2), &fim.janela);
         while cena.ler(&fim, 100, Resposta::Nenhuma).await == "esperar" {}
-        cena.conducao.identificar_o_titulo(qual, "Conta rosa");
+        cena.conducao.identificar_a_leitura(de(qual), "Conta rosa");
         assert_eq!(cena.seguir(&com("Conta rosa")).await, duvida, "{qual}");
     }
 }
@@ -1886,7 +2067,10 @@ async fn o_que_o_campo_ja_tinha_escondido_na_cortada_nao_prova_a_escrita() {
         let mut cena = cena(&[escrever.clone(), rolar()]);
         cena.seguir(&cortada(&com("[oculto1]"))).await;
         assert_eq!(cena.seguir(&com(valor)).await, rumo, "{valor}");
-        assert_eq!(cena.conducao.provados().len(), usize::from(valor == "Ana"));
+        assert_eq!(
+            cena.conducao.provados(&mut igual).len(),
+            usize::from(valor == "Ana")
+        );
     }
     // Na ordem contrária nada reaparece, e o que o app completou continua provando.
     let mut cena = cena(&[escrever, rolar()]);
@@ -1900,5 +2084,5 @@ async fn uma_linha_em_branco_nao_toma_o_lugar_do_que_sumiu() {
     let com = |texto: &str| tela("Entrada", &["Abrir"], texto);
     cena.seguir(&com("Olá\n  \nRascunho")).await;
     cena.seguir(&com("Olá")).await;
-    assert!(cena.conducao.provados()[0].efeito == Efeito::Some("Rascunho".into()));
+    assert!(cena.conducao.provados(&mut igual)[0].efeito == Efeito::Some("Rascunho".into()));
 }

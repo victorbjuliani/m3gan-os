@@ -683,7 +683,12 @@ async fn as_redacoes_so_diferem_na_frase_do_fim() {
     let condutor = Condutor::ligar(configuracao, &[provedor], Arc::new(|_| {}), regras);
     let mut conducao = Conducao::nova(Arc::new(condutor.unwrap()), "abrir".into());
     let _ = conducao
-        .proximo(&Tela::default(), Duration::ZERO, Resposta::Nenhuma)
+        .proximo(
+            &Tela::default(),
+            Duration::ZERO,
+            Resposta::Nenhuma,
+            &mut igual,
+        )
         .await;
     let do_produto = falso.pedidos.lock().unwrap()[0].0.clone();
     assert_eq!(do_produto.matches(FIM).count(), 1);

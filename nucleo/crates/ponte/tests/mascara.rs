@@ -1274,6 +1274,556 @@ async fn o_titulo_refeito_nao_prova_uma_acao() {
     }
 }
 
+/// Faz uma ação por tela, menos na última, e devolve o último pedido e a conferência do fim. De cada
+/// passo, as leituras de passagem, em que o app ainda reage, e a última.
+async fn enviados(intencao: &str, passos: &[&[&Tela]]) -> [String; 2] {
+    let clicar = format!(r#"{{"intencao": "{intencao}", "acao": {{"clicar": 1}}}}"#);
+    let mut decisoes = vec![diz(&clicar); passos.len() - 1];
+    decisoes.push(diz(FIM));
+    let (tarefa, modelo) = tarefa_com("abre", decisoes, &[Resposta::Diz(2, 0.99)]);
+    let mut lista = vec![];
+    for leituras in passos {
+        let (ultima, passagem) = leituras.split_last().unwrap();
+        for tela in passagem {
+            let lida = tarefa.clone().proximo_ate((*tela).clone(), None).await;
+            assert_eq!(nome(&lida.unwrap().agora), "esperar");
+        }
+        let andamento = seguir(&tarefa, ultima, None).await;
+        lista = andamento.feitos;
+        if let Agora::Agir { liberado, .. } = andamento.agora {
+            liberado.tirar_se(false).unwrap();
+        }
+    }
+    // A pessoa lê a intenção como sempre leu.
+    assert_eq!(lista.len(), passos.len() - 1);
+    let sem_marca = intencao.split('[').next().unwrap();
+    assert!(lista.iter().all(|feito| feito.starts_with(sem_marca)));
+    let pedidos = modelo.pedidos.lock().unwrap();
+    assert_eq!(pedidos.len(), passos.len());
+    let conferencias = modelo.conferencias.lock().unwrap();
+    // Uma leitura cortada no fim não chega à conferência.
+    let conferencia = conferencias.first().cloned().unwrap_or_default();
+    [pedidos.last().unwrap().clone(), conferencia]
+}
+
+/// O que uma tela mostrou à vista sai do que ainda vai ao modelo quando um campo passa a escondê-lo:
+/// da lista do que já foi feito e do que a conferência do fim lê. Sem o campo, tudo vai igual.
+#[tokio::test]
+async fn um_texto_antigo_perde_o_que_um_campo_passa_a_esconder() {
+    let conta = |itens: &[(&str, &str, &str)]| com("Conta", itens, "");
+    let abrir = conta(&[("botão", "", "Abrir")]);
+    let com_flor = conta(&[("botão", "", "Abrir"), ("botão", "", "Ver margarida")]);
+    let so_flor = conta(&[("botão", "", "Ver margarida")]);
+    let no_titulo = com("Conta margarida", &[("botão", "", "Abrir")], "");
+    let campo = conta(&[("botão", "", "Abrir"), ("campo", "Senha", FLOR)]);
+    let sair = conta(&[("botão", "", "Sair")]);
+    // O item aparece, some, é o título ou só a intenção o cita. No último, a ação ainda não foi
+    // contada quando o campo aparece, e ele já saiu quando ela é.
+    for (passos, esconde) in [
+        (vec![&[&abrir][..], &[&com_flor], &[&campo]], true),
+        (vec![&[&com_flor], &[&abrir], &[&campo]], true),
+        (vec![&[&abrir], &[&no_titulo], &[&campo]], true),
+        (vec![&[&com_flor], &[&so_flor], &[&campo]], true),
+        (vec![&[&abrir], &[&com_flor], &[&campo, &sair]], true),
+        (vec![&[&abrir], &[&com_flor], &[&sair]], false),
+    ] {
+        for enviado in enviados("ver a margarida", &passos).await {
+            assert_eq!(enviado.contains(FLOR), !esconde, "{enviado}");
+            assert_eq!(enviado.contains("ver a [oculto"), esconde, "{enviado}");
+        }
+    }
+    // Um campo sem rótulo de segredo, numa janela que fala dele, e um de código, numa que não fala.
+    // Os dois já saíram da tela quando o pedido vai.
+    let sem_rotulo = com("Outra", &[("campo", "Nome", FLOR)], "Esta é a sua senha");
+    let de_codigo = com("Outra", &[("campo", "Código", FLOR)], "");
+    for campo in [&sem_rotulo, &de_codigo] {
+        let passos: &[&[&Tela]] = &[&[&abrir], &[&com_flor], &[campo, &sair]];
+        for enviado in enviados("ver a margarida", passos).await {
+            assert!(!enviado.contains(FLOR), "{enviado}");
+        }
+    }
+    // Uma leitura cortada esconde o conteúdo de todo campo, e isso só vale para ela.
+    let nome_no_campo = conta(&[("botão", "", "Abrir"), ("campo", "Para", FLOR)]);
+    let cortada = cortada(nome_no_campo.clone());
+    let passos: &[&[&Tela]] = &[&[&abrir], &[&com_flor], &[&cortada]];
+    let [pedido, _] = enviados("ver a margarida", passos).await;
+    assert!(!pedido.contains(FLOR), "{pedido}");
+    let passos: &[&[&Tela]] = &[&[&abrir], &[&com_flor], &[&cortada, &nome_no_campo]];
+    for enviado in enviados("ver a margarida", passos).await {
+        assert!(enviado.contains("ver a margarida"), "{enviado}");
+    }
+    // O corte do efeito só vem depois da máscara: um pedaço do segredo não seria reconhecido.
+    let longo = format!("{}margarida", "ab ".repeat(98));
+    let longa = com("Conta", &[("botão", "", "Abrir")], &longo);
+    let noutra = com("Outra", &[("campo", "Senha", FLOR)], "");
+    for (depois, esconde) in [(&noutra, true), (&sair, false)] {
+        let [_, fim] = enviados("abrir", &[&[&abrir], &[&longa], &[depois]]).await;
+        assert_eq!(fim.contains("ab margar"), !esconde, "{fim}");
+    }
+}
+
+/// O campo só foi lido numa prévia, entre a ação e a leitura que a conta.
+#[tokio::test]
+async fn um_texto_antigo_perde_o_que_um_campo_da_previa_esconde() {
+    let conta = |itens: &[(&str, &str, &str)]| com("Conta", itens, "");
+    let ver = r#"{"intencao": "ver a margarida", "acao": {"clicar": 1}}"#;
+    let (tarefa, modelo) = tarefa("abre", vec![diz(ver), diz(FIM)]);
+    let andamento = seguir(&tarefa, &conta(&[("botão", "", "Abrir")]), None).await;
+    let Agora::Agir { liberado, .. } = andamento.agora else {
+        panic!("veio {}", nome(&andamento.agora));
+    };
+    liberado.tirar_se(false).unwrap();
+    let campo = conta(&[("campo", "Senha", FLOR)]);
+    tarefa.clone().previa(campo).await.unwrap();
+    seguir(&tarefa, &conta(&[("botão", "", "Sair")]), None).await;
+    let pedido = modelo.pedidos.lock().unwrap()[1].clone();
+    assert!(pedido.contains("ver a [oculto"), "{pedido}");
+}
+
+/// A mesma janela passa a falar de senha. O que era conteúdo dela sai, e da intenção, só a palavra
+/// com jeito de senha. O que foi lido com a regra já ligada veio escondido, e o resto fica.
+#[tokio::test]
+async fn um_texto_antigo_perde_o_conteudo_da_janela_que_passa_a_falar_de_senha() {
+    let conta = |itens: &[(&str, &str, &str)], texto: &str| com("Conta", itens, texto);
+    let botao = ("botão", "", "Abrir");
+    let abrir = conta(&[botao], "");
+    let fala = conta(&[botao], "Esta é a sua senha");
+    let outra = com("Outra", &[botao], "Esta é a sua senha");
+    for com_flor in [
+        conta(&[botao], FLOR),
+        conta(&[botao, ("linha", "", FLOR)], ""),
+        conta(&[botao, ("botão", FLOR, "Copiar")], ""),
+    ] {
+        for (passos, esconde) in [
+            (vec![&[&abrir][..], &[&com_flor], &[&fala]], true),
+            (vec![&[&com_flor], &[&abrir], &[&fala]], true),
+            (vec![&[&abrir], &[&com_flor], &[&fala, &outra]], true),
+            (vec![&[&abrir], &[&com_flor], &[&outra]], false),
+        ] {
+            let [pedido, fim] = enviados("ver x7!k9 aqui", &passos).await;
+            assert_eq!(fim.contains(FLOR), !esconde, "{fim}");
+            for enviado in [&pedido, &fim] {
+                assert_eq!(enviado.contains("x7!k9"), !esconde, "{enviado}");
+                assert_eq!(enviado.contains("ver [oculto"), esconde, "{enviado}");
+                assert!(!enviado.contains("[["), "{enviado}");
+            }
+        }
+    }
+    // Com a regra ligada desde o começo, o nome do botão novo continua no efeito.
+    let com_menu = conta(&[botao, ("botão", "", "Continuar")], "Esta é a sua senha");
+    let [_, fim] = enviados("abrir", &[&[&fala], &[&com_menu], &[&fala]]).await;
+    assert!(fim.contains(r#"{"aparece":"botão: Continuar"}"#), "{fim}");
+    // A intenção escrita já com ela ligada também fica como está.
+    let [pedido, _] = enviados("ver a 2a aba", &[&[&fala], &[&com_menu], &[&fala]]).await;
+    assert!(!pedido.contains("ver a [oculto"), "{pedido}");
+    let [_, fim] = enviados("abrir", &[&[&abrir], &[&com_menu], &[&fala]]).await;
+    assert!(fim.contains("botão: Continuar"), "{fim}");
+    let [_, fim] = enviados("abrir", &[&[&com_menu], &[&fala], &[&outra]]).await;
+    assert!(fim.contains(r#"{"some":"botão: Continuar"}"#), "{fim}");
+    // O título também não vai mais.
+    let conta_flor = |texto: &str| com("Conta margarida", &[botao], texto);
+    let telas = [conta_flor(""), conta_flor("Esta é a sua senha")];
+    let [_, fim] = enviados("abrir", &[&[&abrir], &[&telas[0]], &[&telas[1]]]).await;
+    assert!(!fim.contains(FLOR), "{fim}");
+    // A marca que a intenção cita não muda de número.
+    let passos: &[&[&Tela]] = &[&[&abrir], &[&conta(&[botao], FLOR)], &[&fala]];
+    let [pedido, _] = enviados("ver [oculto1] aqui", passos).await;
+    assert!(pedido.contains("ver [oculto1] aqui"), "{pedido}");
+    // No correio, basta uma mensagem falar.
+    let correio = |texto: &str| Tela {
+        app: "Mail".into(),
+        identidade: Some("com.apple.mail".into()),
+        mensagens: vec![mensagem(&[], texto)],
+        ..conta(&[botao], "")
+    };
+    let telas = [correio(""), correio(FLOR), correio("Esta é a sua senha")];
+    let [_, fim] = enviados("abrir", &[&[&telas[0]], &[&telas[1]], &[&telas[2]]]).await;
+    assert!(!fim.contains(FLOR), "{fim}");
+}
+
+/// Lê uma vez, espera a decisão e lê a outra tela, em que a ação sai. Devolve o que [`enviados`] devolve.
+async fn enviados_se_muda_antes_de_agir(intencao: &str, telas: [&Tela; 3]) -> [String; 2] {
+    let clicar = format!(r#"{{"intencao": "{intencao}", "acao": {{"clicar": 1}}}}"#);
+    let (tarefa, modelo) = tarefa_com(
+        "abre",
+        vec![diz(&clicar), diz(FIM)],
+        &[Resposta::Diz(2, 0.99)],
+    );
+    let ler = |tela: &Tela| tarefa.clone().proximo_ate(tela.clone(), None);
+    assert_eq!(nome(&ler(telas[0]).await.unwrap().agora), "olhar");
+    let Agora::Agir { liberado, .. } = ler(telas[1]).await.unwrap().agora else {
+        panic!("a ação não saiu");
+    };
+    liberado.tirar_se(false).unwrap();
+    seguir(&tarefa, telas[2], None).await;
+    let pedido = modelo.pedidos.lock().unwrap()[1].clone();
+    let conferencia = modelo.conferencias.lock().unwrap()[0].clone();
+    [pedido, conferencia]
+}
+
+/// A janela, ou uma mensagem dela, passa a falar de senha entre a decisão e a ação. A intenção foi
+/// escrita antes, e o que ela cita estava à vista.
+#[tokio::test]
+async fn a_intencao_escrita_antes_de_a_janela_falar_tambem_sai() {
+    let abrir = [("botão", "", "Abrir")];
+    let sair = [("botão", "", "Sair")];
+    for no_correio in [false, true] {
+        let tela = |itens: &[(&str, &str, &str)], texto: &str| match no_correio {
+            true => Tela {
+                identidade: Some("com.apple.mail".into()),
+                mensagens: vec![mensagem(&[], texto)],
+                ..com("Conta", itens, "")
+            },
+            false => com("Conta", itens, texto),
+        };
+        let [antes, fala, depois] = [
+            tela(&abrir, "convite x7!k9"),
+            tela(&abrir, "Esta é a sua senha"),
+            tela(&sair, "Esta é a sua senha"),
+        ];
+        let enviado = enviados_se_muda_antes_de_agir("ver x7!k9 aqui", [&antes, &fala, &depois]);
+        for enviado in enviado.await {
+            assert!(enviado.contains("ver [oculto"), "{enviado}");
+            assert!(!enviado.contains("x7!k9"), "{enviado}");
+        }
+    }
+}
+
+/// No correio, basta uma mensagem falar para sair o que a janela mostrou antes.
+#[tokio::test]
+async fn no_correio_o_texto_antigo_sai_quando_a_mensagem_dele_passa_a_falar() {
+    const FALA: &str = "Esta é a sua senha";
+    let botao = ("botão", "", "Abrir");
+    let correio = |itens: &[(&str, &str, &str)], textos: &[(&[u32], &str)]| Tela {
+        identidade: Some("com.apple.mail".into()),
+        mensagens: textos.iter().map(|um| mensagem(um.0, um.1)).collect(),
+        ..com("Entrada", itens, "Um aviso")
+    };
+    let so_botao = |textos: &[(&[u32], &str)]| correio(&[botao], textos);
+    let linha = [botao, ("linha", "", FLOR)];
+    // A segunda mensagem mostrou a flor e passa a falar. O texto dela pode ficar igual ao da primeira.
+    for primeira in ["Oi", FALA] {
+        for (vazia, com_flor, fala) in [
+            (
+                so_botao(&[(&[], primeira), (&[], "Oi")]),
+                so_botao(&[(&[], primeira), (&[], FLOR)]),
+                so_botao(&[(&[], primeira), (&[], FALA)]),
+            ),
+            (
+                correio(&[botao], &[(&[], primeira), (&[2], "Oi")]),
+                correio(&linha, &[(&[], primeira), (&[2], "Oi")]),
+                correio(&linha, &[(&[], primeira), (&[2], FALA)]),
+            ),
+            // Outra, que fala de outro jeito, entra no lugar da primeira.
+            (
+                so_botao(&[(&[], primeira), (&[], "Oi")]),
+                so_botao(&[(&[], primeira), (&[], FLOR)]),
+                so_botao(&[(&[], "Esta é a sua senha nova"), (&[], "Até amanhã")]),
+            ),
+            // A primeira sai na mesma leitura.
+            (
+                so_botao(&[(&[], primeira), (&[], "Oi")]),
+                so_botao(&[(&[], primeira), (&[], FLOR)]),
+                so_botao(&[(&[], "Esta é a sua senha nova")]),
+            ),
+        ] {
+            let [_, fim] = enviados("abrir", &[&[&vazia], &[&com_flor], &[&fala]]).await;
+            assert!(!fim.contains(FLOR), "{fim}");
+        }
+    }
+    // Ela falou, deixou de falar com a flor à vista e volta a falar, igual ou não.
+    let com_flor_e = |fala: &str| so_botao(&[(&[], &format!("{FLOR}\n{fala}"))]);
+    for volta in [FALA, "Esta é a sua senha nova"] {
+        let telas = [
+            com_flor_e(FALA),
+            so_botao(&[(&[], FLOR)]),
+            com_flor_e(volta),
+        ];
+        let [_, fim] = enviados("abrir", &[&[&telas[0]], &[&telas[1]], &[&telas[2]]]).await;
+        assert!(!fim.contains(FLOR), "{fim}");
+    }
+    // A mesma mensagem falou logo antes em outra janela, ou na de outro app.
+    let na = |identidade: &str, janela: &str, texto: &str| Tela {
+        app: identidade.into(),
+        identidade: Some(identidade.into()),
+        janela: janela.into(),
+        ..so_botao(&[(&[], texto)])
+    };
+    let (mail, outlook) = ("com.apple.mail", "com.microsoft.outlook");
+    for (identidade, janela) in [(mail, "Entrada"), (outlook, "Arquivo")] {
+        let telas = [
+            na(mail, "Arquivo", "Oi"),
+            na(mail, "Arquivo", FLOR),
+            na(identidade, janela, FALA),
+            na(mail, "Arquivo", FALA),
+        ];
+        let passos: &[&[&Tela]] = &[&[&telas[0]], &[&telas[1]], &[&telas[2]], &[&telas[3]]];
+        let [_, fim] = enviados("abrir", passos).await;
+        assert!(!fim.contains(FLOR), "{fim}");
+    }
+    // Enquanto uma fala, o que a janela mostrou antes sai, também de uma mensagem comum: a leitura não
+    // diz qual é qual. Se nenhuma fala mais, o que foi lido depois dela fica.
+    let com_menu = [botao, ("botão", "", "Continuar")];
+    for (fica, esconde) in [(&[(&[][..], FALA)][..], true), (&[], false)] {
+        let telas = [
+            so_botao(&[(&[], FALA)]),
+            correio(&com_menu, &[fica, &[(&[], FLOR)]].concat()),
+            correio(
+                &[botao, ("botão", "", "Fechar")],
+                &[fica, &[(&[], "Até amanhã")]].concat(),
+            ),
+        ];
+        let [_, fim] = enviados("abrir", &[&[&telas[0]], &[&telas[1]], &[&telas[2]]]).await;
+        assert_eq!(!fim.contains("Continuar"), esconde, "{fim}");
+        // A tela de agora continua como era: só some a mensagem que fala.
+        assert!(
+            fim.contains("Um aviso") && fim.contains("Até amanhã"),
+            "{fim}"
+        );
+    }
+    // Lido com as mensagens separadas, juntas ou sem a identidade do app.
+    let junto = |texto: &str| Tela {
+        identidade: Some("com.apple.mail".into()),
+        ..com("Entrada", &[botao], texto)
+    };
+    let sem_identidade = |texto: &str| Tela {
+        identidade: None,
+        ..so_botao(&[(&[], texto)])
+    };
+    for jeito in [&junto as &dyn Fn(&str) -> Tela, &sem_identidade] {
+        let telas = [
+            jeito(FALA),
+            so_botao(&[(&[], "Oi")]),
+            so_botao(&[(&[], FLOR)]),
+            jeito(FALA),
+        ];
+        let passos: &[&[&Tela]] = &[&[&telas[0]], &[&telas[1]], &[&telas[2]], &[&telas[3]]];
+        let [_, fim] = enviados("abrir", passos).await;
+        assert!(!fim.contains(FLOR), "{fim}");
+    }
+}
+
+/// A prévia recusada não vai ao modelo, e a tarefa segue sabendo o que ela mostrou.
+#[tokio::test]
+async fn a_previa_recusada_tambem_ensina_o_que_e_segredo() {
+    let muitos = "x".repeat(70 * 1024);
+    let botao = ("botão", "", "Abrir");
+    let campo = ("campo", "Senha", FLOR);
+    let frase = "Esta é a sua frase de recuperação";
+    let demais = ("botão", "", muitos.as_str());
+    for (previa, esconde) in [
+        (com("Conta", &[botao], frase), true),
+        (com("Outra", &[campo], frase), true),
+        (com("Outra", &[demais, campo], ""), true),
+        (com("Conta", &[demais], "Esta é a sua senha"), true),
+        (com("Outra", &[botao], frase), false),
+        (com("Conta", &[demais], ""), false),
+    ] {
+        let ver = r#"{"intencao": "ver", "acao": {"clicar": 1}}"#;
+        let decisoes = vec![diz(ver), diz(ver), diz(FIM)];
+        let (tarefa, modelo) = tarefa_com("abre", decisoes, &[Resposta::Diz(2, 0.99)]);
+        for texto in ["", FLOR] {
+            let andamento = seguir(&tarefa, &com("Conta", &[botao], texto), None).await;
+            let Agora::Agir { liberado, .. } = andamento.agora else {
+                panic!("veio {}", nome(&andamento.agora));
+            };
+            liberado.tirar_se(false).unwrap();
+        }
+        let aviso = tarefa.clone().previa(previa).await.unwrap().aviso;
+        assert!(aviso.unwrap().starts_with("Parei porque"));
+        // A recusa não muda a máscara da tela de agora.
+        let depois = com("Conta", &[("botão", "", "Sair")], "Um texto comum");
+        seguir(&tarefa, &depois, None).await;
+        let fim = modelo.conferencias.lock().unwrap()[0].clone();
+        assert_eq!(fim.contains(FLOR), !esconde, "{fim}");
+        assert!(fim.contains("Um texto comum"), "{fim}");
+    }
+}
+
+/// O que uma leitura cortada diz que é segredo vale para a tarefa: o campo de senha e a janela que
+/// fala dela.
+#[tokio::test]
+async fn a_leitura_cortada_que_fala_de_senha_vale_para_a_tarefa() {
+    let conta = |itens: &[(&str, &str, &str)], texto: &str| com("Conta", itens, texto);
+    let botao = ("botão", "", "Abrir");
+    let campo = com("Outra", &[("campo", "Senha", FLOR)], "");
+    let fala = conta(&[botao], "Esta é a sua senha");
+    let (abrir, com_flor) = (conta(&[botao], ""), conta(&[botao], FLOR));
+    let sair = com("Outra", &[("botão", "", "Sair")], "");
+    for tela in [campo, fala] {
+        let passos: &[&[&Tela]] = &[&[&abrir], &[&com_flor], &[&cortada(tela), &sair]];
+        let [_, fim] = enviados("abrir", passos).await;
+        assert!(!fim.contains(FLOR), "{fim}");
+    }
+}
+
+/// A janela é comparada pela identidade do app. Se falta uma delas, basta o título.
+#[tokio::test]
+async fn a_janela_que_passa_a_falar_e_a_do_mesmo_app() {
+    let conta = |app: &str, identidade: &str, texto: &str| Tela {
+        app: app.into(),
+        identidade: (!identidade.is_empty()).then(|| identidade.into()),
+        ..com("Conta", &[("botão", "", "Abrir")], texto)
+    };
+    let notas = "com.exemplo.notas";
+    let telas = [conta("Notas", notas, ""), conta("Notas", notas, FLOR)];
+    for (app, identidade, esconde) in [
+        ("Notes", notas, true),
+        ("Notas", "", true),
+        // Sem a identidade, pode ser o mesmo app com outro nome.
+        ("Notes", "", true),
+        ("Notes", " ", true),
+        ("Notas", "com.outro.app", false),
+    ] {
+        let fala = conta(app, identidade, "Esta é a sua senha");
+        let [_, fim] = enviados("abrir", &[&[&telas[0]], &[&telas[1]], &[&fala]]).await;
+        assert_eq!(fim.contains(FLOR), !esconde, "{app} {identidade} {fim}");
+    }
+    // Também se é a leitura antiga que não tem a identidade.
+    let telas = [conta("Notes", "", ""), conta("Notes", "", FLOR)];
+    let fala = conta("Notas", notas, "Esta é a sua senha");
+    let [_, fim] = enviados("abrir", &[&[&telas[0]], &[&telas[1]], &[&fala]]).await;
+    assert!(!fim.contains(FLOR), "{fim}");
+}
+
+/// O que vem depois da letra 300 só serve para reconhecer um segredo que começa antes dela. Quando um
+/// texto comprido sai do começo, nada do que sobrou entra no lugar.
+#[tokio::test]
+async fn o_que_passa_do_corte_nunca_vai_a_conferencia() {
+    let abrir = com("Conta", &[("botão", "", "Abrir")], "");
+    let comprido: String = (0..20).map(|n| format!("alfa{n}abcdef ")).collect();
+    let palavras: String = (0..12).map(|n| format!("beta{n} ")).collect();
+    let pares = "kb xq mv qj pz zw hf rt";
+    for (segundo, rotulo, texto, comeco) in [
+        (palavras.as_str(), "Endereço", "Esta é a sua senha", "beta0"),
+        (pares, "Senha nova", "", "kb xq"),
+    ] {
+        for meio in [0, 20, 30, 33, 36, 40] {
+            let efeito = format!("{comprido}{}{segundo}", "ab ".repeat(8 + meio));
+            let campos = [("campo", "Senha", &*comprido), ("campo", rotulo, segundo)];
+            let depois = com("Outra", &campos, texto);
+            let passos: &[&[&Tela]] = &[
+                &[&abrir],
+                &[&com("Conta", &[("botão", "", "Abrir")], &efeito)],
+                &[&depois],
+            ];
+            let [_, fim] = enviados("abrir", passos).await;
+            assert!(!fim.contains(comeco), "{meio} {fim}");
+        }
+    }
+    // Nem o que não é segredo, quando outro segredo vem depois dele.
+    let efeito = format!("{comprido}{}azulejo {palavras}", "ab ".repeat(20));
+    let campos = [
+        ("campo", "Senha", &*comprido),
+        ("campo", "Senha", &palavras),
+    ];
+    let passos: &[&[&Tela]] = &[
+        &[&abrir],
+        &[&com("Conta", &[("botão", "", "Abrir")], &efeito)],
+        &[&com("Outra", &campos, "")],
+    ];
+    let [_, fim] = enviados("abrir", passos).await;
+    assert!(fim.contains("ab ab") && !fim.contains("azulejo"), "{fim}");
+    // O segredo começa na palavra que o corte parte, e tem o tamanho todo que a procura compara.
+    let valor: Vec<_> = (0..32).map(|n| palavra(n * 7 + 3)).collect();
+    let valor = valor.join(" ");
+    let efeito = format!("{}{valor}", "ab ".repeat(99) + "a ");
+    let campo = com("Outra", &[("campo", "Nome", &valor)], "Esta é a sua senha");
+    let passos: &[&[&Tela]] = &[
+        &[&abrir],
+        &[&com("Conta", &[("botão", "", "Abrir")], &efeito)],
+        &[&campo],
+    ];
+    let [_, fim] = enviados("abrir", passos).await;
+    assert!(fim.contains("ab a [\""), "{fim}");
+}
+
+/// A janela que falou sem a identidade do app continua escondida quando ele vem com ela e, depois, com
+/// outro nome.
+#[tokio::test]
+async fn a_janela_que_falou_continua_escondida_com_outro_nome_do_app() {
+    let tarefa = nova();
+    let notas = Some("com.exemplo.notas");
+    for (app, identidade, texto) in [
+        ("Notas", None, "Esta é a sua senha"),
+        ("Notas", notas, FLOR),
+        ("Notes", notas, FLOR),
+        ("Notes", None, FLOR),
+    ] {
+        let tela = Tela {
+            app: app.into(),
+            identidade: identidade.map(Into::into),
+            ..com("Conta", &[("botão", "", "Abrir")], texto)
+        };
+        let previa = tarefa.clone().previa(tela).await.unwrap();
+        assert!(
+            previa.texto.starts_with("[oculto"),
+            "{app} {}",
+            previa.texto
+        );
+    }
+    // Uma leitura recusada, sem a identidade, não passa isso para outro app de mesmo nome.
+    let tarefa = nova();
+    let ler = async |identidade: Option<&str>, texto: &str| {
+        let tela = Tela {
+            identidade: identidade.map(Into::into),
+            ..com("Conta", &[("botão", "", "Abrir")], texto)
+        };
+        tarefa.clone().previa(tela).await.unwrap().texto
+    };
+    ler(notas, "Esta é a sua senha").await;
+    ler(None, "Esta é a sua frase de recuperação").await;
+    assert_eq!(ler(Some("com.outro.app"), FLOR).await, FLOR);
+}
+
+/// Só o começo do efeito vai à conferência, e só ele e o que pode fechar um segredo são examinados.
+#[tokio::test]
+async fn o_efeito_enorme_nao_e_examinado_inteiro() {
+    let telas = |letras: usize| {
+        let texto = "uma linha comum\n".repeat(letras / 16);
+        let abrir = [("botão", "", "Abrir")];
+        let campo: String = (0..400).map(|n| palavra(n) + " ").collect();
+        let campo = [("botão", "", "Sair"), ("campo", "Senha", campo.as_str())];
+        [
+            com("Conta", &abrir, ""),
+            com("Conta", &abrir, &texto),
+            com("Outra", &campo, ""),
+        ]
+    };
+    let medir = async |letras: usize| {
+        let telas = telas(letras);
+        let ver = r#"{"intencao": "ver", "acao": {"clicar": 1}}"#;
+        let decisoes = vec![diz(ver), diz(ver), diz(FIM)];
+        let (tarefa, _modelo) = tarefa_com("abre", decisoes, &[Resposta::Diz(2, 0.99)]);
+        for tela in &telas[..2] {
+            let andamento = seguir(&tarefa, tela, None).await;
+            let Agora::Agir { liberado, .. } = andamento.agora else {
+                panic!("veio {}", nome(&andamento.agora));
+            };
+            liberado.tirar_se(false).unwrap();
+        }
+        loop {
+            let inicio = Instant::now();
+            let lida = tarefa.clone().proximo_ate(telas[2].clone(), None).await;
+            if nome(&lida.unwrap().agora) == "sem confirmação" {
+                return inicio.elapsed();
+            }
+            sleep(Duration::from_millis(20)).await;
+        }
+    };
+    // Como em `custa_ate`: a máquina lenta não reprova.
+    let (mut menor, mut maior, inicio) = (Duration::MAX, Duration::MAX, Instant::now());
+    for rodada in 1.. {
+        menor = menor.min(medir(600).await);
+        maior = maior.min(medir(60_000).await);
+        println!("600 letras: {menor:?}, 60 mil: {maior:?}");
+        if rodada > 2 && maior < menor * 4 {
+            break;
+        }
+        assert!(inicio.elapsed() < PACIENCIA, "{menor:?} {maior:?}");
+    }
+}
+
 /// As marcas são iguais nas duas telas, e o item é outro. Sem a regra da senha já era assim.
 #[tokio::test]
 async fn o_sim_nao_passa_para_um_item_que_so_difere_na_hora() {

@@ -86,7 +86,7 @@ async fn so_o_fim_do_prazo_conta_como_falta_de_efeito() {
             (&parada, 1, "conferir false"),
         ];
         conferir(&mut cena, &leituras, feita).await;
-        assert!(cena.conducao.provados().is_empty(), "{feita}");
+        assert!(cena.conducao.provados(&mut igual).is_empty(), "{feita}");
     }
 }
 
@@ -194,7 +194,7 @@ async fn a_conferencia_sabe_que_a_tela_ainda_mudava_no_fim_do_prazo() {
         (&tres, 5000, "conferir false"),
     ];
     conferir(&mut cena, &leituras, "").await;
-    assert_eq!(cena.conducao.provados().len(), 1);
+    assert_eq!(cena.conducao.provados(&mut igual).len(), 1);
 }
 
 /// Dois apps com o mesmo título não somam leituras, também com o mesmo nome.
@@ -254,9 +254,10 @@ async fn esperar_nao_repete_a_acao_nem_chama_ninguem_e_volta_na_hora() {
     for resposta in [Nenhuma, Sim, Continuar] {
         cena.agora += Duration::from_millis(10);
         let parada = caixa("");
+        let mut esconder = igual;
         let rumo = tokio::select! {
             biased;
-            rumo = cena.conducao.proximo(&parada, cena.agora, resposta) => contar(rumo),
+            rumo = cena.conducao.proximo(&parada, cena.agora, resposta, &mut esconder) => contar(rumo),
             () = std::future::ready(()) => panic!("a espera prendeu quem chamou"),
         };
         assert_eq!(rumo, "esperar");

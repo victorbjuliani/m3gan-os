@@ -14,7 +14,7 @@ use serde::Deserialize;
 use crate::decisao::{Decisao, Escolhida, pedir_decisao, provou};
 use crate::espera::{Leituras, Prazos, Reacao};
 use crate::relogio::{cronometro_andou, relogio_andou_ate};
-use crate::tela::sem_caixa;
+use crate::tela::{mesmo_app, sem_caixa};
 use crate::{
     Acao, AppAberto, Decisor, Efeito, Elemento, Passo, Proposta, Risco, SemAvaliacao, Tela,
 };
@@ -190,10 +190,35 @@ enum Espera {
 struct Decidida {
     escolhida: Escolhida,
     vista: Tela,
-    /// O resumo do título da `vista`, como foi lido.
-    titulo: u64,
+    /// De onde veio a `vista`.
+    onde: Origem,
+    /// A leitura em que o modelo escreveu a intenção. O app é lido outra vez antes de agir.
+    escrita: Origem,
     hora: Duration,
 }
+
+/// A leitura de onde um texto veio.
+#[derive(Clone, Default)]
+pub struct Origem {
+    pub app: String,
+    pub identidade: Option<String>,
+    /// O resumo do título como foi lido.
+    pub titulo: u64,
+    /// O número dela na tarefa, que só cresce.
+    pub leitura: u64,
+    /// Se a janela inteira já vinha escondida. O que ela mostrou não é mais segredo.
+    pub escondida: bool,
+}
+
+/// Um texto guardado de uma tela anterior, que ainda vai ao modelo.
+pub struct Antigo<'a> {
+    pub texto: &'a str,
+    pub origem: &'a Origem,
+    /// Quantas letras vão do que a tela mostrou. A intenção, que o modelo escreveu, vai inteira.
+    pub corte: Option<usize>,
+}
+
+pub type Esconder<'a> = dyn FnMut(Antigo) -> String + Send + 'a;
 
 /// Um pedido da pessoa. Para interromper, solte a tarefa.
 pub struct Conducao {
@@ -202,8 +227,8 @@ pub struct Conducao {
     ultima: Tela,
     /// A última leitura de cada app depois da ação entregue, com a identidade que só elas deram.
     frente: BTreeMap<String, Tela>,
-    /// O resumo do título desta leitura. Zero se quem chama não esconde nada.
-    titulo: u64,
+    /// Esta leitura. Fica vazia se quem chama não esconde nada.
+    onde: Origem,
     /// A hora da `ultima` leitura.
     lida: Duration,
     /// A leitura em que a conta das batidas começou, com a hora dela.
@@ -218,11 +243,11 @@ pub struct Conducao {
     /// A decisão que ainda não virou ação.
     decidida: Option<Decidida>,
     /// O que o modelo lê sobre o que já houve, também o que não deu certo.
-    feitos: Vec<String>,
+    feitos: Vec<Feito>,
     /// As ações feitas, para a pessoa.
     historia: Vec<String>,
     /// As que mostraram um resultado, com ele, para a conferência do fim.
-    provados: Vec<Passo>,
+    provados: Vec<Provado>,
     /// As ações que receberam o sim, com a chave e a tela em que foram feitas.
     com_sim: Vec<(String, Tela, JaFeita)>,
     /// A última ação, se ela não mudou a tela.
@@ -249,7 +274,7 @@ impl Conducao {
             pedido,
             ultima: Tela::default(),
             frente: BTreeMap::new(),
-            titulo: 0,
+            onde: Origem::default(),
             lida: Duration::ZERO,
             compasso: Default::default(),
             batidas: BTreeMap::new(),
@@ -281,8 +306,9 @@ impl Conducao {
 
     /// As ações que mudaram a tela, em ordem, cada uma com o que apareceu depois dela. É o que a
     /// conferência do fim recebe. O efeito saiu da tela, e não do que o modelo esperava ver.
-    pub fn provados(&self) -> &[Passo] {
-        &self.provados
+    pub fn provados(&self, esconder: &mut Esconder<'_>) -> Vec<Passo> {
+        let provados = self.provados.iter();
+        provados.map(|provado| provado.passo(esconder)).collect()
     }
 
     /// O app ou o endereço que a próxima ação abre, para quem chama dizer de quem ele é.
@@ -316,20 +342,27 @@ impl Conducao {
         self.sem_o_app = sem_o_app;
     }
 
-    /// Diz qual é a janela da próxima leitura, pelo resumo do título como foi lido, e como ele chega.
-    /// Quem a esconde pode esconder mais do mesmo título, e sem isto ela pareceria outra janela.
-    pub fn identificar_o_titulo(&mut self, titulo: u64, janela: &str) {
-        self.titulo = titulo;
+    /// Diz de onde vem a próxima leitura e como o título dela chega. Quem o esconde pode esconder mais
+    /// do mesmo título, e sem isto ela pareceria outra janela.
+    pub fn identificar_a_leitura(&mut self, origem: Origem, janela: &str) {
         let feita = match &mut self.espera {
             Espera::Efeito(feita, ..) | Espera::Sim(feita, _) => Some(feita),
             Espera::Nada | Espera::Continuar => None,
         };
         let outras = self.decidida.iter_mut().chain(&mut self.sem_efeito);
         for uma in feita.into_iter().chain(outras) {
-            if uma.titulo == titulo {
+            if uma.onde.titulo == origem.titulo {
                 uma.vista.janela = janela.into();
             }
         }
+        self.onde = origem;
+    }
+
+    /// Apaga tudo o que a tarefa guardou, menos a história, que é da pessoa. É para quando ela acaba.
+    pub fn esquecer(&mut self) {
+        let historia = std::mem::take(&mut self.historia);
+        *self = Self::nova(self.condutor.clone(), String::new());
+        self.historia = historia;
     }
 
     /// Quanto a tarefa já esperou pelos apps. Não inclui o tempo do modelo nem o das ações.
@@ -342,11 +375,15 @@ impl Conducao {
     ///
     /// `agora` é a hora em que a tela foi lida, contada de um ponto fixo qualquer. Ela precisa
     /// avançar: é o que acaba com a espera por um efeito que não vem.
+    ///
+    /// Um segredo pode ter aparecido antes do que o denuncia. Por isso, cada texto das telas
+    /// anteriores passa por `esconder`, e não há outro caminho até o modelo.
     pub async fn proximo(
         &mut self,
         tela: &Tela,
         agora: Duration,
         resposta: Resposta,
+        esconder: &mut Esconder<'_>,
     ) -> Result<Rumo, Falha> {
         self.notar_relogios(tela, agora);
         // A identidade lembrada vem do nome, e outro app pode ter o mesmo. Para o sim e para os
@@ -383,7 +420,7 @@ impl Conducao {
             // Quem chama de novo é porque a conferência não aceitou o fim.
             self.parado += 1;
             let falta = "(você disse que acabou, e a conferência diz que falta uma parte)";
-            self.feitos.push(falta.into());
+            self.feitos.push(Feito::aviso(falta.into()));
         }
         loop {
             if let Some(feita) = &self.encerrada {
@@ -406,12 +443,13 @@ impl Conducao {
                 }));
             }
             let Some(decidida) = self.decidida.take() else {
-                match self.decidir(tela).await? {
+                match self.decidir(tela, esconder).await? {
                     Decisao::Agir(escolhida) => {
                         self.decidida = Some(Decidida {
                             escolhida,
                             vista: tela.clone(),
-                            titulo: self.titulo,
+                            onde: self.onde.clone(),
+                            escrita: self.onde.clone(),
                             hora: agora,
                         });
                         return Ok(Rumo::OlharDeNovo);
@@ -424,7 +462,8 @@ impl Conducao {
                     }
                     Decisao::Invalida(porque) => {
                         self.parado += 1;
-                        self.feitos.push(format!("(nada foi feito: {porque})"));
+                        let nada = format!("(nada foi feito: {porque})");
+                        self.feitos.push(Feito::aviso(nada));
                         continue;
                     }
                 }
@@ -435,7 +474,7 @@ impl Conducao {
                 self.mudou(false);
                 continue;
             }
-            let escolhida = decidida.escolhida;
+            let (escolhida, escrita) = (decidida.escolhida, decidida.escrita);
             // A tela pode ter reagido depois do prazo. Vazia, ela ainda não mostrou nada.
             let parada = |ultima: &mut Decidida| {
                 let passou = agora.saturating_sub(ultima.hora);
@@ -450,11 +489,14 @@ impl Conducao {
                 (&ultima.acao, &ultima.alvo) == (&escolhida.acao, &escolhida.alvo)
             }) {
                 self.parado += 1;
-                let intencao = escolhida.intencao;
-                let porque = format!("(não repetido, porque não mudou a tela: {intencao})");
-                self.feitos.push(porque);
+                self.feitos.push(Feito {
+                    antes: "(não repetido, porque não mudou a tela: ".into(),
+                    intencao: Some((escolhida.intencao, escrita)),
+                    depois: ")".into(),
+                });
                 continue;
             }
+            let escolhida = (escolhida, escrita);
             match self.avaliar(escolhida, [tela, lida], agora, confirmada.take(), inteira) {
                 Some(rumo) => return Ok(rumo),
                 None => self.mudou(!sabe_o_app),
@@ -462,12 +504,14 @@ impl Conducao {
         }
     }
 
-    async fn decidir(&self, tela: &Tela) -> Result<Decisao, Falha> {
+    async fn decidir(&self, tela: &Tela, esconder: &mut Esconder<'_>) -> Result<Decisao, Falha> {
         let raciocinio = match self.parado {
             0 => Raciocinio::Desligado,
             _ => Raciocinio::Baixo,
         };
-        let pedido = pedir_decisao(&self.pedido, tela, &self.feitos, raciocinio);
+        let feitos = self.feitos.iter().map(|feito| feito.texto(esconder));
+        let feitos: Vec<_> = feitos.collect();
+        let pedido = pedir_decisao(&self.pedido, tela, &feitos, raciocinio);
         let mut linhas = self.condutor.modelos.planejar(&pedido).await?;
         let mut resposta = String::new();
         while let Some(linha) = linhas.proxima_linha().await {
@@ -549,7 +593,8 @@ impl Conducao {
             escolhida,
             vista,
             hora,
-            titulo,
+            onde,
+            escrita,
         } = feita;
         // Uma janela nova pode ser uma página que ainda carrega.
         if !tela.mesma_janela(vista) {
@@ -572,6 +617,11 @@ impl Conducao {
         }
         self.assentou = matches!(reacao, Reacao::Assentou);
         let intencao = escolhida.intencao.clone();
+        let feito = |depois: String| Feito {
+            antes: String::new(),
+            intencao: Some((intencao.clone(), escrita.clone())),
+            depois,
+        };
         if com_sim {
             // O texto escrito pode ser uma senha, e a pergunta não pode repeti-lo.
             let mostrou = match escolhida.acao {
@@ -586,12 +636,22 @@ impl Conducao {
                 .push((escolhida.acao.chave(), vista.clone(), feita));
         }
         if provou {
-            self.provados.push(Passo {
-                intencao: intencao.clone(),
-                acao: escolhida.acao.clone(),
-                efeito: efeito(vista, tela),
+            self.feitos.push(feito(String::new()));
+            let efeito = efeito(vista, tela);
+            // O que sumiu era da tela anterior.
+            let do_efeito = match efeito {
+                Efeito::Some(_) => onde,
+                _ => &self.onde,
+            };
+            self.provados.push(Provado {
+                passo: Passo {
+                    intencao: intencao.clone(),
+                    acao: escolhida.acao.clone(),
+                    efeito,
+                },
+                da_acao: escrita.clone(),
+                do_efeito: do_efeito.clone(),
             });
-            self.feitos.push(intencao.clone());
             self.historia.push(intencao);
             (self.parado, self.mudancas, self.sem_efeito, self.travou) = (0, 0, None, None);
             return true;
@@ -603,7 +663,7 @@ impl Conducao {
         // Um campo pode mudar o jeito do que foi escrito, como num telefone. Algo aconteceu.
         if cheia && tela.mudou(vista, passou) {
             let mudou = "a tela mudou, mas não mostrou o resultado";
-            self.feitos.push(format!("{intencao} ({mudou})"));
+            self.feitos.push(feito(format!(" ({mudou})")));
             return true;
         }
         let como = match () {
@@ -611,12 +671,13 @@ impl Conducao {
             _ if !tela.comparavel(vista) => "não deu para ler a tela até o fim",
             _ => "a tela não mudou",
         };
-        self.feitos.push(format!("{intencao} ({como})"));
+        self.feitos.push(feito(format!(" ({como})")));
         self.encerrada = com_sim.then_some(intencao);
         self.sem_efeito = Some(Decidida {
             escolhida: escolhida.clone(),
             vista: if cheia { tela } else { vista }.clone(),
-            titulo: if cheia { self.titulo } else { *titulo },
+            onde: if cheia { &self.onde } else { onde }.clone(),
+            escrita: escrita.clone(),
             hora: agora,
         });
         true
@@ -626,7 +687,7 @@ impl Conducao {
     /// tela não é mais a `inteira` em que foi decidida: a pessoa leria uma intenção velha.
     fn avaliar(
         &mut self,
-        escolhida: Escolhida,
+        (escolhida, escrita): (Escolhida, Origem),
         [tela, lida]: [&Tela; 2],
         agora: Duration,
         confirmada: Option<Duvida>,
@@ -673,7 +734,8 @@ impl Conducao {
         let decidida = Decidida {
             escolhida,
             vista: lida.clone(),
-            titulo: self.titulo,
+            onde: self.onde.clone(),
+            escrita,
             hora: agora,
         };
         // O sim vale para a pergunta que a pessoa leu, e só uma vez.
@@ -693,6 +755,72 @@ impl Conducao {
     }
 }
 
+impl Origem {
+    /// Se é a mesma janela. A comparação dos apps é a do sim.
+    pub fn mesma_janela(&self, outra: &Self) -> bool {
+        let (um, outro) = [self, outra]
+            .map(|uma| (uma.app.as_str(), uma.identidade.as_deref()))
+            .into();
+        self.titulo == outra.titulo && (um == outro || mesmo_app(um, outro))
+    }
+
+    /// O corte vem depois: um pedaço de um segredo não seria reconhecido.
+    fn rever(&self, texto: &str, corte: Option<usize>, esconder: &mut Esconder<'_>) -> String {
+        let visto = esconder(Antigo {
+            texto,
+            origem: self,
+            corte,
+        });
+        visto.chars().take(corte.unwrap_or(usize::MAX)).collect()
+    }
+}
+
+/// Uma linha da lista que o modelo lê. Só a intenção pode citar uma tela, e só ela é refeita.
+struct Feito {
+    antes: String,
+    intencao: Option<(String, Origem)>,
+    depois: String,
+}
+
+impl Feito {
+    fn aviso(antes: String) -> Self {
+        Self {
+            antes,
+            intencao: None,
+            depois: String::new(),
+        }
+    }
+
+    fn texto(&self, esconder: &mut Esconder<'_>) -> String {
+        let ver = |(texto, origem): &(String, Origem)| origem.rever(texto, None, esconder);
+        let intencao = self.intencao.as_ref().map(ver).unwrap_or_default();
+        format!("{}{intencao}{}", self.antes, self.depois)
+    }
+}
+
+/// Um passo com o efeito inteiro, e as leituras da intenção e do efeito.
+struct Provado {
+    passo: Passo,
+    da_acao: Origem,
+    do_efeito: Origem,
+}
+
+impl Provado {
+    fn passo(&self, esconder: &mut Esconder<'_>) -> Passo {
+        let mut ver = |texto| self.do_efeito.rever(texto, Some(EFEITO), esconder);
+        let efeito = match &self.passo.efeito {
+            Efeito::Janela(titulo) => Efeito::Janela(ver(titulo)),
+            Efeito::Aparece(texto) => Efeito::Aparece(ver(texto)),
+            Efeito::Some(texto) => Efeito::Some(ver(texto)),
+        };
+        Passo {
+            intencao: self.da_acao.rever(&self.passo.intencao, None, esconder),
+            acao: self.passo.acao.clone(),
+            efeito,
+        }
+    }
+}
+
 impl Decidida {
     /// Se a tela é a mesma por inteiro. O relógio que anda não conta.
     fn na_mesma_tela(&self, tela: &Tela, agora: Duration) -> bool {
@@ -708,17 +836,16 @@ const EFEITO: usize = 300;
 
 /// O que a tela de depois mostra que a de antes não mostrava.
 fn efeito(antes: &Tela, depois: &Tela) -> Efeito {
-    let curto = |texto: &str| texto.chars().take(EFEITO).collect::<String>();
     if !depois.mesma_janela(antes) {
-        return Efeito::Janela(curto(&depois.janela));
+        return Efeito::Janela(depois.janela.clone());
     }
     let tudo = |tela: &Tela| {
         let itens = tela.elementos.iter().map(Elemento::descricao);
         itens.chain(linhas(tela).map(Into::into)).collect()
     };
-    let (novo, ficou): (_, Vec<String>) = (curto(&novidade(antes, depois)), tudo(depois));
+    let (novo, ficou): (_, Vec<String>) = (novidade(antes, depois), tudo(depois));
     match tudo(antes).iter().find(|um| !ficou.contains(um)) {
-        Some(um) if novo.is_empty() && depois.comparavel(antes) => Efeito::Some(curto(um)),
+        Some(um) if novo.is_empty() && depois.comparavel(antes) => Efeito::Some(um.clone()),
         _ => Efeito::Aparece(novo),
     }
 }

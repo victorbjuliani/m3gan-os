@@ -13,7 +13,8 @@ mod risco;
 mod tela;
 
 pub use conducao::{
-    Conducao, Condutor, ConfiguracaoDaConducao, Duvida, JaFeita, Motivo, Resposta, Rumo,
+    Antigo, Conducao, Condutor, ConfiguracaoDaConducao, Duvida, Esconder, JaFeita, Motivo, Origem,
+    Resposta, Rumo,
 };
 pub use decisao::{Decisao, Escolhida, pedir_decisao, provou};
 pub use espera::Prazos;

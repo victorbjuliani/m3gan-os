@@ -119,6 +119,50 @@ fn apps(lida: &Interacao) -> String {
     serde_json::to_string(&lida.dados.apps).unwrap()
 }
 
+/// O texto das telas anteriores fica inteiro na memória, e só nela: o registro não o recebe, nem o que
+/// a ponte devolve, e ele some com a tarefa.
+#[tokio::test]
+async fn o_texto_das_telas_nao_sai_da_memoria() {
+    const FLOR: &str = "margarida";
+    let pasta = Pasta::nova(Some(true));
+    let decisoes = [PASSO, PASSO, FIM].map(diz).into();
+    let (tarefa, _modelo) = anotada(&pasta, "abre", decisoes, &[Diz(0, 0.9)]).await;
+    let mut devolvido = String::new();
+    for tela in [&entrada(""), &entrada(FLOR), &entrada("Lida")] {
+        for _ in 0..500 {
+            let andamento = tarefa
+                .clone()
+                .proximo_ate(tela.clone(), None)
+                .await
+                .unwrap();
+            devolvido += &andamento.feitos.join("\n");
+            match andamento.agora {
+                Agora::OlharDeNovo => {}
+                Agora::Esperar => sleep(Duration::from_millis(20)).await,
+                Agora::Agir { liberado, passo } => {
+                    devolvido += &passo.intencao;
+                    liberado.tirar_se(false).unwrap();
+                    break;
+                }
+                Agora::Concluido | Agora::SemConfirmacao { .. } => break,
+                outro => panic!("veio {}", nome(&outro)),
+            }
+        }
+    }
+    assert!(devolvido.contains("abrir a mensagem") && !devolvido.contains(FLOR));
+    let memoria = Arc::downgrade(&tarefa);
+    drop(tarefa);
+    assert!(memoria.upgrade().is_none());
+    assert_eq!(pasta.lido().len(), 1);
+    for arquivo in std::fs::read_dir(&pasta.0).unwrap() {
+        let bytes = std::fs::read(arquivo.unwrap().path()).unwrap();
+        let achou = bytes
+            .windows(FLOR.len())
+            .any(|parte| parte == FLOR.as_bytes());
+        assert!(!achou);
+    }
+}
+
 #[tokio::test]
 async fn a_tarefa_entra_uma_vez_com_o_que_a_ponte_viu() {
     let pasta = Pasta::nova(Some(true));
