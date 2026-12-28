@@ -16,6 +16,28 @@
         /// Um pedaço do fundo da boca no mesmo rosto, com o queixo caído. Fica ao lado dos dentes,
         /// na linha por onde um friso da calota passaria se descesse até ali.
         static let fundoDaBoca = Recorte(x: 344, y: 516, largura: 9, altura: 15)
+        /// O olho da esquerda no mesmo rosto, com a íris no meio do recorte.
+        static let iris = Recorte(x: 244, y: 312, largura: 128, altura: 128)
+        /// O lado do mesmo rosto por onde passam as rachaduras pintadas.
+        static let rachadura = Recorte(x: 228, y: 236, largura: 88, altura: 248)
+        /// Um pedaço da bochecha num rosto com 1536 pixels de altura e 448 de largura. De tão
+        /// perto, o craquelado do esmalte aparece.
+        static let craquelado = Recorte(x: 304, y: 960, largura: 64, altura: 64)
+        /// A bochecha da esquerda, logo abaixo do olho, num rosto de frente com 256 pixels de
+        /// lado.
+        static let bochechaDoPequeno = Recorte(x: 32, y: 128, largura: 64, altura: 64)
+        /// A bochecha ao lado da boca no estado `travou`, com 768 pixels de lado. Com a cabeça
+        /// torta, uma parte dela fica de costas para a luz principal.
+        static let bochechaDoTravou = Recorte(x: 412, y: 492, largura: 80, altura: 80)
+        /// A calota acima da orelha num rosto de perfil com 768 pixels de lado, do lado que a luz
+        /// principal não alcança.
+        static let calotaDoPerfil = Recorte(x: 216, y: 280, largura: 64, altura: 64)
+        /// A parte de baixo do queixo num rosto visto de baixo, com 384 pixels de lado: o fim das
+        /// duas emendas da peça do queixo.
+        static let queixoDeBaixo = Recorte(x: 160, y: 256, largura: 64, altura: 64)
+        /// A testa e os olhos num rosto visto de cima, com 384 pixels de lado. O olho da direita
+        /// aparece inteiro.
+        static let olhoDeCima = Recorte(x: 156, y: 216, largura: 144, altura: 144)
     }
 
     /// Guarda o que o aviso de término recebeu. A placa avisa de uma thread dela.
@@ -74,8 +96,8 @@
                     start: copia.contents().assumingMemoryBound(to: UInt8.self), count: tamanho))
         }
 
-        /// A grade de 16 por 16 de `FormaDoPrototipo`: em cada célula, a média do alfa e a média
-        /// da cor, arredondadas.
+        /// A grade de 16 por 16 de `FormaDoPrototipo`: em cada célula, a média do alfa e a de cada
+        /// canal de cor, na ordem vermelho, verde e azul, arredondadas.
         var assinatura: [UInt8] {
             let grade = 16
             var saida: [UInt8] = []
@@ -83,18 +105,18 @@
                 let linhas = (linha * altura / grade)..<((linha + 1) * altura / grade)
                 for coluna in 0..<grade {
                     let colunas = (coluna * largura / grade)..<((coluna + 1) * largura / grade)
-                    var alfa = 0
-                    var cor = 0
+                    // Na ordem dos bytes do desenho: azul, verde, vermelho e alfa.
+                    var somas = [0, 0, 0, 0]
                     for y in linhas {
                         for x in colunas {
                             let i = (y * largura + x) * 4
-                            cor += Int(bytes[i]) + Int(bytes[i + 1]) + Int(bytes[i + 2])
-                            alfa += Int(bytes[i + 3])
+                            for canal in 0..<4 { somas[canal] += Int(bytes[i + canal]) }
                         }
                     }
                     let pixels = linhas.count * colunas.count
-                    saida.append(UInt8((alfa + pixels / 2) / pixels))
-                    saida.append(UInt8((cor + pixels * 3 / 2) / (pixels * 3)))
+                    for canal in [3, 2, 1, 0] {
+                        saida.append(UInt8((somas[canal] + pixels / 2) / pixels))
+                    }
                 }
             }
             return saida
@@ -120,17 +142,21 @@
         static let folga = 4
 
         /// Um rosto de frente, de olhos abertos e boca fechada, com o que o teste quer mexer. Os
-        /// números do material ficam em zero, porque o material liso não os usa.
+        /// números do material são os de uma `Pose` em que ninguém mexeu, com a luz dos olhos na
+        /// cor de osso. `outros` troca qualquer número, o do material inclusive.
         static func numeros(
             _ largura: Int, _ altura: Int, lid: [Float] = [1, 1], smile: Float = 0, jaw: Float = 0,
-            mouth: Float = 0
+            mouth: Float = 0, _ outros: [NumeroDoRosto: Float] = [:]
         ) -> [Float] {
             var numeros = [Float](repeating: 0, count: NumeroDoRosto.allCases.count)
             let valores: [(NumeroDoRosto, Float)] = [
                 (.resX, Float(largura)), (.resY, Float(altura)), (.lidE, lid[0]), (.lidD, lid[1]),
-                (.smile, smile), (.jaw, jaw), (.mouth, mouth),
+                (.smile, smile), (.jaw, jaw), (.mouth, mouth), (.pupil, 0.2), (.glow, 0.8),
+                (.level, 0.1), (.eyeB, 1), (.dark, 0.95), (.crack, 0.7), (.halo, 0.45),
+                (.tintR, 0.80), (.tintG, 0.92), (.tintB, 0.86),
             ]
             for (numero, valor) in valores { numeros[numero.rawValue] = valor }
+            for (numero, valor) in outros { numeros[numero.rawValue] = valor }
             return numeros
         }
 
@@ -149,21 +175,36 @@
             try #require(certa.count == saiu.count, "\(nome): \(certa.count) e \(saiu.count)")
             let diferencas = zip(certa, saiu).map { abs(Int($0) - Int($1)) }
             let maior = diferencas.max() ?? 0
-            print("Forma de \(nome): maior diferença para o protótipo \(maior), folga \(folga)")
+            print("Desenho de \(nome): maior diferença para o protótipo \(maior), folga \(folga)")
             #expect(
                 maior <= folga,
-                "\(nome): célula \((diferencas.firstIndex(of: maior) ?? 0) / 2). Saiu \(hexa(saiu))"
+                "\(nome): célula \((diferencas.firstIndex(of: maior) ?? 0) / 4). Saiu \(hexa(saiu))"
             )
         }
 
         @Test(
-            "Cada estado desenha a forma do protótipo aprovado, na pose parada",
+            "Cada estado desenha o rosto do protótipo aprovado, na pose parada",
             arguments: Expressao.allCases)
         func estado(_ expressao: Expressao) throws {
             let numeros = Pose(expressao, semMovimento: true).numeros(tamanho: SIMD2(256, 256))
             try Self.confere(
                 try Foto(try Pintor(), numeros), FormaDoPrototipo.inteiro["\(expressao)"],
                 "\(expressao)")
+        }
+
+        @Test(
+            "Com o cosseno impreciso de outra placa de vídeo, cada estado continua igual ao protótipo",
+            arguments: Expressao.allCases)
+        func cossenoImpreciso(_ expressao: Expressao) throws {
+            // O erro que uma placa pode ter no cosseno, posto de propósito no giro da cabeça.
+            let certo = "float c = cos(a), s = sin(a);"
+            try #require(ShaderDoRosto.texto.components(separatedBy: certo).count == 2)
+            let texto = ShaderDoRosto.texto.replacingOccurrences(
+                of: certo, with: "float c = cos(a) - 1.5e-4, s = sin(a);")
+            let numeros = Pose(expressao, semMovimento: true).numeros(tamanho: SIMD2(256, 256))
+            try Self.confere(
+                try Foto(try Pintor(texto: texto), numeros),
+                FormaDoPrototipo.inteiro["\(expressao)"], "\(expressao) com o cosseno impreciso")
         }
 
         @Test("Num desenho mais largo do que alto, o rosto não estica nem sai do meio")
@@ -183,7 +224,7 @@
         }
 
         @Test(
-            "De perto, a boca e o olho têm a forma do protótipo: dentes, queixo caído e boca aberta",
+            "De perto, a boca e o olho são os do protótipo: dentes, queixo caído e boca aberta",
             arguments: [
                 DePerto(nome: "frente", janela: "olho"), DePerto(nome: "frente", janela: "boca"),
                 DePerto(nome: "sorriso", janela: "boca", smile: 1),
@@ -199,11 +240,78 @@
                 FormaDoPrototipo.dePerto[caso.testDescription], caso.testDescription)
         }
 
+        /// Um rosto com números do material mexidos, ou visto de outro lado ou de outro tamanho, e
+        /// o recorte conferido.
+        struct Material: Sendable, CustomTestStringConvertible {
+            let nome: String
+            var largura = 768
+            var altura = 768
+            var recorte: Recorte?
+            /// A pose parada de um estado, no lugar do rosto de frente. `numeros` vale por cima.
+            var estado: Expressao?
+            var numeros: [NumeroDoRosto: Float] = [:]
+            var testDescription: String { nome }
+        }
+
+        @Test(
+            "O material é o do protótipo com outros números da pose, de outro lado e de outro tamanho",
+            arguments: [
+                // De costas aparece o adesivo da nuca. De perfil, o anel da orelha e o fio da
+                // calota, os dois acesos.
+                Material(
+                    nome: "costas", largura: 256, altura: 256,
+                    numeros: [.rotX: 3.14, .rotY: 0.03, .seam: 1, .under: 1]),
+                Material(
+                    nome: "perfil", largura: 256, altura: 256,
+                    numeros: [.rotX: -0.95, .rotY: 0.04, .glow: 0, .seam: 1, .level: 1, .under: 1]),
+                // O anel do olho girado, e o olho com menos escuro em volta, menos luz e mais halo.
+                Material(nome: "anelGirado", recorte: .iris, numeros: [.ring: 1]),
+                Material(
+                    nome: "olhoEscuro", recorte: .iris, numeros: [.dark: 0.3, .glow: 0.2, .halo: 1]),
+                // As rachaduras pintadas: nenhuma com `crack` em 0, os dois ramos com ele em 1.
+                Material(nome: "semRachadura", recorte: .rachadura, numeros: [.crack: 0]),
+                Material(nome: "rachaduraInteira", recorte: .rachadura, numeros: [.crack: 1]),
+                Material(
+                    nome: "craquelado", largura: 448, altura: 1536, recorte: .craquelado,
+                    numeros: [.crack: 1]),
+                // Com 256 pixels de lado, os cílios e o craquelado não aparecem.
+                Material(
+                    nome: "rostoPequeno", largura: 256, altura: 256, recorte: .bochechaDoPequeno),
+                // Onde a superfície fica de costas para a luz principal, ou quase de lado para
+                // quem olha, a luz não fica negativa: no `travou`, com a cabeça torta, e de perfil.
+                Material(nome: "travouDePerto", recorte: .bochechaDoTravou, estado: .travou),
+                Material(
+                    nome: "perfilDePerto", recorte: .calotaDoPerfil,
+                    numeros: [.rotX: -0.95, .rotY: 0.04, .glow: 0, .seam: 1, .level: 1, .under: 1]),
+                // Visto de baixo, a emenda do queixo acaba na metade da frente da cabeça. Visto de
+                // cima, o olho não reflete a janela, que fica do lado da luz principal.
+                Material(
+                    nome: "deBaixo", largura: 384, altura: 384, recorte: .queixoDeBaixo,
+                    numeros: [.rotY: -0.9]),
+                Material(
+                    nome: "deCima", largura: 384, altura: 384, recorte: .olhoDeCima,
+                    numeros: [.rotY: 0.9]),
+            ])
+        func material(_ caso: Material) throws {
+            var numeros = Self.numeros(caso.largura, caso.altura, caso.numeros)
+            if let estado = caso.estado {
+                numeros = Pose(estado, semMovimento: true).numeros(
+                    tamanho: SIMD2(Float(caso.largura), Float(caso.altura)))
+                for (numero, valor) in caso.numeros { numeros[numero.rawValue] = valor }
+            }
+            try Self.confere(
+                try Foto(try Pintor(), numeros, recorte: caso.recorte),
+                FormaDoPrototipo.material[caso.nome], caso.nome)
+        }
+
         @Test(
             "Com o queixo caído, o fundo da boca é liso: o friso da calota fica no alto da cabeça")
         func fundoDaBoca() throws {
             let foto = try Foto(
                 try Pintor(), Self.numeros(768, 768, jaw: 0.1), recorte: .fundoDaBoca)
+            // O recorte tem de estar desenhado: numa textura vazia a cor também não muda.
+            print("Fundo da boca: o alfa mais baixo é \(foto.menorAlfa)")
+            #expect(foto.menorAlfa == 255, "fundo da boca com alfa \(foto.menorAlfa)")
             // Não compara com o protótipo: no recorte a cor quase não muda, e um friso ali
             // deixaria uma linha escura.
             for canal in 0..<3 {
@@ -222,21 +330,29 @@
             zip(cor, esperada).allSatisfy { abs($0 - $1) <= 12 }
         }
 
-        @Test("De frente, cada parte do rosto fica no lugar e tem a cor lisa dela")
-        func partes() throws {
-            let foto = try Foto(try Pintor(), Self.numeros(256, 256))
-            let mascara = [227, 221, 204, 255]
-            let olho = [86, 86, 90, 255]
-            let cinza = [153, 151, 149, 255]
-            #expect(Self.igual(foto.ponto(0, 0.30), mascara), "testa: \(foto.ponto(0, 0.30))")
-            #expect(Self.igual(foto.ponto(-0.205, 0.027), olho), "\(foto.ponto(-0.205, 0.027))")
-            #expect(Self.igual(foto.ponto(0.205, 0.027), olho), "\(foto.ponto(0.205, 0.027))")
-            #expect(Self.igual(foto.ponto(0, 0.60), cinza), "calota: \(foto.ponto(0, 0.60))")
-            #expect(Self.igual(foto.ponto(-0.49, 0.02), cinza), "\(foto.ponto(-0.49, 0.02))")
-            #expect(Self.igual(foto.ponto(0.49, 0.02), cinza), "\(foto.ponto(0.49, 0.02))")
+        /// A cor de cada parte do rosto de frente no protótipo, com 768 pixels de lado. Os pontos
+        /// ficam onde a cor quase não muda de um pixel para o vizinho.
+        static let pontosDasPartes: [(nome: String, x: Double, y: Double, cor: [Int])] = [
+            ("a porcelana da testa", 0, 0.30, [208, 204, 192, 255]),
+            ("a pupila da esquerda", -0.199, 0.021, [32, 35, 37, 255]),
+            ("a pupila da direita", 0.199, 0.021, [32, 35, 37, 255]),
+            ("o titânio da calota", 0, 0.60, [73, 73, 73, 255]),
+            // A luz principal vem da esquerda da tela: uma orelha fica clara e a outra, na sombra.
+            ("a orelha da esquerda, na luz", -0.501, 0.043, [221, 219, 215, 255]),
+            ("a orelha da direita, na sombra", 0.475, 0.10, [46, 47, 47, 255]),
             // O pescoço é escuro e some aos poucos na borda de baixo.
-            #expect(Self.igual(foto.ponto(0, -0.76), [84, 84, 84, 250]), "\(foto.ponto(0, -0.76))")
-            #expect(Self.igual(foto.ponto(0, -0.80), [64, 64, 64, 220]), "\(foto.ponto(0, -0.80))")
+            ("a borracha do pescoço", 0, -0.71, [11, 12, 12, 255]),
+            ("o pescoço sumindo", 0, -0.80, [20, 21, 21, 220]),
+            ("o pescoço quase sumido", 0, -0.90, [12, 13, 13, 85]),
+        ]
+
+        @Test("De frente, cada parte do rosto fica no lugar e tem a cor do material dela")
+        func partes() throws {
+            let foto = try Foto(try Pintor(), Self.numeros(768, 768))
+            for parte in Self.pontosDasPartes {
+                let cor = foto.ponto(parte.x, parte.y)
+                #expect(Self.igual(cor, parte.cor), "\(parte.nome): saiu \(cor)")
+            }
             // Fora do rosto, o desenho é transparente, para o app de baixo aparecer.
             #expect(foto.ponto(0, 0.97) == [0, 0, 0, 0])
             #expect(foto.ponto(-0.95, 0.95) == [0, 0, 0, 0])
@@ -246,14 +362,15 @@
             "A pálpebra da esquerda da tela obedece ao primeiro número, e a da direita, ao segundo")
         func palpebras() throws {
             let pintor = try Pintor()
-            let mascara = [221, 215, 198, 255]
-            let olho = [86, 86, 90, 255]
-            let esquerdo = try Foto(pintor, Self.numeros(256, 256, lid: [1, 0]))
-            #expect(Self.igual(esquerdo.ponto(-0.205, 0.027), olho))
-            #expect(Self.igual(esquerdo.ponto(0.205, 0.027), mascara))
-            let direito = try Foto(pintor, Self.numeros(256, 256, lid: [0, 1]))
-            #expect(Self.igual(direito.ponto(-0.205, 0.027), mascara))
-            #expect(Self.igual(direito.ponto(0.205, 0.027), olho))
+            // No meio do olho, a pupila com ele aberto e a porcelana da pálpebra com ele fechado.
+            let pupila = [32, 35, 37, 255]
+            let palpebra = [124, 116, 95, 255]
+            let esquerdo = try Foto(pintor, Self.numeros(768, 768, lid: [1, 0]))
+            #expect(Self.igual(esquerdo.ponto(-0.199, 0.021), pupila))
+            #expect(Self.igual(esquerdo.ponto(0.199, 0.021), palpebra))
+            let direito = try Foto(pintor, Self.numeros(768, 768, lid: [0, 1]))
+            #expect(Self.igual(direito.ponto(-0.199, 0.021), palpebra))
+            #expect(Self.igual(direito.ponto(0.199, 0.021), pupila))
         }
 
         /// Uma textura pequena, que ninguém lê, só para o desenho ter onde cair.

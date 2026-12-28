@@ -290,9 +290,15 @@ struct SimulacaoNoMacTests {
                 modeloDaDecisao: modelo, modeloDaConferencia: modelo, limiteDaConferencia: nil))
         let sessao = try Sessao(cerebro, bloqueio: Bloqueio(), pasta: pasta)
         sessao.simulador.comecar("cuida desta janela", em: janela.app)
-        #expect(sessao.simulador.estado == .avisoDeEnvio(janela.app))
+        while [.pensando, .lendo].contains(sessao.simulador.estado) { try await Task.sleep(for: .milliseconds(20)) }
+        guard case .previa(let vista) = sessao.simulador.estado else {
+            Issue.record("Não parou na prévia: \(sessao.simulador.estado)")
+            return
+        }
+        #expect(vista.app == janela.app && vista.conteudo.elementos.contains { $0.nome == "Continuar" })
+        #expect(sessao.simulador.relatorio.chamadas.isEmpty)
         sessao.simulador.aceitarEnvio()
-        while [.pensando, .esperandoOApp].contains(sessao.simulador.estado) {
+        while [.pensando, .esperandoOApp, .lendo, .enviou(janela.app)].contains(sessao.simulador.estado) {
             try await Task.sleep(for: .milliseconds(20))
         }
         let mostrado: ProximoPasso
@@ -314,7 +320,7 @@ struct SimulacaoNoMacTests {
         #expect(janela.programa.linha() == "desligado")
         #expect(sessao.simulador.estado == .parou(motivo: nil) && sessao.esc == nil, "O Esc ainda é escutado")
         sessao.simulador.comecar("cuida desta janela", em: janela.app)
-        while sessao.simulador.estado == .pensando { try await Task.sleep(for: .milliseconds(20)) }
+        while [.pensando, .lendo].contains(sessao.simulador.estado) { try await Task.sleep(for: .milliseconds(20)) }
         #expect(sessao.simulador.estado == .falhou(motivo: FaltaParaSimular.encerrada.description))
     }
 
@@ -350,6 +356,27 @@ struct SimulacaoNoMacTests {
         await #expect(throws: FaltaParaSimular.permissao) { try await abrir(permitido: false) }
         await #expect(throws: FaltaParaSimular.teclado) { try await abrir(teclado: nil) }
         await #expect(throws: FaltaParaSimular.esc) { try await abrir(esc: false) }
+    }
+
+    @Test("A sessão que o app abre, com chave, para na prévia e não envia sem o sim")
+    func paraNaPrevia() async throws {
+        let janela = try JanelaAberta(electron: true)
+        defer { janela.fechar() }
+        let sessao = try await Sessao.abrir(chave: "sk-inventada", bloqueio: Bloqueio(), pasta: pasta)
+        sessao.simulador.comecar("cuida desta janela", em: janela.app)
+        while sessao.simulador.estado == .lendo { try await Task.sleep(for: .milliseconds(20)) }
+        guard case .previa(let vista) = sessao.simulador.estado else {
+            Issue.record("Não parou na prévia: \(sessao.simulador.estado)")
+            return
+        }
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(sessao.simulador.estado == .previa(vista) && sessao.simulador.relatorio.chamadas.isEmpty)
+        #expect(janela.programa.linha() == "ligado")
+        // Não aceitar desfaz o ajuste no outro app.
+        sessao.simulador.parar()
+        #expect(sessao.simulador.estado == .naoEnviou(janela.app, jaFoi: false) && sessao.simulador.relatorio.chamadas.isEmpty)
+        #expect(await janela.programa.proximaLinha() == "desligado")
+        await sessao.encerrar()
     }
 
     @Test("Soltar a sessão sem encerrar também para")

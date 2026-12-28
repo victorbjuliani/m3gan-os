@@ -31,7 +31,7 @@ actor MacDeMentira: LeitorDaSimulacao {
     /// Uma leitura do macOS termina mesmo depois de cancelada.
     private var surdo = false
     private var perguntaPresa = false
-    private var falha = false
+    private var falha: (any Error)?
     private var incompleta = false
     private var solturaPresa = false
     private(set) var solturas = 0
@@ -53,7 +53,7 @@ actor MacDeMentira: LeitorDaSimulacao {
     func mostrar(antes: [[ItemLido]]) { self.antes = antes }
     func prender(_ sim: Bool, surdo: Bool = false) { (preso, self.surdo) = (sim, surdo) }
     func prenderPergunta(_ sim: Bool) { perguntaPresa = sim }
-    func falhar(_ sim: Bool) { falha = sim }
+    func falhar(_ sim: Bool, com erro: any Error = SemJanela()) { falha = sim ? erro : nil }
     func incompletar(_ sim: Bool) { incompleta = sim }
     func prenderSoltura(_ sim: Bool) { solturaPresa = sim }
     func trocarAFrente(_ app: AppDoMac) { naFrente = app }
@@ -63,7 +63,7 @@ actor MacDeMentira: LeitorDaSimulacao {
         while preso {
             if surdo { await Task.yield() } else { try await Task.sleep(for: .milliseconds(1)) }
         }
-        if falha { throw SemJanela() }
+        if let falha { throw falha }
         let agora = antes.isEmpty ? itens : antes.removeFirst()
         return JanelaLida(
             app: naFrente ?? app, titulo: "Entrada", itens: agora, monitores: [principal],
@@ -105,8 +105,18 @@ extension ConfiguracaoDoCerebro {
     }
 }
 
+extension Previa {
+    static func deTeste(janela: String = "Entrada") -> Self {
+        Previa(pedido: "cuida da mensagem", app: "Outlook", janela: janela, elementos: [], texto: "Oi", aviso: nil)
+    }
+}
+
 @MainActor
 struct Cena {
+    /// Se a próxima prévia é aceita sem o teste pedir.
+    final class Aceite { var sozinho = false }
+
+    private let aceite = Aceite()
     let mac: MacDeMentira
     let provedor: ProvedorDeProva
     let simulador: Simulador
@@ -119,25 +129,40 @@ struct Cena {
         provedor = try ProvedorDeProva(preparo: preparo, decisoes: decisoes)
         let cerebro = try provedor.cerebro(configuracao: .deTeste(limite: limite))
         simulador = Simulador(
-            cerebro: cerebro, leitor: mac, teclado: TecladoDeMentira(), bloqueio: bloqueio,
-            intervalo: .milliseconds(20), memoriaMB: { 42 })
+            cerebro: cerebro, leitor: mac, teclado: TecladoDeMentira(), bloqueio: bloqueio, intervalo: .milliseconds(20), memoriaMB: { 42 })
     }
 
-    /// Começa e aceita o envio.
+    /// Começa, e `parada()` aceita a primeira prévia.
     func comecar(_ comando: String = "cuida da mensagem", em app: AppDoMac = correio) {
+        aceite.sozinho = true
         simulador.comecar(comando, em: app)
-        simulador.aceitarEnvio()
     }
 
     /// Espera a vez da pessoa ou o fim, por até 10 segundos.
     func parada() async throws -> Momento {
         for _ in 0..<2000 {
             switch simulador.estado {
-            case .pensando, .esperandoOApp: try await Task.sleep(for: .milliseconds(5))
+            case .pensando, .esperandoOApp, .lendo, .enviou: try await Task.sleep(for: .milliseconds(5))
+            case .previa where aceite.sozinho:
+                aceite.sozinho = false
+                simulador.aceitarEnvio()
             default: return simulador.estado
             }
         }
         return simulador.estado
+    }
+
+    /// Espera a prévia.
+    func previa() async throws -> PreviaDoEnvio {
+        aceite.sozinho = false
+        guard case .previa(let vista) = try await parada() else { throw Inesperado(simulador.estado) }
+        return vista
+    }
+
+    /// Espera a prévia e diz que sim, sem esperar o que vem depois.
+    func aceitar() async throws {
+        _ = try await previa()
+        simulador.aceitarEnvio()
     }
 
     /// A pessoa faz o passo, a janela muda, e o simulador segue.

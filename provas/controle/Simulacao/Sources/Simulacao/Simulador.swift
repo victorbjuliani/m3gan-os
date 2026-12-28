@@ -20,10 +20,32 @@ public struct ProximoPasso: Equatable, Sendable {
     public let motivos: [String]
 }
 
+/// O que sairia do Mac, para a pessoa ver antes do primeiro envio de cada app.
+public struct PreviaDoEnvio: Equatable, Sendable {
+    /// Como a leitura o identificou.
+    public let app: AppDoMac
+    public let conteudo: Previa
+    /// Os passos que a tarefa já deu em outro app. Vão junto com esta janela.
+    public var feitos: [String] = []
+    /// Uma janela deste app já pode ter saído, num pedido que parou ou falhou.
+    public var jaFoi = false
+    /// O que a pessoa tinha aceitado, se a janela mudou antes de ir.
+    public let anterior: Previa?
+}
+
 public enum Momento: Equatable, Sendable {
     case pronto
-    /// Nada saiu do Mac. A pessoa precisa aceitar que a janela deste app vá para o Claude.
-    case avisoDeEnvio(AppDoMac)
+    /// Lê a janela para montar a prévia, ou para conferir se ela ainda é a que a pessoa aceitou.
+    case lendo
+    /// Esta leitura não saiu do Mac. A pessoa precisa aceitar.
+    case previa(PreviaDoEnvio)
+    /// A primeira janela deste app foi para o modelo, que ainda não respondeu.
+    case enviou(AppDoMac)
+    /// A pessoa não aceitou. `tentarDeNovo()` mostra outra prévia. `jaFoi` diz se alguma janela já
+    /// pode ter saído do Mac desde que o simulador abriu.
+    case naoEnviou(AppDoMac, jaFoi: Bool)
+    /// Desta janela, nada pode ir ao modelo.
+    case nadaVai(motivo: String, jaFoi: Bool)
     case pensando
     /// O app ainda está reagindo. Não há nada para a pessoa fazer.
     case esperandoOApp
@@ -65,6 +87,8 @@ public final class Simulador {
         return agora
     }
     public var aoMudar: ((Momento) -> Void)?
+    /// O app da tarefa agora. Muda quando um passo abre outro.
+    public private(set) var app = AppDoMac(nome: "", identidade: nil)
 
     private let cerebro: Cerebro
     private let leitor: any LeitorDaSimulacao
@@ -75,19 +99,31 @@ public final class Simulador {
 
     private var medido = Relatorio()
     private var aceitos: [AppDoMac] = []
-    private var app = AppDoMac(nome: "", identidade: nil)
+    /// Os apps de que alguma janela já pode ter saído do Mac, desde que este simulador abriu.
+    private var sairam: Set<AppDoMac> = []
+    /// O que a pessoa aceitou e ainda não valeu. Um envio, uma parada, uma falha e um comando novo o apagam.
+    private struct Aceite {
+        /// A prévia que teve o sim, até a janela dela ir ao modelo.
+        var previa: PreviaDoEnvio?
+        /// Quantas vezes seguidas a janela mudou depois de um sim.
+        var trocas = 0
+        /// O sim a uma pergunta da ponte, até ela o receber. Uma prévia no meio não o perde.
+        var sim: UInt64?
+    }
+    private var aceite = Aceite()
     private var tarefa: TarefaEmAndamento?
     private var trabalho: Task<Void, Never>?
     private var soltura: Task<Bool, Never>?
     private var pergunta: UInt64?
+    /// O passo que a pessoa acabou de fazer. A ponte só o conta quando o app reage ou o prazo acaba.
+    private var recente: String?
     private var comeco = ContinuousClock.now
     private var vezDaPessoa: ContinuousClock.Instant?
 
     /// O teclado é visto de novo a cada atalho. `memoriaMB` diz o pico de memória do app até agora.
-    public init(
+    package init(
         cerebro: Cerebro, leitor: any LeitorDaSimulacao, teclado: @escaping @autoclosure () -> any Teclado,
-        bloqueio: Bloqueio = Bloqueio(),
-        intervalo: Duration = .milliseconds(300), memoriaMB: @escaping () -> Int
+        bloqueio: Bloqueio = Bloqueio(), intervalo: Duration = .milliseconds(300), memoriaMB: @escaping () -> Int
     ) {
         (self.cerebro, self.leitor, self.teclado) = (cerebro, leitor, teclado)
         (self.bloqueio, self.intervalo, self.memoriaMB) = (bloqueio, intervalo, memoriaMB)
@@ -97,8 +133,8 @@ public final class Simulador {
     public func comecar(_ comando: String, em app: AppDoMac) {
         trabalho?.cancel()
         if app != self.app { soltar() }
-        (feitos, aviso, medido) = ([], nil, Relatorio())
-        (self.app, tarefa, comeco, vezDaPessoa) = (app, nil, .now, nil)
+        (feitos, recente, aviso, medido) = ([], nil, nil, Relatorio())
+        (self.app, tarefa, aceite, comeco, vezDaPessoa) = (app, nil, Aceite(), .now, nil)
         do {
             switch try reconhecerFalaAAssistente(falaFinal: comando, appAtivo: app.nome) {
             case .comando(.apertar(let teclas)):
@@ -108,14 +144,15 @@ public final class Simulador {
                 tarefa = try cerebro.novaTarefa(pedido: comando)
                 seguir()
             }
-        } catch { acabar(.falhou, .parou(motivo: "\(error)")) }
+        } catch { acabar(.falhou, .parou(motivo: emTexto(error))) }
     }
 
-    /// O sim da pessoa ao envio vale para este app, até este simulador ser solto. Antes de soltar,
-    /// chame `parar()`: uma leitura em andamento o segura.
+    /// O sim vale para o que a prévia mostra. Se a janela ainda é aquela, ela vai, e as próximas deste app
+    /// vão sem prévia, até este simulador ser solto. Antes de soltar, chame `parar()`: uma leitura em
+    /// andamento o segura.
     public func aceitarEnvio() {
-        guard case .avisoDeEnvio(let app) = estado else { return }
-        aceitos.append(app)
+        guard case .previa(let vista) = estado else { return }
+        aceite.previa = vista
         seguir()
     }
 
@@ -123,6 +160,7 @@ public final class Simulador {
     public func fiz() {
         guard case .passo(let mostrado) = estado else { return }
         medido.passosFeitos += 1
+        recente = mostrado.intencao
         fecharAVez()
         guard case .abrir(let citado) = mostrado.acao else { return seguir() }
         // Agora a janela que interessa é a do app que ela abriu.
@@ -138,14 +176,18 @@ public final class Simulador {
 
     public func dizerSim() {
         switch estado {
-        case .confirmar, .limite: seguir(comSim: true)
+        case .confirmar, .limite:
+            aceite.sim = pergunta
+            seguir()
         default: break
         }
     }
 
     public func tentarDeNovo() {
-        guard case .falhou = estado else { return }
-        seguir()
+        switch estado {
+        case .falhou, .naoEnviou: seguir()
+        default: break
+        }
     }
 
     /// Para na hora, em qualquer estado. Depois disto nada é lido nem enviado. O que já tinha
@@ -153,24 +195,23 @@ public final class Simulador {
     public func parar() {
         trabalho?.cancel()
         switch estado {
-        case .atalho, .comandoSimples, .semConfirmacao, .parou, .appBloqueado: break
+        case .atalho, .comandoSimples, .semConfirmacao, .parou, .appBloqueado, .naoEnviou, .nadaVai: break
+        case .previa(let vista): acabar(.parou, .naoEnviou(vista.app, jaFoi: !sairam.isEmpty))
         default: acabar(.parou, .parou(motivo: nil))
         }
     }
 
-    private func seguir(comSim: Bool = false) {
+    private func seguir() {
         fecharAVez()
         aviso = nil
         guard !bloqueio.impede(app) else { return acabar(.falhou, .appBloqueado(app)) }
-        guard aceitou(app) else { return passarAVez(.avisoDeEnvio(app)) }
-        let sim = comSim ? pergunta : nil
         pergunta = nil
         trabalhar { [self] in
-            do { try await conduzir(sim) } catch {
-                if !Task.isCancelled { acabar(.falhou, .falhou(motivo: "\(error)")) }
+            do { try await conduzir() } catch {
+                if !Task.isCancelled { acabar(.falhou, .falhou(motivo: emTexto(error))) }
             }
         }
-        estado = .pensando
+        estado = aceitou(app) ? .pensando : .lendo
     }
 
     /// O ok vale para uma identidade. Só o nome não basta, porque outro app pode ter o mesmo.
@@ -189,9 +230,8 @@ public final class Simulador {
 
     /// Lê e pergunta até chegar a vez da pessoa ou o fim. Antes de cada leitura e depois de cada
     /// espera, confere se ela parou.
-    private func conduzir(_ primeiro: UInt64?) async throws {
+    private func conduzir() async throws {
         guard let tarefa else { return }
-        var sim = primeiro
         while true {
             try Task.checkCancellation()
             let antes = ContinuousClock.now
@@ -201,17 +241,46 @@ public final class Simulador {
             // O leitor pode ter achado outro app na frente.
             guard !bloqueio.impede(lida.app) else { return acabar(.falhou, .appBloqueado(lida.app)) }
             guard lida.app.eOMesmo(que: app) else {
-                let motivo = "O app da frente agora é \(lida.app.nome). Volte para \(app.nome) e tente de novo."
+                let motivo = "O app da frente agora é \(lida.app.comIdentidade). Volte para \(app.comIdentidade) e tente de novo."
                 return acabar(.falhou, .falhou(motivo: motivo))
             }
-            // Se o app veio só com o nome, só agora se sabe quem ele é.
-            guard aceitou(lida.app) else {
-                app = lida.app
-                return passarAVez(.avisoDeEnvio(app))
-            }
             let montada = TelaMontada(lida)
-            let andamento = try await tarefa.proximo(tela: montada.tela, sim: sim)
-            sim = nil
+            let pelaPrevia = !aceitou(lida.app)
+            if pelaPrevia {
+                // Se o app veio só com o nome, só agora se sabe quem ele é.
+                app = lida.app
+                let conteudo = try await tarefa.previa(tela: montada.tela)
+                try Task.checkCancellation()
+                // Sem o pedido, a ponte recusou a tela inteira.
+                guard !conteudo.pedido.isEmpty else { return acabar(.parou, .nadaVai(motivo: conteudo.aviso ?? "", jaFoi: !sairam.isEmpty)) }
+                let vista = aceite.previa.flatMap { $0.app == app ? $0.conteudo : nil }
+                guard vista == conteudo else {
+                    if aceite.previa != nil { aceite.trocas += 1 }
+                    // Como na ponte, que também para na terceira.
+                    guard aceite.trocas < 3 else { return acabar(.parou, .parou(motivo: Self.naoParaDeMudar)) }
+                    return passarAVez(
+                        .previa(
+                            PreviaDoEnvio(
+                                app: app, conteudo: conteudo, feitos: feitos + [recente].compactMap { $0 },
+                                jaFoi: sairam.contains { $0.eOMesmo(que: app) }, anterior: vista)))
+                }
+            }
+            // Só na primeira chamada da tarefa é certo que a ponte vai ao modelo. Depois, ela pode esperar o
+            // app, usar uma decisão já tomada ou perguntar se continua.
+            if estado == .lendo { estado = pelaPrevia && relatorio.chamadas.isEmpty ? .enviou(app) : .pensando }
+            // Vai esta leitura, sem outra no meio. Se o pedido falha ou para, ela já pode ter saído.
+            let (chamadas, antesDesta) = (relatorio.chamadas.count, sairam)
+            sairam.insert(app)
+            let andamento = try await tarefa.proximo(tela: montada.tela, sim: aceite.sim)
+            if relatorio.chamadas.count == chamadas {
+                // Enquanto a ponte só espera o app reagir, nada foi, e a leitura seguinte também é conferida.
+                sairam = antesDesta
+            } else if pelaPrevia {
+                aceitos.append(app)
+                aceite = Aceite()
+            }
+            aceite.sim = nil
+            if andamento.feitos.count > feitos.count { recente = nil }
             (feitos, aviso) = (andamento.feitos, andamento.aviso)
             // Antes da próxima leitura, para a ponte saber de quem é o app que ela abriria.
             if let citado = andamento.citado {
@@ -246,6 +315,8 @@ public final class Simulador {
         }
     }
 
+    private static let naoParaDeMudar = "Parei porque a tela não para de mudar. Espere ela parar e peça outra vez."
+
     private func passarAVez(_ novo: Momento) {
         vezDaPessoa = .now
         medir()
@@ -254,9 +325,13 @@ public final class Simulador {
 
     private func acabar(_ resultado: Relatorio.Resultado, _ novo: Momento) {
         fecharAVez()
+        aceite = Aceite()
         medido.resultado = resultado
         // Tentar de novo é a vez dela.
-        if case .falhou = novo { vezDaPessoa = .now }
+        switch novo {
+        case .falhou, .naoEnviou: vezDaPessoa = .now
+        default: break
+        }
         medir()
         soltar()
         estado = novo

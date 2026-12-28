@@ -35,16 +35,20 @@ struct SoOlhaTests {
         "AppKit", "ApplicationServices", "Carbon", "LeituraNoMac", "M3ganApps", "Percurso", "Simulacao",
     ]
 
+    /// Os que só a janela usa, além dos do Mac.
+    static let daJanela: Set<String> = ["Observation", "SimulacaoNoMac", "SwiftUI"]
+
     /// O que há de proibido no código. Só a linha que é toda comentário fica de fora: o que está
     /// num texto também conta.
-    static func achados(em codigo: String, noMac: Bool = false) -> [String] {
-        let modulos = noMac ? modulos.union(doMac) : modulos
+    static func achados(em codigo: String, com outros: Set<String> = []) -> [String] {
+        let modulos = modulos.union(outros)
         let linhas = codigo.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
         let codigo = linhas.filter { !$0.hasPrefix("//") }
         let importados = codigo.filter { $0.contains(/\bimport\b/) }.filter { linha in
             !modulos.contains(linha.split(separator: " ").last.map(String.init) ?? "")
         }
-        let inteiro = codigo.joined(separator: "\n")
+        // Um texto da tela, e não o método que mexe no ajuste do outro app.
+        let inteiro = codigo.joined(separator: "\n").replacingOccurrences(of: "a tela não para de mudar. Espere", with: "")
         return importados + proibidos.filter { inteiro.range(of: $0, options: .regularExpression) != nil }
     }
 
@@ -55,10 +59,16 @@ struct SoOlhaTests {
         let arquivos = try FileManager.default.subpathsOfDirectory(atPath: fontes.path)
             .filter { $0.hasSuffix(".swift") }
         #expect(arquivos.contains("Simulacao/Simulador.swift") && arquivos.contains("SimulacaoNoMac/Sessao.swift"))
+        #expect(arquivos.contains("JanelaDaSimulacao/Modelo.swift"))
         for arquivo in arquivos {
             let codigo = try String(contentsOf: fontes.appendingPathComponent(arquivo), encoding: .utf8)
-            let noMac = arquivo.hasPrefix("SimulacaoNoMac/")
-            #expect(Self.achados(em: codigo, noMac: noMac) == [], "\(arquivo)")
+            let outros: Set<String> =
+                switch arquivo.split(separator: "/").first {
+                case "SimulacaoNoMac": Self.doMac
+                case "JanelaDaSimulacao": Self.doMac.union(Self.daJanela)
+                default: []
+                }
+            #expect(Self.achados(em: codigo, com: outros) == [], "\(arquivo)")
         }
     }
 
@@ -67,7 +77,7 @@ struct SoOlhaTests {
         arguments: [
             "try Process.run(u, [])",
             "NSWorkspace.shared.launchApplication(citado)", "kill(1, SIGTERM)", "killpg(1, SIGTERM)", "TISSelectInputSource(fonte)",
-            "TISEnableInputSource(fonte)", "AcessibilidadeDoMac().mudar(pid, ligada: true)", "NSWorkspace.shared.hideOtherApplications()",
+            "TISEnableInputSource(fonte)", "AcessibilidadeDoMac().mudar(pid, ligada: true)", "mudar (pid, ligada: true)", "NSWorkspace.shared.hideOtherApplications()",
             "AESendMessage(&a, nil, b, c)", "NSApp.sendEvent(evento)", #"NSPerformService("Buscar", nil)"#, "NSPasteboard.general",
             "NSWorkspace.shared.selectFile(a, inFileViewerRootedAtPath: b)", "NSWorkspace.shared.activateFileViewerSelecting([url])",
             "URLSession.shared", "URLRequest(url: u)", "NWConnection(to: a, using: .tcp)", "CFSocketCreate()", "CFStreamCreatePairWithSocket()",
@@ -91,6 +101,6 @@ struct SoOlhaTests {
             #"let a = "//"; app.hide()"#,
         ])
     func procura(_ codigo: String) {
-        #expect(!Self.achados(em: codigo, noMac: codigo != "import AppKit").isEmpty)
+        #expect(!Self.achados(em: codigo, com: codigo == "import AppKit" ? [] : Self.doMac.union(Self.daJanela)).isEmpty)
     }
 }
