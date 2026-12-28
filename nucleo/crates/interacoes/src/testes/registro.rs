@@ -1410,17 +1410,24 @@ fn itens_ilegiveis_que_so_se_contam_nao_escondem_os_pedidos() {
         bytes[pagina + bit / 8] ^= 1 << (bit % 8);
         fs::write(pasta.arquivo(), bytes).unwrap();
         let canal = CanalDaPessoa::abrir(&pasta.0).unwrap();
-        let rodar = |sql: &'static str| {
-            let rodar = move |banco: &mut Banco| {
+        let coluna = |sql: &'static str| {
+            let ler = move |banco: &mut Banco| {
                 let mut consulta = banco.conexao.prepare(sql)?;
                 let linhas = consulta.query_map([], |linha| linha.get::<_, i64>(0))?;
-                Ok(linhas.collect::<Result<Vec<_>, _>>().is_ok())
+                Ok(linhas.collect::<Result<Vec<_>, _>>().ok())
             };
-            canal.porta.pedir(rodar).unwrap()
+            canal.porta.pedir(ler).unwrap()
         };
-        if rodar("SELECT count(*) FROM estranhas") {
-            so_contam += u32::from(!rodar("SELECT length(achada_em) FROM estranhas"));
-            assert_eq!(canal.ler().unwrap().interacoes.len(), 2, "{bit}");
+        let Some(quantas) = coluna("SELECT count(*) FROM estranhas") else {
+            continue;
+        };
+        let antes = SystemTime::now() - Duration::from_secs(1);
+        let lido = canal.ler().unwrap();
+        assert_eq!(lido.interacoes.len(), 2, "{bit}");
+        if coluna("SELECT typeof(achada_em) = 'integer' FROM estranhas").is_none() {
+            so_contam += 1;
+            assert_eq!(lido.ilegiveis.len() as i64, quantas[0], "{bit}");
+            assert!(quantas[0] > 0 && lido.ilegiveis.iter().all(|achada| *achada >= antes));
         }
     }
     assert!(so_contam > 0);
