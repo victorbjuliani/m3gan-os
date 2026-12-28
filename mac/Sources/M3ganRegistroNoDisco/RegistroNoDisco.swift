@@ -94,6 +94,8 @@ public final class RegistroNoDisco: GuardaDoRegistro {
         let lido: Leitura
         do { lido = try await registro.faz { try await $0.ler() } } catch {
             ilegivel = true
+            let estrago = try? await registro.faz { try await $0.estrago() }
+            if let estrago { throw Danificado(estrago) }
             throw error
         }
         ilegivel = false
@@ -119,6 +121,9 @@ public final class RegistroNoDisco: GuardaDoRegistro {
     public func pausar() async throws { try await abre().faz { try await $0.pausar() } }
     public func voltarAGuardar() async throws {
         try await abre().faz { try await $0.voltarAGuardar() }
+    }
+    public func apagarSemVer() async throws {
+        try await traduz { try await abre().faz { try await $0.apagarSemVer() } }
     }
     public func mudarPrazo(dias: Int, vistos: [Int64]) async throws {
         guard let dias = UInt16(exactly: dias) else { throw ErroRegistro.Falhou }
@@ -211,6 +216,14 @@ extension Pedido.Resultado {
             case .recusado: .recusado
             case .travou: .travou
             }
+    }
+}
+
+extension Danificado {
+    init(_ um: Estrago) {
+        self.init(
+            pedidos: um.ids, temTotais: um.temTotais, pausado: um.pausado,
+            respondeu: um.respondeu, perdeuOPrazo: um.perdeuOPrazo)
     }
 }
 

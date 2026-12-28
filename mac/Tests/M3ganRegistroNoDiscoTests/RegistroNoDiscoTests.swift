@@ -259,6 +259,25 @@ struct RegistroNoDiscoTests {
         #expect(lido.falhas == 6 && lido.ilegiveis == 5)
     }
 
+    @Test("O que se sabe do arquivo danificado chega inteiro à janela")
+    func conversaoDoEstrago() {
+        #expect(
+            Danificado(
+                Estrago(
+                    ids: [7, 9], temTotais: true, pausado: false, respondeu: true,
+                    perdeuOPrazo: false))
+                == Danificado(
+                    pedidos: [7, 9], temTotais: true, pausado: false, respondeu: true,
+                    perdeuOPrazo: false))
+        #expect(
+            Danificado(
+                Estrago(
+                    ids: nil, temTotais: false, pausado: true, respondeu: false, perdeuOPrazo: true))
+                == Danificado(
+                    pedidos: nil, temTotais: false, pausado: true, respondeu: false,
+                    perdeuOPrazo: true))
+    }
+
     #if canImport(AppKit)
         /// A fila da thread da tela fica parada, e só o laço de eventos anda, como na saída real.
         private func andaSoOLaco(ate acabou: () -> Bool) {
@@ -393,12 +412,14 @@ struct RegistroNoDiscoTests {
             }
             #expect(registro.anota(.voz) != nil)
             await janela.atualiza()
-            #expect(janela.tela == .semAcesso)
+            #expect(janela.tela == .danificado)
             #expect(registro.anota(.voz) == nil)
-            // O arquivo volta a dar para ler. A linha a mais tem o número 0.
-            try await registro.apagarTudo(vistos: [0, 1, 2, 3, 4])
-            await janela.atualiza()
-            #expect(janela.tela == .aberta && registro.anota(.voz) != nil)
+            // A pessoa apaga sem ver a lista, e o registro volta a guardar.
+            await janela.pede(.apagarTudo)
+            #expect(janela.quadro?.titulo == "Apagar o registro sem ver a lista?")
+            await janela.confirma()
+            #expect(janela.tela == .aberta && janela.vazia && registro.anota(.voz) != nil)
+            await #expect(throws: Mudou.self) { try await registro.apagarSemVer() }
         }
     }
 

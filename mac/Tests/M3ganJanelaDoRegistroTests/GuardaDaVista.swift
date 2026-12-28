@@ -14,6 +14,10 @@
         private var prender = false
         private var presa: CheckedContinuation<Void, Never>?
 
+        /// O arquivo que abre, mas não se lê.
+        static let danificado = Danificado(
+            pedidos: nil, temTotais: true, pausado: false, respondeu: true, perdeuOPrazo: false)
+
         func conserta() { erroAoLer = nil }
         func quebra() { erroAoLer = Quebrou() }
         func falhou() { registro.falhas += 1 }
@@ -62,6 +66,10 @@
         }
         func apagarTudo(vistos: [Int64]) async throws {
             try muda("apagar tudo") { ($0.pedidos, $0.totais, $0.ilegiveis) = ([], [], 0) }
+        }
+        func apagarSemVer() async throws {
+            try muda("apagar sem ver") { ($0.pedidos, $0.totais) = ([], []) }
+            erroAoLer = nil
         }
         func exportar() async throws -> String { "{}" }
         func pausar() async throws { try muda("pausar") { $0.pausado = true } }

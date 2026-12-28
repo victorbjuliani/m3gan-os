@@ -59,6 +59,16 @@
                 { _ in }
             ),
             (
+                "danificado",
+                { GuardaDaVista(GuardaDaVista.vazio(), erroAoLer: GuardaDaVista.danificado) },
+                { _ in }
+            ),
+            (
+                "danificado-apagar",
+                { GuardaDaVista(GuardaDaVista.vazio(), erroAoLer: GuardaDaVista.danificado) },
+                { await $0.pede(.apagarTudo) }
+            ),
+            (
                 "erro-apagar", { GuardaDaVista(GuardaDaVista.cheio(), falhaAoMudar: true) },
                 {
                     await $0.pede(.apagar(10))

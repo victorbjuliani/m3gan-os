@@ -271,7 +271,9 @@
             let tela = try await JanelaAberta(dados)
             #expect(tela.botoes == ["Apagar tudo…", "Pausar o registro"])
             try await tela.aperta("Apagar tudo…")
-            #expect(tela.textos.contains("Não dá para desfazer."))
+            #expect(
+                tela.textos.contains(
+                    "O arquivo do registro começa de novo, vazio. Não dá para desfazer."))
             try await tela.aperta("Apagar tudo")
             #expect(await tela.guarda.feitos == ["apagar tudo"])
             #expect(tela.botoes == ["Pausar o registro"])
@@ -638,6 +640,28 @@
             try await Task.sleep(for: .seconds(1.6))
             try await depois.aperta("Voltar a guardar")
             #expect(await depois.guarda.feitos == ["pausar", "voltar"])
+        }
+
+        @Test("Com o arquivo danificado, dá para apagar tudo, e só depois da pergunta")
+        func danificado() async throws {
+            let tela = try await JanelaAberta(
+                GuardaDaVista.cheio(), erroAoLer: GuardaDaVista.danificado)
+            #expect(tela.botoes == ["Apagar tudo…", "Tentar de novo"])
+            try await tela.aperta("Tentar de novo")
+            #expect(tela.falas == ["Registro fora do ar"])
+            #expect(await tela.guarda.feitos == [] && tela.registro.tela == .danificado)
+            try await tela.aperta("Apagar tudo…")
+            #expect(tela.botoes == ["Não apagar", "Apagar tudo"])
+            #expect(tela.textos.contains("Não sei dizer quantos pedidos estão no arquivo."))
+            #expect(tela.vozes.last == .titulo)
+            try await tela.aperta("Não apagar")
+            #expect(tela.botoes == ["Apagar tudo…", "Tentar de novo"])
+            #expect(await tela.guarda.feitos == [])
+            try await tela.aperta("Apagar tudo…")
+            try await tela.aperta("Apagar tudo")
+            #expect(await tela.guarda.feitos == ["apagar sem ver"])
+            #expect(tela.textos.contains("Registro apagado."))
+            #expect(tela.vozes.last == .faixa)
         }
 
         @Test("O segundo toque de quem fecha o painel de salvar não volta a guardar")

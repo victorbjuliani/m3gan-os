@@ -280,7 +280,8 @@ struct ConteudoTests {
         let (janela, _) = await Exemplo.janela(registro)
         #expect(janela.vazia && janela.temOQueApagar && janela.faixa.resumo.isEmpty)
         await janela.pede(.apagarTudo)
-        #expect(janela.quadro?.paragrafos == ["Não dá para desfazer."])
+        #expect(janela.quadro?.paragrafos
+                == ["O arquivo do registro começa de novo, vazio. Não dá para desfazer."])
         await janela.confirma()
         #expect(!janela.temOQueApagar && janela.faixa.resumo == "Nenhum pedido guardado")
         #expect(await Exemplo.janela(Exemplo.registro([])).0.temOQueApagar)
