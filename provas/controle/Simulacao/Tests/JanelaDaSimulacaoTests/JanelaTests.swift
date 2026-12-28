@@ -320,7 +320,10 @@ struct JanelaTests {
         await modelo.fazer(.novoComando)
         await modelo.fazer(.comecar)
         #expect(modelo.appEmUso == modelo.app)
-        // O comando novo ainda não enviou nada.
+        // Um comando resolvido no Mac não envia nada.
+        modelo.escrito = "desce"
+        await modelo.fazer(.novoComando)
+        await modelo.fazer(.comecar)
         await modelo.fazer(.verRelatorio)
         #expect(try noLaco { try textos(modelo) }.contains("Nenhuma janela"))
     }

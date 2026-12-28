@@ -289,7 +289,8 @@ public final class Simulador {
             // Vai esta leitura, sem outra no meio. Se o pedido falha ou para, ela já pode ter saído.
             let (chamadas, antesDesta) = (relatorio.chamadas.count, sairam)
             sairam.insert(app)
-            idas.append((app, chamadas))
+            // O app da janela: o da tarefa pode ter só o nome.
+            idas.append((lida.app, chamadas))
             let andamento = try await tarefa.proximo(tela: montada.tela, sim: aceite.sim)
             if relatorio.chamadas.count == chamadas {
                 // Enquanto a ponte só espera o app reagir, nada foi, e a leitura seguinte também é conferida.

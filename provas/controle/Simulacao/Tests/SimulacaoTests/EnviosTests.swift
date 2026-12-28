@@ -130,6 +130,23 @@ struct EnviosTests {
         }
     }
 
+    @Test("Com a tarefa só com o nome, cada janela conta para o app de que ela foi")
+    func appDaJanela() async throws {
+        let falso = AppDoMac(nome: "Correio", identidade: "com.exemplo.falso")
+        let cena = try Cena([abrirMensagem, abrirMensagem, abrirMensagem, abrirMensagem], entrada)
+        // Os dois já têm o sim, e por isso as próximas janelas deles vão sem prévia.
+        for app in [correio, falso] {
+            cena.comecar(em: app)
+            guard case .passo = try await cena.parada() else { throw Inesperado(cena.simulador.estado) }
+        }
+        await cena.mac.trocarAFrente(correio)
+        cena.simulador.comecar("cuida da mensagem", em: AppDoMac(nome: "Correio", identidade: nil))
+        guard case .passo = try await cena.parada() else { throw Inesperado(cena.simulador.estado) }
+        await cena.mac.trocarAFrente(falso)
+        guard case .passo = try await cena.fazer(entrada + [ItemLido.texto("Lida")]) else { throw Inesperado(cena.simulador.estado) }
+        #expect(envios(cena) == [Envio(app: correio, vezes: 1), Envio(app: falso, vezes: 1)])
+    }
+
     @Test("A linha da tela, com a identidade se o nome se repete, e a nota só se algo foi")
     func linha() {
         func linha(_ envios: [Envio]) -> String { Relatorio().resumo(envios)[3].valor }
