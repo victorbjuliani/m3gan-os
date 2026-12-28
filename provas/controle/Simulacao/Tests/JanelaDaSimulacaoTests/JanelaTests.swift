@@ -664,7 +664,7 @@ struct JanelaTests {
         let teclas = try depois(de: .atalho(TeclasMostradas(["cmd", "["], em: TecladoInventado())))
         for parte in ["resolvido no Mac", "Pedido", "Command + ["] { #expect(quantas(parte, em: teclas) == 1, "\(parte)") }
         let envio = try depois(de: previa)
-        #expect(quantas("A imagem da tela não sai do Mac.", em: envio) == 1)
+        #expect(quantas("Tudo o que vai desta janela", em: envio) == 1)
         for parte in ["Pedido", "Abrir o e-mail da Marina", "Aviso inventado."] { #expect(quantas(parte, em: envio) == 0, "\(parte)") }
         // Quem decide se continua vê o que a tarefa já gastou.
         let teto = try depois(de: .limite)

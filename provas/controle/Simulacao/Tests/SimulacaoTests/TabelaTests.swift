@@ -106,7 +106,7 @@ struct TabelaTests {
         let certo =
             switch (lugar, estado) {
             case (.pronto, .pronto), (.travado, .envioTravado), (.passo, .passo), (.confirmar, .confirmar), (.atalho, .atalho): true
-            case (.lendoAPrevia, .pensando), (.conferindo, .pensando), (.noModelo, .pensando): true
+            case (.lendoAPrevia, .lendo), (.conferindo, .lendo), (.noModelo, .enviou): true
             case (.previa, .previa(let vista)): vista.anterior == nil
             case (.previaQueMudou, .previa(let vista)): vista.anterior != nil
             case (.esperandoOApp, .esperandoOApp), (.esperandoOSegundoApp, .esperandoOApp): true
@@ -144,7 +144,7 @@ struct TabelaTests {
         let depois = cena.simulador.estado
         switch lugar {
         case .atalho, .comandoSimples, .fim, .parou, .appBloqueado, .naoEnviou, .nadaVai: #expect(depois == antes)
-        case .previa, .previaQueMudou: #expect(depois == .naoEnviou(correio))
+        case .previa, .previaQueMudou: #expect(depois == .naoEnviou(correio, jaFoi: false))
         default: #expect(depois == .parou(motivo: nil))
         }
         // O que estava no meio não volta sozinho.
@@ -190,6 +190,8 @@ struct TabelaTests {
         await cena.mac.prender(false)
         let vista = try await cena.previa()
         #expect(vista.anterior == nil && vista.app == app && simulador.relatorio.chamadas.count == chamadas)
+        // Só o pedido aberto pode ter levado a janela. Nos outros, a ponte não chegou a chamar o modelo.
+        #expect(vista.jaFoi == (lugar == .noModelo))
     }
 
     @Test("Se a janela muda no teto, o sim de continuar espera a prévia nova")
@@ -200,6 +202,23 @@ struct TabelaTests {
         #expect(try await cena.previa().anterior != nil)
         cena.simulador.aceitarEnvio()
         #expect(try await cena.parada() == .semConfirmacao(motivo: nil))
+    }
+
+    @Test("No teto, a tela não diz que enviou, porque a ponte pode só perguntar de novo", arguments: [false, true])
+    func tetoNaoDizQueEnviou(recusando: Bool) async throws {
+        let (cena, _) = try await chegar(.limiteSemEnvio)
+        var vistos: [Momento] = []
+        cena.simulador.aoMudar = { vistos.append($0) }
+        if recusando { await cena.mac.mostrar(mudou) }
+        cena.simulador.dizerSim()
+        if recusando {
+            _ = try await cena.previa()
+            cena.simulador.parar()
+            cena.simulador.tentarDeNovo()
+            try await cena.aceitar()
+        }
+        #expect(try await cena.parada() == (recusando ? .limite : .semConfirmacao(motivo: nil)))
+        #expect(vistos.contains(.pensando) && !vistos.contains(.enviou(agenda)), "\(vistos)")
     }
 
     @Test("Recusar a prévia no teto também esquece o sim de continuar")

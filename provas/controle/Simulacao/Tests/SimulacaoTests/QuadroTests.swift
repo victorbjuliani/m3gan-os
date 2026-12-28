@@ -28,7 +28,7 @@ private func dados(_ quadro: Quadro?) -> [String: String] {
 struct QuadroTests {
     private static let previa = Momento.previa(PreviaDoEnvio(app: outlook, conteudo: .deTeste(), anterior: nil))
     private static let momentos: [Momento] = [
-        previa, .envioTravado(outlook), .naoEnviou(outlook), .nadaVai(motivo: "Parei."), .pensando, .esperandoOApp, .passo(proximo()), .confirmar(proximo(motivos: ["Envia."])),
+        previa, .envioTravado(outlook), .naoEnviou(outlook, jaFoi: false), .nadaVai(motivo: "Parei.", jaFoi: false), .lendo, .enviou(outlook), .pensando, .esperandoOApp, .passo(proximo()), .confirmar(proximo(motivos: ["Envia."])),
         .atalho(nil), .comandoSimples(.rolarLinhas(linhas: 9)), .limite, .semConfirmacao(motivo: nil), .parou(motivo: nil),
         .appBloqueado(outlook), .falhou(motivo: "Este app não está aberto."),
     ]
@@ -52,6 +52,7 @@ struct QuadroTests {
             let titulos = [quadro.status, quadro.titulo, quadro.pergunta].compactMap { $0 }
             for texto in titulos + quadro.textos + quadro.pontos + quadro.botoes.map(\.texto) {
                 let texto = texto.replacingOccurrences(of: "Não enviei nada", with: "Não")
+                    .replacingOccurrences(of: "Enviei a janela ao Claude", with: "Foi")
                 #expect(!texto.isEmpty && !texto.contains("—") && !texto.contains("  "), "\(texto)")
                 for falso in ["cliquei", "escrevi", "enviei", "conclu", "terminei", "configurações", "faço o passo"] {
                     #expect(!texto.localizedCaseInsensitiveContains(falso), "\(texto)")
@@ -75,11 +76,11 @@ struct QuadroTests {
         let quadros = Self.momentos.compactMap { Quadro($0, app: outlook) }
         #expect(
             quadros.map(\.sinal) == [
-                .vermelho, .vermelho, .osso, .osso, .amarelo, .amarelo, .osso, .vermelho, .osso, .osso, .vermelho, .osso, .osso,
+                .vermelho, .vermelho, .osso, .osso, .amarelo, .amarelo, .amarelo, .amarelo, .osso, .vermelho, .osso, .osso, .vermelho, .osso, .osso,
                 .vermelho, .vermelho,
             ])
-        let semPassos = [false, false, false, false]
-        #expect(quadros.map { $0.dicaDoEsc != nil } == [true, false, false, false] + [true, true, true, true, false, false, true, false, false, false, false])
+        let semPassos = [false, false, true, true, true, true]
+        #expect(quadros.map { $0.dicaDoEsc != nil } == [true, false, false, false, true, true] + [true, true, true, true, false, false, true, false, false, false, false])
         #expect(quadros.map(\.comPassos) == semPassos + [true, true, true, true, false, false, true, true, true, false, true])
         #expect(Self.faltas.allSatisfy { Quadro($0).sinal == .vermelho && Quadro($0).dicaDoEsc == nil })
     }
@@ -168,35 +169,38 @@ struct QuadroTests {
         #expect(Quadro(.appBloqueado(agenda), app: outlook)?.textos[0].hasPrefix("O app Agenda está") == true)
     }
 
-    @Test("O aviso de envio diz para onde vai, de que app, o que não vai e o limite")
-    func aviso() {
+    @Test("Antes de enviar, diz que nada saiu. Depois, diz que a janela foi e o que o sim liberou")
+    func envio() {
         let quadro = Quadro(Self.previa, app: agenda)
+        #expect(quadro?.titulo == "Posso enviar esta janela ao Claude?" && quadro?.previa?.app == "Outlook")
+        #expect(quadro?.textos.first == quadro?.previa?.explicacao)
         #expect(
-            quadro?.textos == [
-                "Vão para o Claude, da Anthropic, pela sua conta: o seu pedido e os textos da janela do Outlook (com.microsoft.Outlook). Nada desta janela saiu do Mac até agora.",
-                "O seu sim vale para este app, até você fechar a simulação. As chamadas usam o crédito da sua conta.",
+            Self.momentos.compactMap { Quadro($0, app: outlook)?.lado } == ["Ainda não enviei", "Nada enviado", "Nada enviado"],
+            "Só a prévia e o que ela não enviou dizem se algo saiu")
+        #expect(quadro?.botoes.map(\.texto) == ["Enviar ao Claude", "Não enviar"] && quadro?.botoes.map(\.acao) == [.aceitarEnvio, .parar])
+        #expect(Quadro(.lendo, app: outlook)?.textos == ["Estou lendo a janela do Outlook."])
+        // Depois de um pedido que parou ou falhou, a janela já pode ter saído, e a prévia não diz o contrário.
+        let outraVez = PreviaDoEnvio(app: outlook, conteudo: .deTeste(), jaFoi: true, anterior: nil)
+        #expect(Quadro(.previa(outraVez), app: outlook)?.lado == nil)
+        let foi = Quadro(.enviou(outlook), app: agenda)
+        #expect(foi?.titulo == "Enviei a janela ao Claude" && foi?.pontos == [
+                "Ler a janela", "Mostrar a prévia e receber o seu sim", "Decidir o próximo passo com o Claude", "Checar o risco",
             ])
-        #expect(
-            quadro?.pontos == [
-                "Nunca leio campo de senha nem os gerenciadores de senha que conheço.",
-                "Em janela que fala de senha, código de acesso ou chave, só leio os nomes de botões, links, menus, campos e outros controles, e não o título dela.",
-                "Número de seis algarismos ou mais, número de cartão e chave comprida saem trocados por uma marca.",
-                "A imagem da tela não sai do Mac.",
-                "Um segredo escrito numa janela que não fala dele, ou no nome de um item que leio, pode chegar ao Claude. Se houver um à vista, não envie.",
-            ])
-        let semIdentidade = Quadro(
-            .previa(PreviaDoEnvio(app: AppDoMac(nome: "Bloco", identidade: nil), conteudo: .deTeste(), anterior: nil)), app: outlook)
-        #expect(semIdentidade?.textos[0].contains("janela do Bloco. ") == true)
-        #expect(quadro?.botoes.map(\.acao) == [.aceitarEnvio, .parar])
+        #expect(foi?.textos == ["As próximas janelas do Outlook vão sem prévia. Para voltar a ver antes, feche a simulação e abra de novo."])
     }
 
     @Test("Com o envio travado, o aviso não tem como enviar")
     func travado() {
-        let nada = Quadro(.nadaVai(motivo: "Parei porque este app guarda senhas."), app: outlook)
+        let nada = Quadro(.nadaVai(motivo: "Parei porque este app guarda senhas.", jaFoi: false), app: outlook)
         #expect(nada?.titulo == "Não enviei nada desta janela" && nada?.textos == ["Parei porque este app guarda senhas."])
         #expect(nada?.botoes.map(\.acao) == [.novoComando])
-        let cancelada = Quadro(.naoEnviou(agenda), app: outlook)
+        let cancelada = Quadro(.naoEnviou(agenda, jaFoi: false), app: outlook)
         #expect(cancelada?.titulo == "Não enviei nada" && cancelada?.textos[0].contains("O Agenda continua sem o seu sim") == true)
+        // Se alguma janela já pode ter saído, não diz que nada foi, nem que esta não foi: pode ser a mesma.
+        let segunda = Quadro(.naoEnviou(agenda, jaFoi: true), app: outlook)
+        #expect(segunda?.titulo == "Fechei a prévia sem enviar" && segunda?.lado == nil && segunda?.textos == cancelada?.textos)
+        let naoPode = Quadro(.nadaVai(motivo: "Parei.", jaFoi: true), app: outlook)
+        #expect(naoPode?.lado == nil && naoPode?.titulo == "Não posso enviar esta janela")
         #expect(cancelada?.botoes.map(\.acao) == [.tentarDeNovo, .novoComando])
         let quadro = Quadro(.envioTravado(outlook), app: outlook)
         #expect(quadro?.titulo == "Ainda não envio janelas ao Claude" && quadro?.botoes.map(\.acao) == [.novoComando])

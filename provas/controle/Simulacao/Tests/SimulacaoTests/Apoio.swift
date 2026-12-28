@@ -143,7 +143,7 @@ struct Cena {
     func parada() async throws -> Momento {
         for _ in 0..<2000 {
             switch simulador.estado {
-            case .pensando, .esperandoOApp: try await Task.sleep(for: .milliseconds(5))
+            case .pensando, .esperandoOApp, .lendo, .enviou: try await Task.sleep(for: .milliseconds(5))
             case .previa where aceite.sozinho:
                 aceite.sozinho = false
                 simulador.aceitarEnvio()
