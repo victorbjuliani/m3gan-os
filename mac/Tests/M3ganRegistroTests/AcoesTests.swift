@@ -159,16 +159,16 @@ struct AcoesTests {
 
     @Test("Se um item que não se lê vence antes do sim, a pergunta volta e fala dele")
     func ilegivelVenceNaHora() async {
-        let vencido = Exemplo.data(2026, 11, 24, 9, 0)
-        for naOrdem in [false, true] {
+        // Os pedidos vencidos podem sair sozinhos na mesma hora, e sobrar só ele.
+        for (naOrdem, saem) in [(false, false), (false, true), (true, false), (true, true)] {
             let (janela, guarda) = await Exemplo.janela()
             await janela.pede(.prazo(30))
             #expect(janela.quadro?.paragrafos.first?.contains("não consegui ler") == false)
-            if naOrdem {
-                await guarda.naProximaOrdem { $0.ilegiveis = [vencido] }
-            } else {
-                await guarda.naProximaLeitura { $0.ilegiveis = [vencido] }
+            let vence: @Sendable (inout Registro) -> Void = {
+                $0.ilegiveis = [Exemplo.data(2026, 11, 24, 9, 0)]
+                if saem { $0.pedidos.removeAll { [4, 5].contains($0.id) } }
             }
+            await naOrdem ? guarda.naProximaOrdem(vence) : guarda.naProximaLeitura(vence)
             await janela.confirma()
             #expect(await guarda.feitos == [])
             #expect(janela.pergunta == .prazo(30))
