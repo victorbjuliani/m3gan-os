@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime};
 
 use rusqlite::config::DbConfig;
-use rusqlite::{Connection, ErrorCode, Params, Row, Transaction, params};
+use rusqlite::{Connection, ErrorCode, Params, Row, Transaction, params, params_from_iter};
 
 use crate::canal::Erro;
 use crate::dados::{
@@ -293,14 +293,20 @@ impl Banco {
         // Como em `apagar_tudo`, o `+` ordena de fato.
         let vencidas = format!("SELECT id FROM interacoes WHERE {VENCIDAS} ORDER BY +id");
         conferir(&transacao, &vencidas, [desde_1970(agora)], vistas)?;
+        // Num arquivo danificado, o `DELETE` pode levar outro pedido junto, ou no lugar do que venceu. Só
+        // vale se ficou exatamente o que não venceu. Não é `Mudou`: perguntar de novo daria no mesmo.
+        let lista = |onde: &str, valores: &[i64]| -> rusqlite::Result<Vec<(i64, String)>> {
+            let sql = format!("SELECT id, pedido FROM interacoes {onde} ORDER BY +id, pedido");
+            let ler = |linha: &Row<'_>| Ok((linha.get(0)?, linha.get(1)?));
+            let mut consulta = transacao.prepare(&sql)?;
+            consulta
+                .query_map(params_from_iter(valores), ler)?
+                .collect()
+        };
+        let ficam = lista(&format!("WHERE NOT ({VENCIDAS})"), &[desde_1970(agora)])?;
         trocar_por_totais(&transacao, agora)?;
-        // Num arquivo danificado, o `DELETE` pode levar um pedido que não venceu, e aí sobra um que venceu.
-        // Não é `Mudou`: perguntar de novo daria no mesmo.
-        let sobrou = format!("SELECT count(*) FROM interacoes WHERE {VENCIDAS}");
-        let sobrou: u32 =
-            transacao.query_row(&sobrou, [desde_1970(agora)], |linha| linha.get(0))?;
-        if sobrou > 0 {
-            return Err(rusqlite::Error::StatementChangedRows(sobrou as usize).into());
+        if lista("", &[])? != ficam {
+            return Err(rusqlite::Error::StatementChangedRows(ficam.len()).into());
         }
         Ok(transacao.commit()?)
     }
