@@ -1385,6 +1385,47 @@ fn item_ilegivel_sem_data_nao_esconde_os_pedidos() {
     }
 }
 
+/// Se a página dos itens ilegíveis se estraga e ainda dá para contá-los, os pedidos continuam à vista.
+#[test]
+fn itens_ilegiveis_que_so_se_contam_nao_escondem_os_pedidos() {
+    let pasta = Pasta::nova();
+    let canal = pasta.abrir();
+    for pedido in ["girassol", "tulipa", "hortelã", "cravo", "lírio"] {
+        canal.registrar(canal.marcar(), Meio::Voz, pedido.into(), dados());
+    }
+    canal.ler().unwrap();
+    drop(canal);
+    mexer(&pasta, "UPDATE interacoes SET quando = -1 WHERE id > 2");
+    let canal = CanalDaPessoa::abrir(&pasta.0).unwrap();
+    // Sem a primeira resposta, o registro abre mesmo com a página estragada.
+    estragar_aberto(&canal, "UPDATE ajustes SET respondeu = 0");
+    drop(canal);
+    let (bom, pagina) = (
+        fs::read(pasta.arquivo()).unwrap(),
+        pagina(&pasta, "estranhas"),
+    );
+    let mut so_contam = 0;
+    for bit in 0..112 {
+        let mut bytes = bom.clone();
+        bytes[pagina + bit / 8] ^= 1 << (bit % 8);
+        fs::write(pasta.arquivo(), bytes).unwrap();
+        let canal = CanalDaPessoa::abrir(&pasta.0).unwrap();
+        let rodar = |sql: &'static str| {
+            let rodar = move |banco: &mut Banco| {
+                let mut consulta = banco.conexao.prepare(sql)?;
+                let linhas = consulta.query_map([], |linha| linha.get::<_, i64>(0))?;
+                Ok(linhas.collect::<Result<Vec<_>, _>>().is_ok())
+            };
+            canal.porta.pedir(rodar).unwrap()
+        };
+        if rodar("SELECT count(*) FROM estranhas") {
+            so_contam += u32::from(!rodar("SELECT length(achada_em) FROM estranhas"));
+            assert_eq!(canal.ler().unwrap().interacoes.len(), 2, "{bit}");
+        }
+    }
+    assert!(so_contam > 0);
+}
+
 /// Sem a hora de um pedido, não dá para saber se ficou o que não venceu. Na dúvida, nada muda. Ao abrir,
 /// uma hora assim já sai da lista, então aqui ela se estraga com o registro aberto.
 #[test]

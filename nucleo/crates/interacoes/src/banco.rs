@@ -148,17 +148,26 @@ impl Banco {
         consulta.query_and_then([], ler)?.collect()
     }
 
-    /// Quando cada linha que não se lê foi achada.
+    /// Quando cada linha que não se lê foi achada. Se nem as datas se leem, vale quantas são.
     pub(crate) fn ilegiveis(&self) -> Result<Vec<SystemTime>, Erro> {
-        let mut consulta = self
-            .conexao
-            .prepare(&format!("SELECT {ACHADA} FROM estranhas"))?;
-        let ler = |linha: &Row<'_>| {
-            let achada: i64 = linha.get(0)?;
-            Ok(SystemTime::UNIX_EPOCH + Duration::from_millis(achada.unsigned_abs()))
+        let agora = SystemTime::now();
+        let datas = || -> rusqlite::Result<Vec<SystemTime>> {
+            let sql = format!("SELECT {ACHADA} FROM estranhas");
+            let ler = |linha: &Row<'_>| {
+                let achada: i64 = linha.get(0)?;
+                Ok(SystemTime::UNIX_EPOCH + Duration::from_millis(achada.unsigned_abs()))
+            };
+            let mut consulta = self.conexao.prepare(&sql)?;
+            consulta.query_map([desde_1970(agora)], ler)?.collect()
         };
-        let agora = [desde_1970(SystemTime::now())];
-        Ok(consulta.query_map(agora, ler)?.collect::<Result<_, _>>()?)
+        match datas() {
+            Err(erro) if do_arquivo(&erro) => {
+                let sql = "SELECT count(*) FROM estranhas";
+                let quantas: u32 = self.conexao.query_row(sql, [], |linha| linha.get(0))?;
+                Ok(vec![agora; quantas as usize])
+            }
+            datas => Ok(datas?),
+        }
     }
 
     pub(crate) fn apagar(&self, id: Id) -> Result<bool, Erro> {
