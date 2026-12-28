@@ -265,6 +265,11 @@ struct QuadroTests {
         #expect(medido.etapas.map(\.chamadas) == [0, 2, 0, 1, 3])
         #expect(medido.etapas.map(\.tempo) == ["0,9 s", "2,5 s", "3,4 s", "1,2 s", "8,4 s"])
         #expect(medido.etapas.map(\.custo) == ["US$ 0,0000", "US$ 0,0040", "US$ 0,0000", "US$ 0,0018", "US$ 0,0058"])
+        #expect(medido.gasto.map(\.nome) == ["Tempo", "Custo"] && medido.gasto.map(\.valor) == ["8,4 s", "US$ 0,0058"])
+        for (total, tempo) in [(108.1, "59,9 s"), (108.2, "1 min 0 s"), (182.9, "2 min 14 s")] {
+            medido.segundosNoTotal = total
+            #expect(medido.gasto[0].valor == tempo)
+        }
         #expect(medido.notas == ["O custo é uma estimativa. Chamadas sem preço, fora da conta: 1 de 3. Se você não salvar, estes números somem no próximo comando."])
         #expect(Relatorio().notas == ["O custo é uma estimativa. Se você não salvar, estes números somem no próximo comando."])
         let nomes: [Relatorio.Resultado] = [.comandoSimples, .parou, .falhou]

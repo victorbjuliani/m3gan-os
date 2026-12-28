@@ -29,6 +29,8 @@ public struct Relatorio: Codable, Equatable, Sendable {
     public internal(set) var chamadas: [Chamada] = []
     public internal(set) var picoDeMemoriaMB = 0
 
+    public init() {}
+
     public var dolares: Double { chamadas.compactMap(\.dolares).reduce(0, +) }
 
     public func json() throws -> Data {
