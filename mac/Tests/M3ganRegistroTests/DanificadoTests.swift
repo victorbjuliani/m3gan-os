@@ -96,9 +96,23 @@ struct DanificadoTests {
         #expect(
             janela.quadro?.pontos
                 == [
-                    "Você ainda não disse se posso guardar os seus pedidos, e nada é guardado até lá.",
+                    "Falta a sua resposta sobre guardar os seus pedidos, e nada é guardado até lá.",
                     Self.copias,
                 ])
+    }
+
+    @Test("Sem a resposta e sem o prazo, a pergunta diz os dois, e só cita totais se eles existirem")
+    func semResposta() async {
+        let (janela, _) = await janela(temTotais: false, respondeu: false, perdeuOPrazo: true)
+        await janela.pede(.apagarTudo)
+        #expect(
+            janela.quadro?.paragrafos == [
+                "Não sei dizer quantos pedidos estão no arquivo. Todos saem. Não dá para desfazer."
+            ])
+        #expect(
+            janela.quadro?.pontos.first
+                == "Falta a sua resposta sobre guardar os seus pedidos, e nada é guardado até lá. O prazo fica em 90 dias."
+        )
     }
 
     @Test("Nenhuma outra pergunta abre com o arquivo danificado")

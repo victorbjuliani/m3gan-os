@@ -1232,6 +1232,14 @@ fn ajustes_na_pagina_das_estranhas_voltam_para_a_deles() {
 
 /// Quatro pedidos numa lista que não se lê, porque a página conta uma linha a mais.
 fn com_a_lista_ilegivel(pausado: bool) -> (Pasta, CanalDaPessoa) {
+    com_a_lista_ilegivel_depois_de(|canal| {
+        if pausado {
+            canal.pausar().unwrap();
+        }
+    })
+}
+
+fn com_a_lista_ilegivel_depois_de(ultima: impl Fn(&CanalDaPessoa)) -> (Pasta, CanalDaPessoa) {
     let pasta = Pasta::nova();
     let canal = pasta.abrir();
     canal.definir_prazo(30, vec![]).unwrap();
@@ -1239,9 +1247,7 @@ fn com_a_lista_ilegivel(pausado: bool) -> (Pasta, CanalDaPessoa) {
         canal.registrar(canal.marcar(), Meio::Voz, pedido.into(), dados());
     }
     canal.ler().unwrap();
-    if pausado {
-        canal.pausar().unwrap();
-    }
+    ultima(&canal);
     drop(canal);
     let mut bytes = fs::read(pasta.arquivo()).unwrap();
     bytes[pagina(&pasta, "interacoes") + 4] += 1;
@@ -1280,6 +1286,25 @@ fn da_para_apagar_a_lista_que_nao_se_le() {
         assert!(id > Id(4), "o número de um apagado voltou");
         assert_eq!(pedidos(&canal), ["nova"]);
     }
+}
+
+/// Apagar não responde pela pessoa.
+#[test]
+fn sem_a_primeira_resposta_apagar_sem_ver_nao_vira_um_sim() {
+    let (pasta, canal) = com_a_lista_ilegivel_depois_de(|canal| {
+        estragar_aberto(canal, "UPDATE ajustes SET respondeu = 0, pausado = 1");
+    });
+    assert!(!canal.estrago().unwrap().unwrap().respondeu);
+    canal.apagar_sem_ver().unwrap();
+    assert!(!pasta.contem("girassol"));
+    let ninguem_guarda = |canal: &CanalDaPessoa| {
+        canal.registrar(canal.marcar(), Meio::Voz, "nova".into(), dados());
+        let lido = canal.ler().unwrap();
+        assert!(!lido.ajustes.respondeu && lido.interacoes.is_empty());
+    };
+    ninguem_guarda(&canal);
+    drop(canal);
+    ninguem_guarda(&CanalDaPessoa::abrir(&pasta.0).unwrap());
 }
 
 #[test]
@@ -1333,6 +1358,91 @@ fn estrago_nas_outras_tabelas_nao_esconde_a_lista() {
         assert_eq!(estrago.ids, Some(vec![]), "{sql}");
         assert!(!estrago.perdeu_o_prazo && estrago.tem_totais == tem_totais);
     }
+}
+
+/// O registro começa de novo com as tabelas todas.
+#[test]
+fn com_uma_tabela_a_menos_apagar_tudo_funciona() {
+    for tabela in ["totais", "estranhas", "ajustes"] {
+        let pasta = Pasta::nova();
+        let canal = pasta.abrir();
+        canal.definir_prazo(30, vec![]).unwrap();
+        let id = canal.registrar(canal.marcar(), Meio::Voz, "girassol".into(), dados());
+        canal.ler().unwrap();
+        let largar = move |banco: &mut Banco| {
+            let sql = format!("DROP TABLE {tabela}");
+            Ok(banco.conexao.execute_batch(&sql)?)
+        };
+        canal.porta.pedir(largar).unwrap();
+        assert!(matches!(canal.apagar_tudo(vec![]), Err(Erro::Mudou)));
+        canal.apagar_tudo(vec![id]).unwrap();
+        assert_eq!(canal.estrago().unwrap(), None, "{tabela}");
+        assert!(!pasta.contem("girassol") && canal.ler().unwrap().ajustes.respondeu);
+    }
+}
+
+/// Faz falhar, como um disco que falha, toda leitura que comece por `sql`. Vazio desliga.
+fn parar_na_leitura(canal: &CanalDaPessoa, sql: &'static str) {
+    use rusqlite::ffi;
+    use std::cell::Cell;
+    thread_local!(static LEITURA: Cell<&'static str> = const { Cell::new("") });
+    unsafe extern "C" fn parar(banco: *mut std::ffi::c_void) -> std::ffi::c_int {
+        let sql = LEITURA.get();
+        // SAFETY: é a conexão em que este aviso foi ligado, e os comandos da lista estão abertos.
+        unsafe {
+            let mut um = ffi::sqlite3_next_stmt(banco.cast(), std::ptr::null_mut());
+            while !um.is_null() {
+                let texto = ffi::sqlite3_sql(um);
+                if !sql.is_empty()
+                    && !texto.is_null()
+                    && ffi::sqlite3_stmt_busy(um) != 0
+                    && std::ffi::CStr::from_ptr(texto)
+                        .to_bytes()
+                        .starts_with(sql.as_bytes())
+                {
+                    return 1;
+                }
+                um = ffi::sqlite3_next_stmt(banco.cast(), um);
+            }
+        }
+        0
+    }
+    let ligar = move |banco: &mut Banco| {
+        LEITURA.set(sql);
+        // SAFETY: a conexão está aberta e fica nesta thread até o fim do registro.
+        unsafe {
+            let conexao = banco.conexao.handle();
+            ffi::sqlite3_progress_handler(conexao, 1, Some(parar), conexao.cast());
+        }
+        Ok(())
+    };
+    canal.porta.pedir(ligar).unwrap();
+}
+
+/// Um registro bom não é apagado nem perde o prazo porque o disco falhou uma vez.
+#[test]
+fn falha_do_disco_na_leitura_nao_apaga_nem_vira_estrago() {
+    let pasta = Pasta::nova();
+    let canal = pasta.abrir();
+    canal.definir_prazo(30, vec![]).unwrap();
+    let id = canal.registrar(canal.marcar(), Meio::Voz, "girassol".into(), dados());
+    canal.ler().unwrap();
+    for sql in [
+        "SELECT * FROM interacoes",
+        "SELECT * FROM totais",
+        "SELECT prazo_em_dias",
+        "SELECT count(*) FROM estranhas",
+    ] {
+        parar_na_leitura(&canal, sql);
+        assert!(canal.estrago().is_err(), "{sql}");
+    }
+    parar_na_leitura(&canal, "SELECT * FROM interacoes");
+    assert!(canal.apagar_sem_ver().is_err());
+    parar_na_leitura(&canal, "SELECT prazo_em_dias");
+    assert!(canal.apagar_tudo(vec![id]).is_err());
+    parar_na_leitura(&canal, "");
+    let lido = canal.ler().unwrap();
+    assert_eq!((lido.interacoes.len(), lido.ajustes.prazo_em_dias), (1, 30));
 }
 
 #[test]

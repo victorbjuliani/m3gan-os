@@ -151,7 +151,7 @@ extension JanelaDoRegistro {
                 return Quadro(
                     titulo: "Apagar o registro sem ver a lista?",
                     paragrafos: [
-                        "Não sei dizer quantos pedidos estão no arquivo. Todos saem, com os totais dos meses antigos. Não dá para desfazer."
+                        "Não sei dizer quantos pedidos estão no arquivo. Todos saem\(temTotais ? ", com os totais dos meses antigos" : ""). Não dá para desfazer."
                     ], pontos: [oQueContinua, copias], nao: "Não apagar", sim: "Apagar tudo",
                     apaga: true)
             }
@@ -188,8 +188,8 @@ extension JanelaDoRegistro {
     /// O que apagar tudo não muda.
     private var oQueContinua: String {
         if dano?.respondeu == false {
-            return
-                "Você ainda não disse se posso guardar os seus pedidos, e nada é guardado até lá."
+            let prazo = dano?.perdeuOPrazo == true ? " O prazo fica em \(Textos.prazo(90))." : ""
+            return "Falta a sua resposta sobre guardar os seus pedidos, e nada é guardado até lá.\(prazo)"
         }
         let estado = (dano?.pausado ?? registro.pausado) ? "pausado" : "ligado"
         return dano?.perdeuOPrazo == true

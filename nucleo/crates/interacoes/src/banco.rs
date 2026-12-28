@@ -176,11 +176,11 @@ impl Banco {
             .execute_batch(apagar)
             .and_then(|()| fica.gravar(&transacao))
             .and_then(|()| transacao.commit());
-        match apagou {
-            Err(erro) if erro.sqlite_error_code() == Some(ErrorCode::DatabaseCorrupt) => {
-                return self.recomecar(PASSOS, fica);
-            }
-            apagou => apagou?,
+        use ErrorCode::{DatabaseCorrupt, Unknown};
+        match apagou.as_ref().map_err(rusqlite::Error::sqlite_error_code) {
+            // `Unknown` é a falta de uma tabela.
+            Err(Some(DatabaseCorrupt | Unknown)) => return self.recomecar(PASSOS, fica),
+            _ => apagou?,
         }
         // O `VACUUM` escreve o arquivo de novo, só com as linhas e as tabelas que ele ainda vê. Por
         // isso, a conferência vem antes: com uma tabela a menos, o registro não abriria mais.
