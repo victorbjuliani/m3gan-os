@@ -1,14 +1,16 @@
 /// O shader que desenha o rosto, na linguagem do Metal. O texto fica no código, e o Metal o
 /// compila quando o desenho é criado. As contas da forma e do material são as do protótipo
-/// aprovado, com duas diferenças: a oclusão, que escurece as dobras, ainda não entrou, e o sorteio
-/// do granulado usa contas inteiras, para o desenho sair igual em qualquer placa de vídeo.
+/// aprovado, com duas diferenças: a oclusão, que escurece as dobras, foi escrita pela fórmula
+/// publicada, e o sorteio do granulado usa contas inteiras, para o desenho sair igual em qualquer
+/// placa de vídeo.
 ///
 /// Nove contas partem de trechos de código dos artigos de Inigo Quilez, em
 /// https://iquilezles.org/articles/: `junta`, `elipsoide`, `capsula`, `normalEm`, `esfera`, o
 /// cilindro da orelha, a folga do contorno, `sombra` e `craquelado`. Copyright (c) Inigo Quilez,
 /// licença MIT. `filme` é a curva de tons de Krzysztof Narkowicz, que ele liberou em domínio
-/// público (CC0) ou sob a licença MIT. Os avisos inteiros e o que mudou estão em
-/// `vendor/ORIGENS.md`.
+/// público (CC0) ou sob a licença MIT. `oclusao` é código nosso, escrito pela fórmula que Inigo
+/// Quilez mostra na apresentação "Rendering Worlds with Two Triangles", de uma técnica de Alex
+/// Evans. Os avisos inteiros e o que mudou estão em `vendor/ORIGENS.md`.
 enum ShaderDoRosto {
     /// Os nomes das duas funções do texto que o desenho usa.
     static let vertice = "cantos"
@@ -261,10 +263,19 @@ enum ShaderDoRosto {
             return sqrt(segundo) - sqrt(primeiro);
         }
 
-        // A oclusão escurece as dobras do rosto. Ainda não entrou: vale 1 em todo ponto, o mesmo
-        // que não ter oclusão.
-        static float oclusao(float3 p, float3 normal) {
-            return 1.0;
+        // A oclusão escurece as dobras do rosto: vale 1 no ponto aberto e cai onde outra parte do
+        // rosto fica perto, na direção da normal. Segue a fórmula que Inigo Quilez mostra em
+        // "Rendering Worlds with Two Triangles", de uma técnica de Alex Evans: cinco passos ao
+        // longo da normal e, em cada um, quanto a distância até o rosto fica abaixo do passo, com
+        // metade do peso do passo anterior.
+        static float oclusao(float3 p, float3 normal, constant Numeros &n) {
+            float soma = 0.0, peso = 0.5;
+            for (int i = 1; i <= 5; i++) {
+                float passo = 0.035 * float(i);
+                soma += peso * (passo - cena(p + normal * passo, n).x);
+                peso *= 0.5;
+            }
+            return saturate(1.0 - 9.0 * soma);
         }
 
         // Quanto da luz chega a um ponto: 1 com o caminho livre e 0 na sombra, com a borda suave.
@@ -622,7 +633,7 @@ enum ShaderDoRosto {
             toque.normal = normalEm(toque.p, n);
             toque.raio = rd;
             toque.reflexo = reflect(rd, toque.normal);
-            toque.dobra = oclusao(toque.p, toque.normal);
+            toque.dobra = oclusao(toque.p, toque.normal, n);
             toque.livre = sombra(toque.p + toque.normal * 0.004, luz.chave, n);
             float deFrente = dot(toque.normal, luz.chave);
             toque.volta = saturate((deFrente + 0.42) / 1.42);

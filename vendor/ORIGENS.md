@@ -100,6 +100,19 @@ SOFTWARE.
 
 Do artigo entra só a curva, uma linha de conta. Ela entra sob a CC0, que não pede aviso. O crédito ao autor fica no comentário do arquivo.
 
+## Fórmula da oclusão
+
+| Campo | Valor |
+|---|---|
+| Projeto | "Rendering Worlds with Two Triangles", apresentação de Inigo Quilez na NVScene 2008 |
+| Endereço | https://iquilezles.org/articles/nvscene2008/rwwtt.pdf |
+| Lido em | 26 de dezembro de 2026 |
+| Licença | A apresentação não traz licença escrita. Dela entra só a fórmula, nenhum código |
+
+A página 53 da apresentação mostra a fórmula da oclusão para desenho por campo de distância. A página 48 credita a técnica a Alex Evans, em "Fast Approximations for Global Illumination on Dynamic Scenes", do curso "Advanced Real-Time Rendering in 3D Graphics and Games" do SIGGRAPH 2006. A fórmula dá cinco passos ao longo da normal, soma quanto a distância até a superfície fica abaixo de cada passo, com o peso caindo pela metade a cada um, e tira de 1 essa soma multiplicada por um fator.
+
+`oclusao`, em `mac/Sources/M3ganVisual/ShaderDoRosto.swift`, foi escrita do zero a partir dessa fórmula, sem copiar código da apresentação nem de outro lugar. O passo de 0,035, o fator 9 e o corte do resultado entre 0 e 1 são escolhas nossas. O crédito aos dois autores fica no comentário do arquivo. O dono do repositório aprovou esse caminho em 28 de dezembro de 2026.
+
 ## Trechos adaptados fora de `vendor/`
 
 Arquivos nossos que partem de um trecho de outro projeto. Cada um leva no comentário o aviso de copyright da origem e o caminho da licença.
