@@ -47,7 +47,8 @@ struct SoOlhaTests {
         let importados = codigo.filter { $0.contains(/\bimport\b/) }.filter { linha in
             !modulos.contains(linha.split(separator: " ").last.map(String.init) ?? "")
         }
-        let inteiro = codigo.joined(separator: "\n")
+        // Um texto da tela, e não o método que mexe no ajuste do outro app.
+        let inteiro = codigo.joined(separator: "\n").replacingOccurrences(of: "a tela não para de mudar. Espere", with: "")
         return importados + proibidos.filter { inteiro.range(of: $0, options: .regularExpression) != nil }
     }
 
@@ -78,7 +79,7 @@ struct SoOlhaTests {
         arguments: [
             "try Process.run(u, [])",
             "NSWorkspace.shared.launchApplication(citado)", "kill(1, SIGTERM)", "killpg(1, SIGTERM)", "TISSelectInputSource(fonte)",
-            "TISEnableInputSource(fonte)", "AcessibilidadeDoMac().mudar(pid, ligada: true)", "NSWorkspace.shared.hideOtherApplications()",
+            "TISEnableInputSource(fonte)", "AcessibilidadeDoMac().mudar(pid, ligada: true)", "mudar (pid, ligada: true)", "NSWorkspace.shared.hideOtherApplications()",
             "AESendMessage(&a, nil, b, c)", "NSApp.sendEvent(evento)", #"NSPerformService("Buscar", nil)"#, "NSPasteboard.general",
             "NSWorkspace.shared.selectFile(a, inFileViewerRootedAtPath: b)", "NSWorkspace.shared.activateFileViewerSelecting([url])",
             "URLSession.shared", "URLRequest(url: u)", "NWConnection(to: a, using: .tcp)", "CFSocketCreate()", "CFStreamCreatePairWithSocket()",

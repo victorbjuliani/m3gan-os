@@ -17,9 +17,16 @@ private func passo(_ motivos: [String] = []) -> ProximoPasso {
         alvo: ElementoMostrado(papel: "botão", nome: "Enviar", detalhe: "Barra da mensagem", posicao: lugar), motivos: motivos)
 }
 
+private let previa = Momento.previa(
+    PreviaDoEnvio(
+        app: outlook,
+        conteudo: Previa(
+            pedido: "responder o e-mail da Marina e enviar", app: "Outlook", janela: "Entrada", elementos: [], texto: "Oi", aviso: nil),
+        anterior: nil))
+
 /// Os estados do protótipo, com dados inventados.
 private let estados: [(String, Momento)] = [
-    ("aviso", .avisoDeEnvio(outlook)), ("pensando", .pensando), ("passo", .passo(passo())), ("esperando", .esperandoOApp),
+    ("aviso", previa), ("pensando", .pensando), ("passo", .passo(passo())), ("esperando", .esperandoOApp),
     ("confirmar", .confirmar(passo(["Clicar em “Enviar” manda a mensagem para a Marina."]))),
     ("comando-simples", .comandoSimples(.rolarPaginas(paginas: 1))),
     ("teclas", .atalho(TeclasMostradas(["cmd", "["], em: TecladoInventado()))), ("limite", .limite),
@@ -154,7 +161,7 @@ struct JanelaTests {
     }
 
     @Test("Se a abertura falha, tentar de novo abre de novo")
-    func reabrir() async {
+    func reabrir() async throws {
         let contas = Contas()
         contas.falhas = 2
         let modelo = novoModelo { try contas.abrir($0) }
@@ -165,11 +172,11 @@ struct JanelaTests {
         await modelo.fazer(.tentarDeNovo)
         #expect(modelo.quadro?.botoes.first?.acao == .tentarDeNovo && contas.falhas == 0)
         await modelo.fazer(.tentarDeNovo)
-        #expect(modelo.quadro?.botoes.first?.acao == .aceitarEnvio && contas.chaves.count == 1)
+        #expect(try await parada(modelo).botoes.first?.acao == .aceitarEnvio && contas.chaves.count == 1)
     }
 
     @Test("Enquanto abre, nada do que a pessoa faz se perde nem conta duas vezes")
-    func durante() async {
+    func durante() async throws {
         let contas = Contas()
         let (espera, abrir) = AsyncStream.makeStream(of: Void.self)
         let modelo = novoModelo {
@@ -183,7 +190,8 @@ struct JanelaTests {
         for _ in 0..<20 { await Task.yield() }
         abrir.finish()
         _ = await (comeco.value, outro.value)
-        #expect(!modelo.abrindo && contas.chaves.count == 1 && modelo.quadro?.botoes.first?.acao == .aceitarEnvio)
+        #expect(!modelo.abrindo && contas.chaves.count == 1)
+        #expect(try await parada(modelo).botoes.first?.acao == .aceitarEnvio)
     }
 
     @Test("A janela de verdade abre com o envio travado, e nenhuma ação a destrava")
@@ -215,13 +223,18 @@ struct JanelaTests {
         return try #require(modelo.quadro)
     }
 
+    /// Espera a prévia e diz que sim.
+    private func aceitar(_ modelo: Modelo) async throws {
+        #expect(try await parada(modelo).botoes.first?.acao == .aceitarEnvio)
+        await modelo.fazer(.aceitarEnvio)
+    }
+
     @Test("Do aviso ao fim, com o relatório, e de volta ao começo")
     func fluxo() async throws {
         let leitor = LeitorInventado()
         let modelo = novoModelo { _ in try aberta(rolar, #"{"fim": "pronto"}"#, leitor: leitor) }
         await modelo.fazer(.comecar)
-        #expect(modelo.quadro?.botoes.first?.acao == .aceitarEnvio)
-        await modelo.fazer(.aceitarEnvio)
+        try await aceitar(modelo)
         #expect(try await parada(modelo).passo?.intencao == "ver o fim da mensagem")
         await leitor.mudar()
         await modelo.fazer(.fizOPasso)
@@ -240,7 +253,7 @@ struct JanelaTests {
         let simulacao = try aberta(rolar, enviar, leitor: leitor)
         let modelo = novoModelo { _ in simulacao }
         await modelo.fazer(.comecar)
-        await modelo.fazer(.aceitarEnvio)
+        try await aceitar(modelo)
         _ = try await parada(modelo)
         await leitor.mudar()
         await leitor.falhar(true)
@@ -260,7 +273,7 @@ struct JanelaTests {
         await cortado.incompletar()
         let outro = novoModelo { _ in try aberta(rolar, leitor: cortado) }
         await outro.fazer(.comecar)
-        await outro.fazer(.aceitarEnvio)
+        try await aceitar(outro)
         _ = try await parada(outro)
         #expect(outro.aviso?.hasPrefix("Não consegui ler esta janela até o fim") == true)
     }
@@ -271,9 +284,9 @@ struct JanelaTests {
         await leitor.demorar(.milliseconds(300))
         let modelo = novoModelo { _ in try aberta(rolar, leitor: leitor) }
         await modelo.fazer(.comecar)
-        await modelo.fazer(.aceitarEnvio)
+        try await aceitar(modelo)
         _ = try await parada(modelo)
-        modelo.mostrar(.limite, em: telas, envioLiberado: true)
+        modelo.mostrar(.limite, em: telas)
         let aVista = try noLaco { try textos(modelo) }
         for dado in modelo.relatorio.gasto {
             let nome = try #require(aVista.firstIndex(of: dado.nome))
@@ -286,11 +299,11 @@ struct JanelaTests {
         let modelo = novoModelo { _ in try aberta(abrirAgenda, rolar) }
         modelo.escrito = "abre a Agenda"
         await modelo.fazer(.comecar)
-        await modelo.fazer(.aceitarEnvio)
+        try await aceitar(modelo)
         #expect(try await parada(modelo).textos[0].contains("no Outlook") && modelo.appEmUso == outlook)
         await modelo.fazer(.fizOPasso)
         #expect(try await parada(modelo).botoes.first?.acao == .aceitarEnvio && modelo.appEmUso == agenda)
-        await modelo.fazer(.aceitarEnvio)
+        try await aceitar(modelo)
         #expect(modelo.quadro?.textos[0].contains("janela do Agenda") == true)
         #expect(try await parada(modelo).textos[0].contains("no Agenda") && modelo.app == outlook)
         let aVista = try noLaco { try textos(modelo) }
@@ -305,7 +318,7 @@ struct JanelaTests {
     func salvar() async throws {
         let modelo = novoModelo { _ in try aberta(rolar) }
         await modelo.fazer(.comecar)
-        await modelo.fazer(.aceitarEnvio)
+        try await aceitar(modelo)
         _ = try await parada(modelo)
         await modelo.fazer(.parar)
         await modelo.fazer(.verRelatorio)
@@ -335,7 +348,7 @@ struct JanelaTests {
         for (um, primeira) in [(simulador, Quadro.Acao.aceitarEnvio), (travado, .novoComando)] {
             let modelo = novoModelo { _ in (um, {}) }
             await modelo.fazer(.comecar)
-            #expect(modelo.quadro?.botoes.first?.acao == primeira)
+            #expect(try await parada(modelo).botoes.first?.acao == primeira)
         }
     }
 
@@ -344,7 +357,7 @@ struct JanelaTests {
         let leitor = LeitorInventado()
         let modelo = novoModelo { _ in try aberta(enviar, rolar, leitor: leitor) }
         await modelo.fazer(.comecar)
-        await modelo.fazer(.aceitarEnvio)
+        try await aceitar(modelo)
         #expect(try await parada(modelo).pergunta == "Posso clicar em “Enviar”?")
         await modelo.fazer(.dizerSim)
         #expect(try await parada(modelo).textos[0].contains("acontece de verdade"))
@@ -356,7 +369,7 @@ struct JanelaTests {
 
         let outro = novoModelo { _ in try aberta(enviar) }
         await outro.fazer(.comecar)
-        await outro.fazer(.aceitarEnvio)
+        try await aceitar(outro)
         _ = try await parada(outro)
         await outro.fazer(.dizerNao)
         #expect(outro.quadro?.textos[0].hasPrefix("O passo “enviar a resposta” ficou") == true)
@@ -406,7 +419,7 @@ struct JanelaTests {
         for (nome, momento) in [("comeco", nil), ("sem-chave", nil)] + estados.map({ ($0.0, Optional($0.1)) }) {
             let modelo = novoModelo()
             if nome == "sem-chave" { modelo.chave = "" }
-            if let momento { modelo.mostrar(momento, em: telas, envioLiberado: true) }
+            if let momento { modelo.mostrar(momento, em: telas) }
             var feitas: [Quadro.Acao] = []
             let (janela, vista) = abrir(Janela(modelo: modelo) { feitas.append($0) })
             let tecla = try #require(
@@ -426,7 +439,7 @@ struct JanelaTests {
         NSApplication.shared.setActivationPolicy(.regular)
         NSApplication.shared.finishLaunching()
         let modelo = novoModelo()
-        modelo.mostrar(.passo(passo()), em: telas, envioLiberado: true)
+        modelo.mostrar(.passo(passo()), em: telas)
         var feitas: [Quadro.Acao] = []
         let (janela, _) = abrir(Janela(modelo: modelo) { feitas.append($0) })
         janela.makeKeyAndOrderFront(nil)
@@ -453,7 +466,7 @@ struct JanelaTests {
         NSApplication.shared.setActivationPolicy(.regular)
         NSApplication.shared.finishLaunching()
         let modelo = novoModelo()
-        modelo.mostrar(.passo(passo()), em: telas, envioLiberado: true)
+        modelo.mostrar(.passo(passo()), em: telas)
         var feitas: [Quadro.Acao] = []
         let (janela, _) = abrir(Janela(modelo: modelo) { feitas.append($0) })
         janela.makeKeyAndOrderFront(nil)
@@ -482,16 +495,16 @@ struct JanelaTests {
         let (_, vista) = abrir(Janela(modelo: modelo))
         func altura() throws -> CGFloat { try #require(achar(NSScrollView.self, em: vista).first).documentVisibleRect.minY }
         for momento in [Momento.limite, .pensando, .parou(motivo: nil), .falhou(motivo: "Este app não está aberto.")] {
-            modelo.mostrar(.passo(passo()), em: telas, envioLiberado: true)
+            modelo.mostrar(.passo(passo()), em: telas)
             RunLoop.main.run(until: .now + 0.4)
             #expect(try altura() > 100)
-            modelo.mostrar(momento, em: telas, envioLiberado: true)
+            modelo.mostrar(momento, em: telas)
             RunLoop.main.run(until: .now + 0.4)
             #expect(try altura() < 1, "\(momento)")
         }
         // Com poucos passos feitos, o pedido continua à vista.
         modelo.feitos = ["Um", "Dois"]
-        modelo.mostrar(.confirmar(passo(["Envia."])), em: telas, envioLiberado: true)
+        modelo.mostrar(.confirmar(passo(["Envia."])), em: telas)
         RunLoop.main.run(until: .now + 0.4)
         #expect(try altura() < 1)
     }
@@ -500,7 +513,7 @@ struct JanelaTests {
     func teclaEspaco() throws { try noLaco(aProvaDoEspaco) }
     private func aProvaDoEspaco() throws {
         let modelo = novoModelo()
-        modelo.mostrar(.confirmar(passo(["Envia."])), em: telas, envioLiberado: true)
+        modelo.mostrar(.confirmar(passo(["Envia."])), em: telas)
         var vezes = 0
         var feitas: Set<Quadro.Acao> = []
         let (janela, _) = abrir(Janela(modelo: modelo) {
@@ -544,16 +557,16 @@ struct JanelaTests {
         let semMomento: [(String, Momento?)] = [
             ("comeco", nil), ("sem-chave", nil), ("sem-permissao", nil), ("relatorio", nil), ("relatorio-salvo", nil), ("abrindo", nil), ("muitos-passos", .passo(passo())),
         ]
-        for (nome, momento) in semMomento + [("envio-travado", .avisoDeEnvio(outlook))] + estados.map({ ($0.0, Optional($0.1)) }) {
+        for (nome, momento) in semMomento + [("envio-travado", .envioTravado(outlook))] + estados.map({ ($0.0, Optional($0.1)) }) {
             for (tema, aparencia) in [("claro", NSAppearance.Name.aqua), ("escuro", .darkAqua)] {
                 var modelo = novoModelo()
                 modelo.feitos = ["Abrir o e-mail da Marina", "Escrever a confirmação"]
                 if nome == "sem-chave" { modelo.chave = "" }
                 if nome == "muitos-passos" { modelo.feitos = (1...12).map { "Passo inventado \($0)" } }
                 if nome == "sem-permissao" { await modelo.fazer(.comecar) }
-                if let momento { modelo.mostrar(momento, em: telas, envioLiberado: nome != "envio-travado") }
+                if let momento { modelo.mostrar(momento, em: telas) }
                 if nome.hasPrefix("relatorio") {
-                    modelo.mostrar(.limite, em: telas, envioLiberado: true)
+                    modelo.mostrar(.limite, em: telas)
                     await modelo.fazer(.verRelatorio)
                 }
                 let salvo = FileManager.default.temporaryDirectory.appendingPathComponent("simulacao-inventada.json")
@@ -631,7 +644,7 @@ struct JanelaTests {
         func depois(de momento: Momento) throws -> [String] {
             let modelo = novoModelo()
             (modelo.feitos, modelo.aviso) = (["Abrir o e-mail da Marina"], "Aviso inventado.")
-            modelo.mostrar(momento, em: telas, envioLiberado: true)
+            modelo.mostrar(momento, em: telas)
             return try textos(modelo)
         }
         let naVez = try depois(de: .passo(passo()))
@@ -650,7 +663,7 @@ struct JanelaTests {
         }
         let teclas = try depois(de: .atalho(TeclasMostradas(["cmd", "["], em: TecladoInventado())))
         for parte in ["resolvido no Mac", "Pedido", "Command + ["] { #expect(quantas(parte, em: teclas) == 1, "\(parte)") }
-        let envio = try depois(de: .avisoDeEnvio(outlook))
+        let envio = try depois(de: previa)
         #expect(quantas("A imagem da tela não sai do Mac.", em: envio) == 1)
         for parte in ["Pedido", "Abrir o e-mail da Marina", "Aviso inventado."] { #expect(quantas(parte, em: envio) == 0, "\(parte)") }
         // Quem decide se continua vê o que a tarefa já gastou.

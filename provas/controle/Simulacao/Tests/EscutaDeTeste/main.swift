@@ -15,7 +15,7 @@ let simulacao = Task { @MainActor in
         let sessao = try await Sessao.abrir(chave: "sk-inventada", bloqueio: .init(), pasta: pasta)
         sessao.simulador.aoMudar = { momento in
             switch momento {
-            case .avisoDeEnvio: dizer("pronta")
+            case .envioTravado: dizer("pronta")
             case .parou: dizer("parou")
             default: dizer("\(momento)")
             }

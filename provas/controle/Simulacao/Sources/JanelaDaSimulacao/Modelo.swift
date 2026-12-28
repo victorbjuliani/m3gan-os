@@ -113,25 +113,22 @@ final class Modelo {
                 await aberta?.encerrar()
                 aberta = nil
                 let nova = try await abrir(chave)
-                let envioLiberado = nova.simulador.envioLiberado
-                nova.simulador.aoMudar = { [weak self] in self?.mostrar($0, envioLiberado: envioLiberado) }
+                nova.simulador.aoMudar = { [weak self] in self?.mostrar($0) }
                 (aberta, chaveAberta) = (nova, chave)
             }
             (disseSim, disseNao, vendoRelatorio) = (nil, nil, false)
             aberta?.simulador.comecar(pedido, em: app)
         } catch let falta as FaltaParaSimular { quadro = Quadro(falta) } catch {
-            quadro = Quadro(.falhou(motivo: emTexto(error)), app: app, envioLiberado: false)
+            quadro = Quadro(.falhou(motivo: emTexto(error)), app: app)
         }
     }
 
-    func mostrar(
-        _ momento: Momento, em monitores: [Leitura.Monitor] = LeitorPorAcessibilidade.monitores(), envioLiberado: Bool
-    ) {
+    func mostrar(_ momento: Momento, em monitores: [Leitura.Monitor] = LeitorPorAcessibilidade.monitores()) {
         guard let app = aberta?.simulador.app ?? app else { return }
         if let simulador = aberta?.simulador { (feitos, aviso) = (simulador.feitos, simulador.aviso) }
         appEmUso = app
         self.monitores = monitores
-        quadro = Quadro(momento, app: app, envioLiberado: envioLiberado, disseSim: disseSim, disseNao: disseNao)
+        quadro = Quadro(momento, app: app, disseSim: disseSim, disseNao: disseNao)
     }
 
     func salvarRelatorio(em lugar: URL) {

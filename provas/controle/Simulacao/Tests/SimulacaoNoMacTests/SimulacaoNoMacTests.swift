@@ -290,7 +290,13 @@ struct SimulacaoNoMacTests {
                 modeloDaDecisao: modelo, modeloDaConferencia: modelo, limiteDaConferencia: nil))
         let sessao = try Sessao(cerebro, bloqueio: Bloqueio(), pasta: pasta, envioLiberado: true)
         sessao.simulador.comecar("cuida desta janela", em: janela.app)
-        #expect(sessao.simulador.estado == .avisoDeEnvio(janela.app))
+        while sessao.simulador.estado == .pensando { try await Task.sleep(for: .milliseconds(20)) }
+        guard case .previa(let vista) = sessao.simulador.estado else {
+            Issue.record("Não parou na prévia: \(sessao.simulador.estado)")
+            return
+        }
+        #expect(vista.app == janela.app && vista.conteudo.elementos.contains { $0.nome == "Continuar" })
+        #expect(sessao.simulador.relatorio.chamadas.isEmpty)
         sessao.simulador.aceitarEnvio()
         while [.pensando, .esperandoOApp].contains(sessao.simulador.estado) {
             try await Task.sleep(for: .milliseconds(20))
@@ -360,7 +366,7 @@ struct SimulacaoNoMacTests {
         sessao.simulador.comecar("cuida desta janela", em: janela.app)
         sessao.simulador.aceitarEnvio()
         try await Task.sleep(for: .milliseconds(300))
-        #expect(sessao.simulador.estado == .avisoDeEnvio(janela.app) && !sessao.simulador.envioLiberado)
+        #expect(sessao.simulador.estado == .envioTravado(janela.app) && !sessao.simulador.envioLiberado)
         #expect(sessao.simulador.relatorio.segundosLendo == 0 && sessao.simulador.relatorio.chamadas.isEmpty)
         await sessao.encerrar()
         janela.programa.fechar()

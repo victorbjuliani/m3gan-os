@@ -105,8 +105,18 @@ extension ConfiguracaoDoCerebro {
     }
 }
 
+extension Previa {
+    static func deTeste(janela: String = "Entrada") -> Self {
+        Previa(pedido: "cuida da mensagem", app: "Outlook", janela: janela, elementos: [], texto: "Oi", aviso: nil)
+    }
+}
+
 @MainActor
 struct Cena {
+    /// Se a próxima prévia é aceita sem o teste pedir.
+    final class Aceite { var sozinho = false }
+
+    private let aceite = Aceite()
     let mac: MacDeMentira
     let provedor: ProvedorDeProva
     let simulador: Simulador
@@ -123,10 +133,10 @@ struct Cena {
             intervalo: .milliseconds(20), memoriaMB: { 42 })
     }
 
-    /// Começa e aceita o envio.
+    /// Começa, e `parada()` aceita a primeira prévia.
     func comecar(_ comando: String = "cuida da mensagem", em app: AppDoMac = correio) {
+        aceite.sozinho = true
         simulador.comecar(comando, em: app)
-        simulador.aceitarEnvio()
     }
 
     /// Espera a vez da pessoa ou o fim, por até 10 segundos.
@@ -134,10 +144,26 @@ struct Cena {
         for _ in 0..<2000 {
             switch simulador.estado {
             case .pensando, .esperandoOApp: try await Task.sleep(for: .milliseconds(5))
+            case .previa where aceite.sozinho:
+                aceite.sozinho = false
+                simulador.aceitarEnvio()
             default: return simulador.estado
             }
         }
         return simulador.estado
+    }
+
+    /// Espera a prévia.
+    func previa() async throws -> PreviaDoEnvio {
+        aceite.sozinho = false
+        guard case .previa(let vista) = try await parada() else { throw Inesperado(simulador.estado) }
+        return vista
+    }
+
+    /// Espera a prévia e diz que sim, sem esperar o que vem depois.
+    func aceitar() async throws {
+        _ = try await previa()
+        simulador.aceitarEnvio()
     }
 
     /// A pessoa faz o passo, a janela muda, e o simulador segue.
