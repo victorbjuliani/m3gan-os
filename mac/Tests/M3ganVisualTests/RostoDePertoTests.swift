@@ -22,7 +22,8 @@
         /// 3, 15, 38 e 50.
         static let dentes = Recorte(x: 356, y: 514, largura: 54, altura: 6)
         /// O pé da fresta que separa a peça do queixo da máscara, com o queixo caído, do lado
-        /// direito da tela. A fresta desce pela coluna 11 e acaba na borda da máscara.
+        /// direito da tela. A fresta escura desce pela coluna 10, com a parede clara dela na
+        /// coluna 11, e acaba na borda da máscara.
         static let frestaDoQueixo = Recorte(x: 430, y: 596, largura: 22, altura: 24)
         /// Um pedaço da quebra, num rosto com 1536 pixels de altura. O desenho tem só 448 de
         /// largura, a faixa do meio, para a placa trabalhar menos. Da esquerda para a direita: a
@@ -107,15 +108,15 @@
         /// O destaque do traço de cada friso. Medido: 57 e 63. Deslocado um quarto de pixel, o da
         /// esquerda cai a 17. Com o friso pela metade, o da esquerda dá 4.
         static let destaqueDoFriso = 10
-        /// O destaque do traço do anel. Medido: 96. Deslocado meio pixel: 70. Sem os anéis: 3.
+        /// O destaque do traço do anel. Medido: 95. Deslocado meio pixel: 70. Sem os anéis: 3.
         static let destaqueDoAnel = 36
         /// Quanto um friso ou um anel pode fugir da posição 8. Medido: nada. Deslocado meio
         /// pixel, foge 1. Com os anéis mais espaçados, o anel foge 3. Fora do lugar, o friso foge
-        /// 4 ou mais.
+        /// até 6.
         static let folgaDoLugar = 2
         /// Quanto a cor varia no pescoço. Medido: 33. Com contas diferentes: 32. Com a sanfona
-        /// pela metade: 9.
-        static let variacaoDaSanfona = 20
+        /// pela metade: 10.
+        static let variacaoDaSanfona = 21
         /// O degrau de cada divisão dos dentes. Medido: 122. Deslocado meio pixel: 67. Com a
         /// divisão pintada com o dobro da largura: 20.
         static let degrauDosDentes = 43
