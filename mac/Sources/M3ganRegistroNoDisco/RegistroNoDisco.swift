@@ -17,6 +17,9 @@ public final class RegistroNoDisco: GuardaDoRegistro {
     private var aberto: SoltaFora<Ponte.Registro>?
     private var abrindo: Task<SoltaFora<Ponte.Registro>, any Error>?
     private var saida: Task<Void, Never>?
+    /// Como a saída grava o que falta, e até quando espera. Só os testes mudam.
+    var grava: @Sendable (Ponte.Registro) async throws -> Void = { try await $0.esvaziar() }
+    var limite = Duration.seconds(5)
     /// Quando a leitura falha, a janela diz que nada é guardado até ela dar certo.
     private var ilegivel = false
 
@@ -39,25 +42,17 @@ public final class RegistroNoDisco: GuardaDoRegistro {
 
     /// Chame antes de o app sair, depois de cancelar as tarefas. O registro já fecha aqui, e a tarefa
     /// que volta acaba quando o que falta está gravado, ou depois de `limite`, para o app sempre
-    /// conseguir sair. Quem chamar de novo espera a mesma gravação.
-    public func fecha(limite: Duration = .seconds(5)) -> Task<Void, Never> {
+    /// conseguir sair. Quem chamar de novo espera a mesma gravação. Ela não passa pela thread da tela,
+    /// que pode estar esperando por ela.
+    public func fecha() -> Task<Void, Never> {
         if let saida { return saida }
         // Um arquivo que ainda abre não tem pedido nenhum para gravar.
-        let ultimo = aberto
+        let (ultimo, grava, limite) = (aberto, grava, limite)
         aberto = nil
-        let saida = Self.espera(limite) { _ = try? await ultimo?.faz { try await $0.esvaziar() } }
-        self.saida = saida
-        return saida
-    }
-
-    /// Acaba com o trabalho ou no limite. Não passa pela thread da tela, que pode esperar por ela.
-    nonisolated static func espera(
-        _ limite: Duration, _ trabalho: @escaping @Sendable () async -> Void
-    ) -> Task<Void, Never> {
-        Task.detached {
+        let saida = Task.detached {
             let (fins, fim) = AsyncStream.makeStream(of: Void.self)
             Task.detached {
-                await trabalho()
+                try? await ultimo?.faz(grava)
                 fim.yield()
             }
             let relogio = Task {
@@ -67,6 +62,8 @@ public final class RegistroNoDisco: GuardaDoRegistro {
             for await _ in fins { break }
             relogio.cancel()
         }
+        self.saida = saida
+        return saida
     }
 
     /// Só uma abertura por vez. A que falha é tentada de novo na próxima vez.
@@ -159,8 +156,8 @@ public final class RegistroNoDisco: GuardaDoRegistro {
     }
 }
 
-/// Guarda o registro e o solta fora da thread da tela, porque soltar o último espera o disco. Quem
-/// está na thread da tela só fica com isto, e nunca com o registro. O que se `faz` corre fora dela.
+/// Guarda o registro e o solta fora da thread da tela, porque soltar o último espera o disco. O que
+/// se `faz` corre fora dela. Uma `Anotacao` também segura o registro, por conta própria.
 final class SoltaFora<Coisa: AnyObject & Sendable>: Sendable {
     private let coisa: Unmanaged<Coisa>
 
