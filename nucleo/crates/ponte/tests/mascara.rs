@@ -1776,54 +1776,6 @@ async fn a_janela_que_falou_continua_escondida_com_outro_nome_do_app() {
     assert_eq!(ler(Some("com.outro.app"), FLOR).await, FLOR);
 }
 
-/// Só o começo do efeito vai à conferência, e só ele e o que pode fechar um segredo são examinados.
-#[tokio::test]
-async fn o_efeito_enorme_nao_e_examinado_inteiro() {
-    let telas = |letras: usize| {
-        let texto = "uma linha comum\n".repeat(letras / 16);
-        let abrir = [("botão", "", "Abrir")];
-        let campo: String = (0..400).map(|n| palavra(n) + " ").collect();
-        let campo = [("botão", "", "Sair"), ("campo", "Senha", campo.as_str())];
-        [
-            com("Conta", &abrir, ""),
-            com("Conta", &abrir, &texto),
-            com("Outra", &campo, ""),
-        ]
-    };
-    let medir = async |letras: usize| {
-        let telas = telas(letras);
-        let ver = r#"{"intencao": "ver", "acao": {"clicar": 1}}"#;
-        let decisoes = vec![diz(ver), diz(ver), diz(FIM)];
-        let (tarefa, _modelo) = tarefa_com("abre", decisoes, &[Resposta::Diz(2, 0.99)]);
-        for tela in &telas[..2] {
-            let andamento = seguir(&tarefa, tela, None).await;
-            let Agora::Agir { liberado, .. } = andamento.agora else {
-                panic!("veio {}", nome(&andamento.agora));
-            };
-            liberado.tirar_se(false).unwrap();
-        }
-        loop {
-            let inicio = Instant::now();
-            let lida = tarefa.clone().proximo_ate(telas[2].clone(), None).await;
-            if nome(&lida.unwrap().agora) == "sem confirmação" {
-                return inicio.elapsed();
-            }
-            sleep(Duration::from_millis(20)).await;
-        }
-    };
-    // Como em `custa_ate`: a máquina lenta não reprova.
-    let (mut menor, mut maior, inicio) = (Duration::MAX, Duration::MAX, Instant::now());
-    for rodada in 1.. {
-        menor = menor.min(medir(600).await);
-        maior = maior.min(medir(60_000).await);
-        println!("600 letras: {menor:?}, 60 mil: {maior:?}");
-        if rodada > 2 && maior < menor * 4 {
-            break;
-        }
-        assert!(inicio.elapsed() < PACIENCIA, "{menor:?} {maior:?}");
-    }
-}
-
 /// As marcas são iguais nas duas telas, e o item é outro. Sem a regra da senha já era assim.
 #[tokio::test]
 async fn o_sim_nao_passa_para_um_item_que_so_difere_na_hora() {

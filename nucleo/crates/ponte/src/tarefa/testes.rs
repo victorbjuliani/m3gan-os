@@ -540,3 +540,42 @@ fn o_corte_e_contado_no_texto_original() {
         }
     });
 }
+
+/// Só o começo do efeito vai à conferência, e só ele e o que pode fechar um segredo são examinados. Cem
+/// vezes mais texto custa quase o mesmo.
+#[test]
+fn o_efeito_enorme_nao_e_examinado_inteiro() {
+    na_ponte(|| {
+        let mut mascara = Mascara::default();
+        let origem = mascara.esta.clone();
+        let campo: String = (0..400).map(|numero| format!("palavra{numero} ")).collect();
+        let tela = Tela {
+            app: "Notas".into(),
+            identidade: None,
+            janela: "Outra".into(),
+            elementos: botao_e(&[("campo", "Senha", &campo)]),
+            texto: String::new(),
+            mensagens: vec![],
+            incompleta: false,
+        };
+        mascara.tela(tela).unwrap();
+        let textos = [600, 60_000].map(|letras| "uma linha comum\n".repeat(letras / 16));
+        let mut menores = [Duration::MAX; 2];
+        // Vale o menor tempo de cada um. A máquina lenta atrasa os dois e não muda a conta.
+        for _ in 0..200 {
+            for (texto, menor) in textos.iter().zip(&mut menores) {
+                let antigo = Antigo {
+                    texto,
+                    origem: &origem,
+                    corte: Some(300),
+                };
+                let inicio = Instant::now();
+                mascara.rever(antigo);
+                *menor = inicio.elapsed().min(*menor);
+            }
+        }
+        let [curto, enorme] = menores;
+        println!("600 letras: {curto:?}, 60 mil: {enorme:?}");
+        assert!(enorme < curto * 4, "{curto:?} {enorme:?}");
+    });
+}
