@@ -11,7 +11,7 @@ struct Janela: View {
         VStack(spacing: 0) {
             faixa
             ScrollViewReader { rolagem in
-                ScrollView { conteudo.padding(20).frame(maxWidth: .infinity, alignment: .leading).id("inicio") }
+                ScrollView { conteudo(rolagem).padding(20).frame(maxWidth: .infinity, alignment: .leading).id("inicio") }
                     .onChange(of: modelo.quadro, initial: true) {
                         // Com muitos passos feitos, o próximo fica abaixo da janela. O resto começa em cima.
                         let noProximo = modelo.quadro?.passo != nil && modelo.feitos.count > 2
@@ -19,7 +19,11 @@ struct Janela: View {
                     }
             }
             Divider()
-            HStack(spacing: 10) { rodape }.padding(.horizontal, 20).padding(.vertical, 12)
+            VStack(alignment: .leading, spacing: 10) {
+                if let previa = modelo.quadro?.previa { Text("\(Text(previa.cobertura).fontWeight(.semibold)) \(previa.semPausa)") }
+                HStack(spacing: 10) { rodape }
+            }
+            .padding(.horizontal, 20).padding(.vertical, 12)
         }
         .font(Visual.texto).background(Visual.fundo).frame(minWidth: 560, minHeight: 480)
         .disabled(modelo.abrindo)
@@ -36,15 +40,18 @@ struct Janela: View {
         return HStack {
             Text(status).font(Visual.voz(24, forte: true)).accessibilityAddTraits([.isHeader, .updatesFrequently])
             Spacer()
+            if let lado = modelo.quadro?.lado { Text(lado) }
             Text("Eu não clico em nada").font(Visual.ui(13, .semibold)).padding(.horizontal, 10)
                 .padding(.vertical, 4).background(Visual.preto).foregroundStyle(Visual.osso)
         }
         .padding(.horizontal, 20).padding(.vertical, 8).background(sinal.fundo).foregroundStyle(sinal.letra)
     }
 
-    @ViewBuilder private var conteudo: some View {
+    @ViewBuilder private func conteudo(_ rolagem: ScrollViewProxy) -> some View {
         if modelo.vendoRelatorio {
             VistaDoRelatorio(relatorio: modelo.relatorio, aviso: modelo.salvamento?.texto)
+        } else if let previa = modelo.quadro?.previa {
+            VistaDaPrevia(previa: previa) { rolagem.scrollTo($0, anchor: .top) }
         } else if let quadro = modelo.quadro {
             VistaDoQuadro(quadro: quadro, modelo: modelo)
         } else {
@@ -64,9 +71,11 @@ struct Janela: View {
             Spacer()
             ForEach(Array(quadro.botoes.enumerated().reversed()), id: \.element) { posicao, botao in
                 let principal = posicao == 0 && botao.acao != .parar
-                Botao(texto: botao.texto, principal: principal, comReturn: principal && quadro.aceitaReturn) {
-                    fazer(botao.acao)
-                }
+                Botao(
+                    texto: botao.texto, principal: principal, comReturn: principal && quadro.aceitaReturn,
+                    comEsc: quadro.previa != nil && botao.acao == .parar
+                ) { fazer(botao.acao) }
+                .disabled(modelo.segurandoOEnvio && botao.acao == .aceitarEnvio)
             }
         } else {
             Text(modelo.motivoParaEsperar ?? "").foregroundStyle(.secondary)

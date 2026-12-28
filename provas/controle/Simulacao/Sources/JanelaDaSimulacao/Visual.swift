@@ -8,8 +8,10 @@ enum Visual {
     static let fundo = cor(0xF4F3EA, noEscuro: 0x191D1B)
     static let campo = cor(0xFFFEF8, noEscuro: 0x0F1211)
     static let linha = cor(0xCFCFC0, noEscuro: 0x363D39)
+    static let borda = cor(0x74786B, noEscuro: 0x737B75)
     static let acao = cor(0x0D0F0D, noEscuro: 0xECE8D8)
     static let letraDaAcao = cor(0xF1EEDF, noEscuro: 0x0D0F0D)
+    static let linhaDoCartao = cor(0xC9C5B2), letraFracaDoCartao = cor(0x55584B)
     static let texto = ui(15)
 
     /// O resto dos textos, com a fonte do sistema.
@@ -60,6 +62,7 @@ struct Botao: View {
     let texto: String
     var principal = false
     var comReturn = false
+    var comEsc = false
     let acao: () -> Void
 
     var body: some View {
@@ -68,7 +71,7 @@ struct Botao: View {
                 acao()
                 return .handled
             }
-            .keyboardShortcut(comReturn ? .defaultAction : nil)
+            .keyboardShortcut(comReturn ? .defaultAction : comEsc ? .cancelAction : nil)
     }
 
     /// Return segurado se repete, e cada repetição faria mais um passo.

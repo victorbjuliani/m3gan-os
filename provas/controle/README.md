@@ -8,7 +8,7 @@ App de medição da [issue 24](https://github.com/victorbjuliani/m3gan-os/issues
 - `Sources/ContarJanela`: o programa que lê uma janela e grava só números.
 - `Simulacao/`: um pacote à parte, com a simulação do plano. Ela mostra o que seria feito, e quem faz os passos é a pessoa.
 
-Em `Simulacao/`, `SimulacaoNoMac` liga a leitura ao simulador: escuta o Esc, lê o teclado em uso e diz que app o macOS abriria. `JanelaDaSimulacao` é o app: mostra os passos já feitos, o próximo e o que ela perguntaria. **Ela ainda não lê nem envia janela nenhuma.** O envio fica travado no código até a pessoa poder ver, antes do primeiro, o que sai do Mac ([issue 126](https://github.com/victorbjuliani/m3gan-os/issues/126)). Até lá, só os comandos simples funcionam.
+Em `Simulacao/`, `SimulacaoNoMac` liga a leitura ao simulador: escuta o Esc, lê o teclado em uso e diz que app o macOS abriria. `JanelaDaSimulacao` é o app: mostra os passos já feitos, o próximo e o que ela perguntaria. Antes do primeiro envio de cada app, ela para e mostra o que sai do Mac: o pedido, o app, a janela, os textos e os itens, com a marca "oculto" no lugar do que a máscara escondeu. Nada vai ao modelo sem o sim. O sim vale para as janelas daquele app até fechar a simulação, e a leitura que vai é conferida com a que a pessoa viu.
 
 O conteúdo de um campo de senha não tem lugar nesses tipos: o item diz só que o campo existe e onde está.
 

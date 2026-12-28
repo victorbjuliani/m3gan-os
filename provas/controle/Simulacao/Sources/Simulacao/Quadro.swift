@@ -30,6 +30,8 @@ public struct Quadro: Equatable, Sendable {
     public var textos: [String] = []
     /// O que vai em lista, com uma linha entre um e outro.
     public var pontos: [String] = []
+    /// O ponto em que ela está agora. Os de antes já foram.
+    public var pontoAtual = 0
     /// Se o pedido e os passos já feitos aparecem.
     public var comPassos = false
     /// O que sairia do Mac, para a pessoa aceitar.
@@ -49,7 +51,8 @@ public struct Quadro: Equatable, Sendable {
     }
     /// Aparece onde há o que parar.
     public var dicaDoEsc: String? {
-        botoes.contains { $0.acao == .parar || $0.acao == .dizerNao } ? "Esc duas vezes também para." : nil
+        if previa != nil { return QuadroDaPrevia.teclas }
+        return botoes.contains { $0.acao == .parar || $0.acao == .dizerNao } ? "Esc duas vezes também para." : nil
     }
 }
 
@@ -78,13 +81,14 @@ extension Quadro {
             (self.previa, lado) = (dela, previa.jaFoi ? nil : "Ainda não enviei")
             botoes = [Botao(texto: "Enviar ao Claude", acao: .aceitarEnvio), Botao(texto: "Não enviar", acao: .parar)]
         case .enviou(let outro):
-            self.init(sinal: .amarelo, status: "Pensando", titulo: "Enviei a janela ao Claude", comPassos: true, botoes: [Self.parar])
+            self.init(sinal: .amarelo, status: "Pensando", titulo: "Enviando a janela ao Claude", comPassos: true, botoes: [Self.parar])
             textos = [
                 "As próximas janelas do \(outro.nome) vão sem prévia. Para voltar a ver antes, feche a simulação e abra de novo."
             ]
             pontos = [
                 "Ler a janela", "Mostrar a prévia e receber o seu sim", "Decidir o próximo passo com o Claude", "Checar o risco",
             ]
+            pontoAtual = 2
         case .naoEnviou(let outro, let jaFoi):
             self.init(status: "Cancelado", lado: jaFoi ? nil : Self.nadaFoi, titulo: jaFoi ? "Fechei a prévia sem enviar" : "Não enviei nada", comPassos: true)
             textos = [
@@ -94,13 +98,6 @@ extension Quadro {
         case .nadaVai(let motivo, let jaFoi):
             self.init(
                 status: "Parou", lado: jaFoi ? nil : Self.nadaFoi, titulo: jaFoi ? "Não posso enviar esta janela" : "Não enviei nada desta janela", textos: [motivo], comPassos: true, botoes: [Self.novo])
-        case .envioTravado:
-            self.init(sinal: .vermelho, status: "Falta uma coisa", titulo: "Ainda não envio janelas ao Claude")
-            textos = [
-                "Antes do primeiro envio, preciso mostrar a você o que sai do Mac, e essa parte não está pronta. Até lá, nenhuma janela é lida nem enviada.",
-                "Comandos simples, como voltar uma página, já funcionam.",
-            ]
-            botoes = [Self.voltar]
         case .pensando:
             self.init(sinal: .amarelo, status: "Pensando", comPassos: true, botoes: [Self.parar])
             textos = ["Estou lendo a janela do \(nome) e escolhendo o próximo passo com o Claude."]

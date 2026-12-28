@@ -15,7 +15,7 @@ public struct QuadroDaPrevia: Equatable, Sendable {
         public let papel, conteudo: [Trecho]
         /// Num campo ou lista, o rótulo. Nos outros, a linha em que o item está.
         public let detalhe: [Trecho]?
-        public let temRotulo, novo, oculto: Bool
+        public let temRotulo, novo, oculto, papelOculto: Bool
         let tipo, busca: String
     }
 
@@ -29,7 +29,9 @@ public struct QuadroDaPrevia: Equatable, Sendable {
         public let texto: String
     }
 
-    public let titulo, explicacao, cobertura: String
+    public let titulo, explicacao: String
+    /// O que o sim vale, e o que acontece por isso.
+    public let cobertura, semPausa: String
     public let app, identidade: String
     public let pedido, janela, texto: [Trecho]
     /// Por que o texto da janela não vai.
@@ -46,6 +48,9 @@ public struct QuadroDaPrevia: Equatable, Sendable {
     /// O que mudou desde a prévia que a pessoa aceitou.
     public private(set) var mudancas: [Quadro.Dado]
     public let filtros: [Opcao]
+    /// O comprimento de cada linha do texto, em letras, para desenhar o tamanho dele. As compridas se
+    /// partem em 80, e as curtas ainda aparecem.
+    public let linhasDoTexto: [Int]
     /// Falso se todo o texto ficou escondido, ou se não havia nenhum.
     public let temTexto: Bool
 
@@ -63,8 +68,8 @@ extension QuadroDaPrevia {
         (app, identidade) = (previa.app.nome, previa.app.identidade ?? "")
         (pedido, janela, texto) = (Self.trechos(dela.pedido), Self.trechos(dela.janela), Self.trechos(dela.texto))
         aviso = dela.aviso?.replacingOccurrences(of: "então não li o texto dela", with: "então o texto dela não vai")
-        cobertura =
-            "O sim vale para todas as janelas do \(app), até você fechar a simulação. As próximas vão ao Claude sem esta pausa."
+        cobertura = "O sim vale para todas as janelas do \(app), até você fechar a simulação."
+        semPausa = "As próximas vão ao Claude sem esta pausa."
 
         var sobram = Dictionary(grouping: antes?.elementos ?? [], by: Self.chave)
         itens = dela.elementos.map { um in
@@ -95,6 +100,9 @@ extension QuadroDaPrevia {
             }.count
         }
         temTexto = palavras > 0
+        linhasDoTexto = dela.texto.split(separator: "\n", omittingEmptySubsequences: false).flatMap { linha in
+            stride(from: 0, to: max(linha.count, 1), by: 80).map { min(80, max(8, linha.count - $0)) }
+        }
         quantasPalavras =
             palavras == 1 ? "1 palavra de texto" : "\(comMilhar(palavras)) palavras \(temTexto ? "de" : "do") texto"
 
@@ -215,7 +223,8 @@ extension QuadroDaPrevia.Item {
         let todos = [um.papel, um.nome, detalhe].map(QuadroDaPrevia.trechos)
         let temOculto = { (trechos: [QuadroDaPrevia.Trecho]) in trechos.contains { if case .oculto = $0 { true } else { false } } }
         oculto = todos.contains(where: temOculto)
-        tipo = temOculto(papel) ? QuadroDaPrevia.semTipo : um.papel
+        papelOculto = temOculto(papel)
+        tipo = papelOculto ? QuadroDaPrevia.semTipo : um.papel
         busca = [um.papel, um.nome, detalhe].map(QuadroDaPrevia.legivel).joined(separator: " ").lowercased()
     }
 }

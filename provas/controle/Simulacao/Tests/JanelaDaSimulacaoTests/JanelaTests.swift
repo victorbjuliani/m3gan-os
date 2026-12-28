@@ -8,25 +8,18 @@ import Testing
 
 @testable import JanelaDaSimulacao
 
-private let outlook = AppDoMac(nome: "Outlook", identidade: "com.microsoft.Outlook")
-private let agenda = AppDoMac(nome: "Agenda", identidade: "com.exemplo.agenda")
-private func passo(_ motivos: [String] = []) -> ProximoPasso {
+let outlook = AppDoMac(nome: "Outlook", identidade: "com.microsoft.Outlook")
+let agenda = AppDoMac(nome: "Agenda", identidade: "com.exemplo.agenda")
+func passo(_ motivos: [String] = []) -> ProximoPasso {
     let lugar = Posicao(de: Retangulo(x: 2400, y: 300, largura: 80, altura: 24), em: telas)
     return ProximoPasso(
         intencao: "Enviar a resposta", acao: .clicar("Enviar"),
         alvo: ElementoMostrado(papel: "botão", nome: "Enviar", detalhe: "Barra da mensagem", posicao: lugar), motivos: motivos)
 }
 
-private let previa = Momento.previa(
-    PreviaDoEnvio(
-        app: outlook,
-        conteudo: Previa(
-            pedido: "responder o e-mail da Marina e enviar", app: "Outlook", janela: "Entrada", elementos: [], texto: "Oi", aviso: nil),
-        anterior: nil))
-
 /// Os estados do protótipo, com dados inventados.
 private let estados: [(String, Momento)] = [
-    ("aviso", previa), ("pensando", .pensando), ("passo", .passo(passo())), ("esperando", .esperandoOApp),
+    ("pensando", .pensando), ("passo", .passo(passo())), ("esperando", .esperandoOApp),
     ("confirmar", .confirmar(passo(["Clicar em “Enviar” manda a mensagem para a Marina."]))),
     ("comando-simples", .comandoSimples(.rolarPaginas(paginas: 1))),
     ("teclas", .atalho(TeclasMostradas(["cmd", "["], em: TecladoInventado()))), ("limite", .limite),
@@ -35,7 +28,7 @@ private let estados: [(String, Momento)] = [
 ]
 
 @MainActor
-private func novoModelo(abrir: @escaping Modelo.Abrir = { _ in throw FaltaParaSimular.permissao }) -> Modelo {
+func novoModelo(abrir: @escaping Modelo.Abrir = { _ in throw FaltaParaSimular.permissao }) -> Modelo {
     let modelo = Modelo(abertos: { [outlook, AppDoMac(nome: "Agenda", identidade: nil)] }, abrir: abrir)
     (modelo.app, modelo.chave) = (outlook, "chave-inventada")
     modelo.escrito = "responder o e-mail da Marina e enviar"
@@ -76,7 +69,7 @@ private func aberta(_ decisoes: String..., leitor: LeitorInventado = LeitorInven
     let cerebro = try ProvedorDeProva(preparo: .responder, decisoes: decisoes).cerebro(configuracao: configuracao)
     return MainActor.assumeIsolated {
         let simulador = Simulador(
-            cerebro: cerebro, leitor: leitor, teclado: TecladoInventado(), envioLiberado: true, intervalo: .milliseconds(5),
+            cerebro: cerebro, leitor: leitor, teclado: TecladoInventado(), intervalo: .milliseconds(5),
             memoriaMB: { 1 })
         return (simulador, { simulador.parar() })
     }
@@ -86,7 +79,8 @@ private let abrirAgenda = #"{"intencao": "ver os compromissos", "acao": {"abrir"
 private let enviar = #"{"intencao": "enviar a resposta", "acao": {"clicar": 1}}"#
 
 @MainActor
-private final class Contas {
+final class Contas {
+    private(set) weak var simulador: Simulador?
     var chaves: [String] = []
     var encerradas = 0
     var aoFechar: Int?
@@ -99,7 +93,9 @@ private final class Contas {
             throw CocoaError(.fileWriteOutOfSpace)
         }
         chaves.append(chave)
-        return (try aberta(rolar).simulador, { await self.encerrar() })
+        let nova = try aberta(rolar).simulador
+        simulador = nova
+        return (nova, { await self.encerrar() })
     }
     private func encerrar() async { encerradas += 1 }
 }
@@ -194,16 +190,18 @@ struct JanelaTests {
         #expect(try await parada(modelo).botoes.first?.acao == .aceitarEnvio)
     }
 
-    @Test("A janela de verdade abre com o envio travado, e nenhuma ação a destrava")
+    @Test("A janela de verdade abre, e sem uma janela lida não há o que enviar")
     func deVerdade() async throws {
-        let modelo = Modelo(abertos: { [outlook] })
-        (modelo.app, modelo.chave, modelo.escrito) = (outlook, "chave-inventada", "cuida da mensagem")
+        let ausente = AppDoMac(nome: "Ausente", identidade: "com.exemplo.ausente")
+        let modelo = Modelo(abertos: { [ausente] })
+        (modelo.app, modelo.chave, modelo.escrito) = (ausente, "chave-inventada", "cuida da mensagem")
         await modelo.fazer(.comecar)
-        for acao in [Quadro.Acao.aceitarEnvio, .tentarDeNovo, .continuar, .dizerSim, .fizOPasso] {
-            #expect(modelo.quadro?.titulo == "Ainda não envio janelas ao Claude")
+        #expect(try await parada(modelo).botoes.first?.acao == .tentarDeNovo)
+        for acao in [Quadro.Acao.aceitarEnvio, .continuar, .dizerSim, .fizOPasso] {
             await modelo.fazer(acao)
+            #expect(modelo.quadro?.titulo == "Não consegui seguir")
         }
-        #expect(modelo.quadro?.titulo == "Ainda não envio janelas ao Claude" && modelo.relatorio.chamadas.isEmpty)
+        #expect(modelo.relatorio.chamadas.isEmpty)
         await modelo.encerrar()
     }
 
@@ -218,7 +216,7 @@ struct JanelaTests {
     }
 
     /// Espera a vez da pessoa ou o fim, por até 10 segundos.
-    private func parada(_ modelo: Modelo) async throws -> Quadro {
+    func parada(_ modelo: Modelo) async throws -> Quadro {
         for _ in 0..<2000 where modelo.quadro?.sinal == .amarelo { try await Task.sleep(for: .milliseconds(5)) }
         return try #require(modelo.quadro)
     }
@@ -226,6 +224,7 @@ struct JanelaTests {
     /// Espera a prévia e diz que sim.
     private func aceitar(_ modelo: Modelo) async throws {
         #expect(try await parada(modelo).botoes.first?.acao == .aceitarEnvio)
+        while modelo.segurandoOEnvio { try await Task.sleep(for: .milliseconds(10)) }
         await modelo.fazer(.aceitarEnvio)
     }
 
@@ -303,6 +302,9 @@ struct JanelaTests {
         #expect(try await parada(modelo).textos[0].contains("no Outlook") && modelo.appEmUso == outlook)
         await modelo.fazer(.fizOPasso)
         #expect(try await parada(modelo).botoes.first?.acao == .aceitarEnvio && modelo.appEmUso == agenda)
+        // O segundo clique em "Fiz o passo" não envia a janela do outro app.
+        await modelo.fazer(.aceitarEnvio)
+        #expect(modelo.segurandoOEnvio && modelo.quadro?.previa != nil && modelo.relatorio.chamadas.count == 1)
         try await aceitar(modelo)
         #expect(modelo.quadro?.textos[0].contains("janela do Agenda") == true)
         #expect(try await parada(modelo).textos[0].contains("no Agenda") && modelo.app == outlook)
@@ -336,20 +338,6 @@ struct JanelaTests {
         #expect(depois.suffix(2) == ["Salvar outra cópia…", "Novo comando"] && depois.contains { $0.hasPrefix("Relatório salvo como a.json") })
         await modelo.fazer(.novoComando)
         #expect(modelo.salvamento == nil)
-    }
-
-    @Test("Com o envio travado, a janela não oferece enviar")
-    func travado() async throws {
-        let simulador = try aberta(rolar).simulador
-        let travado = Simulador(
-            cerebro: try ProvedorDeProva(preparo: .responder, decisoes: []).cerebro(
-                configuracao: ConfiguracaoDoCerebro(modeloDaDecisao: "claude-haiku-5-5", modeloDaConferencia: "claude-haiku-5-5", limiteDaConferencia: nil)),
-            leitor: LeitorInventado(), teclado: TecladoInventado(), memoriaMB: { 1 })
-        for (um, primeira) in [(simulador, Quadro.Acao.aceitarEnvio), (travado, .novoComando)] {
-            let modelo = novoModelo { _ in (um, {}) }
-            await modelo.fazer(.comecar)
-            #expect(try await parada(modelo).botoes.first?.acao == primeira)
-        }
     }
 
     @Test("O sim vale só para o passo em que foi dado, e o não diz qual ficou sem fazer")
@@ -394,14 +382,20 @@ struct JanelaTests {
 
     /// O AppKit às vezes para o laço em que está. Se for o principal, que o Swift Testing usa, o processo sai
     /// no meio da suíte, com sucesso. Por isso, o que abre janela ou manda tecla roda num laço de dentro.
-    private func noLaco<Valor>(_ fazer: @escaping () throws -> Valor) throws -> Valor {
+    func noLaco<Valor>(_ fazer: @escaping () throws -> Valor) throws -> Valor {
         var feito: Result<Valor, any Error>?
-        CFRunLoopPerformBlock(CFRunLoopGetMain(), CFRunLoopMode.defaultMode.rawValue) { feito = Result(catching: fazer) }
+        CFRunLoopPerformBlock(CFRunLoopGetMain(), CFRunLoopMode.defaultMode.rawValue) {
+            feito = Result(catching: fazer)
+            // Um laço de dentro pode ter gasto o aviso de que o tempo deste acabou, e ele dormiria para sempre.
+            CFRunLoopWakeUp(CFRunLoopGetMain())
+        }
         while feito == nil { RunLoop.main.run(until: .now + 0.01) }
+        // O pedido de parada pode vir depois do fim. Que ache este laço, e não o principal.
+        RunLoop.main.run(until: .now + 0.1)
         return try feito!.get()
     }
 
-    private func abrir(_ conteudo: Janela, _ aparencia: NSAppearance.Name = .aqua) -> (NSWindow, NSHostingView<Janela>) {
+    func abrir(_ conteudo: Janela, _ aparencia: NSAppearance.Name = .aqua) -> (NSWindow, NSHostingView<Janela>) {
         let janela = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 860, height: 640), styleMask: [.titled], backing: .buffered, defer: false)
         janela.isReleasedWhenClosed = false
@@ -416,7 +410,7 @@ struct JanelaTests {
     @Test("O Return começa e continua, e não envia nem diz sim")
     func teclaReturn() throws { try noLaco(aProvaDoReturn) }
     private func aProvaDoReturn() throws {
-        for (nome, momento) in [("comeco", nil), ("sem-chave", nil)] + estados.map({ ($0.0, Optional($0.1)) }) {
+        for (nome, momento) in [("comeco", nil), ("sem-chave", nil)] + (previas + estados).map({ ($0.0, Optional($0.1)) }) {
             let modelo = novoModelo()
             if nome == "sem-chave" { modelo.chave = "" }
             if let momento { modelo.mostrar(momento, em: telas) }
@@ -557,9 +551,20 @@ struct JanelaTests {
         let semMomento: [(String, Momento?)] = [
             ("comeco", nil), ("sem-chave", nil), ("sem-permissao", nil), ("relatorio", nil), ("relatorio-salvo", nil), ("abrindo", nil), ("muitos-passos", .passo(passo())),
         ]
-        for (nome, momento) in semMomento + [("envio-travado", .envioTravado(outlook))] + estados.map({ ($0.0, Optional($0.1)) }) {
+        // Cada prévia segura o botão de enviar por um instante, e a captura mostra o botão pronto. Todas
+        // esperam juntas, antes de abrir janela: uma espera com janela aberta pode acabar com o processo.
+        var prontas: [String: Modelo] = [:]
+        for (nome, momento) in previas {
+            for tema in ["claro", "escuro"] {
+                let modelo = novoModelo()
+                modelo.mostrar(momento, em: telas)
+                prontas[nome + tema] = modelo
+            }
+        }
+        for modelo in prontas.values { while modelo.segurandoOEnvio { try await Task.sleep(for: .milliseconds(10)) } }
+        for (nome, momento) in semMomento + previas.map({ ($0.0, nil) }) + estados.map({ ($0.0, Optional($0.1)) }) {
             for (tema, aparencia) in [("claro", NSAppearance.Name.aqua), ("escuro", .darkAqua)] {
-                var modelo = novoModelo()
+                var modelo = prontas[nome + tema] ?? novoModelo()
                 modelo.feitos = ["Abrir o e-mail da Marina", "Escrever a confirmação"]
                 if nome == "sem-chave" { modelo.chave = "" }
                 if nome == "muitos-passos" { modelo.feitos = (1...12).map { "Passo inventado \($0)" } }
@@ -605,6 +610,7 @@ struct JanelaTests {
         let moldura = 60..<560
         #expect(moldura.contains { pixels.amarelo(21, $0) } == ["passo", "muitos-passos", "teclas"].contains(nome), "\(nome)")
         #expect(moldura.contains { pixels.vermelho(21, $0) } == (nome == "confirmar"), "\(nome)")
+        if noClaro { conferirDesenho(pixels, nome) } else { conferirNoEscuro(pixels, nome) }
         // O mapa marca o item só no monitor dele.
         if nome == "passo" { #expect(pixels.marca(655..<805) && !pixels.marca(540..<650)) }
         // Option é a tecla que o teclado acrescenta. Command vem depois.
@@ -618,23 +624,79 @@ struct JanelaTests {
         if noClaro { #expect(((pixels.cor(832, 607)?.redComponent ?? 1) < 0.3) == cheio, "\(nome)") }
     }
 
-    private func achar<Vista: NSView>(_ tipo: Vista.Type, em vista: NSView) -> [Vista] {
+    /// O desenho da prévia, procurado de cima a baixo na parte que rola, no tema claro.
+    private func conferirDesenho(_ pixels: Pixels, _ nome: String) {
+        func ha(_ linha: (Int) -> Bool) -> Bool { (50..<540).contains(where: linha) }
+        func fundo(_ x: Int, _ y: Int) -> Bool { pixels.cor(x, y) == pixels.cor(8, y) }
+        func cheio(_ colunas: Range<Int>, _ y: Int) -> Bool { colunas.allSatisfy { !fundo($0, y) } }
+        func vazio(_ colunas: Range<Int>, _ y: Int) -> Bool { colunas.allSatisfy { fundo($0, y) } }
+        func escuro(_ colunas: Range<Int>, _ y: Int) -> Bool { colunas.allSatisfy { (pixels.cor($0, y)?.redComponent ?? 1) < 0.2 } }
+        /// Onde começa a primeira seção, com a linha grossa de ponta a ponta.
+        let secao = (50..<540).first { y in escuro(24..<820, y) } ?? 640
+        switch nome {
+        case "previa-comum":
+            // Sete itens, com o último escondido. O comum é só contorno, e o escondido, cheio.
+            #expect(ha { y in (0..<6).allSatisfy { !fundo(20 + 13 * $0, y) && vazio((22 + 13 * $0)..<(28 + 13 * $0), y) } && escuro(98..<108, y) && fundo(110, y) })
+            // A linha de 17 letras em cima da de 75, cada uma com o seu comprimento, até a sexta.
+            #expect(
+                ha {
+                    cheio(393..<401, $0 - 6) && fundo(404, $0 - 6) && fundo(430, $0 - 6) && cheio(393..<436, $0) && fundo(439, $0)
+                        && cheio(393..<400, $0 + 24) && fundo(403, $0 + 24)
+                })
+            #expect(ha { pixels.temMarca($0, escura: true) }, "A marca oculto some no claro")
+            // Com pouco texto, a seção dele vem logo abaixo.
+            #expect(secao < 480, "\(secao)")
+        case "previa-senha":
+            // Texto todo escondido: uma barra escura. O aviso tem moldura, em cima do cartão.
+            #expect(ha { escuro(394..<454, $0) && fundo(460, $0) } && secao < 200, "\(secao)")
+        case "previa-mudou": #expect(ha { escuro(24..<820, $0) })
+        // Com muitos itens e muito texto, as marcas e as barras ficam menores, em colunas.
+        case "previa-longa":
+            #expect(ha { y in (0..<37).allSatisfy { !fundo(20 + 9 * $0, y) && vazio((22 + 9 * $0)..<(25 + 9 * $0), y) && fundo(28 + 9 * $0, y) } })
+            #expect(ha { cheio(393..<415, $0) && fundo(418, $0) && fundo(420, $0) && cheio(423..<445, $0) && fundo(448, $0) })
+            #expect(secao < 530, "\(secao)")
+        case "previa-enviada":
+            // A fase de agora tem a marca amarela, a letra escura e o negrito, e só ela.
+            let marcas = (50..<540).filter { pixels.amarelo(26, $0) }
+            #expect(marcas.count == 8)
+            let agora = marcas[4]
+            func letra(_ y: Int) -> (tinta: CGFloat, fim: Int) {
+                let area = (44..<700).flatMap { x in ((y - 6)...(y + 6)).map { (x, $0) } }.map { (pixels.cor($0.0, $0.1)?.redComponent ?? 1, $0.0) }
+                return (area.map(\.0).min() ?? 1, area.filter { $0.0 < 0.6 }.map(\.1).max() ?? 0)
+            }
+            #expect(letra(agora).tinta < 0.2 && letra(agora).fim > 312 && letra(agora + 38).tinta > 0.25 && letra(agora + 38).fim < 145, "\(letra(agora)) \(letra(agora + 38))")
+            // O contorno: preto na de agora, cinza na que falta.
+            #expect(escuro(20..<22, agora) && !fundo(20, agora + 38) && !escuro(20..<21, agora + 38) && vazio(23..<29, agora + 38))
+        default: break
+        }
+    }
+
+    /// A marca "oculto" é clara no escuro, e escura no cartão, que é claro nos dois temas.
+    private func conferirNoEscuro(_ pixels: Pixels, _ nome: String) {
+        func vermelho(_ x: Int, _ y: Int) -> CGFloat { pixels.cor(x, y)?.redComponent ?? 0.5 }
+        switch nome {
+        case "previa-comum":
+            // Fora do cartão, que é claro e cortado pelas letras.
+            #expect((50..<540).contains { vermelho(24, $0) < 0.5 && pixels.temMarca($0, escura: false) }, "A marca oculto some no escuro")
+        case "previa-senha":
+            #expect((200..<340).contains { y in (101..<150).allSatisfy { vermelho($0, y) < 0.2 } && vermelho(175, y) > 0.8 })
+        default: break
+        }
+    }
+
+    func achar<Vista: NSView>(_ tipo: Vista.Type, em vista: NSView) -> [Vista] {
         [vista as? Vista].compactMap { $0 } + vista.subviews.flatMap { achar(tipo, em: $0) }
     }
 
     /// Os textos da janela, como um leitor de tela os recebe.
-    private func textos(_ modelo: Modelo) throws -> [String] {
+    func textos(_ modelo: Modelo) throws -> [String] {
         NSApplication.shared.setActivationPolicy(.regular)
         // Sem isto, o macOS não entrega as janelas dos testes a quem lê.
         NSApplication.shared.finishLaunching()
         let (janela, _) = abrir(Janela(modelo: modelo))
         janela.makeKeyAndOrderFront(nil)
         defer { janela.close() }
-        let leitura = LeituraDeTela()
-        leitura.ler(getpid())
-        let limite = Date.now + 20
-        while leitura.textos == nil, .now < limite { RunLoop.main.run(until: .now + 0.05) }
-        return try #require(leitura.textos)
+        return LeituraDeTela.textos()
     }
 
     @Test("Cada parte aparece no seu momento, uma vez só")
@@ -663,9 +725,6 @@ struct JanelaTests {
         }
         let teclas = try depois(de: .atalho(TeclasMostradas(["cmd", "["], em: TecladoInventado())))
         for parte in ["resolvido no Mac", "Pedido", "Command + ["] { #expect(quantas(parte, em: teclas) == 1, "\(parte)") }
-        let envio = try depois(de: previa)
-        #expect(quantas("Tudo o que vai desta janela", em: envio) == 1)
-        for parte in ["Pedido", "Abrir o e-mail da Marina", "Aviso inventado."] { #expect(quantas(parte, em: envio) == 0, "\(parte)") }
         // Quem decide se continua vê o que a tarefa já gastou.
         let teto = try depois(de: .limite)
         for parte in ["Pedido", "Tempo", "Custo"] { #expect(teto.filter { $0 == parte }.count == 1, "\(parte)") }
@@ -731,11 +790,18 @@ struct JanelaTests {
     }
 }
 
-private struct Pixels {
+struct Pixels {
     let imagem: NSBitmapImageRep
     let escala: Int
 
     func cor(_ x: Int, _ y: Int) -> NSColor? { imagem.colorAt(x: x * escala, y: y * escala)?.usingColorSpace(.sRGB) }
+    /// Quantos pontos seguidos cada área escura, ou clara, tem nesta linha.
+    func areas(_ y: Int, escura: Bool) -> [Int] {
+        (20..<840).map { x in cor(x, y).map { escura ? $0.redComponent < 0.2 : $0.redComponent > 0.8 } ?? false }
+            .split(separator: false).map(\.count)
+    }
+    /// A marca "oculto" é maior que qualquer traço de letra e menor que um botão ou um cartão.
+    func temMarca(_ y: Int, escura: Bool) -> Bool { areas(y, escura: escura).contains { (40..<80).contains($0) } }
     func amarelo(_ x: Int, _ y: Int) -> Bool {
         cor(x, y).map { $0.redComponent > 0.9 && $0.greenComponent > 0.7 && $0.blueComponent < 0.4 } ?? false
     }
@@ -746,23 +812,26 @@ private struct Pixels {
     }
 }
 
-/// Lê fora da linha principal, que precisa ficar livre para responder.
-private final class LeituraDeTela: @unchecked Sendable {
-    private let trava = NSLock()
-    private var lidos: [String]?
-    var textos: [String]? { trava.withLock { lidos } }
+/// Lê e aperta como um leitor de tela. Dentro do próprio app, a resposta roda na linha de quem pede, e
+/// a da tela é a principal: noutra, a leitura corre junto com o desenho e pode derrubar o app.
+@MainActor
+enum LeituraDeTela {
+    static func textos() -> [String] { janelas.flatMap(textos) }
+    static func achar(_ nome: String) -> AXUIElement? { janelas.lazy.compactMap { botao(nome, em: $0) }.first }
 
-    func ler(_ processo: pid_t) {
-        Thread.detachNewThread { [self] in
-            let janelas = Self.valor("AXWindows", de: AXUIElementCreateApplication(processo)) as? [AXUIElement] ?? []
-            let achados = janelas.flatMap(Self.textos)
-            trava.withLock { lidos = achados }
-        }
+    private static var janelas: [AXUIElement] {
+        valor("AXWindows", de: AXUIElementCreateApplication(getpid())) as? [AXUIElement] ?? []
     }
 
-    private static func valor(_ nome: String, de um: AXUIElement) -> CFTypeRef? {
+    static func valor(_ nome: String, de um: AXUIElement) -> CFTypeRef? {
         var valor: CFTypeRef?
         return AXUIElementCopyAttributeValue(um, nome as CFString, &valor) == .success ? valor : nil
+    }
+
+    private static func botao(_ nome: String, em um: AXUIElement) -> AXUIElement? {
+        let nomes = ["AXTitle", "AXDescription"].compactMap { valor($0, de: um) as? String }
+        if valor("AXRole", de: um) as? String == "AXButton", nomes.contains(nome) { return um }
+        return (valor("AXChildren", de: um) as? [AXUIElement] ?? []).lazy.compactMap { botao(nome, em: $0) }.first
     }
 
     private static func textos(_ um: AXUIElement) -> [String] {

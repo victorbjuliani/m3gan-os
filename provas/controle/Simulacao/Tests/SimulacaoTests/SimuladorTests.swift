@@ -132,32 +132,26 @@ struct SimuladorTests {
         #expect(quadro?.titulo == "Não vi o resultado do passo", "\(cena.simulador.estado)")
     }
 
-    @Test("Com o envio travado, nada é lido nem enviado, seja qual for o caminho")
-    func travado() async throws {
-        let cena = try Cena([abrirMensagem, abrirAgenda, fim], [botao("Mensagem")], envioLiberado: false, apps: ["Agenda": agenda])
+    @Test("Sem o sim à prévia, nada é enviado, seja qual for o caminho")
+    func semSim() async throws {
+        let cena = try Cena([abrirMensagem, abrirAgenda, fim], [botao("Mensagem")], apps: ["Agenda": agenda])
         for app in [correio, AppDoMac(nome: "Correio", identidade: nil), correio] {
             cena.simulador.comecar("cuida da mensagem", em: app)
+            // Enquanto a prévia não aparece, o sim não tem a que responder.
+            cena.simulador.aceitarEnvio()
+            let vista = try await cena.previa()
             for _ in 0..<2 {
-                cena.simulador.aceitarEnvio()
                 cena.simulador.fiz()
                 cena.simulador.dizerSim()
                 cena.simulador.tentarDeNovo()
             }
-            #expect(cena.simulador.estado == .envioTravado(app))
             try await Task.sleep(for: .milliseconds(60))
+            #expect(cena.simulador.estado == .previa(vista) && vista.app == app)
         }
-        #expect(await cena.mac.lidos.isEmpty)
         #expect(cena.simulador.relatorio.chamadas.isEmpty)
-        // Um comando simples não envia nada, e continua valendo.
+        // Um comando simples não envia nada, e não precisa de prévia.
         cena.simulador.comecar("volta", em: AppDoMac(nome: "Safari", identidade: "com.apple.Safari"))
         guard case .atalho = cena.simulador.estado else { throw Inesperado(cena.simulador.estado) }
-    }
-
-    @Test("Quem cria o simulador sem dizer nada o recebe travado")
-    func travadoPorPadrao() throws {
-        let cerebro = try ProvedorDeProva(preparo: .responder, decisoes: []).cerebro(configuracao: .deTeste())
-        let simulador = Simulador(cerebro: cerebro, leitor: MacDeMentira([]), teclado: TecladoDeMentira(), memoriaMB: { 1 })
-        #expect(!simulador.envioLiberado)
     }
 
     @Test("Nada é enviado antes do sim à prévia, que vale por app")
@@ -404,7 +398,7 @@ struct SimuladorTests {
     func decisaoTomada(comandoNovo: Bool) async throws {
         let cerebro = try ProvedorDeProva(preparo: .responder, decisoes: [abrirMensagem, abrirMensagem]).cerebro(configuracao: .deTeste())
         let simulador = Simulador(
-            cerebro: cerebro, leitor: IdentidadeTardia(), teclado: TecladoDeMentira(), envioLiberado: true,
+            cerebro: cerebro, leitor: IdentidadeTardia(), teclado: TecladoDeMentira(),
             intervalo: .milliseconds(20), memoriaMB: { 1 })
         func parada() async throws -> Momento {
             while [.lendo, .pensando, .enviou(correio), .enviou(AppDoMac(nome: correio.nome, identidade: nil))].contains(simulador.estado) {
