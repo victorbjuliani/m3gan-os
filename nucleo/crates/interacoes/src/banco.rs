@@ -310,6 +310,14 @@ impl Banco {
             return Err(Erro::Mudou);
         }
         trocar_por_totais(&transacao, agora)?;
+        // Num arquivo danificado, o `DELETE` pode levar um pedido que não venceu, e aí sobra um que venceu.
+        // Não é `Mudou`: perguntar de novo daria no mesmo.
+        let sobrou = format!("SELECT count(*) FROM interacoes WHERE {VENCIDAS}");
+        let sobrou: u32 =
+            transacao.query_row(&sobrou, [desde_1970(agora)], |linha| linha.get(0))?;
+        if sobrou > 0 {
+            return Err(rusqlite::Error::StatementChangedRows(sobrou as usize).into());
+        }
         Ok(transacao.commit()?)
     }
 

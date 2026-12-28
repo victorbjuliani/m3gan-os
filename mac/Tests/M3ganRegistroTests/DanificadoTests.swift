@@ -116,6 +116,24 @@ struct DanificadoTests {
         )
     }
 
+    @Test("Com dois números iguais no que se sabe, a pergunta conta os dois, e o primeiro sim apaga")
+    func numeroRepetido() async {
+        let um = Exemplo.pedido(3, Exemplo.agora, "um")
+        let guarda = GuardaDeMentira(Exemplo.registro([um, um], totais: []), agora: Exemplo.agora)
+        await guarda.quebra(
+            aoLer: Danificado(
+                pedidos: [3, 3], temTotais: false, pausado: false, respondeu: true,
+                prazo: 90))
+        let janela = JanelaDoRegistro(
+            guarda: guarda, calendario: Exemplo.calendario, agora: { Exemplo.agora })
+        await janela.atualiza()
+        await janela.pede(.apagarTudo)
+        #expect(
+            janela.quadro?.paragrafos == ["Saem do arquivo 2 pedidos. Não dá para desfazer."])
+        await janela.confirma()
+        #expect(await guarda.feitos == ["apagar tudo"] && janela.pergunta == nil)
+    }
+
     @Test("Nenhuma outra pergunta abre com o arquivo danificado")
     func outras() async {
         let (janela, guarda) = await janela()
