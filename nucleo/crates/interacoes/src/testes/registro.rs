@@ -1360,34 +1360,48 @@ fn estrago_nas_outras_tabelas_nao_esconde_a_lista() {
     }
 }
 
-/// O registro começa de novo com as tabelas todas.
+/// Num arquivo bom, sem uma tabela ou sem um índice, apagar tudo funciona e não responde pela pessoa.
 #[test]
-fn com_uma_tabela_a_menos_apagar_tudo_funciona() {
-    for tabela in ["totais", "estranhas", "ajustes"] {
-        let pasta = Pasta::nova();
-        let canal = pasta.abrir();
-        canal.definir_prazo(30, vec![]).unwrap();
-        let id = canal.registrar(canal.marcar(), Meio::Voz, "girassol".into(), dados());
-        canal.ler().unwrap();
-        let largar = move |banco: &mut Banco| {
-            let sql = format!("DROP TABLE {tabela}");
-            Ok(banco.conexao.execute_batch(&sql)?)
-        };
-        canal.porta.pedir(largar).unwrap();
-        assert!(matches!(canal.apagar_tudo(vec![]), Err(Erro::Mudou)));
-        canal.apagar_tudo(vec![id]).unwrap();
-        assert_eq!(canal.estrago().unwrap(), None, "{tabela}");
-        assert!(!pasta.contem("girassol") && canal.ler().unwrap().ajustes.respondeu);
+fn apagar_tudo_nao_muda_a_resposta() {
+    for respondeu in [true, false] {
+        for sql in [
+            "",
+            "DROP TABLE totais",
+            "DROP TABLE estranhas",
+            "DROP TABLE ajustes",
+            "DROP INDEX totais_chave",
+        ] {
+            let pasta = Pasta::nova();
+            let canal = pasta.abrir();
+            let id = canal.registrar(canal.marcar(), Meio::Voz, "girassol".into(), dados());
+            canal.ler().unwrap();
+            let estragar = move |banco: &mut Banco| {
+                let sql = format!("UPDATE ajustes SET respondeu = {respondeu}; {sql}");
+                banco.respondeu = respondeu;
+                Ok(banco.conexao.execute_batch(&sql)?)
+            };
+            canal.porta.pedir(estragar).unwrap();
+            assert!(matches!(canal.apagar_tudo(vec![]), Err(Erro::Mudou)));
+            canal.apagar_tudo(vec![id]).unwrap();
+            assert!(!pasta.contem("girassol"), "{sql}");
+            let conferir = |canal: &CanalDaPessoa| {
+                assert_eq!(canal.estrago().unwrap(), None, "{sql}");
+                assert_eq!(canal.ler().unwrap().ajustes.respondeu, respondeu, "{sql}");
+            };
+            conferir(&canal);
+            drop(canal);
+            conferir(&CanalDaPessoa::abrir(&pasta.0).unwrap());
+        }
     }
 }
 
-/// Faz falhar, como um disco que falha, toda leitura que comece por `sql`. Vazio desliga.
-fn parar_na_leitura(canal: &CanalDaPessoa, sql: &'static str) {
+/// Faz falhar, como um disco que falha, todo comando que comece por `sql`. Vazio desliga.
+fn parar_no_comando(canal: &CanalDaPessoa, sql: &'static str) {
     use rusqlite::ffi;
     use std::cell::Cell;
-    thread_local!(static LEITURA: Cell<&'static str> = const { Cell::new("") });
+    thread_local!(static COMANDO: Cell<&'static str> = const { Cell::new("") });
     unsafe extern "C" fn parar(banco: *mut std::ffi::c_void) -> std::ffi::c_int {
-        let sql = LEITURA.get();
+        let sql = COMANDO.get();
         // SAFETY: é a conexão em que este aviso foi ligado, e os comandos da lista estão abertos.
         unsafe {
             let mut um = ffi::sqlite3_next_stmt(banco.cast(), std::ptr::null_mut());
@@ -1408,7 +1422,7 @@ fn parar_na_leitura(canal: &CanalDaPessoa, sql: &'static str) {
         0
     }
     let ligar = move |banco: &mut Banco| {
-        LEITURA.set(sql);
+        COMANDO.set(sql);
         // SAFETY: a conexão está aberta e fica nesta thread até o fim do registro.
         unsafe {
             let conexao = banco.conexao.handle();
@@ -1433,14 +1447,16 @@ fn falha_do_disco_na_leitura_nao_apaga_nem_vira_estrago() {
         "SELECT prazo_em_dias",
         "SELECT count(*) FROM estranhas",
     ] {
-        parar_na_leitura(&canal, sql);
+        parar_no_comando(&canal, sql);
         assert!(canal.estrago().is_err(), "{sql}");
     }
-    parar_na_leitura(&canal, "SELECT * FROM interacoes");
+    parar_no_comando(&canal, "SELECT * FROM interacoes");
     assert!(canal.apagar_sem_ver().is_err());
-    parar_na_leitura(&canal, "SELECT prazo_em_dias");
+    parar_no_comando(&canal, "SELECT prazo_em_dias");
     assert!(canal.apagar_tudo(vec![id]).is_err());
-    parar_na_leitura(&canal, "");
+    parar_no_comando(&canal, "DELETE FROM interacoes");
+    assert!(canal.apagar_tudo(vec![id]).is_err());
+    parar_no_comando(&canal, "");
     let lido = canal.ler().unwrap();
     assert_eq!((lido.interacoes.len(), lido.ajustes.prazo_em_dias), (1, 30));
 }

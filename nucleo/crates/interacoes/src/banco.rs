@@ -178,7 +178,7 @@ impl Banco {
             .and_then(|()| transacao.commit());
         use ErrorCode::{DatabaseCorrupt, Unknown};
         match apagou.as_ref().map_err(rusqlite::Error::sqlite_error_code) {
-            // `Unknown` é a falta de uma tabela.
+            // `Unknown` é um erro de SQL, como o da tabela que falta.
             Err(Some(DatabaseCorrupt | Unknown)) => return self.recomecar(PASSOS, fica),
             _ => apagou?,
         }
