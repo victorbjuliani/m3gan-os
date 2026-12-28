@@ -148,10 +148,26 @@ impl Banco {
         consulta.query_and_then([], ler)?.collect()
     }
 
-    pub(crate) fn ilegiveis(&self) -> Result<u64, Erro> {
-        let sql = "SELECT count(*) FROM estranhas";
-        let quantas: u32 = self.conexao.query_row(sql, [], |linha| linha.get(0))?;
-        Ok(quantas.into())
+    /// Quando cada linha que não se lê foi achada. Se nem as datas se leem, vale quantas são.
+    pub(crate) fn ilegiveis(&self) -> Result<Vec<SystemTime>, Erro> {
+        let agora = SystemTime::now();
+        let datas = || -> rusqlite::Result<Vec<SystemTime>> {
+            let sql = format!("SELECT {ACHADA} FROM estranhas");
+            let ler = |linha: &Row<'_>| {
+                let achada: i64 = linha.get(0)?;
+                Ok(SystemTime::UNIX_EPOCH + Duration::from_millis(achada.unsigned_abs()))
+            };
+            let mut consulta = self.conexao.prepare(&sql)?;
+            consulta.query_map([desde_1970(agora)], ler)?.collect()
+        };
+        match datas() {
+            Err(erro) if do_arquivo(&erro) => {
+                let sql = "SELECT count(*) FROM estranhas";
+                let quantas: u32 = self.conexao.query_row(sql, [], |linha| linha.get(0))?;
+                Ok(vec![agora; quantas as usize])
+            }
+            datas => Ok(datas?),
+        }
     }
 
     pub(crate) fn apagar(&self, id: Id) -> Result<bool, Erro> {
@@ -216,7 +232,7 @@ impl Banco {
             tem_totais: totais.is_none_or(|totais| !totais.is_empty()),
             pausado: self.pausado,
             respondeu: self.respondeu,
-            perdeu_o_prazo: ajustes.is_none(),
+            prazo_em_dias: ajustes.map(|ajustes| ajustes.prazo_em_dias),
         }))
     }
 
@@ -286,27 +302,43 @@ impl Banco {
     }
 
     /// Grava o prazo e já o aplica. Se um dos dois falhar, nada muda.
-    pub(crate) fn definir_prazo(&mut self, dias: u16, vistas: Vec<Id>) -> Result<(), Erro> {
+    pub(crate) fn definir_prazo(
+        &mut self,
+        dias: u16,
+        vistas: Vec<Id>,
+        ilegiveis: u32,
+    ) -> Result<(), Erro> {
         let transacao = self.conexao.transaction()?;
         transacao.execute("UPDATE ajustes SET prazo_em_dias = ?1", [dias])?;
         let agora = SystemTime::now();
         // Como em `apagar_tudo`, o `+` ordena de fato.
         let vencidas = format!("SELECT id FROM interacoes WHERE {VENCIDAS} ORDER BY +id");
         conferir(&transacao, &vencidas, [desde_1970(agora)], vistas)?;
-        // Num arquivo danificado, o `DELETE` pode levar outro pedido junto, ou no lugar do que venceu. Só
-        // vale se ficou exatamente o que não venceu, e a hora distingue os dois mesmo com número e texto
+        let ilegiveis_vencidas = VENCIDAS.replace("quando", ACHADA);
+        let contar = format!("SELECT count(*) = ?2 FROM estranhas WHERE {ilegiveis_vencidas}");
+        let valores = params![desde_1970(agora), ilegiveis];
+        if !transacao.query_row(&contar, valores, |linha| linha.get(0))? {
+            return Err(Erro::Mudou);
+        }
+        // Num arquivo danificado, o `DELETE` pode levar outra linha junto, ou no lugar da que venceu. Só
+        // vale se ficou exatamente o que não venceu, e a hora distingue as duas mesmo com número e texto
         // iguais. Não é `Mudou`: perguntar de novo daria no mesmo.
-        let horas = |onde: &str, valores: &[i64]| -> rusqlite::Result<Vec<i64>> {
-            let sql = format!("SELECT quando FROM interacoes {onde}");
-            let mut consulta = transacao.prepare(&sql)?;
+        let horas = |de: &str, valores: &[i64]| -> rusqlite::Result<Vec<i64>> {
+            let mut consulta = transacao.prepare(&format!("SELECT {de}"))?;
             consulta
                 .query_map(params_from_iter(valores), |linha| linha.get(0))?
                 .collect()
         };
-        let ficam = horas(&format!("WHERE NOT ({VENCIDAS})"), &[desde_1970(agora)])?;
+        let quando = "quando FROM interacoes";
+        let achada = format!("{ACHADA} FROM estranhas");
+        let hora = [desde_1970(agora)];
+        let ficam = (
+            horas(&format!("{quando} WHERE NOT ({VENCIDAS})"), &hora)?,
+            horas(&format!("{achada} WHERE NOT ({ilegiveis_vencidas})"), &hora)?,
+        );
         trocar_por_totais(&transacao, agora)?;
-        if horas("", &[])? != ficam {
-            return Err(rusqlite::Error::StatementChangedRows(ficam.len()).into());
+        if (horas(quando, &[])?, horas(&achada, &hora)?) != ficam {
+            return Err(rusqlite::Error::StatementChangedRows(ficam.0.len()).into());
         }
         Ok(transacao.commit()?)
     }
@@ -384,6 +416,10 @@ pub(crate) fn do_arquivo(erro: &rusqlite::Error) -> bool {
 /// As que já passaram do prazo na hora dada.
 const VENCIDAS: &str = "quando <= ?1 - 86400000 * (SELECT prazo_em_dias FROM ajustes)";
 
+/// Quando a linha que não se lê foi achada, dada a hora em `?1`. Sem uma data que se leia, vale agora:
+/// ela não sai antes do prazo nem esconde os pedidos.
+const ACHADA: &str = "iif(typeof(achada_em) = 'integer', max(achada_em, 0), ?1)";
+
 /// Falha se o que vai sumir, na ordem dos números, não é o que a pessoa viu.
 fn conferir(
     transacao: &Transaction<'_>,
@@ -420,7 +456,7 @@ fn trocar_por_totais(transacao: &Transaction<'_>, agora: SystemTime) -> Result<(
     );
     transacao.execute(&somar, agora)?;
     transacao.execute(&format!("DELETE FROM interacoes WHERE {VENCIDAS}"), agora)?;
-    let estranhas = VENCIDAS.replace("quando", "achada_em");
+    let estranhas = VENCIDAS.replace("quando", ACHADA);
     transacao.execute(&format!("DELETE FROM estranhas WHERE {estranhas}"), agora)?;
     Ok(())
 }

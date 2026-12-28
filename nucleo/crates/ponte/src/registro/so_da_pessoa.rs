@@ -23,5 +23,5 @@ so_da_pessoa! {
     Exportar: "exportar()",
     Pausar: "pausar()",
     VoltarAGuardar: "voltar_a_guardar()",
-    MudarPrazo: "mudar_prazo(30, vec![])",
+    MudarPrazo: "mudar_prazo(30, vec![], 0)",
 }

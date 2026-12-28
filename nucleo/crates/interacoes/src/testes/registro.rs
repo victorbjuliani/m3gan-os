@@ -562,7 +562,11 @@ fn linha_estragada_nao_esconde_as_outras_e_some_ao_apagar_tudo() {
     ] {
         let (pasta, canal) = com_uma_estragada(troca);
         let lido = canal.ler().unwrap();
-        assert_eq!((lido.interacoes.len(), lido.ilegiveis), (2, 1), "{troca}");
+        assert_eq!(
+            (lido.interacoes.len(), lido.ilegiveis.len()),
+            (2, 1),
+            "{troca}"
+        );
         assert_eq!(pedidos(&canal), ["depois", "antes"], "{troca}");
         assert!(lido.interacoes[0].corrige.is_none(), "{troca}");
         let copia: serde_json::Value = serde_json::from_str(&canal.exportar().unwrap()).unwrap();
@@ -573,17 +577,21 @@ fn linha_estragada_nao_esconde_as_outras_e_some_ao_apagar_tudo() {
         drop(canal);
 
         let canal = CanalDaPessoa::abrir(&pasta.0).unwrap();
-        assert_eq!(canal.ler().unwrap().ilegiveis, 1, "{troca}");
+        assert_eq!(canal.ler().unwrap().ilegiveis.len(), 1, "{troca}");
         canal.registrar(canal.marcar(), Meio::Voz, "nova".into(), dados());
         assert_eq!((pedidos(&canal).len(), canal.falhas()), (3, 0), "{troca}");
         assert!(canal.apagar(Id(1)).unwrap(), "{troca}");
 
         // A pessoa só viu as outras duas. Se elas mudaram, nada some.
         assert!(matches!(canal.apagar_tudo(vec![Id(3)]), Err(Erro::Mudou)));
-        assert_eq!(canal.ler().unwrap().ilegiveis, 1);
+        assert_eq!(canal.ler().unwrap().ilegiveis.len(), 1);
         apagar_tudo(&canal).unwrap();
         let lido = canal.ler().unwrap();
-        assert_eq!((lido.interacoes.len(), lido.ilegiveis), (0, 0), "{troca}");
+        assert_eq!(
+            (lido.interacoes.len(), lido.ilegiveis.len()),
+            (0, 0),
+            "{troca}"
+        );
         assert!(!pasta.contem("girassol"), "{troca}");
     }
 }
@@ -595,7 +603,7 @@ fn correcao_estragada_nao_trava_nenhuma_ordem() {
     canal.pausar().unwrap();
     canal.retomar().unwrap();
     canal.responder(true).unwrap();
-    canal.definir_prazo(30, vec![]).unwrap();
+    canal.definir_prazo(30, vec![], 0).unwrap();
     assert!(canal.apagar(Id(1)).unwrap());
     canal.apagar_tudo(vec![Id(3)]).unwrap();
     assert_eq!(canal.falhas(), 0);
@@ -618,7 +626,7 @@ fn corrigida_e_correcao_estragadas_saem_juntas() {
     drop(canal);
     mexer(&pasta, "UPDATE interacoes SET passos = 'x'");
     let canal = CanalDaPessoa::abrir(&pasta.0).unwrap();
-    assert_eq!(canal.ler().unwrap().ilegiveis, 2);
+    assert_eq!(canal.ler().unwrap().ilegiveis.len(), 2);
     assert!(pedidos(&canal).is_empty());
 }
 
@@ -644,7 +652,7 @@ fn ajustes_estragados_nao_valem_como_resposta() {
     ] {
         let pasta = Pasta::nova();
         let canal = pasta.abrir();
-        canal.definir_prazo(365, vec![]).unwrap();
+        canal.definir_prazo(365, vec![], 0).unwrap();
         let velha = Dados {
             quando: SystemTime::now() - Duration::from_secs(200 * 24 * 60 * 60),
             ..dados()
@@ -659,7 +667,11 @@ fn ajustes_estragados_nao_valem_como_resposta() {
         let lido = canal.ler().unwrap();
         let (ajustes, pedidos) = (lido.ajustes, pedidos(&canal));
         assert!(!ajustes.respondeu && !ajustes.pausado, "{troca}");
-        assert_eq!((ajustes.prazo_em_dias, lido.ilegiveis), (90, 0), "{troca}");
+        assert_eq!(
+            (ajustes.prazo_em_dias, lido.ilegiveis.len()),
+            (90, 0),
+            "{troca}"
+        );
         assert_eq!(pedidos, ["antes"], "{troca}");
         assert!(canal.exportar().is_ok(), "{troca}");
         canal.responder(false).unwrap();
@@ -692,7 +704,7 @@ fn numero_no_teto_nao_trava_os_seguintes() {
         drop(canal);
         canal = CanalDaPessoa::abrir(&pasta.0).unwrap();
     }
-    assert_eq!(canal.ler().unwrap().ilegiveis, 0);
+    assert_eq!(canal.ler().unwrap().ilegiveis.len(), 0);
     let esperados = ["girassol", "dois", "um", "depois", "antes"];
     assert_eq!(pedidos(&canal), esperados);
 }
@@ -703,7 +715,7 @@ fn correcao_de_um_pedido_que_nao_existe_perde_a_ligacao() {
     for troca in ["corrige = -1", "corrige = 777"] {
         let (_pasta, canal) = com_uma_estragada(troca);
         let lido = canal.ler().unwrap();
-        assert_eq!((lido.interacoes.len(), lido.ilegiveis), (3, 0));
+        assert_eq!((lido.interacoes.len(), lido.ilegiveis.len()), (3, 0));
         assert!(lido.interacoes[1].corrige.is_none(), "{troca}");
         assert_eq!(lido.interacoes[0].corrige, Some(Id(2)));
     }
@@ -756,7 +768,11 @@ fn indice_que_nem_se_confere_nao_impede_abrir() {
 
             let canal = CanalDaPessoa::abrir(&pasta.0).unwrap();
             let lido = canal.ler().unwrap();
-            assert_eq!((lido.totais.len(), lido.ilegiveis), (1, 0), "{byte} {bit}");
+            assert_eq!(
+                (lido.totais.len(), lido.ilegiveis.len()),
+                (1, 0),
+                "{byte} {bit}"
+            );
             apagar_tudo(&canal).unwrap();
         }
     }
@@ -815,18 +831,18 @@ fn uma_letra_trocada_nos_bytes_nao_trava_nenhuma_ordem() {
             let canal = CanalDaPessoa::abrir(&pasta.0).unwrap();
             let lido = canal.ler().unwrap();
             assert_eq!(pedidos(&canal), ["nova"], "{por} {vez}");
-            sumiu[vez] = lido.ilegiveis;
-            assert_eq!(lido.totais.len() as u64 + sumiu[vez], 4, "{por} {vez}");
+            sumiu[vez] = lido.ilegiveis.len();
+            assert_eq!(lido.totais.len() + sumiu[vez], 4, "{por} {vez}");
             // De dois com a mesma chave, fica o primeiro.
             if sumiu[vez] == 1 && por.ends_with("vozparado") && !por.contains('/') {
                 assert!(lido.totais.iter().any(|total| total.quantidade == 5));
             }
             assert!(canal.exportar().is_ok());
-            canal.definir_prazo(30, vec![]).unwrap();
+            canal.definir_prazo(30, vec![], 0).unwrap();
             apagar_tudo(&canal).unwrap();
             let lido = canal.ler().unwrap();
             assert_eq!(
-                (lido.totais.len(), lido.ilegiveis, canal.falhas()),
+                (lido.totais.len(), lido.ilegiveis.len(), canal.falhas()),
                 (0, 0, 0)
             );
         }
@@ -990,7 +1006,7 @@ fn apagar_tudo_num_arquivo_danificado_nao_deixa_texto() {
         for (pausado, prazo) in [(false, 90), (true, 365)] {
             let pasta = Pasta::nova();
             let canal = pasta.abrir();
-            canal.definir_prazo(prazo, vec![]).unwrap();
+            canal.definir_prazo(prazo, vec![], 0).unwrap();
             // A do meio corrige a primeira, e o índice das correções as põe em outra ordem.
             let marca = canal.marcar();
             let primeira = canal.registrar(marca, Meio::Voz, "girassol".into(), dados());
@@ -1261,7 +1277,7 @@ fn prazo_menor_nunca_leva_pedido_novo_nem_deixa_o_que_venceu() {
             let lista = canal.listar().unwrap();
             let (venceram, novos): (Vec<_>, Vec<_>) =
                 lista.into_iter().partition(|um| um.dados.quando <= limite);
-            match canal.definir_prazo(30, venceram.iter().map(|um| um.id).collect()) {
+            match canal.definir_prazo(30, venceram.iter().map(|um| um.id).collect(), 0) {
                 Ok(()) => {
                     deram_certo += 1;
                     let lido = canal.ler().unwrap();
@@ -1280,6 +1296,141 @@ fn prazo_menor_nunca_leva_pedido_novo_nem_deixa_o_que_venceu() {
         }
     }
     assert!(deram_certo > 0 && falharam > 0, "{deram_certo}, {falharam}");
+}
+
+/// O mesmo com os itens que não se leem: ou saem exatamente os que venceram, ou nada muda.
+#[test]
+fn prazo_menor_nunca_leva_item_ilegivel_a_mais() {
+    let (mut deram_certo, mut falharam) = (0, 0);
+    for velhos in 1..16u32 {
+        for (de, para) in (1..=4).flat_map(|de| (1..=6).map(move |para| (de, para))) {
+            let pasta = Pasta::nova();
+            let canal = pasta.abrir();
+            for _ in 0..4 {
+                canal.registrar(canal.marcar(), Meio::Voz, "girassol".into(), dados());
+            }
+            canal.ler().unwrap();
+            drop(canal);
+            mexer(&pasta, "UPDATE interacoes SET quando = -1");
+            let canal = CanalDaPessoa::abrir(&pasta.0).unwrap();
+            let datar = move |banco: &mut Banco| {
+                let sql = "UPDATE estranhas SET achada_em = achada_em - rowid
+                    - 3456000000 * (?1 >> (rowid - 1) & 1)";
+                Ok(banco.conexao.execute(sql, [velhos])?)
+            };
+            assert_eq!(canal.porta.pedir(datar).unwrap(), 4);
+            drop(canal);
+            let mut bytes = fs::read(pasta.arquivo()).unwrap();
+            trocar_o_numero(&mut bytes, pagina(&pasta, "estranhas"), de, para);
+            fs::write(pasta.arquivo(), bytes).unwrap();
+            let canal = CanalDaPessoa::abrir(&pasta.0).unwrap();
+            let horas = || {
+                let mut horas = canal.ler().unwrap().ilegiveis;
+                horas.sort_unstable();
+                horas
+            };
+            let antes = horas();
+            let limite = SystemTime::now() - Duration::from_secs(30 * 86_400);
+            let (venceram, novos): (Vec<_>, Vec<_>) =
+                antes.iter().partition(|achada| **achada <= limite);
+            let caso = format!("{velhos:b}, {de}, {para}");
+            match canal.definir_prazo(30, vec![], venceram.len() as u32) {
+                Ok(()) => {
+                    deram_certo += 1;
+                    assert_eq!(horas(), novos, "{caso}");
+                }
+                Err(Erro::Banco(_)) => {
+                    falharam += 1;
+                    assert_eq!(horas(), antes, "{caso}");
+                }
+                Err(erro) => panic!("{caso}: {erro}"),
+            }
+        }
+    }
+    assert!(deram_certo > 0 && falharam > 0, "{deram_certo}, {falharam}");
+}
+
+/// Um item ilegível sem data que se leia não esconde os pedidos, e conta como achado agora.
+#[test]
+fn item_ilegivel_sem_data_nao_esconde_os_pedidos() {
+    for data in ["NULL", "'ontem'", "x'00'", "1.5"] {
+        let pasta = Pasta::nova();
+        let canal = pasta.abrir();
+        let id = canal.registrar(canal.marcar(), Meio::Voz, "girassol".into(), dados());
+        let estragar = move |banco: &mut Banco| {
+            // A tabela de verdade não aceita uma data assim.
+            Ok(banco.conexao.execute_batch(&format!(
+                "DROP TABLE estranhas;
+                 CREATE TABLE estranhas (achada_em, linha);
+                 INSERT INTO estranhas VALUES ({data}, 'uma linha');"
+            ))?)
+        };
+        canal.porta.pedir(estragar).unwrap();
+        let antes = SystemTime::now() - Duration::from_secs(1);
+        let lido = canal.ler().unwrap();
+        assert_eq!((lido.interacoes.len(), lido.ilegiveis.len()), (1, 1));
+        assert!(lido.ilegiveis[0] >= antes, "{data}");
+        assert_eq!(canal.estrago().unwrap(), None, "{data}");
+        assert!(canal.exportar().is_ok(), "{data}");
+
+        assert!(matches!(
+            canal.definir_prazo(30, vec![], 1),
+            Err(Erro::Mudou)
+        ));
+        canal.definir_prazo(30, vec![], 0).unwrap();
+        assert_eq!(canal.ler().unwrap().ilegiveis.len(), 1, "{data}");
+        canal.definir_prazo(0, vec![id], 1).unwrap();
+        let lido = canal.ler().unwrap();
+        assert!(lido.interacoes.is_empty() && lido.ilegiveis.is_empty());
+    }
+}
+
+/// Se a página dos itens ilegíveis se estraga e ainda dá para contá-los, os pedidos continuam à vista.
+#[test]
+fn itens_ilegiveis_que_so_se_contam_nao_escondem_os_pedidos() {
+    let pasta = Pasta::nova();
+    let canal = pasta.abrir();
+    for pedido in ["girassol", "tulipa", "hortelã", "cravo", "lírio"] {
+        canal.registrar(canal.marcar(), Meio::Voz, pedido.into(), dados());
+    }
+    canal.ler().unwrap();
+    drop(canal);
+    mexer(&pasta, "UPDATE interacoes SET quando = -1 WHERE id > 2");
+    let canal = CanalDaPessoa::abrir(&pasta.0).unwrap();
+    // Sem a primeira resposta, o registro abre mesmo com a página estragada.
+    estragar_aberto(&canal, "UPDATE ajustes SET respondeu = 0");
+    drop(canal);
+    let (bom, pagina) = (
+        fs::read(pasta.arquivo()).unwrap(),
+        pagina(&pasta, "estranhas"),
+    );
+    let mut so_contam = 0;
+    for bit in 0..112 {
+        let mut bytes = bom.clone();
+        bytes[pagina + bit / 8] ^= 1 << (bit % 8);
+        fs::write(pasta.arquivo(), bytes).unwrap();
+        let canal = CanalDaPessoa::abrir(&pasta.0).unwrap();
+        let coluna = |sql: &'static str| {
+            let ler = move |banco: &mut Banco| {
+                let mut consulta = banco.conexao.prepare(sql)?;
+                let linhas = consulta.query_map([], |linha| linha.get::<_, i64>(0))?;
+                Ok(linhas.collect::<Result<Vec<_>, _>>().ok())
+            };
+            canal.porta.pedir(ler).unwrap()
+        };
+        let Some(quantas) = coluna("SELECT count(*) FROM estranhas") else {
+            continue;
+        };
+        let antes = SystemTime::now() - Duration::from_secs(1);
+        let lido = canal.ler().unwrap();
+        assert_eq!(lido.interacoes.len(), 2, "{bit}");
+        if coluna("SELECT typeof(achada_em) = 'integer' FROM estranhas").is_none() {
+            so_contam += 1;
+            assert_eq!(lido.ilegiveis.len() as i64, quantas[0], "{bit}");
+            assert!(quantas[0] > 0 && lido.ilegiveis.iter().all(|achada| *achada >= antes));
+        }
+    }
+    assert!(so_contam > 0);
 }
 
 /// Sem a hora de um pedido, não dá para saber se ficou o que não venceu. Na dúvida, nada muda. Ao abrir,
@@ -1308,7 +1459,7 @@ fn hora_estragada_ou_ausente_nao_deixa_o_prazo_mudar() {
             };
             canal.porta.pedir(estragar).unwrap();
             let vistas = [1, 3].into_iter().filter(|id| !vence || *id != qual);
-            let feito = canal.definir_prazo(30, vistas.map(Id).collect());
+            let feito = canal.definir_prazo(30, vistas.map(Id).collect(), 0);
             assert!(matches!(feito, Err(Erro::Banco(_))), "{hora}, {qual}");
             let contar = |banco: &mut Banco| {
                 let sql = "SELECT (SELECT count(*) FROM interacoes), (SELECT count(*) FROM totais),
@@ -1403,9 +1554,9 @@ fn recomeco_nao_tira_a_pausa_que_nao_foi_gravada() {
 fn ajustes_na_pagina_das_estranhas_voltam_para_a_deles() {
     let (_pasta, canal) =
         com_o_esquema_estragado(|bytes| dividir_a_pagina(bytes, "ajustes", "estranhas"));
-    assert_eq!(canal.ler().unwrap().ilegiveis, 1);
+    assert_eq!(canal.ler().unwrap().ilegiveis.len(), 1);
     canal.apagar_tudo(vec![]).unwrap();
-    assert_eq!(canal.ler().unwrap().ilegiveis, 0);
+    assert_eq!(canal.ler().unwrap().ilegiveis.len(), 0);
 }
 
 /// Quatro pedidos numa lista que não se lê, porque a página conta uma linha a mais.
@@ -1420,7 +1571,7 @@ fn com_a_lista_ilegivel(pausado: bool) -> (Pasta, CanalDaPessoa) {
 fn com_a_lista_ilegivel_depois_de(ultima: impl Fn(&CanalDaPessoa)) -> (Pasta, CanalDaPessoa) {
     let pasta = Pasta::nova();
     let canal = pasta.abrir();
-    canal.definir_prazo(30, vec![]).unwrap();
+    canal.definir_prazo(30, vec![], 0).unwrap();
     for pedido in ["girassol", "tulipa", "hortelã", "cravo"] {
         canal.registrar(canal.marcar(), Meio::Voz, pedido.into(), dados());
     }
@@ -1444,7 +1595,7 @@ fn da_para_apagar_a_lista_que_nao_se_le() {
             tem_totais: false,
             pausado,
             respondeu: true,
-            perdeu_o_prazo: false,
+            prazo_em_dias: Some(30),
         };
         assert_eq!(canal.estrago().unwrap(), Some(estrago));
         let vistas = (1..=4).map(Id).collect();
@@ -1506,7 +1657,7 @@ fn sem_a_linha_dos_ajustes_da_para_apagar_tudo_e_o_prazo_volta_ao_do_comeco() {
     for pausado in [false, true] {
         let pasta = Pasta::nova();
         let canal = pasta.abrir();
-        canal.definir_prazo(30, vec![]).unwrap();
+        canal.definir_prazo(30, vec![], 0).unwrap();
         let id = canal.registrar(canal.marcar(), Meio::Voz, "girassol".into(), dados());
         canal.ler().unwrap();
         if pausado {
@@ -1514,7 +1665,7 @@ fn sem_a_linha_dos_ajustes_da_para_apagar_tudo_e_o_prazo_volta_ao_do_comeco() {
         }
         estragar_aberto(&canal, "DELETE FROM ajustes");
         let estrago = canal.estrago().unwrap().unwrap();
-        assert!(estrago.perdeu_o_prazo && !estrago.tem_totais);
+        assert!(estrago.prazo_em_dias.is_none() && !estrago.tem_totais);
         assert_eq!((estrago.ids, estrago.pausado), (Some(vec![id]), pausado));
         assert!(matches!(canal.apagar_tudo(vec![]), Err(Erro::Mudou)));
         canal.apagar_tudo(vec![id]).unwrap();
@@ -1534,7 +1685,7 @@ fn estrago_nas_outras_tabelas_nao_esconde_a_lista() {
         estragar_aberto(&canal, sql);
         let estrago = canal.estrago().unwrap().unwrap();
         assert_eq!(estrago.ids, Some(vec![]), "{sql}");
-        assert!(!estrago.perdeu_o_prazo && estrago.tem_totais == tem_totais);
+        assert!(estrago.prazo_em_dias.is_some() && estrago.tem_totais == tem_totais);
     }
 }
 
@@ -1616,14 +1767,14 @@ fn parar_no_comando(canal: &CanalDaPessoa, sql: &'static str) {
 fn falha_do_disco_na_leitura_nao_apaga_nem_vira_estrago() {
     let pasta = Pasta::nova();
     let canal = pasta.abrir();
-    canal.definir_prazo(30, vec![]).unwrap();
+    canal.definir_prazo(30, vec![], 0).unwrap();
     let id = canal.registrar(canal.marcar(), Meio::Voz, "girassol".into(), dados());
     canal.ler().unwrap();
     for sql in [
         "SELECT * FROM interacoes",
         "SELECT * FROM totais",
         "SELECT prazo_em_dias",
-        "SELECT count(*) FROM estranhas",
+        "SELECT iif(typeof(achada_em)",
     ] {
         parar_no_comando(&canal, sql);
         assert!(canal.estrago().is_err(), "{sql}");
@@ -1662,7 +1813,11 @@ fn nada_de_outra_tabela_sobra_nos_totais() {
         drop(canal);
         let canal = CanalDaPessoa::abrir(&pasta.0).unwrap();
         let lido = canal.ler().unwrap();
-        assert_eq!((lido.ilegiveis, lido.totais.len()), (0, 0), "{tabela}");
+        assert_eq!(
+            (lido.ilegiveis.len(), lido.totais.len()),
+            (0, 0),
+            "{tabela}"
+        );
     }
 }
 

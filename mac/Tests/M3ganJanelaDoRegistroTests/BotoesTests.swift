@@ -267,7 +267,7 @@
         @Test("Se só sobram itens que não se leem, o botão que o aviso indica está lá")
         func soIlegiveis() async throws {
             var dados = GuardaDaVista.cheio()
-            (dados.pedidos, dados.totais, dados.ilegiveis) = ([], [], 1)
+            (dados.pedidos, dados.totais, dados.ilegiveis) = ([], [], [GuardaDaVista.agora])
             let tela = try await JanelaAberta(dados)
             #expect(tela.botoes == ["Apagar tudo…", "Pausar o registro"])
             try await tela.aperta("Apagar tudo…")

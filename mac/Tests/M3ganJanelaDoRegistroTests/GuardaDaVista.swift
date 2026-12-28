@@ -16,7 +16,7 @@
 
         /// O arquivo que abre, mas não se lê.
         static let danificado = Danificado(
-            pedidos: nil, temTotais: true, pausado: false, respondeu: true, perdeuOPrazo: false)
+            pedidos: nil, temTotais: true, pausado: false, respondeu: true, prazo: 90)
 
         func conserta() { erroAoLer = nil }
         func quebra() { erroAoLer = Quebrou() }
@@ -65,7 +65,7 @@
             try muda("apagar \(id)") { $0.pedidos.removeAll { $0.id == id } }
         }
         func apagarTudo(vistos: [Int64]) async throws {
-            try muda("apagar tudo") { ($0.pedidos, $0.totais, $0.ilegiveis) = ([], [], 0) }
+            try muda("apagar tudo") { ($0.pedidos, $0.totais, $0.ilegiveis) = ([], [], []) }
         }
         func apagarSemVer() async throws {
             try muda("apagar sem ver") { ($0.pedidos, $0.totais) = ([], []) }
@@ -74,7 +74,7 @@
         func exportar() async throws -> String { "{}" }
         func pausar() async throws { try muda("pausar") { $0.pausado = true } }
         func voltarAGuardar() async throws { try muda("voltar") { $0.pausado = false } }
-        func mudarPrazo(dias: Int, vistos: [Int64]) async throws { try muda("prazo \(dias)") { $0.prazo = dias } }
+        func mudarPrazo(dias: Int, vistos: [Int64], ilegiveis: Int) async throws { try muda("prazo \(dias)") { $0.prazo = dias } }
 
         static let agora = Date(timeIntervalSince1970: 1_798_113_600)  // 24/12/2026, 9h em São Paulo
 
