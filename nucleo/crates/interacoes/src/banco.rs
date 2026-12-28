@@ -148,10 +148,15 @@ impl Banco {
         consulta.query_and_then([], ler)?.collect()
     }
 
-    pub(crate) fn ilegiveis(&self) -> Result<u64, Erro> {
-        let sql = "SELECT count(*) FROM estranhas";
-        let quantas: u32 = self.conexao.query_row(sql, [], |linha| linha.get(0))?;
-        Ok(quantas.into())
+    /// Quando cada linha que não se lê foi achada. Uma data estragada vale como a mais antiga.
+    pub(crate) fn ilegiveis(&self) -> Result<Vec<SystemTime>, Erro> {
+        let sql = "SELECT max(CAST(achada_em AS INTEGER), 0) FROM estranhas";
+        let mut consulta = self.conexao.prepare(sql)?;
+        let ler = |linha: &Row<'_>| {
+            let achada: i64 = linha.get(0)?;
+            Ok(SystemTime::UNIX_EPOCH + Duration::from_millis(achada.unsigned_abs()))
+        };
+        Ok(consulta.query_map([], ler)?.collect::<Result<_, _>>()?)
     }
 
     pub(crate) fn apagar(&self, id: Id) -> Result<bool, Erro> {
@@ -216,7 +221,7 @@ impl Banco {
             tem_totais: totais.is_none_or(|totais| !totais.is_empty()),
             pausado: self.pausado,
             respondeu: self.respondeu,
-            perdeu_o_prazo: ajustes.is_none(),
+            prazo_em_dias: ajustes.map(|ajustes| ajustes.prazo_em_dias),
         }))
     }
 
@@ -286,13 +291,24 @@ impl Banco {
     }
 
     /// Grava o prazo e já o aplica. Se um dos dois falhar, nada muda.
-    pub(crate) fn definir_prazo(&mut self, dias: u16, vistas: Vec<Id>) -> Result<(), Erro> {
+    pub(crate) fn definir_prazo(
+        &mut self,
+        dias: u16,
+        vistas: Vec<Id>,
+        ilegiveis: u32,
+    ) -> Result<(), Erro> {
         let transacao = self.conexao.transaction()?;
         transacao.execute("UPDATE ajustes SET prazo_em_dias = ?1", [dias])?;
         let agora = SystemTime::now();
         // Como em `apagar_tudo`, o `+` ordena de fato.
         let vencidas = format!("SELECT id FROM interacoes WHERE {VENCIDAS} ORDER BY +id");
         conferir(&transacao, &vencidas, [desde_1970(agora)], vistas)?;
+        let somem = VENCIDAS.replace("quando", "achada_em");
+        let somem = format!("SELECT count(*) = ?2 FROM estranhas WHERE {somem}");
+        let valores = params![desde_1970(agora), ilegiveis];
+        if !transacao.query_row(&somem, valores, |linha| linha.get(0))? {
+            return Err(Erro::Mudou);
+        }
         trocar_por_totais(&transacao, agora)?;
         Ok(transacao.commit()?)
     }

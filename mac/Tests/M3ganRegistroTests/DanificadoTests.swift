@@ -8,13 +8,13 @@ import Testing
 struct DanificadoTests {
     private func janela(
         pedidos: [Int64]? = nil, temTotais: Bool = true, pausado: Bool = false,
-        respondeu: Bool = true, perdeuOPrazo: Bool = false
+        respondeu: Bool = true, prazo: Int? = 90
     ) async -> (JanelaDoRegistro, GuardaDeMentira) {
         let guarda = GuardaDeMentira(Exemplo.registro(), agora: Exemplo.agora)
         await guarda.quebra(
             aoLer: Danificado(
                 pedidos: pedidos, temTotais: temTotais, pausado: pausado, respondeu: respondeu,
-                perdeuOPrazo: perdeuOPrazo))
+                prazo: prazo))
         let janela = JanelaDoRegistro(
             guarda: guarda, calendario: Exemplo.calendario, agora: { Exemplo.agora })
         await janela.atualiza()
@@ -68,7 +68,7 @@ struct DanificadoTests {
     @Test("Só com os ajustes perdidos, a pergunta conta os pedidos e diz o que muda no prazo")
     func semAjustes() async {
         let ids = Exemplo.pedidos.map(\.id)
-        let (janela, guarda) = await janela(pedidos: ids, pausado: true, perdeuOPrazo: true)
+        let (janela, guarda) = await janela(pedidos: ids, pausado: true, prazo: nil)
         await janela.pede(.apagarTudo)
         #expect(
             janela.quadro
@@ -88,7 +88,8 @@ struct DanificadoTests {
 
     @Test("Sem pedidos nem totais, e sem a primeira resposta, a pergunta não diz o que não é")
     func semNada() async {
-        let (janela, _) = await janela(pedidos: [], temTotais: false, respondeu: false)
+        let (janela, _) = await janela(
+            pedidos: [], temTotais: false, respondeu: false, prazo: 30)
         await janela.pede(.apagarTudo)
         #expect(
             janela.quadro?.paragrafos
@@ -96,14 +97,14 @@ struct DanificadoTests {
         #expect(
             janela.quadro?.pontos
                 == [
-                    "Falta a sua resposta sobre guardar os seus pedidos, e nada é guardado até lá.",
+                    "Falta a sua resposta sobre guardar os seus pedidos, e nada é guardado até lá. O prazo fica em 30 dias.",
                     Self.copias,
                 ])
     }
 
     @Test("Sem a resposta e sem o prazo, a pergunta diz os dois, e só cita totais se eles existirem")
     func semResposta() async {
-        let (janela, _) = await janela(temTotais: false, respondeu: false, perdeuOPrazo: true)
+        let (janela, _) = await janela(temTotais: false, respondeu: false, prazo: nil)
         await janela.pede(.apagarTudo)
         #expect(
             janela.quadro?.paragrafos == [
@@ -140,11 +141,11 @@ struct DanificadoTests {
 
     @Test("Se o que se sabe do arquivo muda, a pergunta volta, mesmo sem mudar a conta")
     func mudouOQueSeSabe() async {
-        let (janela, guarda) = await janela(pedidos: [], perdeuOPrazo: true)
+        let (janela, guarda) = await janela(pedidos: [], prazo: nil)
         await janela.pede(.apagarTudo)
         await guarda.quebra(
             aoLer: Danificado(
-                pedidos: nil, temTotais: true, pausado: false, respondeu: true, perdeuOPrazo: false))
+                pedidos: nil, temTotais: true, pausado: false, respondeu: true, prazo: 90))
         await janela.confirma()
         #expect(await guarda.feitos == [])
         #expect(janela.quadro?.titulo == "Apagar o registro sem ver a lista?")
@@ -182,7 +183,7 @@ struct DanificadoTests {
         await guarda.quebra(
             aoLer: Danificado(
                 pedidos: nil, temTotais: true, pausado: false, respondeu: false,
-                perdeuOPrazo: false))
+                prazo: 90))
         await janela.atualiza()
         #expect(janela.pergunta == nil && janela.tela == .danificado)
         await janela.pede(.apagarTudo)

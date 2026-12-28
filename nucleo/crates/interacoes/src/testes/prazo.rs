@@ -24,7 +24,7 @@ fn definir_prazo(canal: &CanalDaPessoa, dias: u16) -> Result<(), Erro> {
     let limite = SystemTime::now().checked_sub(DIA * u32::from(dias));
     let lista = canal.listar()?;
     let vencem = |interacao: &&Interacao| Some(interacao.dados.quando) <= limite;
-    canal.definir_prazo(dias, lista.iter().filter(vencem).map(|i| i.id).collect())
+    canal.definir_prazo(dias, lista.iter().filter(vencem).map(|i| i.id).collect(), 0)
 }
 
 /// Muda o banco para todas as interações vencerem daqui a `falta`. A data muda numa ordem só,
@@ -514,7 +514,7 @@ fn total_estragado_nao_esconde_o_resto_nem_volta_a_valer() {
         );
         let canal = CanalDaPessoa::abrir(&pasta.0).unwrap();
         let lido = canal.ler().unwrap();
-        assert_eq!((lido.totais.len(), lido.ilegiveis), (1, 1), "{troca}");
+        assert_eq!((lido.totais.len(), lido.ilegiveis.len()), (1, 1), "{troca}");
         assert_eq!(lido.totais[0].origem, Origem::Texto);
         assert_eq!(pedidos(&canal), ["nova"]);
 
@@ -530,10 +530,10 @@ fn total_estragado_nao_esconde_o_resto_nem_volta_a_valer() {
             Some((2, 6))
         );
         assert_eq!(lido.totais.len(), 2);
-        assert_eq!((lido.ilegiveis, canal.falhas()), (1, 0), "{troca}");
+        assert_eq!((lido.ilegiveis.len(), canal.falhas()), (1, 0), "{troca}");
         apagar_tudo(&canal).unwrap();
         let lido = canal.ler().unwrap();
-        assert_eq!((lido.totais.len(), lido.ilegiveis), (0, 0), "{troca}");
+        assert_eq!((lido.totais.len(), lido.ilegiveis.len()), (0, 0), "{troca}");
     }
 }
 
@@ -549,10 +549,13 @@ fn linha_estragada_sai_com_o_prazo_sem_entrar_na_soma() {
     mexer(&pasta, "UPDATE interacoes SET quando = -1 WHERE id = 2");
     let canal = CanalDaPessoa::abrir(&pasta.0).unwrap();
     // A pessoa só viu uma.
-    assert!(matches!(canal.definir_prazo(5, vec![]), Err(Erro::Mudou)));
-    canal.definir_prazo(5, vec![Id(1)]).unwrap();
+    assert!(matches!(
+        canal.definir_prazo(5, vec![], 0),
+        Err(Erro::Mudou)
+    ));
+    canal.definir_prazo(5, vec![Id(1)], 0).unwrap();
     let lido = canal.ler().unwrap();
-    assert_eq!((lido.interacoes.len(), lido.ilegiveis), (0, 1));
+    assert_eq!((lido.interacoes.len(), lido.ilegiveis.len()), (0, 1));
     assert_eq!((lido.totais[0].quantidade, lido.totais[0].passos), (1, 3));
 
     for (dias, sobram) in [(4, 1), (5, 0)] {
@@ -562,10 +565,42 @@ fn linha_estragada_sai_com_o_prazo_sem_entrar_na_soma() {
             Ok(banco.conexao.execute(sql, [achada])?)
         });
         feito.unwrap();
-        assert_eq!(canal.ler().unwrap().ilegiveis, sobram, "{dias}");
+        assert_eq!(canal.ler().unwrap().ilegiveis.len(), sobram, "{dias}");
     }
     assert!(!pasta.contem("girassol"));
     assert_eq!(canal.totais().unwrap().len(), 1);
+}
+
+/// O item que não se lê também só sai com o prazo novo se a pessoa souber.
+#[test]
+fn prazo_menor_so_leva_a_linha_estragada_que_a_pessoa_contou() {
+    let pasta = Pasta::nova();
+    let canal = pasta.abrir();
+    for pedido in ["girassol", "tulipa"] {
+        canal.registrar(canal.marcar(), Meio::Voz, pedido.into(), dados());
+    }
+    drop(canal);
+    mexer(&pasta, "UPDATE interacoes SET quando = -1");
+    let canal = CanalDaPessoa::abrir(&pasta.0).unwrap();
+    let achada = desde_1970(SystemTime::now() - DIA * 5);
+    let feito = canal.porta.pedir(move |banco| {
+        let sql = "UPDATE estranhas SET achada_em = ?1 WHERE rowid = 1";
+        Ok(banco.conexao.execute(sql, [achada])?)
+    });
+    assert_eq!(feito.unwrap(), 1);
+    let achadas = canal.ler().unwrap().ilegiveis;
+    assert_eq!((achadas.len(), desde_1970(achadas[0])), (2, achada));
+
+    for (dias, ilegiveis) in [(5, 0), (5, 2), (6, 1)] {
+        let feito = canal.definir_prazo(dias, vec![], ilegiveis);
+        assert!(matches!(feito, Err(Erro::Mudou)), "{dias}, {ilegiveis}");
+    }
+    let lido = canal.ler().unwrap();
+    assert_eq!((lido.ilegiveis.len(), lido.ajustes.prazo_em_dias), (2, 90));
+    canal.definir_prazo(6, vec![], 0).unwrap();
+    assert_eq!(canal.ler().unwrap().ilegiveis.len(), 2);
+    canal.definir_prazo(5, vec![], 1).unwrap();
+    assert_eq!(canal.ler().unwrap().ilegiveis.len(), 1);
 }
 
 /// Achada no futuro ou sem hora, ela nunca sairia com o prazo.

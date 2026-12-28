@@ -261,11 +261,11 @@ impl CanalDaPessoa {
 
     /// Passado o prazo, a interação é apagada e entra só nos totais do mês. Vale a hora do
     /// sistema: com ela adiantada, as interações vencem antes. `vistas` são as que a pessoa viu
-    /// que vencem com o prazo novo, como em [`Self::apagar_tudo`]. Em caso de erro, o prazo
-    /// anterior continua.
-    pub fn definir_prazo(&self, dias: u16, vistas: Vec<Id>) -> Result<(), Erro> {
+    /// que vencem com o prazo novo, como em [`Self::apagar_tudo`], e `ilegiveis`, quantas das que
+    /// não deu para ler saem com ele. Em caso de erro, o prazo anterior continua.
+    pub fn definir_prazo(&self, dias: u16, vistas: Vec<Id>, ilegiveis: u32) -> Result<(), Erro> {
         self.porta
-            .pedir(move |banco| banco.definir_prazo(dias, vistas))
+            .pedir(move |banco| banco.definir_prazo(dias, vistas, ilegiveis))
     }
 
     pub fn ajustes(&self) -> Result<Ajustes, Erro> {

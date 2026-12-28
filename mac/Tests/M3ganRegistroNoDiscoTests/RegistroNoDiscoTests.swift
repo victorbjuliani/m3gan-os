@@ -92,7 +92,7 @@ struct RegistroNoDiscoTests {
             // Em segundos.
             #expect(total.duracao >= 0.1 && total.duracao < 60)
             #expect(janela.registro.prazo == 90 && janela.registro.falhas == 0)
-            #expect(janela.registro.ilegiveis == 0 && janela.meses.first?.custo == "US$ 0")
+            #expect(janela.registro.ilegiveis.isEmpty && janela.meses.first?.custo == "US$ 0")
         }
     }
 
@@ -134,9 +134,9 @@ struct RegistroNoDiscoTests {
             try await registro.responder(guardar: true)
             try pede(registro, "um")
             await #expect(throws: Mudou.self) { try await registro.apagarTudo(vistos: []) }
-            await #expect(throws: Mudou.self) { try await registro.mudarPrazo(dias: 0, vistos: []) }
+            await #expect(throws: Mudou.self) { try await registro.mudarPrazo(dias: 0, vistos: [], ilegiveis: 0) }
             await #expect(throws: (any Error).self) {
-                try await registro.mudarPrazo(dias: 70_000, vistos: [])
+                try await registro.mudarPrazo(dias: 70_000, vistos: [], ilegiveis: 0)
             }
             #expect(try await registro.ler().pedidos.count == 1)
         }
@@ -237,7 +237,7 @@ struct RegistroNoDiscoTests {
                 ],
                 ajustes: Ajustes(
                     pausado: true, pausaSoAteFechar: true, prazoEmDias: 30, respondeu: true),
-                ilegiveis: 5, falhas: 6), nomes: ["com.exemplo.Agenda": "Agenda"])
+                ilegiveis: [quando], falhas: 6), nomes: ["com.exemplo.Agenda": "Agenda"])
         #expect(
             lido.pedidos.first
                 == Pedido(
@@ -256,7 +256,7 @@ struct RegistroNoDiscoTests {
                     mes: "2026-09", pedidos: 3, passos: 8, duracao: 1.5, custo: 210, semCusto: 2)
             ])
         #expect(lido.pausado && lido.pausaSoAteFechar && lido.respondeu && lido.prazo == 30)
-        #expect(lido.falhas == 6 && lido.ilegiveis == 5)
+        #expect(lido.falhas == 6 && lido.ilegiveis == [quando])
     }
 
     @Test("O que se sabe do arquivo danificado chega inteiro à janela")
@@ -265,17 +265,17 @@ struct RegistroNoDiscoTests {
             Danificado(
                 Estrago(
                     ids: [7, 9], temTotais: true, pausado: false, respondeu: true,
-                    perdeuOPrazo: false))
+                    prazoEmDias: 30))
                 == Danificado(
                     pedidos: [7, 9], temTotais: true, pausado: false, respondeu: true,
-                    perdeuOPrazo: false))
+                    prazo: 30))
         #expect(
             Danificado(
                 Estrago(
-                    ids: nil, temTotais: false, pausado: true, respondeu: false, perdeuOPrazo: true))
+                    ids: nil, temTotais: false, pausado: true, respondeu: false, prazoEmDias: nil))
                 == Danificado(
                     pedidos: nil, temTotais: false, pausado: true, respondeu: false,
-                    perdeuOPrazo: true))
+                    prazo: nil))
     }
 
     #if canImport(AppKit)
@@ -449,6 +449,34 @@ struct RegistroNoDiscoTests {
                 janela.quadro?.paragrafos == ["Saem do arquivo 4 pedidos. Não dá para desfazer."])
             await janela.confirma()
             #expect(janela.vazia && janela.pergunta == nil && janela.aviso?.falhou == false)
+            #expect(try Data(contentsOf: lugar).range(of: Data("girassol".utf8)) == nil)
+        }
+    }
+
+    @Test("O item que não se lê no arquivo só sai com o prazo novo depois do sim")
+    func ilegivelNoPrazo() async throws {
+        try await naPasta { pasta in
+            let antes = registro(pasta)
+            try await antes.responder(guardar: true)
+            try pede(antes, "girassol")
+            antes.limite = .seconds(60)
+            await antes.fecha().value
+            // Uma origem que não existe.
+            let lugar = URL(fileURLWithPath: pasta).appendingPathComponent("interacoes.sqlite3")
+            var arquivo = try Data(contentsOf: lugar)
+            let origem = try #require(arquivo.range(of: Data("voz".utf8), in: 4096..<8192))
+            arquivo.replaceSubrange(origem, with: Data("vox".utf8))
+            try arquivo.write(to: lugar)
+
+            let janela = JanelaDoRegistro(guarda: await reabre(pasta))
+            await janela.atualiza()
+            #expect(janela.registro.pedidos.isEmpty)
+            let achado = try #require(janela.registro.ilegiveis.first)
+            #expect(abs(achado.timeIntervalSinceNow) < 3600)
+            await janela.pede(.prazo(0))
+            #expect(janela.quadro?.sim == "Mudar o prazo" && janela.registro.ilegiveis.count == 1)
+            await janela.confirma()
+            #expect(janela.registro.ilegiveis.isEmpty && janela.registro.prazo == 0)
             #expect(try Data(contentsOf: lugar).range(of: Data("girassol".utf8)) == nil)
         }
     }

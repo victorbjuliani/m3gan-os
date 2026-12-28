@@ -125,10 +125,13 @@ public final class RegistroNoDisco: GuardaDoRegistro {
     public func apagarSemVer() async throws {
         try await traduz { try await abre().faz { try await $0.apagarSemVer() } }
     }
-    public func mudarPrazo(dias: Int, vistos: [Int64]) async throws {
+    public func mudarPrazo(dias: Int, vistos: [Int64], ilegiveis: Int) async throws {
         guard let dias = UInt16(exactly: dias) else { throw ErroRegistro.Falhou }
         try await traduz {
-            try await abre().faz { try await $0.mudarPrazo(dias: dias, vistos: vistos) }
+            try await abre().faz {
+                try await $0.mudarPrazo(
+                    dias: dias, vistos: vistos, ilegiveis: UInt32(clamping: ilegiveis))
+            }
         }
     }
 
@@ -179,7 +182,7 @@ extension M3ganRegistro.Registro {
             totais: lido.totais.map(M3ganRegistro.Total.init),
             pausado: lido.ajustes.pausado, pausaSoAteFechar: lido.ajustes.pausaSoAteFechar,
             prazo: Int(lido.ajustes.prazoEmDias), respondeu: lido.ajustes.respondeu,
-            falhas: Int(clamping: lido.falhas), ilegiveis: Int(clamping: lido.ilegiveis))
+            falhas: Int(clamping: lido.falhas), ilegiveis: lido.ilegiveis)
     }
 }
 
@@ -223,7 +226,7 @@ extension Danificado {
     init(_ um: Estrago) {
         self.init(
             pedidos: um.ids, temTotais: um.temTotais, pausado: um.pausado,
-            respondeu: um.respondeu, perdeuOPrazo: um.perdeuOPrazo)
+            respondeu: um.respondeu, prazo: um.prazoEmDias.map(Int.init))
     }
 }
 
