@@ -1193,12 +1193,13 @@ fn trocar_o_numero(bytes: &mut [u8], pagina: usize, de: u8, para: u8) {
     panic!("não achei o pedido {de}");
 }
 
-/// Quatro pedidos, com o número de um trocado no arquivo. Os `velhos` primeiros têm quarenta dias.
+/// Quatro pedidos, com o número de um trocado no arquivo. Cada bit de `velhos` diz se um deles tem
+/// quarenta dias.
 fn com_o_numero_trocado(velhos: u32, de: u8, para: u8) -> (Pasta, CanalDaPessoa) {
     let pasta = Pasta::nova();
     let canal = pasta.abrir();
     for (vez, pedido) in (0..).zip(["girassol", "tulipa", "hortelã", "cravo"]) {
-        let dias = if vez < velhos { 40 } else { 1 };
+        let dias = if velhos >> vez & 1 == 1 { 40 } else { 1 };
         let quando = SystemTime::now() - Duration::from_secs(dias * 86_400);
         canal.registrar(
             canal.marcar(),
@@ -1221,7 +1222,7 @@ fn com_o_numero_trocado(velhos: u32, de: u8, para: u8) -> (Pasta, CanalDaPessoa)
 #[test]
 fn numero_repetido_ou_fora_de_ordem_nao_impede_de_apagar_tudo() {
     for (de, para) in [(4, 3), (1, 9)] {
-        let (pasta, canal) = com_o_numero_trocado(4, de, para);
+        let (pasta, canal) = com_o_numero_trocado(0b1111, de, para);
         let vistas: Vec<_> = canal.listar().unwrap().iter().map(|um| um.id).collect();
         let menos_uma = vistas[1..].to_vec();
         assert!(matches!(canal.apagar_tudo(menos_uma), Err(Erro::Mudou)));
@@ -1242,29 +1243,28 @@ fn prazo_menor_nunca_leva_pedido_novo_nem_deixa_o_que_venceu() {
         lista.into_iter().map(|um| um.pedido).collect::<Vec<_>>()
     };
     let (mut deram_certo, mut falharam) = (0, 0);
-    for velhos in 0..=4 {
+    for velhos in 0..16 {
         for (de, para) in (1..=4).flat_map(|de| (1..=9).map(move |para| (de, para))) {
             let (_pasta, canal) = com_o_numero_trocado(velhos, de, para);
             let antes = textos(&canal);
             let limite = SystemTime::now() - Duration::from_secs(30 * 86_400);
             let lista = canal.listar().unwrap();
-            let venceram = lista.iter().filter(|um| um.dados.quando <= limite);
-            match canal.definir_prazo(30, venceram.map(|um| um.id).collect()) {
+            let (venceram, novos): (Vec<_>, Vec<_>) =
+                lista.into_iter().partition(|um| um.dados.quando <= limite);
+            match canal.definir_prazo(30, venceram.iter().map(|um| um.id).collect()) {
                 Ok(()) => {
                     deram_certo += 1;
-                    let novos = &antes[..4 - velhos as usize];
                     let lido = canal.ler().unwrap();
-                    assert_eq!(textos(&canal).len(), novos.len(), "{velhos}, {de}, {para}");
-                    assert!(textos(&canal).iter().all(|um| novos.contains(um)));
+                    assert!(lido.interacoes == novos, "{velhos:b}, {de}, {para}");
                     let somados: i64 = lido.totais.iter().map(|total| total.quantidade).sum();
-                    assert_eq!(somados, i64::from(velhos), "{velhos}, {de}, {para}");
+                    assert_eq!(somados, venceram.len() as i64, "{velhos:b}, {de}, {para}");
                 }
                 Err(Erro::Banco(_)) => {
                     falharam += 1;
-                    assert_eq!(textos(&canal), antes, "{velhos}, {de}, {para}");
+                    assert_eq!(textos(&canal), antes, "{velhos:b}, {de}, {para}");
                     assert_eq!(canal.ajustes().unwrap().prazo_em_dias, 90);
                 }
-                Err(erro) => panic!("{velhos}, {de}, {para}: {erro}"),
+                Err(erro) => panic!("{velhos:b}, {de}, {para}: {erro}"),
             }
         }
     }

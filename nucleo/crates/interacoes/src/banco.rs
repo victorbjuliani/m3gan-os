@@ -292,19 +292,15 @@ impl Banco {
         let agora = SystemTime::now();
         // Como em `apagar_tudo`, o `+` ordena de fato.
         let vencidas = format!("SELECT id FROM interacoes WHERE {VENCIDAS} ORDER BY +id");
-        let saem = vistas.len() as i64;
         conferir(&transacao, &vencidas, [desde_1970(agora)], vistas)?;
-        let contar = format!("SELECT count(*), count(*) FILTER (WHERE {VENCIDAS}) FROM interacoes");
-        let contar = || -> rusqlite::Result<(i64, i64)> {
-            let ler = |linha: &Row<'_>| Ok((linha.get(0)?, linha.get(1)?));
-            transacao.query_row(&contar, [desde_1970(agora)], ler)
-        };
-        let (antes, _) = contar()?;
         trocar_por_totais(&transacao, agora)?;
-        // Num arquivo danificado, o `DELETE` pode levar um pedido que não venceu e deixar o que venceu.
+        // Num arquivo danificado, o `DELETE` pode levar um pedido que não venceu, e aí sobra um que venceu.
         // Não é `Mudou`: perguntar de novo daria no mesmo.
-        if contar()? != (antes - saem, 0) {
-            return Err(rusqlite::Error::StatementChangedRows(saem as usize).into());
+        let sobrou = format!("SELECT count(*) FROM interacoes WHERE {VENCIDAS}");
+        let sobrou: u32 =
+            transacao.query_row(&sobrou, [desde_1970(agora)], |linha| linha.get(0))?;
+        if sobrou > 0 {
+            return Err(rusqlite::Error::StatementChangedRows(sobrou as usize).into());
         }
         Ok(transacao.commit()?)
     }
