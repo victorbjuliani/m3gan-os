@@ -294,18 +294,18 @@ impl Banco {
         let vencidas = format!("SELECT id FROM interacoes WHERE {VENCIDAS} ORDER BY +id");
         conferir(&transacao, &vencidas, [desde_1970(agora)], vistas)?;
         // Num arquivo danificado, o `DELETE` pode levar outro pedido junto, ou no lugar do que venceu. Só
-        // vale se ficou exatamente o que não venceu. Não é `Mudou`: perguntar de novo daria no mesmo.
-        let lista = |onde: &str, valores: &[i64]| -> rusqlite::Result<Vec<(i64, String)>> {
-            let sql = format!("SELECT id, pedido FROM interacoes {onde} ORDER BY +id, pedido");
-            let ler = |linha: &Row<'_>| Ok((linha.get(0)?, linha.get(1)?));
+        // vale se ficou exatamente o que não venceu, e a hora distingue os dois mesmo com número e texto
+        // iguais. Não é `Mudou`: perguntar de novo daria no mesmo.
+        let horas = |onde: &str, valores: &[i64]| -> rusqlite::Result<Vec<i64>> {
+            let sql = format!("SELECT quando FROM interacoes {onde}");
             let mut consulta = transacao.prepare(&sql)?;
             consulta
-                .query_map(params_from_iter(valores), ler)?
+                .query_map(params_from_iter(valores), |linha| linha.get(0))?
                 .collect()
         };
-        let ficam = lista(&format!("WHERE NOT ({VENCIDAS})"), &[desde_1970(agora)])?;
+        let ficam = horas(&format!("WHERE NOT ({VENCIDAS})"), &[desde_1970(agora)])?;
         trocar_por_totais(&transacao, agora)?;
-        if lista("", &[])? != ficam {
+        if horas("", &[])? != ficam {
             return Err(rusqlite::Error::StatementChangedRows(ficam.len()).into());
         }
         Ok(transacao.commit()?)
