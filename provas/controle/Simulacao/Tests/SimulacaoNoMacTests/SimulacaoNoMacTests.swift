@@ -288,7 +288,7 @@ struct SimulacaoNoMacTests {
         let cerebro = try provedor.cerebro(
             configuracao: ConfiguracaoDoCerebro(
                 modeloDaDecisao: modelo, modeloDaConferencia: modelo, limiteDaConferencia: nil))
-        let sessao = try Sessao(cerebro, bloqueio: Bloqueio(), pasta: pasta)
+        let sessao = try Sessao(cerebro, bloqueio: Bloqueio(), pasta: pasta, envioLiberado: true)
         sessao.simulador.comecar("cuida desta janela", em: janela.app)
         #expect(sessao.simulador.estado == .avisoDeEnvio(janela.app))
         sessao.simulador.aceitarEnvio()
@@ -350,6 +350,21 @@ struct SimulacaoNoMacTests {
         await #expect(throws: FaltaParaSimular.permissao) { try await abrir(permitido: false) }
         await #expect(throws: FaltaParaSimular.teclado) { try await abrir(teclado: nil) }
         await #expect(throws: FaltaParaSimular.esc) { try await abrir(esc: false) }
+    }
+
+    @Test("A sessão que o app abre, com chave, não lê nem envia janela nenhuma")
+    func travada() async throws {
+        let janela = try JanelaAberta(electron: true)
+        defer { janela.fechar() }
+        let sessao = try await Sessao.abrir(chave: "sk-inventada", bloqueio: Bloqueio(), pasta: pasta)
+        sessao.simulador.comecar("cuida desta janela", em: janela.app)
+        sessao.simulador.aceitarEnvio()
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(sessao.simulador.estado == .avisoDeEnvio(janela.app) && !sessao.simulador.envioLiberado)
+        #expect(sessao.simulador.relatorio.segundosLendo == 0 && sessao.simulador.relatorio.chamadas.isEmpty)
+        await sessao.encerrar()
+        janela.programa.fechar()
+        #expect(janela.programa.linha() == "", "O ajuste foi ligado com o envio travado")
     }
 
     @Test("Soltar a sessão sem encerrar também para")
