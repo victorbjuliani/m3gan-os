@@ -1210,19 +1210,20 @@ fn trocar_o_numero(bytes: &mut [u8], pagina: usize, de: u8, para: u8) {
 }
 
 /// Quatro pedidos, com o número de um trocado no arquivo. Cada bit de `velhos` diz se um deles tem
-/// quarenta dias.
-fn com_o_numero_trocado(velhos: u32, de: u8, para: u8) -> (Pasta, CanalDaPessoa) {
+/// quarenta dias. Com `corrigem`, cada um corrige o anterior, e apagar o corrigido regrava a correção.
+fn com_o_numero_trocado(velhos: u32, corrigem: bool, de: u8, para: u8) -> (Pasta, CanalDaPessoa) {
     let pasta = Pasta::nova();
     let canal = pasta.abrir();
     for (vez, pedido) in (0..).zip(["girassol", "tulipa", "hortelã", "cravo"]) {
         let dias = if velhos >> vez & 1 == 1 { 40 } else { 1 };
         let quando = SystemTime::now() - Duration::from_secs(dias * 86_400);
-        canal.registrar(
-            canal.marcar(),
-            Meio::Voz,
-            pedido.into(),
-            Dados { quando, ..dados() },
-        );
+        let (marca, dados) = (canal.marcar(), Dados { quando, ..dados() });
+        match vez {
+            1.. if corrigem => {
+                canal.corrigir(Id(vez.into()), marca, Meio::Voz, pedido.into(), dados)
+            }
+            _ => canal.registrar(marca, Meio::Voz, pedido.into(), dados),
+        };
     }
     canal.ler().unwrap();
     drop(canal);
@@ -1238,7 +1239,7 @@ fn com_o_numero_trocado(velhos: u32, de: u8, para: u8) -> (Pasta, CanalDaPessoa)
 #[test]
 fn numero_repetido_ou_fora_de_ordem_nao_impede_de_apagar_tudo() {
     for (de, para) in [(4, 3), (1, 9)] {
-        let (pasta, canal) = com_o_numero_trocado(0b1111, de, para);
+        let (pasta, canal) = com_o_numero_trocado(0b1111, false, de, para);
         let vistas: Vec<_> = canal.listar().unwrap().iter().map(|um| um.id).collect();
         let menos_uma = vistas[1..].to_vec();
         assert!(matches!(canal.apagar_tudo(menos_uma), Err(Erro::Mudou)));
@@ -1254,15 +1255,17 @@ fn numero_repetido_ou_fora_de_ordem_nao_impede_de_apagar_tudo() {
 /// que venceu. Se não, nada sai, e o erro não manda perguntar de novo.
 #[test]
 fn prazo_menor_nunca_leva_pedido_novo_nem_deixa_o_que_venceu() {
-    let textos = |canal: &CanalDaPessoa| {
-        let lista = canal.listar().unwrap();
-        lista.into_iter().map(|um| um.pedido).collect::<Vec<_>>()
+    let textos = |lista: Vec<Interacao>| {
+        let par = |um: Interacao| (um.id, um.pedido);
+        let mut pares: Vec<_> = lista.into_iter().map(par).collect();
+        pares.sort_unstable();
+        pares
     };
     let (mut deram_certo, mut falharam) = (0, 0);
-    for velhos in 0..16 {
+    for (velhos, corrigem) in (0..16).flat_map(|velhos| [(velhos, false), (velhos, true)]) {
         for (de, para) in (1..=4).flat_map(|de| (1..=9).map(move |para| (de, para))) {
-            let (_pasta, canal) = com_o_numero_trocado(velhos, de, para);
-            let antes = textos(&canal);
+            let (_pasta, canal) = com_o_numero_trocado(velhos, corrigem, de, para);
+            let antes = textos(canal.listar().unwrap());
             let limite = SystemTime::now() - Duration::from_secs(30 * 86_400);
             let lista = canal.listar().unwrap();
             let (venceram, novos): (Vec<_>, Vec<_>) =
@@ -1271,16 +1274,17 @@ fn prazo_menor_nunca_leva_pedido_novo_nem_deixa_o_que_venceu() {
                 Ok(()) => {
                     deram_certo += 1;
                     let lido = canal.ler().unwrap();
-                    assert!(lido.interacoes == novos, "{velhos:b}, {de}, {para}");
+                    let caso = format!("{velhos:b}, {corrigem}, {de}, {para}");
+                    assert_eq!(textos(lido.interacoes), textos(novos), "{caso}");
                     let somados: i64 = lido.totais.iter().map(|total| total.quantidade).sum();
-                    assert_eq!(somados, venceram.len() as i64, "{velhos:b}, {de}, {para}");
+                    assert_eq!(somados, venceram.len() as i64, "{caso}");
                 }
                 Err(Erro::Banco(_)) => {
                     falharam += 1;
-                    assert_eq!(textos(&canal), antes, "{velhos:b}, {de}, {para}");
+                    assert_eq!(textos(canal.listar().unwrap()), antes);
                     assert_eq!(canal.ajustes().unwrap().prazo_em_dias, 90);
                 }
-                Err(erro) => panic!("{velhos:b}, {de}, {para}: {erro}"),
+                Err(erro) => panic!("{velhos:b}, {corrigem}, {de}, {para}: {erro}"),
             }
         }
     }
