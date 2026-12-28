@@ -71,6 +71,58 @@ struct AcoesTests {
         #expect(await guarda.feitos == [])
     }
 
+    @Test("Se um pedido entra entre a leitura e a ordem, a pergunta volta com a conta nova")
+    func mudouNaHora() async {
+        for pergunta in [JanelaDoRegistro.Pergunta.apagarTudo, .prazo(30)] {
+            let (janela, guarda) = await Exemplo.janela()
+            await janela.pede(pergunta)
+            let antes = janela.somem
+            await guarda.naProximaOrdem {
+                $0.pedidos.append(
+                    Exemplo.pedido(3, Exemplo.data(2026, 10, 1, 9, 0), "um pedido que faltava"))
+            }
+            await janela.confirma()
+            #expect(await guarda.feitos == [])
+            #expect(janela.pergunta == pergunta && janela.aviso == nil)
+            #expect(janela.somem == antes + 1)
+            await janela.confirma()
+            #expect(await guarda.feitos.count == 1 && janela.pergunta == nil)
+        }
+    }
+
+    @Test("Se o que ia vencer já saiu, o prazo muda sem perguntar de novo")
+    func venceuNaHora() async {
+        let (janela, guarda) = await Exemplo.janela()
+        await janela.pede(.prazo(30))
+        #expect(janela.pergunta == .prazo(30) && janela.somem == 2)
+        await guarda.naProximaOrdem { $0.pedidos.removeAll { [4, 5].contains($0.id) } }
+        await janela.confirma()
+        #expect(janela.pergunta == nil && janela.registro.prazo == 30)
+        #expect(janela.aviso == .init(texto: Textos.mudou(oPrazoPara: 30), falhou: false))
+        #expect(await guarda.feitos == ["prazo 30"])
+    }
+
+    @Test("Se todos os pedidos já saíram, apagar os totais ainda pede um sim novo")
+    func sobramOsTotais() async {
+        let (janela, guarda) = await Exemplo.janela()
+        await janela.pede(.apagarTudo)
+        await guarda.naProximaOrdem { $0.pedidos.removeAll() }
+        await janela.confirma()
+        #expect(janela.pergunta == .apagarTudo && janela.somem == 0 && janela.aviso == nil)
+        #expect(await guarda.feitos == [] && !janela.registro.totais.isEmpty)
+    }
+
+    @Test("Se os pedidos mudaram e o arquivo não se lê mais, não há o que perguntar")
+    func mudouESumiu() async {
+        let (janela, guarda) = await Exemplo.janela()
+        await janela.pede(.apagarTudo)
+        await guarda.naProximaOrdem { $0.pedidos.removeAll() }
+        await guarda.quebraDepoisDaOrdem()
+        await janela.confirma()
+        #expect(janela.pergunta == nil && janela.tela == .semAcesso)
+        #expect(await guarda.feitos == [])
+    }
+
     @Test("Quem volta com uma pergunta aberta vê a lista nova assim que ela acaba")
     func voltaComPergunta() async {
         for pergunta in [JanelaDoRegistro.Pergunta.apagarTudo, .exportar, .prazo(30), .apagar(12)] {

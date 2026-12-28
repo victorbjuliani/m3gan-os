@@ -216,7 +216,7 @@ struct ConteudoTests {
 
     @Test("Os totais somam o mês inteiro, e custo desconhecido não vira zero")
     func totais() async {
-        let semCusto = Total(mes: "2025-12", pedidos: 1, passos: 2, duracao: 3725, custo: nil)
+        let semCusto = Total(mes: "2025-12", pedidos: 1, passos: 2, duracao: 3725, custo: nil, semCusto: 1)
         let (janela, _) = await Exemplo.janela(
             Exemplo.registro(totais: Exemplo.totais + [semCusto]))
         #expect(
@@ -236,6 +236,54 @@ struct ConteudoTests {
                 == "Passado o prazo de 90 dias, o pedido é apagado e ficam só estes totais.")
         await janela.pede(.prazo(180))
         #expect(janela.explicacaoDosTotais.hasPrefix("Passado o prazo de 6 meses, "))
+    }
+
+    @Test("Sem o custo de algum pedido do mês, o total diz que é pelo menos aquilo")
+    func custoDeParte() async {
+        for (semCusto, custo) in [(0, "US$ 0,21"), (2, "US$ 0,21 ou mais"), (nil, "US$ 0,21 ou mais")]
+            as [(Int?, String)]
+        {
+            let total = Total(
+                mes: "2026-09", pedidos: 30, passos: 100, duracao: 1000, custo: 210_000,
+                semCusto: semCusto)
+            let (janela, _) = await Exemplo.janela(Exemplo.registro(totais: [total]))
+            #expect(janela.meses.map(\.custo) == [custo])
+        }
+    }
+
+    @Test("A janela conta os itens que não conseguiu ler, e a falha de gravação vem antes")
+    func ilegiveis() async {
+        var registro = Exemplo.registro()
+        registro.ilegiveis = 1
+        let (um, _) = await Exemplo.janela(registro)
+        #expect(um.recado?.falhou == true)
+        #expect(
+            um.recado?.texto
+                == "Não consegui ler 1 item do registro. Ele não aparece aqui nem na cópia exportada. “Apagar tudo” apaga esse item também."
+        )
+        registro.ilegiveis = 2
+        let (dois, _) = await Exemplo.janela(registro)
+        #expect(
+            dois.recado?.texto
+                == "Não consegui ler 2 itens do registro. Eles não aparecem aqui nem na cópia exportada. “Apagar tudo” apaga esses itens também."
+        )
+        registro.falhas = 1
+        let (falha, _) = await Exemplo.janela(registro)
+        #expect(falha.recado?.texto.hasPrefix("Não consegui gravar") == true)
+    }
+
+    @Test("Se só sobram itens que não se leem, dá para apagar tudo, e a pergunta não inventa conta")
+    func soIlegiveis() async {
+        var registro = Exemplo.registro([], totais: [])
+        #expect(await !Exemplo.janela(registro).0.temOQueApagar)
+        registro.ilegiveis = 1
+        let (janela, _) = await Exemplo.janela(registro)
+        #expect(janela.vazia && janela.temOQueApagar && janela.faixa.resumo.isEmpty)
+        await janela.pede(.apagarTudo)
+        #expect(janela.quadro?.paragrafos == ["Não dá para desfazer."])
+        await janela.confirma()
+        #expect(!janela.temOQueApagar && janela.faixa.resumo == "Nenhum pedido guardado")
+        #expect(await Exemplo.janela(Exemplo.registro([])).0.temOQueApagar)
     }
 
     @Test("O registro pausado diz o que a pausa faz")
@@ -265,16 +313,16 @@ struct ConteudoTests {
         #expect(janela.pausa == "\(frase) O que já estava guardado continua.")
         // A volta que falha não muda a pausa, e a que vale acaba com ela.
         await janela.voltaAGuardar()
-        #expect(janela.pausaSoAteFechar)
+        #expect(janela.registro.pausaSoAteFechar)
         await guarda.quebra(aoMudar: false)
         await janela.voltaAGuardar()
-        #expect(!janela.pausaSoAteFechar && janela.pausa == nil)
+        #expect(!janela.registro.pausaSoAteFechar && janela.pausa == nil)
         await janela.pausa()
         #expect(janela.pausa?.contains("nem depois de reabrir o app") == true)
         // Depois de gravada, uma volta que falha também não a muda.
         await guarda.quebra(aoMudar: true)
         await janela.voltaAGuardar()
-        #expect(!janela.pausaSoAteFechar)
+        #expect(!janela.registro.pausaSoAteFechar)
 
         let (vazia, quebrada) = await Exemplo.janela(Exemplo.registro([], totais: []))
         await quebrada.quebra(aoMudar: true)
@@ -287,16 +335,16 @@ struct ConteudoTests {
         let (janela, guarda) = await Exemplo.janela()
         await janela.pede(.apagar(12))
         await janela.pausa()
-        #expect(!janela.pausaSoAteFechar)
+        #expect(!janela.registro.pausaSoAteFechar)
         await janela.desiste()
         await guarda.quebra(aoMudar: true)
         await janela.pausa()
         await guarda.quebra(aoMudar: false)
         await janela.pede(.apagar(12))
         await janela.pausa()
-        #expect(janela.pausaSoAteFechar)
+        #expect(janela.registro.pausaSoAteFechar)
         await janela.voltaAGuardar()
-        #expect(janela.pausaSoAteFechar)
+        #expect(janela.registro.pausaSoAteFechar)
         #expect(await guarda.feitos == [])
     }
 

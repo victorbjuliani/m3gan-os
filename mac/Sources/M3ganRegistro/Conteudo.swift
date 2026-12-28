@@ -45,6 +45,8 @@ extension JanelaDoRegistro {
     ]
 
     public var vazia: Bool { registro.pedidos.isEmpty && registro.totais.isEmpty }
+    /// O que não se lê também sai com "Apagar tudo".
+    public var temOQueApagar: Bool { !vazia || registro.ilegiveis > 0 }
 
     public var faixa: Faixa {
         switch tela {
@@ -62,7 +64,7 @@ extension JanelaDoRegistro {
             sinal: registro.pausado ? .pausa : .osso,
             titulo: registro.pausado ? "Registro pausado" : "Registro ligado",
             resumo: quantos == 0
-                ? "Nenhum pedido guardado"
+                ? (registro.ilegiveis > 0 ? "" : "Nenhum pedido guardado")
                 : Textos.conta(quantos, "pedido guardado", "pedidos guardados"))
     }
 
@@ -93,7 +95,7 @@ extension JanelaDoRegistro {
                     titulo: "Não estou guardando nada",
                     paragrafos: [
                         "O registro está vazio e pausado. "
-                            + (pausaSoAteFechar
+                            + (registro.pausaSoAteFechar
                                 ? Self.pausaQueAcaba
                                 : "Ele continua pausado até você voltar a guardar, mesmo depois de reabrir o app.")
                     ], pontos: Self.oQueFica)
@@ -136,11 +138,11 @@ extension JanelaDoRegistro {
         case .apagarTudo:
             let some =
                 somem == 0
-                ? "Saem do arquivo os totais dos meses antigos."
-                : "\(somem == 1 ? "Sai" : "Saem") do arquivo \(pedidos)\(temTotais ? " e os totais dos meses antigos" : "")."
+                ? (temTotais ? "Saem do arquivo os totais dos meses antigos. " : "")
+                : "\(somem == 1 ? "Sai" : "Saem") do arquivo \(pedidos)\(temTotais ? " e os totais dos meses antigos" : ""). "
             return Quadro(
                 titulo: "Apagar o registro inteiro?",
-                paragrafos: ["\(some) Não dá para desfazer."],
+                paragrafos: ["\(some)Não dá para desfazer."],
                 pontos: [
                     "O registro continua \(registro.pausado ? "pausado" : "ligado"), e o prazo não muda.",
                     "As cópias que você exportou e os backups deste Mac não são apagados.",
@@ -168,7 +170,11 @@ extension JanelaDoRegistro {
     /// O aviso do alto. O que acabou de acontecer vem antes da falha de gravação.
     public var recado: Aviso? {
         if let aviso { return aviso }
-        guard tela == .aberta, registro.falhas > 0 else { return nil }
+        guard tela == .aberta else { return nil }
+        if registro.falhas == 0, registro.ilegiveis > 0 {
+            return Aviso(texto: Textos.ilegiveis(registro.ilegiveis), falhou: true)
+        }
+        guard registro.falhas > 0 else { return nil }
         let vezes = Textos.conta(registro.falhas, "vez", "vezes")
         return Aviso(
             texto: "Não consegui gravar no registro \(vezes) desde que o app abriu. Algum pedido pode ter ficado de fora, ou continuar aqui depois do prazo. Veja se há espaço livre neste Mac.",
@@ -179,7 +185,7 @@ extension JanelaDoRegistro {
     public var pausa: String? {
         guard quadro == nil, registro.pausado else { return nil }
         let quando =
-            pausaSoAteFechar
+            registro.pausaSoAteFechar
             ? Self.pausaQueAcaba
             : "Nada do que você pedir agora entra aqui, nem depois de reabrir o app."
         return "\(quando) O que já estava guardado continua."
@@ -296,7 +302,7 @@ extension JanelaDoRegistro {
             mes, totais in
             let custos = totais.compactMap(\.custo)
             let custo = Textos.custo(custos.isEmpty ? nil : custos.reduce(0, +))
-            let faltaCusto = !custos.isEmpty && custos.count < totais.count
+            let faltaCusto = !custos.isEmpty && totais.contains { $0.semCusto != 0 }
             return Mes(
                 nome: Textos.mes(mes), pedidos: "\(totais.map(\.pedidos).reduce(0, +))",
                 passos: "\(totais.map(\.passos).reduce(0, +))",
