@@ -71,6 +71,9 @@ jobs:
     runs-on: ${{ inputs.mac || 'macos-26-intel' }}
     # Numa máquina lenta, só o `cargo test` já passou de 12 minutos.
     timeout-minutes: 30
+    # Deixa folga no processador, para ver se a máquina deixa de parar no meio do job (#294).
+    env: &menos_compiladores
+      CARGO_BUILD_JOBS: 2
     defaults:
       run:
         working-directory: mac
@@ -112,6 +115,7 @@ jobs:
     name: Biblioteca final para chip Apple
     runs-on: ${{ inputs.mac || 'macos-26-intel' }}
     timeout-minutes: 20
+    env: *menos_compiladores
     defaults:
       run:
         working-directory: mac

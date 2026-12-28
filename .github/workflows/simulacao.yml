@@ -42,6 +42,9 @@ jobs:
     runs-on: macos-26-intel
     # Uma máquina travada não obedece ao limite do passo. O job leva perto de 10 minutos.
     timeout-minutes: 25
+    # Deixa folga no processador, como nos jobs de Mac do `nucleo.yml`.
+    env:
+      CARGO_BUILD_JOBS: 2
     defaults:
       run:
         shell: bash
