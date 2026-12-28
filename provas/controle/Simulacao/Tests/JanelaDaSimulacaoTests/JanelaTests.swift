@@ -647,8 +647,8 @@ struct JanelaTests {
             // Com pouco texto, a seção dele vem logo abaixo.
             #expect(secao < 480, "\(secao)")
         case "previa-senha":
-            // Texto todo escondido: uma barra escura. O aviso tem moldura.
-            #expect(ha { escuro(394..<454, $0) && fundo(460, $0) } && ha { escuro(24..<820, $0) })
+            // Texto todo escondido: uma barra escura. O aviso tem moldura, em cima do cartão.
+            #expect(ha { escuro(394..<454, $0) && fundo(460, $0) } && secao < 200, "\(secao)")
         case "previa-mudou": #expect(ha { escuro(24..<820, $0) })
         // Com muitos itens e muito texto, as marcas e as barras ficam menores, em colunas.
         case "previa-longa":

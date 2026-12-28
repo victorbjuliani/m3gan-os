@@ -81,7 +81,7 @@ extension Quadro {
             (self.previa, lado) = (dela, previa.jaFoi ? nil : "Ainda não enviei")
             botoes = [Botao(texto: "Enviar ao Claude", acao: .aceitarEnvio), Botao(texto: "Não enviar", acao: .parar)]
         case .enviou(let outro):
-            self.init(sinal: .amarelo, status: "Pensando", titulo: "Enviei a janela ao Claude", comPassos: true, botoes: [Self.parar])
+            self.init(sinal: .amarelo, status: "Pensando", titulo: "Enviando a janela ao Claude", comPassos: true, botoes: [Self.parar])
             textos = [
                 "As próximas janelas do \(outro.nome) vão sem prévia. Para voltar a ver antes, feche a simulação e abra de novo."
             ]

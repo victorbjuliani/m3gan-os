@@ -52,7 +52,6 @@ struct QuadroTests {
             let titulos = [quadro.status, quadro.titulo, quadro.pergunta].compactMap { $0 }
             for texto in titulos + quadro.textos + quadro.pontos + quadro.botoes.map(\.texto) {
                 let texto = texto.replacingOccurrences(of: "Não enviei nada", with: "Não")
-                    .replacingOccurrences(of: "Enviei a janela ao Claude", with: "Foi")
                 #expect(!texto.isEmpty && !texto.contains("—") && !texto.contains("  "), "\(texto)")
                 for falso in ["cliquei", "escrevi", "enviei", "conclu", "terminei", "configurações", "faço o passo"] {
                     #expect(!texto.localizedCaseInsensitiveContains(falso), "\(texto)")
@@ -184,7 +183,7 @@ struct QuadroTests {
         let outraVez = PreviaDoEnvio(app: outlook, conteudo: .deTeste(), jaFoi: true, anterior: nil)
         #expect(Quadro(.previa(outraVez), app: outlook)?.lado == nil)
         let foi = Quadro(.enviou(outlook), app: agenda)
-        #expect(foi?.pontoAtual == 2 && foi?.titulo == "Enviei a janela ao Claude" && foi?.pontos == [
+        #expect(foi?.pontoAtual == 2 && foi?.titulo == "Enviando a janela ao Claude" && foi?.pontos == [
                 "Ler a janela", "Mostrar a prévia e receber o seu sim", "Decidir o próximo passo com o Claude", "Checar o risco",
             ])
         #expect(foi?.textos == ["As próximas janelas do Outlook vão sem prévia. Para voltar a ver antes, feche a simulação e abra de novo."])

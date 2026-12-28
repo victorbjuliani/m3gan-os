@@ -168,7 +168,7 @@ extension JanelaTests {
             for parte in [
                 "Ainda não enviei", "Posso enviar esta janela ao Claude?", "Tudo o que vai desta janela", "responder o e-mail da Marina",
                 "com.apple.mail", "Entrada, 3 mensagens não lidas", "7 itens", "palavras de texto", "Escondi 2 trechos.", "Texto da janela",
-                "3 links, 2 botões, 1 campo, 1 aba", "Nada desta prévia é gravado", "O sim vale para todas as janelas do Mail",
+                "3 links, 2 botões, 1 campo, 1 aba", "Nada desta prévia é gravado", "O sim vale para todas as janelas do Mail", "As próximas vão ao Claude sem esta pausa.",
                 "Esc cancela. Return não envia.",
             ] { #expect(visto.contains { $0.contains(parte) }, "\(parte)") }
             for fora in ["O que mudou", "Vão também os passos", "mapa-da-sala.pdf", "Todos 7", "novo", "Procurar nos itens"] {
