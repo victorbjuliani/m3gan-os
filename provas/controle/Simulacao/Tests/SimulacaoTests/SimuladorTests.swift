@@ -103,6 +103,58 @@ struct SimuladorTests {
         #expect(cena.simulador.relatorio.resultado == .semConfirmacao)
     }
 
+    @Test("Um erro do macOS durante a leitura aparece em português")
+    func erroDoMac() async throws {
+        let estragado = DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "The data is not valid."))
+        for (erro, comeco) in [(estragado as any Error, "O arquivo em que anoto"), (CocoaError(.fileWriteOutOfSpace), "Não consegui usar")] {
+            let cena = try Cena([abrirMensagem], [botao("Mensagem")])
+            await cena.mac.falhar(true, com: erro)
+            cena.comecar()
+            guard case .falhou(let motivo) = try await cena.parada() else { throw Inesperado(cena.simulador.estado) }
+            #expect(motivo.hasPrefix(comeco), "\(motivo)")
+        }
+    }
+
+    @Test("Se o passo que teve o sim não muda a janela, o fim diz que quem fez foi a pessoa")
+    func semResposta() async throws {
+        let cena = try Cena([enviar, fim], [botao("Enviar")])
+        cena.comecar()
+        guard case .confirmar = try await cena.parada() else { throw Inesperado(cena.simulador.estado) }
+        cena.simulador.dizerSim()
+        guard case .passo = try await cena.parada() else { throw Inesperado(cena.simulador.estado) }
+        cena.simulador.fiz()
+        let quadro = Quadro(try await cena.parada(), app: correio, envioLiberado: true)
+        #expect(quadro?.titulo == "Não vi o resultado do passo", "\(cena.simulador.estado)")
+    }
+
+    @Test("Com o envio travado, nada é lido nem enviado, seja qual for o caminho")
+    func travado() async throws {
+        let cena = try Cena([abrirMensagem, abrirAgenda, fim], [botao("Mensagem")], envioLiberado: false, apps: ["Agenda": agenda])
+        for app in [correio, AppDoMac(nome: "Correio", identidade: nil), correio] {
+            cena.simulador.comecar("cuida da mensagem", em: app)
+            for _ in 0..<2 {
+                cena.simulador.aceitarEnvio()
+                cena.simulador.fiz()
+                cena.simulador.dizerSim()
+                cena.simulador.tentarDeNovo()
+            }
+            #expect(cena.simulador.estado == .avisoDeEnvio(app))
+            try await Task.sleep(for: .milliseconds(60))
+        }
+        #expect(await cena.mac.lidos.isEmpty)
+        #expect(cena.simulador.relatorio.chamadas.isEmpty)
+        // Um comando simples não envia nada, e continua valendo.
+        cena.simulador.comecar("volta", em: AppDoMac(nome: "Safari", identidade: "com.apple.Safari"))
+        guard case .atalho = cena.simulador.estado else { throw Inesperado(cena.simulador.estado) }
+    }
+
+    @Test("Quem cria o simulador sem dizer nada o recebe travado")
+    func travadoPorPadrao() throws {
+        let cerebro = try ProvedorDeProva(preparo: .responder, decisoes: []).cerebro(configuracao: .deTeste())
+        let simulador = Simulador(cerebro: cerebro, leitor: MacDeMentira([]), teclado: TecladoDeMentira(), memoriaMB: { 1 })
+        #expect(!simulador.envioLiberado)
+    }
+
     @Test("Nada é lido nem enviado antes do ok, que vale por app")
     func aviso() async throws {
         let cena = try Cena([abrirMensagem], entrada)
@@ -163,6 +215,26 @@ struct SimuladorTests {
         else { throw Inesperado(outra.simulador.estado) }
         #expect(espaco.motivos.last == "Cliquei em “Pausar” e não vi mudança. Posso apertar espaço?")
         #expect(espaco.alvo == nil && outra.simulador.feitos == ["pausar, mas não vi o resultado"])
+    }
+
+    @Test("A recusa por risco e a falta de avanço, como a ponte as manda, têm texto próprio")
+    func paradas() async throws {
+        let apagar = decisao("apagar a pasta de testes", #"{"escrever": {"item": 1, "texto": "rm -rf ~/testes"}}"#)
+        let risco = try Cena([apagar, apagar], [.controle("campo", "", detalhe: "Comando")])
+        risco.comecar("escreve o comando que apaga a pasta de testes")
+        let recusa = Quadro(try await risco.parada(), app: correio, envioLiberado: true)
+        #expect(recusa?.titulo == "Parei por causa do risco")
+        #expect(
+            recusa?.textos == [
+                "Parei porque não posso fazer isto: o texto a escrever parece um comando perigoso.",
+                "Este passo não é liberado nem com o seu sim. Se o pedido estiver certo, escreva de outro jeito e tente de novo.",
+            ])
+        // A pessoa viu o passo uma vez só: o texto não pode falar de dois jeitos.
+        let repetida = try Cena([abrirMensagem, abrirMensagem, abrirMensagem], entrada)
+        repetida.comecar()
+        _ = try await repetida.parada()
+        let parada = Quadro(try await repetida.fazer(entrada), app: correio, envioLiberado: true)
+        #expect(parada?.textos.first == "A tarefa não avançou. Parei neste passo: abrir a mensagem.")
     }
 
     @Test("Enquanto o app não reage, relê a janela e diz que está esperando")
@@ -633,7 +705,7 @@ struct BloqueioTests {
     @Test("Se o leitor devolve a janela de outro app, ela não vai para o modelo")
     func outraFrente() async throws {
         let cofre = AppDoMac(nome: "Cofre", identidade: "com.bitwarden.desktop")
-        let outraJanela = "O app da frente agora é Agenda. Volte para Correio e tente de novo."
+        let outraJanela = "O app da frente agora é Agenda (com.exemplo.agenda). Volte para Correio (com.exemplo.correio) e tente de novo."
         for (outro, estado) in [(cofre, Momento.appBloqueado(cofre)), (agenda, .falhou(motivo: outraJanela))] {
             let cena = try Cena([abrirMensagem], entrada)
             await cena.mac.trocarAFrente(outro)

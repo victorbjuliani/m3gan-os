@@ -3,29 +3,6 @@ import Foundation
 import M3ganNucleo
 import Simulacao
 
-/// O que falta para começar, com o que fazer.
-public enum FaltaParaSimular: Error, Equatable, CustomStringConvertible {
-    case permissao, esc, chave, teclado, encerrada
-
-    public var description: String {
-        switch self {
-        case .permissao:
-            """
-            Falta a permissão de Acessibilidade. Abra Ajustes do Sistema, Privacidade e Segurança, \
-            Acessibilidade, e ligue o M3gan OS Simulação. Depois, tente de novo. Nada foi lido.
-            """
-        case .esc:
-            """
-            O macOS não deixou este app escutar o Esc, e sem ele você não teria como parar de outro \
-            app. Feche e abra este app e tente de novo. Nada foi lido.
-            """
-        case .chave: "Falta a chave da API do Claude. Cole a sua para começar. Ela fica só na memória."
-        case .teclado: "O macOS não descreveu o teclado em uso. Troque o teclado na barra de menus e tente de novo."
-        case .encerrada: "Esta simulação já acabou. Comece outra."
-        }
-    }
-}
-
 /// Uma simulação pronta para receber comandos. Só existe com a permissão dada e com o Esc
 /// funcionando. Ao acabar, chame `encerrar()`.
 @MainActor
@@ -57,14 +34,15 @@ public final class Sessao {
     }
 
     init(
-        _ cerebro: Cerebro, bloqueio: Bloqueio, pasta: URL, teclado: TecladoDoMac? = TecladoDoMac(),
+        _ cerebro: Cerebro, bloqueio: Bloqueio, pasta: URL, envioLiberado: Bool = false,
+        teclado: TecladoDoMac? = TecladoDoMac(),
         escutar: Escutar = { EscDuasVezes(parar: $0) }
     ) throws {
         guard let teclado else { throw FaltaParaSimular.teclado }
         leitor = try LeitorDaJanela(pasta: pasta, bloqueio: bloqueio)
         simulador = Simulador(
             cerebro: cerebro, leitor: leitor, teclado: TecladoDoMac() ?? teclado, bloqueio: bloqueio,
-            memoriaMB: Self.memoriaMB)
+            envioLiberado: envioLiberado, memoriaMB: Self.memoriaMB)
         esc = escutar { [weak simulador] in simulador?.parar() }
         guard esc != nil else { throw FaltaParaSimular.esc }
     }
