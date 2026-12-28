@@ -27,6 +27,9 @@ let package = Package(
                 "Simulacao", .product(name: "LeituraNoMac", package: "ProvaControle"),
                 .product(name: "M3ganApps", package: "mac"),
             ]),
+        .executableTarget(
+            name: "JanelaDaSimulacao", dependencies: ["SimulacaoNoMac"], resources: [.copy("Recursos")]),
+        .testTarget(name: "JanelaDaSimulacaoTests", dependencies: ["JanelaDaSimulacao", "SimulacaoNoMac"]),
         .executableTarget(name: "EscutaDeTeste", dependencies: ["SimulacaoNoMac"], path: "Tests/EscutaDeTeste"),
         .testTarget(name: "SimulacaoNoMacTests", dependencies: ["SimulacaoNoMac", "EscutaDeTeste"]),
     ]
