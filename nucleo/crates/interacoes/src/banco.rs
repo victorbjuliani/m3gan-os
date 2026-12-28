@@ -148,15 +148,17 @@ impl Banco {
         consulta.query_and_then([], ler)?.collect()
     }
 
-    /// Quando cada linha que não se lê foi achada. Uma data estragada vale como a mais antiga.
+    /// Quando cada linha que não se lê foi achada.
     pub(crate) fn ilegiveis(&self) -> Result<Vec<SystemTime>, Erro> {
-        let sql = "SELECT max(achada_em, 0) FROM estranhas";
-        let mut consulta = self.conexao.prepare(sql)?;
+        let mut consulta = self
+            .conexao
+            .prepare(&format!("SELECT {ACHADA} FROM estranhas"))?;
         let ler = |linha: &Row<'_>| {
             let achada: i64 = linha.get(0)?;
             Ok(SystemTime::UNIX_EPOCH + Duration::from_millis(achada.unsigned_abs()))
         };
-        Ok(consulta.query_map([], ler)?.collect::<Result<_, _>>()?)
+        let agora = [desde_1970(SystemTime::now())];
+        Ok(consulta.query_map(agora, ler)?.collect::<Result<_, _>>()?)
     }
 
     pub(crate) fn apagar(&self, id: Id) -> Result<bool, Erro> {
@@ -303,7 +305,7 @@ impl Banco {
         // Como em `apagar_tudo`, o `+` ordena de fato.
         let vencidas = format!("SELECT id FROM interacoes WHERE {VENCIDAS} ORDER BY +id");
         conferir(&transacao, &vencidas, [desde_1970(agora)], vistas)?;
-        let ilegiveis_vencidas = VENCIDAS.replace("quando", "achada_em");
+        let ilegiveis_vencidas = VENCIDAS.replace("quando", ACHADA);
         let contar = format!("SELECT count(*) = ?2 FROM estranhas WHERE {ilegiveis_vencidas}");
         let valores = params![desde_1970(agora), ilegiveis];
         if !transacao.query_row(&contar, valores, |linha| linha.get(0))? {
@@ -318,14 +320,15 @@ impl Banco {
                 .query_map(params_from_iter(valores), |linha| linha.get(0))?
                 .collect()
         };
-        let (quando, achada) = ("quando FROM interacoes", "achada_em FROM estranhas");
+        let quando = "quando FROM interacoes";
+        let achada = format!("{ACHADA} FROM estranhas");
         let hora = [desde_1970(agora)];
         let ficam = (
             horas(&format!("{quando} WHERE NOT ({VENCIDAS})"), &hora)?,
             horas(&format!("{achada} WHERE NOT ({ilegiveis_vencidas})"), &hora)?,
         );
         trocar_por_totais(&transacao, agora)?;
-        if (horas(quando, &[])?, horas(achada, &[])?) != ficam {
+        if (horas(quando, &[])?, horas(&achada, &hora)?) != ficam {
             return Err(rusqlite::Error::StatementChangedRows(ficam.0.len()).into());
         }
         Ok(transacao.commit()?)
@@ -404,6 +407,10 @@ pub(crate) fn do_arquivo(erro: &rusqlite::Error) -> bool {
 /// As que já passaram do prazo na hora dada.
 const VENCIDAS: &str = "quando <= ?1 - 86400000 * (SELECT prazo_em_dias FROM ajustes)";
 
+/// Quando a linha que não se lê foi achada, dada a hora em `?1`. Sem uma data que se leia, vale agora:
+/// ela não sai antes do prazo nem esconde os pedidos.
+const ACHADA: &str = "iif(typeof(achada_em) = 'integer', max(achada_em, 0), ?1)";
+
 /// Falha se o que vai sumir, na ordem dos números, não é o que a pessoa viu.
 fn conferir(
     transacao: &Transaction<'_>,
@@ -440,7 +447,7 @@ fn trocar_por_totais(transacao: &Transaction<'_>, agora: SystemTime) -> Result<(
     );
     transacao.execute(&somar, agora)?;
     transacao.execute(&format!("DELETE FROM interacoes WHERE {VENCIDAS}"), agora)?;
-    let estranhas = VENCIDAS.replace("quando", "achada_em");
+    let estranhas = VENCIDAS.replace("quando", ACHADA);
     transacao.execute(&format!("DELETE FROM estranhas WHERE {estranhas}"), agora)?;
     Ok(())
 }

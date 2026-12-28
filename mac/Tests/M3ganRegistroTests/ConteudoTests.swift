@@ -290,6 +290,14 @@ struct ConteudoTests {
             janela.quadro?.paragrafos == [
                 "O registro está pausado, e só sobraram itens que não consegui ler. Ele continua pausado até você voltar a guardar, mesmo depois de reabrir o app."
             ])
+        let (soAteFechar, _) = await Exemplo.janela(
+            Registro(
+                pedidos: [], totais: [], pausado: true, pausaSoAteFechar: true, prazo: 90,
+                respondeu: true, falhas: 0, ilegiveis: [Exemplo.agora]))
+        #expect(
+            soAteFechar.quadro?.paragrafos == [
+                "O registro está pausado, e só sobraram itens que não consegui ler. Não consegui gravar a pausa, e ela vale só até você fechar o app."
+            ])
         await janela.pede(.apagarTudo)
         #expect(janela.quadro?.paragrafos
                 == ["O arquivo do registro começa de novo, vazio. Não dá para desfazer."])

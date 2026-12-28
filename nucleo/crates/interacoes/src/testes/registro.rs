@@ -1350,6 +1350,41 @@ fn prazo_menor_nunca_leva_item_ilegivel_a_mais() {
     assert!(deram_certo > 0 && falharam > 0, "{deram_certo}, {falharam}");
 }
 
+/// Um item ilegível sem data que se leia não esconde os pedidos, e conta como achado agora.
+#[test]
+fn item_ilegivel_sem_data_nao_esconde_os_pedidos() {
+    for data in ["NULL", "'ontem'", "x'00'", "1.5"] {
+        let pasta = Pasta::nova();
+        let canal = pasta.abrir();
+        let id = canal.registrar(canal.marcar(), Meio::Voz, "girassol".into(), dados());
+        let estragar = move |banco: &mut Banco| {
+            // A tabela de verdade não aceita uma data assim.
+            Ok(banco.conexao.execute_batch(&format!(
+                "DROP TABLE estranhas;
+                 CREATE TABLE estranhas (achada_em, linha);
+                 INSERT INTO estranhas VALUES ({data}, 'uma linha');"
+            ))?)
+        };
+        canal.porta.pedir(estragar).unwrap();
+        let antes = SystemTime::now() - Duration::from_secs(1);
+        let lido = canal.ler().unwrap();
+        assert_eq!((lido.interacoes.len(), lido.ilegiveis.len()), (1, 1));
+        assert!(lido.ilegiveis[0] >= antes, "{data}");
+        assert_eq!(canal.estrago().unwrap(), None, "{data}");
+        assert!(canal.exportar().is_ok(), "{data}");
+
+        assert!(matches!(
+            canal.definir_prazo(30, vec![], 1),
+            Err(Erro::Mudou)
+        ));
+        canal.definir_prazo(30, vec![], 0).unwrap();
+        assert_eq!(canal.ler().unwrap().ilegiveis.len(), 1, "{data}");
+        canal.definir_prazo(0, vec![id], 1).unwrap();
+        let lido = canal.ler().unwrap();
+        assert!(lido.interacoes.is_empty() && lido.ilegiveis.is_empty());
+    }
+}
+
 /// Sem a hora de um pedido, não dá para saber se ficou o que não venceu. Na dúvida, nada muda. Ao abrir,
 /// uma hora assim já sai da lista, então aqui ela se estraga com o registro aberto.
 #[test]
@@ -1691,7 +1726,7 @@ fn falha_do_disco_na_leitura_nao_apaga_nem_vira_estrago() {
         "SELECT * FROM interacoes",
         "SELECT * FROM totais",
         "SELECT prazo_em_dias",
-        "SELECT max(achada_em",
+        "SELECT iif(typeof(achada_em)",
     ] {
         parar_no_comando(&canal, sql);
         assert!(canal.estrago().is_err(), "{sql}");
