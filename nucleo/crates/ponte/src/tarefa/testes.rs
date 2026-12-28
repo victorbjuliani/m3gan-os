@@ -647,3 +647,46 @@ fn o_campo_com_um_numero_no_meio_e_reconhecido_no_texto_antigo() {
         }
     });
 }
+
+/// O texto acima do teto não vai nem é examinado por inteiro. Se é nele que a janela, ou uma mensagem,
+/// fala de senha, o que ela mostrou antes também sai, e a tela seguinte continua como era.
+#[test]
+fn a_senha_num_texto_grande_tambem_esconde_o_que_a_janela_mostrou() {
+    na_ponte(|| {
+        let grande = "oi ".repeat(23_000);
+        let com_senha = format!("{grande}\nEsta é a sua senha");
+        let com_frase = format!("{grande}\nAs 12 palavras da carteira");
+        for (enorme, esconde) in [(&com_senha, true), (&com_frase, true), (&grande, false)] {
+            // Na janela, numa mensagem e no conteúdo de um campo.
+            for onde in 0..3 {
+                let ler = |mascara: &mut Mascara, texto: &str| {
+                    let em = |qual| if onde == qual { texto } else { "" };
+                    let mensagem = crate::tarefa::Mensagem {
+                        elementos: vec![],
+                        texto: em(1).into(),
+                    };
+                    let tela = Tela {
+                        app: "Mail".into(),
+                        identidade: Some("com.apple.mail".into()),
+                        janela: "Entrada".into(),
+                        elementos: botao_e(&[("campo", "Nota", em(2))]),
+                        texto: em(0).into(),
+                        mensagens: vec![mensagem],
+                        incompleta: false,
+                    };
+                    let tela = mascara.tela(tela).unwrap().0;
+                    let nome = &tela.elementos[1].nome;
+                    [tela.texto.as_str(), nome.as_str()].concat()
+                };
+                let mut mascara = Mascara::default();
+                let texto = ler(&mut mascara, "margarida");
+                let mostrado = Mostrado(texto, mascara.esta.clone());
+                assert!(ainda_vai(&mut mascara, &mostrado));
+                let agora = ler(&mut mascara, enorme);
+                assert!(!agora.contains("oi"), "{onde}");
+                assert_eq!(ainda_vai(&mut mascara, &mostrado), !esconde, "{onde}");
+                assert_eq!(ler(&mut mascara, "margarida"), "margarida", "{onde}");
+            }
+        }
+    });
+}

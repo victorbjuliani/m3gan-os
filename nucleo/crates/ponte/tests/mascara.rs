@@ -859,7 +859,8 @@ async fn quatro_vezes_mais_tela_custa_no_maximo_seis_vezes_mais() {
     let campo = |vezes: usize| um_campo_enorme(1_000 * vezes, 500 * vezes);
     custa_ate(6.0, "um campo enorme", campo(4), campo(1)).await;
     let campos = |vezes: usize| muitos_campos(100 * vezes, 68 * vezes, 1_000 * vezes);
-    custa_ate(6.0, "muitos campos", campos(4), campos(1)).await;
+    // O conteúdo cresce 16 vezes e passa do teto. Dele só se quer saber se fala de senha.
+    custa_ate(12.0, "muitos campos", campos(4), campos(1)).await;
     for rotulo in ["Código do produto ", "Chave ", "Token "] {
         let tela = |vezes: usize| um_rotulo_comprido(rotulo, 125 * vezes, 1_250 * vezes);
         custa_ate(6.0, rotulo, tela(4), tela(1)).await;
@@ -868,11 +869,12 @@ async fn quatro_vezes_mais_tela_custa_no_maximo_seis_vezes_mais() {
     custa_ate(6.0, "um texto acima do teto", texto(4), texto(1)).await;
 }
 
-/// O que não cabe não é procurado. Hoje custa menos da metade.
+/// O que não cabe não é procurado, só examinado para saber se fala de senha. Tem 16 vezes mais texto e
+/// hoje custa o dobro.
 #[tokio::test]
 async fn um_campo_acima_do_teto_nao_custa_mais_do_que_um_que_cabe() {
     let (maior, menor) = (um_campo_enorme(200_000, 200), um_campo_enorme(12_000, 200));
-    custa_ate(1.5, "um campo acima do teto", maior, menor).await;
+    custa_ate(3.0, "um campo acima do teto", maior, menor).await;
 }
 
 /// A mesma tela escondida, lida de novo, não é o resultado de uma ação. Outra senha no campo é.

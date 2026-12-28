@@ -160,12 +160,19 @@ impl Mascara {
                 conferir(partes_de(um), campo);
             }
         }
+        // De um texto grande só se quer saber se ele fala. Ele já não vai, e a tela de agora não muda.
+        let campos = elementos
+            .iter()
+            .filter(|um| !com_nome(um))
+            .map(|um| &um.nome);
+        let fala = |texto: &String| fala_de_frase(texto) || fala_de_segredo(texto);
+        let fala_no_grande = grande && textos.iter().chain(campos).any(fala);
         // Uma mensagem com a frase some inteira.
         let recusa = (nomes > TETO).then_some(DEMAIS);
         let recusa = recusa.or(com_frase[0].then_some(FRASE));
         let mut janelas = self.falaram.iter().filter(|(_, janela)| *janela);
         let desde = janelas.find_map(|(um, _)| um.mesma_janela(&self.esta).then_some(um.leitura));
-        if falam.contains(&true) {
+        if fala_no_grande || falam.contains(&true) {
             let janela = falam[0] && recusa.is_none();
             self.falaram.push((self.esta.clone(), janela));
         }
