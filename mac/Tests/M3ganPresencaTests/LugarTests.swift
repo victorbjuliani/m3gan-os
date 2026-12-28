@@ -749,6 +749,8 @@ struct LugarNoPedidoTests {
         var semBotao = Lugar(.pedindoConfirmacao, em: a, envio: envio, altura: doPedido)
         #expect(!semBotao.botaoCoberto)
         (semBotao.dedo, semBotao.botaoCoberto) = (CGPoint(x: 442.75, y: 618), true)
+        // Com o aviso ligado, a conta ainda devolve o botão com a folga.
+        semBotao.aceso = CGRect(x: 255, y: 595, width: 375.5, height: 46)
         #expect(lugar == semBotao && cruza(lugar.etiqueta, folga(botao, 5)))
         // Com meio ponto a menos no botão, sobram 230 pt à direita e ela desvia dele.
         let menor = CGRect(x: 260, y: 600, width: 365, height: 36)
@@ -1042,6 +1044,41 @@ struct LugarNoPedidoComBotaoTests {
                 && passando.recorte == CGRect(x: 0, y: 695, width: 1000, height: 205))
     }
 
+    @Test("O botão aceso é a parte do botão que está no monitor, com a folga de 5 pt")
+    func botaoAceso() {
+        let a = area(1440, 900)
+        let envio = CGRect(x: 300, y: 200, width: 500, height: 300)
+        let aceso = { (botao: CGRect?) in
+            Lugar(.pedindoConfirmacao, em: a, envio: envio, botao: botao, altura: doPedido).aceso
+        }
+        // No meio do monitor, a folga inteira.
+        #expect(
+            aceso(CGRect(x: 700, y: 520, width: 80, height: 30))
+                == CGRect(x: 695, y: 515, width: 90, height: 40))
+        // No canto de cima, à esquerda, a folga não passa da borda do monitor.
+        #expect(
+            aceso(CGRect(x: 0, y: 30, width: 80, height: 30))
+                == CGRect(x: 0, y: 30, width: 85, height: 35))
+        // Com parte fora, à direita e embaixo, fica só a parte que está no monitor.
+        #expect(
+            aceso(CGRect(x: 1400, y: 880, width: 80, height: 40))
+                == CGRect(x: 1395, y: 875, width: 45, height: 25))
+        // Fora do monitor, encostado nele por fora ou sem botão, nada fica aceso.
+        #expect(aceso(CGRect(x: 1440, y: 500, width: 80, height: 30)) == nil)
+        #expect(aceso(CGRect(x: 2000, y: 500, width: 80, height: 30)) == nil)
+        #expect(aceso(nil) == nil)
+        // Sem o que enviar, o botão fica aceso sozinho.
+        let botao = CGRect(x: 700, y: 520, width: 80, height: 30)
+        let soBotao = Lugar(.pedindoConfirmacao, em: a, botao: botao, altura: doPedido)
+        #expect(soBotao.recorte == nil)
+        #expect(soBotao.aceso == CGRect(x: 695, y: 515, width: 90, height: 40))
+        // Fora do pedido de confirmação, não há botão aceso.
+        for expressao in Expressao.allCases where expressao != .pedindoConfirmacao {
+            let lugar = Lugar(expressao, em: a, envio: envio, botao: botao, altura: comum)
+            #expect(lugar.aceso == nil, "\(expressao)")
+        }
+    }
+
     @Test("O que está fora do monitor não entra na conta. Encostar na borda por fora não conta")
     func foraDoMonitor() {
         let a = area(1440, 900)
@@ -1300,12 +1337,14 @@ struct LugarNoPedidoComBotaoTests {
         // ele fica livre.
         semBotao.dedo = CGPoint(x: 717, y: 522)
         let entre = CGRect(x: 262, y: 500, width: 910, height: 44)
+        semBotao.aceso = folga(entre, 5)
         #expect(
             Lugar(.pedindoConfirmacao, em: a, envio: envio, botao: entre, altura: doPedido)
                 == semBotao)
         // Atrás da etiqueta, ela não muda de lugar, e o resultado avisa.
         (semBotao.dedo, semBotao.botaoCoberto) = (CGPoint(x: 717, y: 622), true)
         let atras = CGRect(x: 262, y: 600, width: 910, height: 44)
+        semBotao.aceso = folga(atras, 5)
         #expect(
             Lugar(.pedindoConfirmacao, em: a, envio: envio, botao: atras, altura: doPedido)
                 == semBotao)
@@ -1320,6 +1359,7 @@ struct LugarNoPedidoComBotaoTests {
         for x in [270, 271] as [CGFloat] {
             livre.dedo = CGPoint(x: x + 180, y: 462)
             let botao = CGRect(x: x, y: 440, width: 360, height: 44)
+            livre.aceso = folga(botao, 5)
             #expect(
                 Lugar(.pedindoConfirmacao, em: menor, envio: outro, botao: botao, altura: comum)
                     == livre, "botão em x \(x)")
@@ -1333,6 +1373,7 @@ struct LugarNoPedidoComBotaoTests {
         #expect(cobrindo.envioCoberto && cobrindo.recorte?.maxX == 1000)
         cobrindo.dedo = CGPoint(x: 740, y: 472)
         let noMeio = CGRect(x: 240, y: 450, width: 1000, height: 44)
+        cobrindo.aceso = folga(noMeio, 5)
         #expect(
             Lugar(.pedindoConfirmacao, em: a, envio: largo, botao: noMeio, altura: doPedido)
                 == cobrindo)
@@ -1422,6 +1463,8 @@ struct LugarNoPedidoComBotaoTests {
                             let sobra = max(visivel.minX - a.minX, a.maxX - visivel.maxX)
                             let largo = sobra - 40 < 230
                             #expect(lugar.botaoCoberto == cobre, "\(nota)")
+                            // O botão aceso é a parte dele que está no monitor, com a folga.
+                            #expect(lugar.aceso == comFolga(botao, a), "\(nota)")
                             if cobre {
                                 cobertos += 1
                                 #expect(largo, "\(nota)")
@@ -1449,6 +1492,7 @@ struct LugarNoPedidoComBotaoTests {
                                 var soOEnvio = Lugar(
                                     .pedindoConfirmacao, em: a, envio: envio, altura: doPedido)
                                 (soOEnvio.dedo, soOEnvio.botaoCoberto) = (lugar.dedo, cobre)
+                                soOEnvio.aceso = comFolga(botao, a)
                                 #expect(lugar == soOEnvio, "\(nota)")
                             }
                         }
