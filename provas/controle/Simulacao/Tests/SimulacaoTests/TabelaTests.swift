@@ -100,9 +100,18 @@ struct TabelaTests {
         return (cena, [.esperandoOSegundoApp, .limiteSemEnvio].contains(lugar) ? agenda : simulador.app)
     }
 
-    @Test("O lugar de cada um é o que o nome diz", arguments: Lugar.allCases)
-    func lugares(_ lugar: Lugar) async throws {
-        let estado = try await chegar(lugar).0.simulador.estado
+    // Chegar ao teto custa 40 passos. Por isso, o que vale para todo lugar se confere numa ida só.
+    @Test("Em cada lugar: o estado, os botões que não valem nele, e Parar", arguments: Lugar.allCases)
+    func cadaLugar(_ lugar: Lugar) async throws {
+        let (cena, _) = try await chegar(lugar)
+        conferirOEstado(cena, lugar)
+        conferirOsBotoes(cena, lugar)
+        try await conferirParar(cena, lugar)
+    }
+
+    /// O lugar de cada um é o que o nome diz.
+    private func conferirOEstado(_ cena: Cena, _ lugar: Lugar) {
+        let estado = cena.simulador.estado
         let certo =
             switch (lugar, estado) {
             case (.pronto, .pronto), (.passo, .passo), (.confirmar, .confirmar), (.atalho, .atalho): true
@@ -117,9 +126,8 @@ struct TabelaTests {
         #expect(certo, "\(estado)")
     }
 
-    @Test("Um botão fora do lugar dele não faz nada", arguments: Lugar.allCases)
-    func botoes(_ lugar: Lugar) async throws {
-        let (cena, _) = try await chegar(lugar)
+    /// Um botão fora do lugar dele não faz nada.
+    private func conferirOsBotoes(_ cena: Cena, _ lugar: Lugar) {
         let simulador = cena.simulador
         let botoes: [(() -> Void, valemEm: [Lugar])] = [
             (simulador.aceitarEnvio, [.previa, .previaQueMudou]), (simulador.fiz, [.passo]),
@@ -136,9 +144,8 @@ struct TabelaTests {
         }
     }
 
-    @Test("Parar vale em todo lugar, e não troca um fim que já houve", arguments: Lugar.allCases)
-    func parar(_ lugar: Lugar) async throws {
-        let (cena, _) = try await chegar(lugar)
+    /// Parar vale em todo lugar, e não troca um fim que já houve.
+    private func conferirParar(_ cena: Cena, _ lugar: Lugar) async throws {
         let antes = cena.simulador.estado
         cena.simulador.parar()
         let depois = cena.simulador.estado
@@ -155,11 +162,14 @@ struct TabelaTests {
     }
 
     /// O que a pessoa pode fazer quando já deu um sim que ainda não enviou.
-    enum Saida: String, CaseIterable { case pararEComecar, comecar, pararETentar, falharETentar }
+    enum Saida: String { case pararEComecar, comecar, pararETentar, falharETentar }
 
-    @Test(
-        "Nenhuma saída leva o sim adiante: a mesma janela, já aceita, volta a pedir a prévia",
-        arguments: [Lugar.previaQueMudou, .conferindo, .noModelo, .esperandoOSegundoApp, .limiteSemEnvio], Saida.allCases)
+    /// Só a prévia recusada deixa tentar de novo, e só onde há leitura ela falha.
+    nonisolated private static let saidas: [(Lugar, Saida)] =
+        [Lugar.previaQueMudou, .conferindo, .noModelo, .esperandoOSegundoApp, .limiteSemEnvio].flatMap { [($0, .pararEComecar), ($0, .comecar)] }
+        + [(.previaQueMudou, .pararETentar), (.conferindo, .falharETentar), (.esperandoOSegundoApp, .falharETentar)]
+
+    @Test("Nenhuma saída leva o sim adiante: a mesma janela, já aceita, volta a pedir a prévia", arguments: saidas)
     func oSimNaoFica(_ lugar: Lugar, _ saida: Saida) async throws {
         let (cena, app) = try await chegar(lugar)
         let simulador = cena.simulador
@@ -173,13 +183,9 @@ struct TabelaTests {
             chamadas = 0
         case .pararETentar:
             simulador.parar()
-            // Só a prévia recusada deixa tentar de novo.
-            guard lugar == .previaQueMudou else { return #expect(simulador.estado == .parou(motivo: nil)) }
             chamadas = 0
             simulador.tentarDeNovo()
         case .falharETentar:
-            // Nos outros não há leitura a falhar.
-            guard [.conferindo, .esperandoOSegundoApp].contains(lugar) else { return }
             chamadas = simulador.relatorio.chamadas.count
             await cena.mac.falhar(true)
             await cena.mac.prender(false)
@@ -211,6 +217,7 @@ struct TabelaTests {
         cena.simulador.aoMudar = { vistos.append($0) }
         if recusando { await cena.mac.mostrar(mudou) }
         cena.simulador.dizerSim()
+        // Parado, continuar envia. Se a prévia nova é recusada, o sim de continuar se perde, e a pergunta volta.
         if recusando {
             _ = try await cena.previa()
             cena.simulador.parar()
@@ -219,19 +226,6 @@ struct TabelaTests {
         }
         #expect(try await cena.parada() == (recusando ? .limite : .semConfirmacao(motivo: nil)))
         #expect(vistos.contains(.pensando) && !vistos.contains(.enviou(agenda)), "\(vistos)")
-    }
-
-    @Test("Recusar a prévia no teto também esquece o sim de continuar")
-    func recusarNoTeto() async throws {
-        let (cena, _) = try await chegar(.limiteSemEnvio)
-        await cena.mac.mostrar(mudou)
-        cena.simulador.dizerSim()
-        _ = try await cena.previa()
-        cena.simulador.parar()
-        cena.simulador.tentarDeNovo()
-        _ = try await cena.previa()
-        cena.simulador.aceitarEnvio()
-        #expect(try await cena.parada() == .limite)
     }
 
     @Test("O sim a um passo não vale para uma janela sem identidade, mesmo depois da prévia dela")

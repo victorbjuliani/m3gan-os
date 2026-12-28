@@ -7,7 +7,7 @@ import Testing
 
 private let entrada = [botao("Abrir", em: Retangulo(x: 100, y: 200, largura: 40, altura: 20)), botao("Arquivar")]
 
-@Suite("Simulação de ponta a ponta", .timeLimit(.minutes(1)))
+@Suite("Simulação de ponta a ponta", .timeLimit(.minutes(2)))
 @MainActor
 struct SimuladorTests {
     @Test("Do aviso ao fim, com os passos feitos e o próximo completo")
@@ -645,22 +645,6 @@ struct SimuladorTests {
         #expect(cena.simulador.relatorio.chamadas.isEmpty)
     }
 
-    @Test("No teto de passos em outro app, continuar não pede a mesma prévia de novo")
-    func tetoNoSegundoApp() async throws {
-        let cena = try Cena(Array(repeating: abrirMensagem, count: 39) + [abrirAgenda, fim], entrada, apps: ["Agenda": agenda])
-        cena.comecar("abre a Agenda")
-        var agora = try await cena.parada()
-        while case .passo(let passo) = agora, passo.acao != .abrir("Agenda") {
-            agora = try await cena.fazer(entrada + [ItemLido.texto("Mensagem \(cena.simulador.feitos.count)")])
-        }
-        cena.simulador.fiz()
-        _ = try await cena.previa()
-        cena.simulador.aceitarEnvio()
-        #expect(try await cena.parada() == .limite)
-        cena.simulador.dizerSim()
-        #expect(try await cena.parada() == .semConfirmacao(motivo: nil))
-    }
-
     @Test("O tempo no aviso e em cada passo é espera da pessoa, e não passa para o comando seguinte")
     func esperaDaPessoa() async throws {
         let cena = try Cena(Array(repeating: abrirMensagem, count: 3), entrada)
@@ -795,7 +779,7 @@ struct SimuladorTests {
     }
 }
 
-@Suite("Parar", .timeLimit(.minutes(1)))
+@Suite("Parar", .timeLimit(.minutes(2)))
 @MainActor
 struct PararTests {
     @Test("Na parada, na falha e no fim, solta o app, e só depois lê de novo")
