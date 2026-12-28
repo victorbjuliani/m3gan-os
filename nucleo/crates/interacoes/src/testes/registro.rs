@@ -1193,46 +1193,82 @@ fn trocar_o_numero(bytes: &mut [u8], pagina: usize, de: u8, para: u8) {
     panic!("não achei o pedido {de}");
 }
 
+/// Quatro pedidos, com o número de um trocado no arquivo. Os `velhos` primeiros têm quarenta dias.
+fn com_o_numero_trocado(velhos: u32, de: u8, para: u8) -> (Pasta, CanalDaPessoa) {
+    let pasta = Pasta::nova();
+    let canal = pasta.abrir();
+    for (vez, pedido) in (0..).zip(["girassol", "tulipa", "hortelã", "cravo"]) {
+        let dias = if vez < velhos { 40 } else { 1 };
+        let quando = SystemTime::now() - Duration::from_secs(dias * 86_400);
+        canal.registrar(
+            canal.marcar(),
+            Meio::Voz,
+            pedido.into(),
+            Dados { quando, ..dados() },
+        );
+    }
+    canal.ler().unwrap();
+    drop(canal);
+    let mut bytes = fs::read(pasta.arquivo()).unwrap();
+    trocar_o_numero(&mut bytes, pagina(&pasta, "interacoes"), de, para);
+    fs::write(pasta.arquivo(), bytes).unwrap();
+    let canal = CanalDaPessoa::abrir(&pasta.0).unwrap();
+    assert_eq!(canal.ler().unwrap().interacoes.len(), 4, "{de}, {para}");
+    (pasta, canal)
+}
+
 /// Dois pedidos com o mesmo número, ou um fora de ordem, saem com o primeiro sim da pessoa.
 #[test]
-fn numero_repetido_ou_fora_de_ordem_nao_impede_de_apagar() {
+fn numero_repetido_ou_fora_de_ordem_nao_impede_de_apagar_tudo() {
     for (de, para) in [(4, 3), (1, 9)] {
-        for prazo in [false, true] {
-            let pasta = Pasta::nova();
-            let canal = pasta.abrir();
-            for pedido in ["girassol", "tulipa", "hortelã", "cravo"] {
-                let quando = SystemTime::now() - Duration::from_secs(40 * 86_400);
-                let velho = Dados { quando, ..dados() };
-                canal.registrar(canal.marcar(), Meio::Voz, pedido.into(), velho);
-            }
-            canal.ler().unwrap();
-            drop(canal);
-            let mut bytes = fs::read(pasta.arquivo()).unwrap();
-            trocar_o_numero(&mut bytes, pagina(&pasta, "interacoes"), de, para);
-            fs::write(pasta.arquivo(), bytes).unwrap();
-            let canal = CanalDaPessoa::abrir(&pasta.0).unwrap();
-            let vistas: Vec<_> = canal
-                .ler()
-                .unwrap()
-                .interacoes
-                .iter()
-                .map(|um| um.id)
-                .collect();
-            assert_eq!(vistas.len(), 4, "{de}, {para}, {vistas:?}");
-            let apagar = |vistas| match prazo {
-                true => canal.definir_prazo(30, vistas),
-                false => canal.apagar_tudo(vistas),
-            };
-            let menos_uma = vistas[1..].to_vec();
-            assert!(matches!(apagar(menos_uma), Err(Erro::Mudou)));
-            apagar(vistas).unwrap();
-            let sobra = canal.ler().unwrap().interacoes;
-            assert!(sobra.is_empty(), "{de}, {para}, {prazo}");
-            for texto in ["girassol", "tulipa", "hortelã", "cravo"] {
-                assert!(!pasta.contem(texto), "{texto}");
+        let (pasta, canal) = com_o_numero_trocado(4, de, para);
+        let vistas: Vec<_> = canal.listar().unwrap().iter().map(|um| um.id).collect();
+        let menos_uma = vistas[1..].to_vec();
+        assert!(matches!(canal.apagar_tudo(menos_uma), Err(Erro::Mudou)));
+        canal.apagar_tudo(vistas).unwrap();
+        assert!(canal.ler().unwrap().interacoes.is_empty(), "{de}, {para}");
+        for texto in ["girassol", "tulipa", "hortelã", "cravo"] {
+            assert!(!pasta.contem(texto), "{texto}");
+        }
+    }
+}
+
+/// Com os números trocados, o SQLite pode apagar a linha errada. O prazo só muda se saiu exatamente o
+/// que venceu. Se não, nada sai, e o erro não manda perguntar de novo.
+#[test]
+fn prazo_menor_nunca_leva_pedido_novo_nem_deixa_o_que_venceu() {
+    let textos = |canal: &CanalDaPessoa| {
+        let lista = canal.listar().unwrap();
+        lista.into_iter().map(|um| um.pedido).collect::<Vec<_>>()
+    };
+    let (mut deram_certo, mut falharam) = (0, 0);
+    for velhos in 0..=4 {
+        for (de, para) in (1..=4).flat_map(|de| (1..=9).map(move |para| (de, para))) {
+            let (_pasta, canal) = com_o_numero_trocado(velhos, de, para);
+            let antes = textos(&canal);
+            let limite = SystemTime::now() - Duration::from_secs(30 * 86_400);
+            let lista = canal.listar().unwrap();
+            let venceram = lista.iter().filter(|um| um.dados.quando <= limite);
+            match canal.definir_prazo(30, venceram.map(|um| um.id).collect()) {
+                Ok(()) => {
+                    deram_certo += 1;
+                    let novos = &antes[..4 - velhos as usize];
+                    let lido = canal.ler().unwrap();
+                    assert_eq!(textos(&canal).len(), novos.len(), "{velhos}, {de}, {para}");
+                    assert!(textos(&canal).iter().all(|um| novos.contains(um)));
+                    let somados: i64 = lido.totais.iter().map(|total| total.quantidade).sum();
+                    assert_eq!(somados, i64::from(velhos), "{velhos}, {de}, {para}");
+                }
+                Err(Erro::Banco(_)) => {
+                    falharam += 1;
+                    assert_eq!(textos(&canal), antes, "{velhos}, {de}, {para}");
+                    assert_eq!(canal.ajustes().unwrap().prazo_em_dias, 90);
+                }
+                Err(erro) => panic!("{velhos}, {de}, {para}: {erro}"),
             }
         }
     }
+    assert!(deram_certo > 0 && falharam > 0, "{deram_certo}, {falharam}");
 }
 
 /// O gatilho estragado só falha ao gravar. Sem a primeira resposta, apagar não a inventa.
