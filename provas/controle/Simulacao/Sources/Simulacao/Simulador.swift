@@ -86,6 +86,21 @@ public final class Simulador {
         agora.chamadas = ((try? tarefa?.usos()) ?? []).map(Relatorio.Chamada.init)
         return agora
     }
+    /// De que apps foram as janelas das chamadas deste relatório, na ordem do primeiro envio. Cada chamada
+    /// leva uma janela, também a que parou, a que falhou e a da conferência.
+    public func envios(em relatorio: Relatorio) -> [Envio] {
+        var envios: [Envio] = []
+        let ate = idas.dropFirst().map(\.antes) + [relatorio.chamadas.count]
+        for (ida, ate) in zip(idas, ate) where ate > ida.antes {
+            let vezes = ate - ida.antes
+            if let igual = envios.firstIndex(where: { $0.app.identificadoComo(ida.app) }) {
+                envios[igual].vezes += vezes
+            } else {
+                envios.append(Envio(app: ida.app, vezes: vezes))
+            }
+        }
+        return envios
+    }
     public var aoMudar: ((Momento) -> Void)?
     /// O app da tarefa agora. Muda quando um passo abre outro.
     public private(set) var app = AppDoMac(nome: "", identidade: nil)
@@ -101,6 +116,9 @@ public final class Simulador {
     private var aceitos: [AppDoMac] = []
     /// Os apps de que alguma janela já pode ter saído do Mac, desde que este simulador abriu.
     private var sairam: Set<AppDoMac> = []
+    /// Cada janela entregue à ponte neste comando, e quantas chamadas havia antes. As que vieram depois são
+    /// dela, mesmo se o uso só chega depois de parar.
+    private var idas: [(app: AppDoMac, antes: Int)] = []
     /// O que a pessoa aceitou e ainda não valeu. Um envio, uma parada, uma falha e um comando novo o apagam.
     private struct Aceite {
         /// A prévia que teve o sim, até a janela dela ir ao modelo.
@@ -133,7 +151,7 @@ public final class Simulador {
     public func comecar(_ comando: String, em app: AppDoMac) {
         trabalho?.cancel()
         if app != self.app { soltar() }
-        (feitos, recente, aviso, medido) = ([], nil, nil, Relatorio())
+        (feitos, recente, aviso, medido, idas) = ([], nil, nil, Relatorio(), [])
         (self.app, tarefa, aceite, comeco, vezDaPessoa) = (app, nil, Aceite(), .now, nil)
         do {
             switch try reconhecerFalaAAssistente(falaFinal: comando, appAtivo: app.nome) {
@@ -216,7 +234,7 @@ public final class Simulador {
 
     /// O ok vale para uma identidade. Só o nome não basta, porque outro app pode ter o mesmo.
     private func aceitou(_ app: AppDoMac) -> Bool {
-        aceitos.contains { $0.eOMesmo(que: app) && ($0.identidade == nil) == (app.identidade == nil) }
+        aceitos.contains { $0.identificadoComo(app) }
     }
 
     /// Antes de mudar o `estado`: quem escuta a mudança pode parar, e isso cancela este trabalho.
@@ -271,6 +289,7 @@ public final class Simulador {
             // Vai esta leitura, sem outra no meio. Se o pedido falha ou para, ela já pode ter saído.
             let (chamadas, antesDesta) = (relatorio.chamadas.count, sairam)
             sairam.insert(app)
+            idas.append((app, chamadas))
             let andamento = try await tarefa.proximo(tela: montada.tela, sim: aceite.sim)
             if relatorio.chamadas.count == chamadas {
                 // Enquanto a ponte só espera o app reagir, nada foi, e a leitura seguinte também é conferida.
@@ -360,4 +379,7 @@ extension AppDoMac {
         guard let identidade, let dele = outro.identidade else { return nome.lowercased() == outro.nome.lowercased() }
         return identidade.lowercased() == dele.lowercased()
     }
+
+    /// O mesmo, e conhecido do mesmo jeito: só pelo nome, ele pode ser outro.
+    func identificadoComo(_ outro: Self) -> Bool { eOMesmo(que: outro) && (identidade == nil) == (outro.identidade == nil) }
 }
