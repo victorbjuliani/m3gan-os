@@ -21,6 +21,9 @@
         /// A fileira de dentes, com o queixo caído. Quatro divisões entre dentes caem nas colunas
         /// 3, 15, 38 e 50.
         static let dentes = Recorte(x: 356, y: 514, largura: 54, altura: 6)
+        /// O pé da fresta que separa a peça do queixo da máscara, com o queixo caído, do lado
+        /// direito da tela. A fresta desce pela coluna 11 e acaba na borda da máscara.
+        static let frestaDoQueixo = Recorte(x: 430, y: 596, largura: 22, altura: 24)
         /// Um pedaço da quebra, num rosto com 1536 pixels de altura. O desenho tem só 448 de
         /// largura, a faixa do meio, para a placa trabalhar menos. Da esquerda para a direita: a
         /// máscara, um dente do recorte miúdo e a calota.
@@ -95,30 +98,34 @@
         // diferentes, como em outra placa de vídeo: deslocado um quarto ou meio pixel, ou com
         // outro passo do raio.
 
-        /// Quanto a parede de cada narina fica acima do vão. Medido: 96 e 91. Com contas
-        /// diferentes cai até 77. Com uma narina só: 63.
-        static let contrasteDasNarinas = 70
-        /// Quanto a cor cai ao entrar no sulco. Medido: 68. Com contas diferentes: 67. Sem o
-        /// sulco: 40.
-        static let quedaDoSulco = 53
-        /// O destaque do traço de cada friso. Medido: 68 e 65. Deslocado um quarto de pixel, o da
-        /// esquerda cai a 24. Com o friso pela metade, o da esquerda dá 2.
-        static let destaqueDoFriso = 13
+        /// Quanto a parede de cada narina fica acima do vão. Medido: 74 e 74. Com contas
+        /// diferentes cai até 64. Com uma narina só, a que falta dá 31.
+        static let contrasteDasNarinas = 47
+        /// Quanto a cor cai ao entrar no sulco. Medido: 72, e não cai com contas diferentes. Sem
+        /// o sulco: 40.
+        static let quedaDoSulco = 56
+        /// O destaque do traço de cada friso. Medido: 57 e 63. Deslocado um quarto de pixel, o da
+        /// esquerda cai a 17. Com o friso pela metade, o da esquerda dá 4.
+        static let destaqueDoFriso = 10
         /// O destaque do traço do anel. Medido: 96. Deslocado meio pixel: 70. Sem os anéis: 3.
         static let destaqueDoAnel = 36
         /// Quanto um friso ou um anel pode fugir da posição 8. Medido: nada. Deslocado meio
         /// pixel, foge 1. Com os anéis mais espaçados, o anel foge 3. Fora do lugar, o friso foge
         /// 4 ou mais.
         static let folgaDoLugar = 2
-        /// Quanto a cor varia no pescoço. Medido: 38. Com contas diferentes: 36. Com a sanfona
-        /// pela metade: 11.
-        static let variacaoDaSanfona = 23
-        /// O degrau de cada divisão dos dentes. Medido: 118. Deslocado meio pixel: 62. Com a
-        /// divisão pintada com o dobro da largura: 17.
-        static let degrauDosDentes = 39
-        /// Quanto a máscara fica acima do dente miúdo e da calota. Medido: 50 e 40, e não cai com
-        /// contas diferentes. Com o recorte miúdo pela metade: 7.
-        static let contrasteDaQuebra = 23
+        /// Quanto a cor varia no pescoço. Medido: 33. Com contas diferentes: 32. Com a sanfona
+        /// pela metade: 9.
+        static let variacaoDaSanfona = 20
+        /// O degrau de cada divisão dos dentes. Medido: 122. Deslocado meio pixel: 67. Com a
+        /// divisão pintada com o dobro da largura: 20.
+        static let degrauDosDentes = 43
+        /// Quanto a máscara fica acima do dente miúdo e da calota. Medido: 57 e 48. Com contas
+        /// diferentes cai até 47. Com o recorte miúdo pela metade: 9.
+        static let contrasteDaQuebra = 28
+        /// O pixel mais claro em volta do pé da fresta do queixo. Este limite é um teto. Medido:
+        /// 139, igual com contas diferentes. Com a luz de contorno sem piso, o pé da fresta, que
+        /// fica de costas para quem olha, acende e chega a 203.
+        static let brilhoDaFresta = 171
         /// Quanto o meio do desenho largo pode fugir do quadrado. Medido: nada. Com o contorno
         /// medido pela largura: 128.
         static let folgaDoMeio = 8
@@ -142,9 +149,11 @@
         @Test("Debaixo do nariz, cada narina tem uma parede clara, e o vão entre as duas é escuro")
         func narinas() throws {
             let foto = try deFrente(.nariz)
+            // O vão fica entre as colunas 29 e 35. A parede de cada narina fica logo ao lado
+            // dele, e a janela para antes da bochecha, que é clara com ou sem narina.
             let vao = foto.niveis(29...35, 31...33).min() ?? 0
-            let esquerda = (foto.niveis(20...28, 30...34).max() ?? 0) - vao
-            let direita = (foto.niveis(36...44, 30...34).max() ?? 0) - vao
+            let esquerda = (foto.niveis(23...27, 31...33).max() ?? 0) - vao
+            let direita = (foto.niveis(36...41, 31...33).max() ?? 0) - vao
             let relato = "parede da esquerda \(esquerda) acima do vão, parede da direita \(direita)"
             print("Narinas: \(relato), limite \(Self.contrasteDasNarinas)")
             #expect(min(esquerda, direita) >= Self.contrasteDasNarinas, "narinas: \(relato)")
@@ -210,6 +219,15 @@
             }
             print("Divisão dos dentes: o menor degrau é \(degrau), limite \(Self.degrauDosDentes)")
             #expect(degrau >= Self.degrauDosDentes, "dentes: degrau de \(degrau)")
+        }
+
+        @Test("Com o queixo caído, a luz de contorno não acende o pé da fresta do queixo")
+        func fresta() throws {
+            let foto = try deFrente(.frestaDoQueixo, jaw: 0.1)
+            let brilho = foto.niveis(0...(foto.largura - 1), 0...(foto.altura - 1)).max() ?? 255
+            let relato = "o pixel mais claro vale \(brilho)"
+            print("Fresta do queixo: \(relato), limite \(Self.brilhoDaFresta)")
+            #expect(brilho <= Self.brilhoDaFresta, "fresta do queixo: \(relato)")
         }
 
         @Test(
