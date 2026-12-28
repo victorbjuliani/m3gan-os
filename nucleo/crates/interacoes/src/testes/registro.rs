@@ -1298,6 +1298,58 @@ fn prazo_menor_nunca_leva_pedido_novo_nem_deixa_o_que_venceu() {
     assert!(deram_certo > 0 && falharam > 0, "{deram_certo}, {falharam}");
 }
 
+/// O mesmo com os itens que não se leem: ou saem exatamente os que venceram, ou nada muda.
+#[test]
+fn prazo_menor_nunca_leva_item_ilegivel_a_mais() {
+    let (mut deram_certo, mut falharam) = (0, 0);
+    for velhos in 1..16u32 {
+        for (de, para) in (1..=4).flat_map(|de| (1..=6).map(move |para| (de, para))) {
+            let pasta = Pasta::nova();
+            let canal = pasta.abrir();
+            for _ in 0..4 {
+                canal.registrar(canal.marcar(), Meio::Voz, "girassol".into(), dados());
+            }
+            canal.ler().unwrap();
+            drop(canal);
+            mexer(&pasta, "UPDATE interacoes SET quando = -1");
+            let canal = CanalDaPessoa::abrir(&pasta.0).unwrap();
+            let datar = move |banco: &mut Banco| {
+                let sql = "UPDATE estranhas SET achada_em = achada_em - rowid
+                    - 3456000000 * (?1 >> (rowid - 1) & 1)";
+                Ok(banco.conexao.execute(sql, [velhos])?)
+            };
+            assert_eq!(canal.porta.pedir(datar).unwrap(), 4);
+            drop(canal);
+            let mut bytes = fs::read(pasta.arquivo()).unwrap();
+            trocar_o_numero(&mut bytes, pagina(&pasta, "estranhas"), de, para);
+            fs::write(pasta.arquivo(), bytes).unwrap();
+            let canal = CanalDaPessoa::abrir(&pasta.0).unwrap();
+            let horas = || {
+                let mut horas = canal.ler().unwrap().ilegiveis;
+                horas.sort_unstable();
+                horas
+            };
+            let antes = horas();
+            let limite = SystemTime::now() - Duration::from_secs(30 * 86_400);
+            let (venceram, novos): (Vec<_>, Vec<_>) =
+                antes.iter().partition(|achada| **achada <= limite);
+            let caso = format!("{velhos:b}, {de}, {para}");
+            match canal.definir_prazo(30, vec![], venceram.len() as u32) {
+                Ok(()) => {
+                    deram_certo += 1;
+                    assert_eq!(horas(), novos, "{caso}");
+                }
+                Err(Erro::Banco(_)) => {
+                    falharam += 1;
+                    assert_eq!(horas(), antes, "{caso}");
+                }
+                Err(erro) => panic!("{caso}: {erro}"),
+            }
+        }
+    }
+    assert!(deram_certo > 0 && falharam > 0, "{deram_certo}, {falharam}");
+}
+
 /// Sem a hora de um pedido, não dá para saber se ficou o que não venceu. Na dúvida, nada muda. Ao abrir,
 /// uma hora assim já sai da lista, então aqui ela se estraga com o registro aberto.
 #[test]
@@ -1324,7 +1376,7 @@ fn hora_estragada_ou_ausente_nao_deixa_o_prazo_mudar() {
             };
             canal.porta.pedir(estragar).unwrap();
             let vistas = [1, 3].into_iter().filter(|id| !vence || *id != qual);
-            let feito = canal.definir_prazo(30, vistas.map(Id).collect());
+            let feito = canal.definir_prazo(30, vistas.map(Id).collect(), 0);
             assert!(matches!(feito, Err(Erro::Banco(_))), "{hora}, {qual}");
             let contar = |banco: &mut Banco| {
                 let sql = "SELECT (SELECT count(*) FROM interacoes), (SELECT count(*) FROM totais),
