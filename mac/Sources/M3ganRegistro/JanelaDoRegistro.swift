@@ -39,7 +39,7 @@ public final class JanelaDoRegistro {
     let calendario: Calendar
     let agora: () -> Date
     private let guarda: any GuardaDoRegistro
-    /// Os pedidos que a pergunta contou, um por um e em ordem: se sai um e entra outro, ela também
+    /// Os pedidos que a pergunta contou, um por um: se sai um e entra outro, ela também
     /// volta. Num arquivo danificado, dois podem ter o mesmo número.
     private var contados: [Int64] = []
     var somem: Int { contados.count }
@@ -168,7 +168,7 @@ public final class JanelaDoRegistro {
 
     /// Vale a conta do registro: o pedido vence no instante em que completa o prazo.
     private func quais(_ pergunta: Pergunta) -> [Int64] {
-        if let dano { return (dano.pedidos ?? []).sorted() }
+        if let dano { return dano.pedidos ?? [] }
         let hora = agora()
         let pedidos = registro.pedidos.filter { pedido in
             switch pergunta {
@@ -178,7 +178,7 @@ public final class JanelaDoRegistro {
             case .primeiraVez: false
             }
         }
-        return pedidos.map(\.id).sorted()
+        return pedidos.map(\.id)
     }
 
     private func faz(_ pergunta: Pergunta) async -> String? {
