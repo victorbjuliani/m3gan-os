@@ -62,10 +62,10 @@ Com o mesmo commit, `git status` não mostra mudança. Com outro, atualize tamb�
 |---|---|
 | Projeto | Os artigos de computação gráfica de Inigo Quilez |
 | Endereço | https://iquilezles.org/articles/ |
-| Lido em | 24 de dezembro de 2026 |
+| Lido em | 24 e 25 de dezembro de 2026 |
 | Licença | MIT para os trechos técnicos de código. O índice dos artigos diz: "all technical code snippets you'll find are under the MIT license so you can easily reuse them, but the mathematical/shader art is protected and requires a license for use". A frase aponta para https://opensource.org/licenses/MIT |
 
-Dos artigos entram só trechos técnicos, que no nosso código ocupam de uma a cinco linhas cada. Nenhuma cena, desenho ou shader pronto do autor entra no repositório. As páginas não trazem ano nem um aviso de copyright próprio. O aviso abaixo junta o nome do autor ao texto da licença para a qual o índice aponta.
+Dos artigos entram só trechos técnicos. No nosso código, a maioria ocupa de uma a cinco linhas. Os dois maiores são o laço da sombra, com dez linhas, e o do craquelado, com dezoito. Nenhuma cena, desenho ou shader pronto do autor entra no repositório. As páginas não trazem ano nem um aviso de copyright próprio. O aviso abaixo junta o nome do autor ao texto da licença para a qual o índice aponta.
 
 ```text
 Copyright (c) Inigo Quilez
@@ -89,6 +89,30 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+## Curva de tons de Krzysztof Narkowicz
+
+| Campo | Valor |
+|---|---|
+| Projeto | "ACES Filmic Tone Mapping Curve", artigo de Krzysztof Narkowicz |
+| Endereço | https://knarkowicz.wordpress.com/2016/01/06/aces-filmic-tone-mapping-curve/ |
+| Lido em | 25 de dezembro de 2026 |
+| Licença | Domínio público (CC0) ou MIT, à escolha de quem usa. O artigo diz, sobre a curva: "Fitted curve's HLSL source code (free to use under public domain CC0 or MIT license)" |
+
+Do artigo entra só a curva, uma linha de conta. Ela entra sob a CC0, que não pede aviso. O crédito ao autor fica no comentário do arquivo.
+
+## Fórmula da oclusão
+
+| Campo | Valor |
+|---|---|
+| Projeto | "Rendering Worlds with Two Triangles", apresentação de Inigo Quilez na NVScene 2008 |
+| Endereço | https://iquilezles.org/articles/nvscene2008/rwwtt.pdf |
+| Lido em | 26 de dezembro de 2026 |
+| Licença | A apresentação não traz licença escrita. Dela entra só a fórmula, nenhum código |
+
+A página 53 da apresentação mostra a fórmula da oclusão para desenho por campo de distância. A página 48 credita a técnica a Alex Evans, em "Fast Approximations for Global Illumination on Dynamic Scenes", do curso "Advanced Real-Time Rendering in 3D Graphics and Games" do SIGGRAPH 2006. A fórmula dá cinco passos ao longo da normal, soma quanto a distância até a superfície fica abaixo de cada passo, com o peso caindo pela metade a cada um, e tira de 1 essa soma multiplicada por um fator.
+
+`oclusao`, em `mac/Sources/M3ganVisual/ShaderDoRosto.swift`, foi escrita do zero a partir dessa fórmula, sem copiar código da apresentação nem de outro lugar. O passo de 0,035, o fator 9 e o corte do resultado entre 0 e 1 são escolhas nossas. O crédito aos dois autores fica no comentário do arquivo. O dono do repositório aprovou esse caminho em 28 de dezembro de 2026.
+
 ## Trechos adaptados fora de `vendor/`
 
 Arquivos nossos que partem de um trecho de outro projeto. Cada um leva no comentário o aviso de copyright da origem e o caminho da licença.
@@ -98,4 +122,5 @@ Arquivos nossos que partem de um trecho de outro projeto. Cada um leva no coment
 | `mac/Sources/M3ganVisual/JanelaTransparente.swift` | Freefall: `OverlayPanel`, em [`Overlay.swift`](freefall/app/Sources/FreefallClient/UI/Overlay.swift), e a leitura da marca de `InjectedInput.isOurs`, em [`InjectedInput.swift`](freefall/app/Sources/FreefallClient/InjectedInput.swift) | `67d375713405aab12cea4bc5eadab121d822af71` | MIT, com o aviso em [`freefall/LICENSE`](freefall/LICENSE) | A janela nunca vira a da frente. O que aparece no compartilhamento de tela fica no padrão do macOS. A marca é a nossa e vale para qualquer tipo de evento. Saíram o `becomesKeyOnlyIfNeeded`, o identificador do monitor e o registro das janelas próprias. |
 | `mac/Sources/M3ganVisual/Janelas.swift` | Freefall: `OverlayController`, em [`Overlay.swift`](freefall/app/Sources/FreefallClient/UI/Overlay.swift) | `67d375713405aab12cea4bc5eadab121d822af71` | MIT, com o aviso em [`freefall/LICENSE`](freefall/LICENSE) | A lista de monitores vem de fora, para o teste trocá-la. O relógio só roda enquanto há controle na tela, e esconder desliga o aviso de mudança de monitor. A conta de quem recebe o clique fica em `M3ganPresenca`, e o conteúdo da janela é um retângulo de teste, que só aparece com `--teste`. |
 | `mac/Sources/M3ganPresenca/EntradaNaJanela.swift` | Freefall: a regra de aceitar o mouse só com o ponteiro em cima do controle e a folga de 2 pontos, de `OverlayController`, em [`Overlay.swift`](freefall/app/Sources/FreefallClient/UI/Overlay.swift) | `67d375713405aab12cea4bc5eadab121d822af71` | MIT, com o aviso em [`freefall/LICENSE`](freefall/LICENSE) | A regra vale para uma lista de controles, conta as quatro bordas e ignora controle sem tamanho. A marca é a nossa. |
-| `mac/Sources/M3ganVisual/ShaderDoRosto.swift` | Artigos de Inigo Quilez: o `smin` quadrático, em [smin](https://iquilezles.org/articles/smin/); `sdEllipsoid`, `sdCapsule` e `sdRoundedCylinder`, em [distfunctions](https://iquilezles.org/articles/distfunctions/); o `calcNormal` de quatro amostras, em [normalsSDF](https://iquilezles.org/articles/normalsSDF/); `sphIntersect`, em [intersectors](https://iquilezles.org/articles/intersectors/); e o fator de penumbra de `softshadow`, em [rmshadows](https://iquilezles.org/articles/rmshadows/) | Não há. As páginas foram lidas em 24 de dezembro de 2026 | MIT, com o aviso em [Artigos de Inigo Quilez](#artigos-de-inigo-quilez) | Tudo foi escrito na linguagem do Metal, com nomes em português. `elipsoide` só muda de nome. `junta` usa `k` sem multiplicar por 4. `capsula` tem um raio em cada ponta. O cilindro da orelha fica deitado no eixo x, com as medidas escritas na conta. `normalEm` leva o passo dentro do vetor. `esfera` devolve um par distante quando o raio não toca a esfera. A folga do contorno usa a conta da penumbra com o inverso do tamanho do pixel no lugar de `k`. |
+| `mac/Sources/M3ganVisual/ShaderDoRosto.swift` | Artigos de Inigo Quilez: o `smin` quadrático, em [smin](https://iquilezles.org/articles/smin/); `sdEllipsoid`, `sdCapsule` e `sdRoundedCylinder`, em [distfunctions](https://iquilezles.org/articles/distfunctions/); o `calcNormal` de quatro amostras, em [normalsSDF](https://iquilezles.org/articles/normalsSDF/); `sphIntersect`, em [intersectors](https://iquilezles.org/articles/intersectors/); o fator de penumbra e o laço de `softshadow`, em [rmshadows](https://iquilezles.org/articles/rmshadows/); e o `voronoi` das duas menores distâncias, em [voronoilines](https://iquilezles.org/articles/voronoilines/) | Não há. As páginas foram lidas em 24 e 25 de dezembro de 2026 | MIT, com o aviso em [Artigos de Inigo Quilez](#artigos-de-inigo-quilez) | Tudo foi escrito na linguagem do Metal, com nomes em português. `elipsoide` só muda de nome. `junta` usa `k` sem multiplicar por 4. `capsula` tem um raio em cada ponta. O cilindro da orelha fica deitado no eixo x, com as medidas escritas na conta. `normalEm` leva o passo dentro do vetor. `esfera` devolve um par distante quando o raio não toca a esfera. A folga do contorno usa a conta da penumbra com o inverso do tamanho do pixel no lugar de `k`. `trecho` é a conta do segmento de `capsula` em duas dimensões, sem raio. `sombra` dá 12 passos, com `k` em 7 e o passo entre 0,03 e 0,16, e para quando a sombra fecha ou a distância passa de 1,3. `craquelado` guarda as duas menores distâncias, como o `voronoi` do artigo, devolve a diferença entre elas e sorteia o ponto de cada célula com uma conta inteira nossa, no lugar de `random2f`. |
+| `mac/Sources/M3ganVisual/ShaderDoRosto.swift` | Artigo de Krzysztof Narkowicz: `ACESFilm`, em [ACES Filmic Tone Mapping Curve](https://knarkowicz.wordpress.com/2016/01/06/aces-filmic-tone-mapping-curve/) | Não há. A página foi lida em 25 de dezembro de 2026 | CC0, como diz [Curva de tons de Krzysztof Narkowicz](#curva-de-tons-de-krzysztof-narkowicz) | `filme` leva as constantes do artigo escritas na conta, e a cor entra multiplicada por 0,92. |
