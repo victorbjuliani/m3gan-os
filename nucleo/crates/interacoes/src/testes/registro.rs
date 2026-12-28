@@ -1211,12 +1211,17 @@ fn trocar_o_numero(bytes: &mut [u8], pagina: usize, de: u8, para: u8) {
 
 /// Quatro pedidos, com o número de um trocado no arquivo. Cada bit de `velhos` diz se um deles tem
 /// quarenta dias. Com `corrigem`, cada um corrige o anterior, e apagar o corrigido regrava a correção.
-fn com_o_numero_trocado(velhos: u32, corrigem: bool, de: u8, para: u8) -> (Pasta, CanalDaPessoa) {
+fn com_o_numero_trocado(
+    textos: [&str; 4],
+    velhos: u32,
+    corrigem: bool,
+    (de, para): (u8, u8),
+) -> (Pasta, CanalDaPessoa) {
     let pasta = Pasta::nova();
     let canal = pasta.abrir();
-    for (vez, pedido) in (0..).zip(["girassol", "tulipa", "hortelã", "cravo"]) {
+    for (vez, pedido) in (0u32..).zip(textos) {
         let dias = if velhos >> vez & 1 == 1 { 40 } else { 1 };
-        let quando = SystemTime::now() - Duration::from_secs(dias * 86_400);
+        let quando = SystemTime::now() - Duration::from_secs(dias * 86_400 + u64::from(vez));
         let (marca, dados) = (canal.marcar(), Dados { quando, ..dados() });
         match vez {
             1.. if corrigem => {
@@ -1238,14 +1243,15 @@ fn com_o_numero_trocado(velhos: u32, corrigem: bool, de: u8, para: u8) -> (Pasta
 /// Dois pedidos com o mesmo número, ou um fora de ordem, saem com o primeiro sim da pessoa.
 #[test]
 fn numero_repetido_ou_fora_de_ordem_nao_impede_de_apagar_tudo() {
+    let textos = ["girassol", "tulipa", "hortelã", "cravo"];
     for (de, para) in [(4, 3), (1, 9)] {
-        let (pasta, canal) = com_o_numero_trocado(0b1111, false, de, para);
+        let (pasta, canal) = com_o_numero_trocado(textos, 0b1111, false, (de, para));
         let vistas: Vec<_> = canal.listar().unwrap().iter().map(|um| um.id).collect();
         let menos_uma = vistas[1..].to_vec();
         assert!(matches!(canal.apagar_tudo(menos_uma), Err(Erro::Mudou)));
         canal.apagar_tudo(vistas).unwrap();
         assert!(canal.ler().unwrap().interacoes.is_empty(), "{de}, {para}");
-        for texto in ["girassol", "tulipa", "hortelã", "cravo"] {
+        for texto in textos {
             assert!(!pasta.contem(texto), "{texto}");
         }
     }
@@ -1255,17 +1261,18 @@ fn numero_repetido_ou_fora_de_ordem_nao_impede_de_apagar_tudo() {
 /// que venceu. Se não, nada sai, e o erro não manda perguntar de novo.
 #[test]
 fn prazo_menor_nunca_leva_pedido_novo_nem_deixa_o_que_venceu() {
-    let textos = |lista: Vec<Interacao>| {
-        let par = |um: Interacao| (um.id, um.pedido);
-        let mut pares: Vec<_> = lista.into_iter().map(par).collect();
-        pares.sort_unstable();
-        pares
+    // Com textos iguais, só a hora diz qual é qual.
+    let horas = |lista: Vec<Interacao>| {
+        let mut horas: Vec<_> = lista.into_iter().map(|um| um.dados.quando).collect();
+        horas.sort_unstable();
+        horas
     };
     let (mut deram_certo, mut falharam) = (0, 0);
     for (velhos, corrigem) in (0..16).flat_map(|velhos| [(velhos, false), (velhos, true)]) {
         for (de, para) in (1..=4).flat_map(|de| (1..=9).map(move |para| (de, para))) {
-            let (_pasta, canal) = com_o_numero_trocado(velhos, corrigem, de, para);
-            let antes = textos(canal.listar().unwrap());
+            let (_pasta, canal) =
+                com_o_numero_trocado(["girassol"; 4], velhos, corrigem, (de, para));
+            let antes = horas(canal.listar().unwrap());
             let limite = SystemTime::now() - Duration::from_secs(30 * 86_400);
             let lista = canal.listar().unwrap();
             let (venceram, novos): (Vec<_>, Vec<_>) =
@@ -1275,13 +1282,13 @@ fn prazo_menor_nunca_leva_pedido_novo_nem_deixa_o_que_venceu() {
                     deram_certo += 1;
                     let lido = canal.ler().unwrap();
                     let caso = format!("{velhos:b}, {corrigem}, {de}, {para}");
-                    assert_eq!(textos(lido.interacoes), textos(novos), "{caso}");
+                    assert_eq!(horas(lido.interacoes), horas(novos), "{caso}");
                     let somados: i64 = lido.totais.iter().map(|total| total.quantidade).sum();
                     assert_eq!(somados, venceram.len() as i64, "{caso}");
                 }
                 Err(Erro::Banco(_)) => {
                     falharam += 1;
-                    assert_eq!(textos(canal.listar().unwrap()), antes);
+                    assert_eq!(horas(canal.listar().unwrap()), antes);
                     assert_eq!(canal.ajustes().unwrap().prazo_em_dias, 90);
                 }
                 Err(erro) => panic!("{velhos:b}, {corrigem}, {de}, {para}: {erro}"),
@@ -1289,6 +1296,55 @@ fn prazo_menor_nunca_leva_pedido_novo_nem_deixa_o_que_venceu() {
         }
     }
     assert!(deram_certo > 0 && falharam > 0, "{deram_certo}, {falharam}");
+}
+
+/// Sem a hora de um pedido, não dá para saber se ficou o que não venceu. Na dúvida, nada muda. Ao abrir,
+/// uma hora assim já sai da lista, então aqui ela se estraga com o registro aberto.
+#[test]
+fn hora_estragada_ou_ausente_nao_deixa_o_prazo_mudar() {
+    for hora in ["NULL", "'ontem'", "x'00'"] {
+        for (qual, vence) in [(1, true), (2, false)] {
+            let pasta = Pasta::nova();
+            let canal = pasta.abrir();
+            for dias in [40, 1, 40] {
+                let quando = SystemTime::now() - Duration::from_secs(dias * 86_400);
+                let dados = Dados { quando, ..dados() };
+                canal.registrar(canal.marcar(), Meio::Voz, "girassol".into(), dados);
+            }
+            canal.ler().unwrap();
+            let estragar = move |banco: &mut Banco| {
+                // A tabela de verdade não aceita uma hora assim.
+                Ok(banco.conexao.execute_batch(&format!(
+                    "PRAGMA foreign_keys = OFF;
+                     CREATE TABLE copia AS SELECT * FROM interacoes;
+                     DROP TABLE interacoes;
+                     ALTER TABLE copia RENAME TO interacoes;
+                     UPDATE interacoes SET quando = {hora} WHERE id = {qual};"
+                ))?)
+            };
+            canal.porta.pedir(estragar).unwrap();
+            let vistas = [1, 3].into_iter().filter(|id| !vence || *id != qual);
+            let feito = canal.definir_prazo(30, vistas.map(Id).collect());
+            assert!(matches!(feito, Err(Erro::Banco(_))), "{hora}, {qual}");
+            let contar = |banco: &mut Banco| {
+                let sql = "SELECT (SELECT count(*) FROM interacoes), (SELECT count(*) FROM totais),
+                    (SELECT prazo_em_dias FROM ajustes)";
+                let ler = |linha: &rusqlite::Row<'_>| {
+                    Ok((
+                        linha.get::<_, i64>(0)?,
+                        linha.get::<_, i64>(1)?,
+                        linha.get::<_, i64>(2)?,
+                    ))
+                };
+                Ok(banco.conexao.query_row(sql, [], ler)?)
+            };
+            assert_eq!(
+                canal.porta.pedir(contar).unwrap(),
+                (3, 0, 90),
+                "{hora}, {qual}"
+            );
+        }
+    }
 }
 
 /// O gatilho estragado só falha ao gravar. Sem a primeira resposta, apagar não a inventa.
