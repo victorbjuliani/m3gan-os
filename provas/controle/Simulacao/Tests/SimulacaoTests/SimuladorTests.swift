@@ -99,6 +99,29 @@ struct SimuladorTests {
         #expect(try await outra.previa().app == falso)
     }
 
+    @Test("Com a tarefa só com o nome, a prévia sabe de que app a janela foi")
+    func jaFoiPelaJanela() async throws {
+        let (falso, soNome) = (AppDoMac(nome: "Correio", identidade: "com.falso.correio"), AppDoMac(nome: "Correio", identidade: nil))
+        let cena = try Cena([abrirMensagem, abrirMensagem], entrada)
+        cena.comecar()
+        guard case .passo = try await cena.parada() else { throw Inesperado(cena.simulador.estado) }
+        // O comando cita só o nome, e a janela que vai é a do app já aceito.
+        await cena.mac.trocarAFrente(correio)
+        cena.simulador.comecar("cuida da mensagem", em: soNome)
+        guard case .passo = try await cena.parada() else { throw Inesperado(cena.simulador.estado) }
+        #expect(cena.simulador.relatorio.chamadas.count == 1)
+        await cena.mac.trocarAFrente(falso)
+        cena.simulador.comecar("cuida da mensagem", em: falso)
+        #expect(try await !cena.previa().jaFoi)
+
+        // Se a janela que foi só tinha o nome, ela pode ser de qualquer um dos dois.
+        let outra = try Cena([abrirMensagem], entrada)
+        outra.comecar(em: soNome)
+        guard case .passo = try await outra.parada() else { throw Inesperado(outra.simulador.estado) }
+        outra.simulador.comecar("cuida da mensagem", em: falso)
+        #expect(try await outra.previa().jaFoi)
+    }
+
     @Test("Mesmo com um limite para a conferência, nunca diz que terminou")
     func nuncaConclui() async throws {
         let cena = try Cena([abrirMensagem, fim], entrada, limite: 0.8)

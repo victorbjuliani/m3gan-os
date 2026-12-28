@@ -288,8 +288,8 @@ public final class Simulador {
             if estado == .lendo { estado = pelaPrevia && relatorio.chamadas.isEmpty ? .enviou(app) : .pensando }
             // Vai esta leitura, sem outra no meio. Se o pedido falha ou para, ela já pode ter saído.
             let (chamadas, antesDesta) = (relatorio.chamadas.count, sairam)
-            sairam.insert(app)
             // O app da janela: o da tarefa pode ter só o nome.
+            sairam.insert(lida.app)
             idas.append((lida.app, chamadas))
             let andamento = try await tarefa.proximo(tela: montada.tela, sim: aceite.sim)
             if relatorio.chamadas.count == chamadas {
