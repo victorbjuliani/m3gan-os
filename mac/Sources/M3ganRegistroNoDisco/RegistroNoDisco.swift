@@ -220,7 +220,7 @@ extension Pedido.Resultado {
 }
 
 extension Danificado {
-    fileprivate init(_ um: Estrago) {
+    init(_ um: Estrago) {
         self.init(
             pedidos: um.ids, temTotais: um.temTotais, pausado: um.pausado,
             respondeu: um.respondeu, perdeuOPrazo: um.perdeuOPrazo)
