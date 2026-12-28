@@ -150,7 +150,7 @@ impl Banco {
 
     /// Quando cada linha que não se lê foi achada. Uma data estragada vale como a mais antiga.
     pub(crate) fn ilegiveis(&self) -> Result<Vec<SystemTime>, Erro> {
-        let sql = "SELECT max(CAST(achada_em AS INTEGER), 0) FROM estranhas";
+        let sql = "SELECT max(achada_em, 0) FROM estranhas";
         let mut consulta = self.conexao.prepare(sql)?;
         let ler = |linha: &Row<'_>| {
             let achada: i64 = linha.get(0)?;

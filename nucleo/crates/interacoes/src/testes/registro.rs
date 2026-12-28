@@ -1543,7 +1543,7 @@ fn falha_do_disco_na_leitura_nao_apaga_nem_vira_estrago() {
         "SELECT * FROM interacoes",
         "SELECT * FROM totais",
         "SELECT prazo_em_dias",
-        "SELECT max(CAST(achada_em",
+        "SELECT max(achada_em",
     ] {
         parar_no_comando(&canal, sql);
         assert!(canal.estrago().is_err(), "{sql}");

@@ -601,6 +601,13 @@ fn prazo_menor_so_leva_a_linha_estragada_que_a_pessoa_contou() {
     assert_eq!(canal.ler().unwrap().ilegiveis.len(), 2);
     canal.definir_prazo(5, vec![], 1).unwrap();
     assert_eq!(canal.ler().unwrap().ilegiveis.len(), 1);
+    // Com a data estragada, ela conta como a mais antiga, para a conta da janela dar igual.
+    let feito = canal.porta.pedir(|banco| {
+        banco.pausar(true)?;
+        let sql = "UPDATE estranhas SET achada_em = -10000000000000";
+        Ok((banco.conexao.execute(sql, [])?, banco.ilegiveis()?))
+    });
+    assert_eq!(feito.unwrap(), (1, vec![SystemTime::UNIX_EPOCH]));
 }
 
 /// Achada no futuro ou sem hora, ela nunca sairia com o prazo.
