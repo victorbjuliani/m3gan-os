@@ -249,6 +249,43 @@ struct BracoTests {
                 == nil)
     }
 
+    @Test("Com números finitos enormes, o braço que sai só traz números finitos")
+    func numerosEnormes() throws {
+        let finito = { (braco: Braco) in
+            [braco.ombro, braco.cotovelo, braco.punho, braco.dedo, braco.direcao]
+                .allSatisfy { $0.x.isFinite && $0.y.isFinite }
+        }
+        // Por baixo, com o dedo a 2e154 pt do ombro, a distância entre os dois estoura, e o
+        // teto do cotovelo a descarta: o braço sai, com o cotovelo no teto e a conta certa.
+        let longe = try #require(doOmbroNaOrigem(p(-2e154, -100), .noAr(porBaixo: true)))
+        #expect(longe.cotovelo == p(-1e154, -20))
+        #expect(longe.dedo == p(-2e154, -88))
+        #expect(longe.virada && finito(longe))
+        // Por cima, a mesma distância estoura e não há braço.
+        #expect(doOmbroNaOrigem(p(-2e154, -100), .noAr(porBaixo: false)) == nil)
+        // Cada número, sozinho, com cada tamanho e cada sinal, nos três gestos.
+        let (rosto, ponto) = (p(1300, 714), p(400, 500))
+        let enormes: [CGFloat] = [1e150, 1e153, 2e154, 1e200, 1e300, .greatestFiniteMagnitude]
+        let trocas = (0..<5).flatMap { qual in enormes.flatMap { [(qual, $0), (qual, -$0)] } }
+        var (com, sem) = (0, 0)
+        for gesto in [Braco.Gesto.noAlvo, .noAr(porBaixo: false), .noAr(porBaixo: true)] {
+            for (qual, enorme) in trocas {
+                var n: [CGFloat] = [rosto.x, rosto.y, 300, ponto.x, ponto.y]
+                n[qual] = enorme
+                guard
+                    let braco = Braco(
+                        rosto: p(n[0], n[1]), tamanho: n[2], ponto: p(n[3], n[4]), gesto: gesto)
+                else {
+                    sem += 1
+                    continue
+                }
+                com += 1
+                #expect(finito(braco), Comment(rawValue: "\(n), \(gesto)"))
+            }
+        }
+        #expect(com > 0 && sem > 0, "\(com) com braço e \(sem) sem")
+    }
+
     @Test("Em qualquer ponto, o braço que existe fecha as contas")
     func varredura() {
         let rosto = p(700, 450)

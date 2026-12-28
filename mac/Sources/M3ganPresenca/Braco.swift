@@ -85,10 +85,10 @@ extension Braco {
         }
         let (dx, dy) = (dedo.x - cotovelo.x, dedo.y - cotovelo.y)
         let ate = comprimento(dx, dy)
-        // Um número que não é finito, na entrada ou no meio da conta, não passa daqui: se
-        // chegar, a distância também não é finita. A outra metade é uma regra provisória, para
-        // o alvo perto demais dela, que o protótipo não mostra: sem lugar para a mão entre o
-        // cotovelo e o dedo, não há braço.
+        // Nenhum braço sai com número que não é finito: se a entrada traz um, ou se a conta
+        // estoura e algum ponto deixa de ser finito, a distância também deixa. A outra metade é
+        // uma regra provisória, para o alvo perto demais dela, que o protótipo não mostra: sem
+        // lugar para a mão entre o cotovelo e o dedo, não há braço.
         guard ate.isFinite, ate >= Self.mao else { return nil }
         let direcao = CGPoint(x: dx / ate, y: dy / ate)
         self.ombro = ombro
