@@ -68,6 +68,8 @@ pub(crate) struct Mascara {
     falaram: Vec<(Origem, bool)>,
     /// O que os campos desta tarefa já esconderam por ser segredo, em qualquer leitura.
     dos_campos: DosCampos,
+    /// O resumo de cada palavra deles, e de cada duas seguidas. Só vale ao lado de uma marca.
+    pares: HashSet<u64>,
     /// O que os campos da última leitura escondem só porque ela veio cortada ou grande.
     da_leitura: DosCampos,
     /// A última leitura, também se foi recusada.
@@ -196,18 +198,19 @@ impl Mascara {
         campos.sort_by_key(|(ordem, _)| *ordem);
         let mut do_campo = DosCampos::com(&self.resumo);
         let mut segredo = DosCampos::com(&self.resumo);
-        let mut entre = DosCampos::com(&self.resumo);
         for (ordem, um) in campos {
             do_campo.guardar(&um.nome, ordem < 2);
             if ordem < 2 || partes_de(um).iter().any(|parte| falam[*parte]) {
                 segredo.guardar(&um.nome, ordem < 2);
-                for trecho in em_volta(&um.nome) {
-                    entre.guardar(&trecho, false);
-                }
+                let baixo = um.nome.to_lowercase();
+                let cabe = palavras(&baixo).filter(|_| baixo.len() <= TETO);
+                let todas: Vec<_> = cabe.map(|onde| &baixo[onde]).collect();
+                let pares = todas.chunks(1).chain(todas.windows(2));
+                let pares = pares.map(|par| self.resumo.hash_one(par.join(" ")));
+                self.pares.extend(pares);
             }
         }
         self.dos_campos.juntar(segredo);
-        self.dos_campos.juntar(entre);
         // Só aqui: numa prévia, a tarefa segue depois da recusa, e já sabe o que ela mostrou.
         recusa.map_or(Ok(()), Err)?;
         let mut escondeu = vec![false; textos.len()];
@@ -294,6 +297,7 @@ impl Mascara {
         let texto = sobra.map_or(texto, |onde| &texto[..corte + onde.start]);
         let mut trechos = self.dos_campos.repetidos(texto);
         trechos.extend(self.da_leitura.repetidos(texto));
+        trechos.extend(self.ao_lado_das_marcas(texto));
         if passou_a_falar {
             // Uma marca de antes tem algarismo, e pareceria uma senha.
             let com_jeito = com_jeito_de_senha(texto).into_iter();
@@ -302,6 +306,45 @@ impl Mascara {
         trechos.retain(|onde| onde.start < corte);
         let fim = trechos.iter().fold(corte, |fim, onde| fim.max(onde.end));
         self.esconder(&texto[..fim], trechos)
+    }
+
+    /// Um texto antigo já veio com uma marca no lugar de cada número ou chave, e o campo que o repete
+    /// não é igual a ele. Dos dois lados da marca, sai o que o campo tem na mesma ordem.
+    fn ao_lado_das_marcas(&self, texto: &str) -> Vec<Range<usize>> {
+        let todas: Vec<_> = palavras(texto).collect();
+        let tem = |quais: &[Range<usize>]| {
+            let par = quais.iter().map(|onde| texto[onde.clone()].to_lowercase());
+            let par = par.collect::<Vec<_>>().join(" ");
+            self.pares.contains(&self.resumo.hash_one(par))
+        };
+        let mut achados = Vec::new();
+        for (qual, marca) in todas.iter().enumerate() {
+            let palavra = texto[marca.clone()].strip_prefix(&MARCA[1..]);
+            if palavra.is_none() || !texto[..marca.start].ends_with('[') {
+                continue;
+            }
+            // O que está colado nela é o resto de uma palavra que ela levou.
+            let colada = |outra: &&Range<usize>| {
+                outra.end + 1 == marca.start || marca.end + 1 == outra.start
+            };
+            let borda = qual - todas[..qual].last().filter(colada).iter().count();
+            let mut de = borda;
+            while de > 0 && tem(&todas[de - 1..borda.min(de + 1)]) {
+                de -= 1;
+            }
+            if de < borda {
+                achados.push(todas[de].start..todas[qual - 1].end);
+            }
+            let borda = qual + 1 + todas.get(qual + 1).filter(colada).iter().count();
+            let mut ate = borda;
+            while ate < todas.len() && tem(&todas[borda.max(ate - 1)..=ate]) {
+                ate += 1;
+            }
+            if ate > borda {
+                achados.push(todas[qual + 1].start..todas[ate - 1].end);
+            }
+        }
+        achados
     }
 
     /// O nome ou o texto que vai, sem os formatos conhecidos nem o que saiu de um campo. Com a
@@ -452,36 +495,6 @@ impl DosCampos {
         }
         achados
     }
-}
-
-/// O que um campo tem em volta dos formatos e dos números. Um texto antigo já veio sem eles.
-fn em_volta(conteudo: &str) -> Vec<String> {
-    let mut trechos = vec![];
-    for linha in conteudo.lines() {
-        let mut de = 0;
-        for onde in formatos(linha) {
-            trechos.push(linha[de..onde.start].to_owned());
-            de = onde.end;
-        }
-        trechos.push(linha[de..].to_owned());
-    }
-    // Sem formato nenhum, basta o conteúdo inteiro.
-    if trechos.len() == conteudo.lines().count() {
-        trechos.clear();
-    }
-    // Perto de "cartão", a tela esconde também um número mais curto.
-    let separadas: Vec<_> = conteudo.split_whitespace().collect();
-    let numero = |uma: &&str| uma.contains(|letra: char| letra.is_ascii_digit());
-    trechos.extend(separadas.split(numero).map(|trecho| trecho.join(" ")));
-    // Uma palavra curta sozinha, num texto comprido, apagaria "para" ou "foi" à toa.
-    let comprido = palavras(conteudo).count() > 3;
-    let curta = |uma: &str| uma.chars().count() < 5 && uma.chars().all(char::is_alphabetic);
-    trechos.retain(|trecho| {
-        let mut dele = palavras(trecho);
-        let sozinha = dele.next().filter(|_| dele.next().is_none());
-        !(comprido && sozinha.is_some_and(|onde| curta(&trecho[onde])))
-    });
-    trechos
 }
 
 /// Onde está cada palavra, sem os símbolos em volta.
