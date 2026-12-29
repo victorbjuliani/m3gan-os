@@ -508,7 +508,10 @@ fn separar(conexao: &mut Connection) -> Result<bool, Erro> {
         return Ok(true);
     }
     let exame = exame?;
+    // Apagar um pedido regrava as correções dele, e uma correção com o tipo errado recusaria.
+    conexao.pragma_update(None, "foreign_keys", false)?;
     let feito = consertar(conexao, &exame);
+    conexao.pragma_update(None, "foreign_keys", true)?;
     // Se tudo dá para ler, o registro abre mesmo sem o conserto.
     if !exame.legivel() {
         feito?;
@@ -646,14 +649,6 @@ fn com_o_esquema_de_um_novo(conexao: &Connection) -> Result<bool, Erro> {
 }
 
 fn consertar(conexao: &mut Connection, exame: &Exame) -> Result<(), Erro> {
-    // Apagar um pedido regrava as correções dele, e uma correção com o tipo errado recusaria.
-    conexao.pragma_update(None, "foreign_keys", false)?;
-    let feito = consertar_solto(conexao, exame);
-    conexao.pragma_update(None, "foreign_keys", true)?;
-    feito
-}
-
-fn consertar_solto(conexao: &mut Connection, exame: &Exame) -> Result<(), Erro> {
     let transacao = conexao.transaction()?;
     if !exame.ajustes_bons {
         transacao.execute_batch(
