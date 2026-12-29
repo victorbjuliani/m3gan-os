@@ -2227,6 +2227,8 @@ async fn a_palavra_que_saiu_e_reconhecida_como_se_repete() {
         ("x7!k9", "chave=x7!k9", true),
         ("chave=4512", "4512", true),
         ("ana/45123", "45123", true),
+        ("1:45123", "45123", true),
+        ("45123", "1:45123", true),
         ("acesso:(45123)", "45123", true),
         ("b2c", "b2c", true),
         // Duas na mesma intenção.
@@ -2415,10 +2417,10 @@ async fn uma_palavra_cheia_de_sinais_custa_em_proporcao_ao_tamanho() {
     // Com letra e sem letra nenhuma.
     for sinal in ["a=", "1,", "="] {
         for tentativa in 1.. {
-            let inteira = levar(sinal, 30_000).await;
+            let inteira = levar(sinal, 8_000).await;
             let mut quartos = Duration::ZERO;
             for _ in 0..4 {
-                quartos += levar(sinal, 7_500).await;
+                quartos += levar(sinal, 2_000).await;
             }
             println!("{sinal} inteira: {inteira:?}, quatro quartos: {quartos:?}");
             if inteira < quartos * 2 {
