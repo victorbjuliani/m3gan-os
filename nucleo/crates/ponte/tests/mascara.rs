@@ -2199,3 +2199,94 @@ async fn a_palavra_que_sai_de_uma_intencao_sai_das_que_a_repetem() {
         }
     }
 }
+
+/// Uma tarefa que clica numa tela de cada vez, com uma intenção em cada, e termina. Devolve os pedidos
+/// de decisão. O item de "voltar" é outro, para a ação não ser a repetida.
+async fn pedidos_de(intencoes: &[&str], telas: &[Tela]) -> Vec<String> {
+    let decisoes = intencoes.iter().map(|intencao| {
+        let item = 1 + u8::from(*intencao == "voltar");
+        diz(&serde_json::json!({"intencao": intencao, "acao": {"clicar": item}}).to_string())
+    });
+    let decisoes = decisoes.chain([diz(FIM)]).collect();
+    let (tarefa, modelo) = tarefa_com("abre", decisoes, &[Resposta::Diz(2, 0.99)]);
+    for tela in telas {
+        if let Agora::Agir { liberado, .. } = seguir(&tarefa, tela, None).await.agora {
+            liberado.tirar_se(false).unwrap();
+        }
+    }
+    modelo.pedidos.lock().unwrap().clone()
+}
+
+/// A palavra pode vir grudada a um rótulo, ter símbolos nas pontas ou ser só de símbolos. Um pedaço que
+/// é uma palavra ou um número comum não apaga nada.
+#[tokio::test]
+async fn a_palavra_que_saiu_e_reconhecida_como_se_repete() {
+    let na = |janela: &str, texto: &str| com(janela, &[("botão", "", "Abrir")], texto);
+    for (sai, repete, some) in [
+        ("acesso:x7!k9", "x7!k9", true),
+        ("x7!k9", "chave=x7!k9", true),
+        ("chave=4512", "4512", true),
+        ("ana/45123", "45123", true),
+        ("ana/@#$%", "@#$%", true),
+        ("ana/v1.geral", "geral", false),
+        ("7/geral", "geral", false),
+        ("v1/geral", "geral", false),
+        ("nota/x7!k9", "(x7!k9)", true),
+        ("a:b:x7!k9", "X7!K9,", true),
+        ("«x7!k9»", "‹x7!k9›", true),
+        ("#@$%^~|a", "#@$%^~|a", true),
+        ("$@#%^~|", "\"$@#%^~|\"", true),
+        ("x7k9$%", "x7k9$%", true),
+        ("x7k9$%", "x7k9", true),
+        ("4512", "'4512'", true),
+        ("#geral", "geral", false),
+        ("#120", "120", false),
+        ("10:300", "300", false),
+        ("jan/2026", "2026", false),
+        ("28/12/2026", "2026", false),
+        ("b2", "b2", false),
+        ("x7!k9", "x7!k98", false),
+    ] {
+        let telas = [
+            na("Conta", "um"),
+            na("Outra", "um"),
+            na("Conta", "Esta é a sua senha"),
+        ];
+        let intencoes = [&*format!("copiar {sai}"), &format!("colar {repete} na aba")];
+        let pedidos = pedidos_de(&intencoes, &telas).await;
+        assert_eq!(pedidos.len(), 3);
+        let visto = &pedidos[2];
+        let texto = serde_json::json!(format!("colar {repete} na aba")).to_string();
+        assert_eq!(!visto.contains(&texto), some, "{sai} {repete}: {visto}");
+        assert!(
+            !some || visto.contains("\"colar [oculto") && visto.contains("] na aba\""),
+            "{visto}"
+        );
+        assert!(visto.contains("\"copiar [oculto"), "{visto}");
+    }
+}
+
+/// Quem ensina pode estar no meio da lista, também quando não deu para ver o resultado dela.
+#[tokio::test]
+async fn a_intencao_do_meio_da_lista_tambem_ensina() {
+    for sem_resultado in [false, true] {
+        let itens = [("botão", "", "Abrir"), ("botão", "", "Mais")];
+        let na = |janela: &str, texto: &str| com(janela, &itens, texto);
+        let depois = match sem_resultado {
+            false => na("Outra", "dois"),
+            true => cortada(na("Conta", "dois")),
+        };
+        let telas = [
+            na("Outra", "um"),
+            na("Conta", "um"),
+            depois,
+            na("Conta", "Esta é a sua senha"),
+        ];
+        let intencoes = ["colar x7!k9", "copiar x7!k9", "voltar", "fechar"];
+        let pedidos = pedidos_de(&intencoes, &telas).await;
+        assert!(pedidos[2].contains("copiar x7!k9"));
+        assert_eq!(pedidos[2].contains("(não deu para ler"), sem_resultado);
+        assert!(pedidos[3].contains("\"colar [oculto"), "{}", pedidos[3]);
+        assert!(!pedidos[3].contains("x7!k9"), "{}", pedidos[3]);
+    }
+}

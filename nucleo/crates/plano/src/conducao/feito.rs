@@ -5,7 +5,7 @@
 
 use serde_json::{Value, json};
 
-use crate::conducao::{EFEITO, Esconder, Origem};
+use super::{EFEITO, Esconder, Origem};
 use crate::decisao::Escolhida;
 use crate::{Acao, Efeito};
 
@@ -65,6 +65,7 @@ impl Nova {
             Acao::Rolar(linhas) => ("rolar ", linhas.to_string()),
         };
         let item = origem.rever(&item, alvo.map(|_| EFEITO), esconder);
+        let item: String = item.chars().take(EFEITO).collect();
         let mut linha = json!({ "fez": format!("{verbo}{item}") });
         if let Some((efeito, origem)) = &self.efeito {
             let (como, texto) = match efeito {
@@ -78,8 +79,6 @@ impl Nova {
         }
         if let Some(resultado) = self.resultado {
             linha["resultado"] = resultado.into();
-        } else if linha.as_object().is_some_and(|linha| linha.len() == 1) {
-            linha["resultado"] = "a tela já mostrava isso".into();
         }
         linha
     }
