@@ -642,6 +642,12 @@ fn o_campo_com_um_numero_no_meio_e_reconhecido_no_texto_antigo() {
             ("margarida12345678", "••"),
             ("margarida77 529.982.247-25", "••"),
             ("529.982.247-25lilás", "••"),
+            // Ou entre dois, com letras e algarismos no meio.
+            ("123456rosa654321", "•••"),
+            ("529.982.247-25b2c111.444.777-35", "•••"),
+            ("azul 123456rosa654321 lilás", "• ••• •"),
+            // Um algarismo pode ter mais de um byte.
+            ("margarida٤٥١٢٤٥١٢", "••"),
             // Uma chave só de letras e um número por extenso.
             ("rosa azul QWERTYUIOPASDFGHJKLZX lilás", "• • •"),
             ("rosa cinco dois nove nove oito dois lilás", "• • •"),
@@ -725,6 +731,12 @@ fn o_campo_com_um_numero_nao_apaga_o_que_nao_repete() {
                 "fim 529.982.247-25 azul rosa",
                 "529.982.247-25 rosa azul",
                 "fim • • rosa",
+            ),
+            // A busca para na primeira palavra que o campo não tem, dos dois lados.
+            (
+                "Ver rosa na feira 529.982.247-25 na rosa e fim",
+                "rosa 529.982.247-25 rosa",
+                "Ver rosa na feira • na rosa e fim",
             ),
             // Uma marca não é uma palavra do campo, mesmo que ele traga o nome dela.
             (

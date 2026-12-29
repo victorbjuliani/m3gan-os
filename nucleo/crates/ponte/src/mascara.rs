@@ -205,11 +205,9 @@ impl Mascara {
                 let baixo = um.nome.to_lowercase();
                 let todas: Vec<_> = palavras(&baixo).map(|onde| &baixo[onde]).collect();
                 let pares = todas.chunks(1).chain(todas.windows(2));
-                // O que pode sobrar de uma palavra com número, de um lado ou do outro da marca.
-                let restos = todas.iter().filter(|uma| uma.len() <= 256).flat_map(|uma| {
-                    let numeros = uma.match_indices(char::is_numeric);
-                    numeros.flat_map(|(onde, um)| [&uma[..onde], &uma[onde + um.len()..]])
-                });
+                // O que pode sobrar de uma palavra com número, ao lado da marca ou entre duas.
+                let com_numero = todas.iter().filter(|uma| uma.contains(char::is_numeric));
+                let restos = com_numero.flat_map(|uma| uma.split(char::is_numeric));
                 let restos = restos.map(|resto| resto.to_owned() + "[");
                 let todos = pares.map(|par| par.join(" ")).chain(restos);
                 let todos = todos.map(|um| self.resumo.hash_one(um));
@@ -329,12 +327,14 @@ impl Mascara {
                     let nova = texto[onde.clone()].to_lowercase();
                     // O que está colado na marca é o resto de uma palavra que ela levou.
                     let colada = onde.end + 1 == marca.start || marca.end + 1 == onde.start;
-                    let par = match lado {
-                        _ if colada => format!("{nova}["),
-                        1 => format!("{antes} {nova}"),
-                        _ => format!("{nova} {antes}"),
+                    let tem = |par: &str| self.pares.contains(&self.resumo.hash_one(par.trim()));
+                    let mut restos = nova.split(char::is_numeric);
+                    let sai = match lado {
+                        _ if colada => restos.all(|resto| tem(&format!("{resto}["))),
+                        1 => tem(&format!("{antes} {nova}")),
+                        _ => tem(&format!("{nova} {antes}")),
                     };
-                    if e_marca(onde) || !self.pares.contains(&self.resumo.hash_one(par.trim())) {
+                    if e_marca(onde) || !sai {
                         break;
                     }
                     antes = if colada { String::new() } else { nova };
