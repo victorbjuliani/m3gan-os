@@ -2222,7 +2222,7 @@ async fn pedidos_de(intencoes: &[&str], telas: &[Tela]) -> Vec<String> {
 #[tokio::test]
 async fn a_palavra_que_saiu_e_reconhecida_como_se_repete() {
     let na = |janela: &str, texto: &str| com(janela, &[("botão", "", "Abrir")], texto);
-    for (sai, repete, some) in [
+    let mut casos: Vec<_> = [
         ("acesso:x7!k9", "x7!k9", true),
         ("x7!k9", "chave=x7!k9", true),
         ("chave=4512", "4512", true),
@@ -2261,11 +2261,21 @@ async fn a_palavra_que_saiu_e_reconhecida_como_se_repete() {
         ("acesso:'margarida'", "margarida", true),
         ("acesso:margarida!", "margarida", true),
         ("acesso:<{[]}>", "<{[]}>", true),
+        // Qualquer rótulo com letra, e o valor até o sinal seguinte.
+        ("conta:acesso:4512", "4512", true),
+        ("conta=ana,acesso=4512", "4512", true),
+        ("1:acesso=margarida", "margarida", true),
+        ("https://exemplo.com?acesso=margarida", "margarida", true),
+        ("acesso:4512/ana", "4512", true),
+        ("acesso=margarida/ana", "margarida", true),
+        // Um número curto que saiu, grudado a uma palavra.
+        ("4512", "4512/ana", true),
+        ("2026", "jan/2026", true),
+        ("$x7k9", "x7k9", true),
         ("ab/c=9!", "chave=ab/c=9!", true),
         ("x7!k9/ana", "x7!k9", true),
         ("x7!k9", "aba(x7!k9)", true),
         ("x7!k9,y8!m2", "y8!m2", true),
-        ("x7!k9.y8!m2", "x7!k9", true),
         ("q8.w7", "aba(q8.w7)", true),
         ("aba(q8.w7)", "q8.w7", true),
         ("#bem-vindo", "bem-vindo", false),
@@ -2277,8 +2287,27 @@ async fn a_palavra_que_saiu_e_reconhecida_como_se_repete() {
         ("jan/2026", "2026", false),
         ("28/12/2026", "2026", false),
         ("b2", "b2", false),
+        ("https://exemplo.com", "exemplo", false),
+        ("1:4512", "4512", false),
+        // Uma quantia ou uma data não repete o número curto que está dentro dela.
+        ("300", "1.300,00", false),
+        ("120", "2.120", false),
+        ("120", "3,120", false),
+        ("2026", "28/12/2026", false),
         ("x7!k9", "x7!k98", false),
-    ] {
+    ]
+    .map(|(sai, repete, some)| (sai.to_owned(), repete.to_owned(), some))
+    .into();
+    // Estes sinais separam uma palavra da outra.
+    for sinal in ":=/,;|\"'`“”‘’«»‹›<>()[]{}→·•…".chars() {
+        casos.push((format!("x7!k9{sinal}ana"), "x7!k9".into(), true));
+    }
+    // E estes podem estar dentro de uma senha.
+    for sinal in "!?@#$%^&*+-_~.\\".chars() {
+        let senha = format!("b1{sinal}k9");
+        casos.push((senha.clone(), format!("aba({senha})"), true));
+    }
+    for (sai, repete, some) in casos {
         let telas = [
             na("Conta", "um"),
             na("Outra", "um"),
@@ -2331,4 +2360,21 @@ async fn a_intencao_do_meio_da_lista_tambem_ensina() {
         assert!(pedidos[3].contains("\"colar [oculto"), "{}", pedidos[3]);
         assert!(!pedidos[3].contains("x7!k9"), "{}", pedidos[3]);
     }
+}
+
+/// Uma palavra enorme, com um sinal em cada letra, custa em proporção ao tamanho. Guardar o resto dela a
+/// cada sinal levaria minutos.
+#[tokio::test]
+async fn uma_palavra_cheia_de_sinais_nao_trava_a_tarefa() {
+    let na = |janela: &str, texto: &str| com(janela, &[("botão", "", "Abrir")], texto);
+    let sinais = format!("copiar {}", "a=".repeat(20_000));
+    let telas = [
+        na("Conta", "um"),
+        na("Outra", "dois"),
+        na("Conta", "Esta é a sua senha"),
+    ];
+    let inicio = Instant::now();
+    let pedidos = pedidos_de(&[&sinais, "colar"], &telas).await;
+    assert_eq!(pedidos.len(), 3);
+    assert!(inicio.elapsed() < Duration::from_secs(10));
 }

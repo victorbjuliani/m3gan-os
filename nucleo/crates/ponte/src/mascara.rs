@@ -337,10 +337,13 @@ impl Mascara {
             }
         }
         // O modelo pode repetir uma delas numa intenção de outra janela, e escrevê-la lá.
-        trechos.extend(separadas(texto).filter(|onde| {
+        for uma in texto.split_whitespace() {
             let saiu = |uma: &String| self.das_intencoes.contains(&self.resumo.hash_one(uma));
-            formas_de(&texto[onde.clone()], false).iter().any(saiu)
-        }));
+            if formas_de(uma, false).iter().any(saiu) {
+                let inicio = uma.as_ptr() as usize - texto.as_ptr() as usize;
+                trechos.push(inicio..inicio + uma.len());
+            }
+        }
         trechos.retain(|onde| onde.start < corte);
         let fim = trechos.iter().fold(corte, |fim, onde| fim.max(onde.end));
         self.esconder(&texto[..fim], trechos)
@@ -545,40 +548,38 @@ fn palavras(texto: &str) -> impl Iterator<Item = Range<usize>> {
 /// apóstrofo.
 fn com_jeito_de_senha(texto: &str) -> Vec<Range<usize>> {
     let de_palavra = |letra: char| letra.is_alphabetic() || "-/'’".contains(letra);
-    let com_jeito = |onde: &Range<usize>| !miolo(&texto[onde.clone()]).chars().all(de_palavra);
-    separadas(texto).filter(com_jeito).collect()
+    let com_jeito = |uma: &&str| !miolo(uma).chars().all(de_palavra);
+    let palavras = texto.split_whitespace().filter(com_jeito);
+    let onde = |uma: &str| uma.as_ptr() as usize - texto.as_ptr() as usize;
+    let onde = palavras.map(|uma| onde(uma)..onde(uma) + uma.len());
+    onde.collect()
 }
 
 fn miolo(palavra: &str) -> &str {
     palavra.trim_matches(|letra: char| ".,:;!?…\"“”‘()[]*&+›»".contains(letra))
 }
 
-fn separadas(texto: &str) -> impl Iterator<Item = Range<usize>> {
-    texto.split_whitespace().map(|uma| {
-        let inicio = uma.as_ptr() as usize - texto.as_ptr() as usize;
-        inicio..inicio + uma.len()
-    })
-}
-
-/// Como uma palavra que saiu pode se repetir: igual, sem os sinais das pontas, só o valor de um rótulo
-/// ou um pedaço dela. Para `guardar`, sem o que apagaria uma palavra ou um número comum: "geral" de
-/// "#geral", "30" de "10:30" e "2026" de "jan/2026".
+/// Como uma palavra que saiu pode se repetir: inteira ou um pedaço dela, sem os sinais das pontas. Para
+/// `guardar`, sem palavra nem número comum, como "geral" de "#geral", fora o valor de um rótulo.
 fn formas_de(palavra: &str, guardar: bool) -> Vec<String> {
-    let cortes = |letra: char| ":=/.,;|\"'`“”‘’«»‹›<>()[]{}".contains(letra);
-    let jeito = |uma: &&str| !guardar || !com_jeito_de_senha(uma).is_empty();
+    let corte = |letra: char| !letra.is_alphanumeric() && !"!?@#$%^&*+-_~.\\".contains(letra);
+    let ponta = |letra: char| letra == '.' || corte(letra);
+    let letras = |uma: &str| uma.contains(char::is_alphabetic);
+    let jeito = |uma: &str| !guardar || !com_jeito_de_senha(uma).is_empty();
     let curto = |uma: &str| uma.len() < 5 && uma.bytes().all(|um| um.is_ascii_digit());
-    let com_pontos = palavra.split(|letra| letra != '.' && cortes(letra));
-    let pedacos = palavra.split(cortes).chain(com_pontos).flat_map(|uma| {
+    let mut formas = vec![palavra.trim_matches(ponta), miolo(palavra)];
+    formas.retain(|uma| jeito(uma));
+    let mut valor = false;
+    for parte in palavra.split_inclusive(corte) {
+        let uma = parte.trim_end_matches(ponta);
         let nua = uma.trim_matches(|letra: char| !letra.is_alphanumeric());
-        [uma, nua]
-    });
-    let pedacos = pedacos.filter(|uma| !guardar || !curto(uma));
-    let inteiras = [palavra.trim_matches(cortes), miolo(palavra)];
-    let mut formas: Vec<_> = pedacos.chain(inteiras).filter(jeito).collect();
-    // Depois de um rótulo, qualquer palavra pode ser a senha.
+        let vale = |uma: &&&str| jeito(uma) && (!curto(uma) || !guardar && letras(palavra));
+        formas.extend([uma, nua].iter().filter(|uma| valor || vale(uma)));
+        valor = letras(uma) && parte.ends_with([':', '=']);
+    }
     let rotulada = palavra.split_once([':', '=']);
-    if let Some((_, valor)) = rotulada.filter(|(rotulo, _)| rotulo.contains(char::is_alphabetic)) {
-        formas.extend([valor.trim_matches(cortes), miolo(valor)]);
+    if let Some((_, valor)) = rotulada.filter(|(rotulo, _)| letras(rotulo)) {
+        formas.extend([valor.trim_matches(ponta), miolo(valor)]);
     }
     formas.retain(|uma| uma.chars().count() > 2);
     formas.iter().map(|uma| uma.to_lowercase()).collect()
