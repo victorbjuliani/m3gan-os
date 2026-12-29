@@ -7,7 +7,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use rusqlite::Connection;
 
-use crate::banco::{ARQUIVO, Banco, PASSOS, do_arquivo, lido, migrar, sanear};
+use crate::banco::{ARQUIVO, Banco, PASSOS, do_arquivo, lido, migrar, refazer};
 use crate::canal::Ordem;
 use crate::*;
 
@@ -474,11 +474,9 @@ fn abre_no_modo_que_apaga_de_verdade() {
             conexao.pragma_query_value(None, "locking_mode", texto)?,
             // Quanto a segunda cópia do app espera, em milissegundos.
             conexao.pragma_query_value(None, "busy_timeout", numero)?,
-            // A cópia que o `VACUUM` faz fica na memória.
-            conexao.pragma_query_value(None, "temp_store", numero)?,
         ))
     });
-    let esperado = (1, "truncate".into(), "exclusive".into(), 1000, 2);
+    let esperado = (1, "truncate".into(), "exclusive".into(), 1000);
     assert_eq!(modo.unwrap(), esperado);
 }
 
@@ -794,9 +792,9 @@ fn indice_que_nem_se_confere_nao_impede_abrir() {
     assert!(falharam > 0, "nenhum caso chegou à conferência que falha");
 }
 
-/// Um sim estragado não pode valer só porque o conserto falhou.
+/// Um sim estragado não vale, mesmo se o arquivo não deixa apagá-lo.
 #[test]
-fn ajustes_estragados_sem_conserto_nao_abrem() {
+fn ajustes_estragados_que_nao_saem_nao_valem() {
     let pasta = Pasta::nova();
     drop(pasta.abrir());
     mexer(
@@ -804,8 +802,8 @@ fn ajustes_estragados_sem_conserto_nao_abrem() {
         "UPDATE ajustes SET respondeu = 7; CREATE TRIGGER t BEFORE DELETE ON ajustes
             BEGIN SELECT RAISE(ABORT, 't'); END;",
     );
-    let aberto = CanalDaPessoa::abrir(&pasta.0);
-    assert!(matches!(aberto, Err(Erro::Banco(_))));
+    let canal = pasta.abrir_sem_resposta();
+    assert!(!canal.ajustes().unwrap().respondeu);
 }
 
 /// Troca uma letra nos bytes do arquivo, uma ocorrência por vez: na tabela ou no índice.
@@ -1581,9 +1579,9 @@ fn recomeco_nao_tira_a_pausa_que_nao_foi_gravada() {
 fn ajustes_na_pagina_das_estranhas_voltam_para_a_deles() {
     let (_pasta, canal) =
         com_o_esquema_estragado(|bytes| dividir_a_pagina(bytes, "ajustes", "estranhas"));
-    assert_eq!(canal.ler().unwrap().ilegiveis.len(), 1);
-    canal.apagar_tudo(vec![]).unwrap();
-    assert_eq!(canal.ler().unwrap().ilegiveis.len(), 0);
+    let lido = canal.ler().unwrap();
+    assert!(lido.ilegiveis.is_empty());
+    assert_eq!(canal.falhas(), 0);
 }
 
 /// Quatro pedidos numa lista que não se lê, porque a página conta uma linha a mais.
@@ -1606,7 +1604,10 @@ fn com_a_lista_ilegivel_depois_de(ultima: impl Fn(&CanalDaPessoa)) -> (Pasta, Ca
     ultima(&canal);
     drop(canal);
     let mut bytes = fs::read(pasta.arquivo()).unwrap();
-    bytes[pagina(&pasta, "interacoes") + 4] += 1;
+    let pagina = pagina(&pasta, "interacoes");
+    bytes[pagina + 4] += 1;
+    // Dois endereços iguais: com o número repetido, o arquivo não tem conserto.
+    bytes.copy_within(pagina + 8..pagina + 10, pagina + 10);
     fs::write(pasta.arquivo(), bytes).unwrap();
     let canal = CanalDaPessoa::abrir(&pasta.0).unwrap();
     (pasta, canal)
@@ -2008,16 +2009,38 @@ fn arquivo_sem_conserto_nao_vence_nem_diz_que_venceu() {
     }
 }
 
-/// Se o esquema não deixa somar o que venceu, o registro abre mesmo assim e conta uma falha só.
+/// O nome de uma coluna estragado no esquema também tem conserto.
 #[test]
-fn sem_a_coluna_dos_totais_o_registro_abre_e_nada_vence() {
-    let (pasta, canal) = com_dois_velhos(|_, bytes| {
-        let onde = bytes[..4096].windows(9).position(|t| t == b"sem_custo");
-        bytes[onde.unwrap()] = b'c';
-    });
+fn coluna_com_o_nome_estragado_volta_ao_normal() {
+    for (nome, letra) in [
+        ("sem_custo", b'c'),
+        ("prazo_em_dias", b'q'),
+        ("pedido TEXT", b'q'),
+    ] {
+        let (pasta, canal) = com_dois_velhos(|_, bytes| {
+            let onde = bytes[..4096]
+                .windows(nome.len())
+                .position(|t| t == nome.as_bytes());
+            bytes[onde.unwrap()] = letra;
+        });
+        assert_eq!(pedidos(&canal), ["tulipa", "girassol", "hortelã"], "{nome}");
+        assert!(canal.ajustes().unwrap().respondeu || nome == "prazo_em_dias");
+        canal.responder(true).unwrap();
+        assert!(vencer_em_trinta(&canal, true), "{nome}");
+        assert_eq!(pedidos(&canal), ["hortelã"], "{nome}");
+        assert!(!pasta.contem("girassol"), "{nome}");
+    }
+}
+
+/// O dano que aparece com o app aberto conta uma falha só.
+#[test]
+fn vencer_que_falha_conta_uma_vez() {
+    let (_pasta, canal) = com_dois_velhos(|_, _| {});
+    estragar_aberto(
+        &canal,
+        "ALTER TABLE totais RENAME COLUMN sem_custo TO outra",
+    );
     assert!(!vencer_em_trinta(&canal, true));
-    drop(canal);
-    let canal = CanalDaPessoa::abrir(&pasta.0).unwrap();
     for _ in 0..3 {
         assert_eq!((canal.listar().unwrap().len(), canal.falhas()), (3, 1));
     }
@@ -2077,18 +2100,166 @@ fn vencer_sozinho_nunca_leva_pedido_novo() {
     }
 }
 
-/// O conserto que para no meio não muda nada.
+/// Sem poder gravar, o arquivo danificado fica como está.
 #[test]
-fn conserto_interrompido_nao_perde_pedido() {
-    let (_pasta, canal) = com_dois_velhos(|_, _| {});
-    parar_no_vacuum(&canal, 1);
-    let feito = canal.porta.pedir(|banco| sanear(&banco.conexao));
-    let Err(Erro::Banco(erro)) = feito else {
-        panic!("não disse que falhou");
-    };
-    let codigo = erro.sqlite_error_code();
-    assert_eq!(codigo, Some(rusqlite::ErrorCode::OperationInterrupted));
-    assert_eq!(pedidos(&canal), ["tulipa", "girassol", "hortelã"]);
-    canal.porta.pedir(|banco| sanear(&banco.conexao)).unwrap();
-    assert_eq!(pedidos(&canal), ["tulipa", "girassol", "hortelã"]);
+fn conserto_que_nao_grava_nao_muda_nada() {
+    let (pasta, canal) = com_dois_velhos(|_, _| {});
+    drop(canal);
+    let mut bytes = fs::read(pasta.arquivo()).unwrap();
+    bytes[pagina(&pasta, "interacoes") + 4] -= 1;
+    fs::write(pasta.arquivo(), &bytes).unwrap();
+    let mut conexao = Connection::open(pasta.arquivo()).unwrap();
+    conexao.busy_timeout(Duration::ZERO).unwrap();
+    // Quem está lendo não deixa gravar.
+    let outra = Connection::open(pasta.arquivo()).unwrap();
+    let ler = "BEGIN; SELECT * FROM ajustes;";
+    outra.execute_batch(ler).unwrap();
+    assert!(refazer(&mut conexao, true).is_err());
+    assert!(fs::read(pasta.arquivo()).unwrap() == bytes);
+    drop(outra);
+    refazer(&mut conexao, true).unwrap();
+    drop(conexao);
+    // O pedido que a conta da página escondia era um dos velhos.
+    let canal = CanalDaPessoa::abrir(&pasta.0).unwrap();
+    assert_eq!(pedidos(&canal), ["girassol", "hortelã"]);
+    assert!(!pasta.contem("tulipa"));
+}
+
+/// O arquivo bom não é escrito de novo a cada abertura.
+#[test]
+fn abrir_o_arquivo_bom_nao_grava_as_paginas() {
+    let (pasta, canal) = com_dois_velhos(|_, _| {});
+    canal.apagar(Id(1)).unwrap();
+    drop(canal);
+    drop(CanalDaPessoa::abrir(&pasta.0).unwrap());
+    let antes = fs::read(pasta.arquivo()).unwrap();
+    // A versão que o SQLite usa para saber se o arquivo mudou.
+    let versao = |bytes: &[u8]| u32::from_be_bytes(bytes[24..28].try_into().unwrap());
+    drop(CanalDaPessoa::abrir(&pasta.0).unwrap());
+    let depois = fs::read(pasta.arquivo()).unwrap();
+    assert!(depois[100..] == antes[100..]);
+    assert!(versao(&depois) - versao(&antes) <= 1);
+}
+
+/// Um total que nem se lê não impede de abrir, de registrar nem de apagar tudo.
+#[test]
+fn total_ilegivel_nao_esconde_os_pedidos() {
+    let pasta = Pasta::nova();
+    let canal = pasta.abrir();
+    canal.registrar(canal.marcar(), Meio::Voz, "hortelã".into(), dados());
+    drop(canal);
+    mexer(
+        &pasta,
+        "INSERT INTO totais VALUES ('2026-01', 'voz', 'concluido', 5, 6, 7, 8, 0),
+            ('2026-02', 'texto', 'parado', 5, 6, 7, NULL, 5)",
+    );
+    let mut bytes = fs::read(pasta.arquivo()).unwrap();
+    bytes[pagina(&pasta, "totais") + 10] ^= 1;
+    fs::write(pasta.arquivo(), bytes).unwrap();
+    for _ in 0..2 {
+        let canal = CanalDaPessoa::abrir(&pasta.0).unwrap();
+        assert_eq!(pedidos(&canal), ["hortelã"]);
+    }
+    let canal = CanalDaPessoa::abrir(&pasta.0).unwrap();
+    canal.registrar(canal.marcar(), Meio::Voz, "cravo".into(), dados());
+    assert_eq!(pedidos(&canal), ["cravo", "hortelã"]);
+    apagar_tudo(&canal).unwrap();
+    assert!(!pasta.contem("hortelã"));
+}
+
+/// Com ou sem conserto, abrir muitas vezes não faz o arquivo crescer.
+#[test]
+fn arquivo_danificado_nao_cresce_a_cada_abertura() {
+    let estragos: [fn(&Pasta, &mut [u8]); 2] = [
+        |pasta, bytes| {
+            let pedidos = pagina(pasta, "interacoes");
+            let linha = usize::from(bytes[pedidos + 8]) << 8 | usize::from(bytes[pedidos + 9]);
+            bytes[pedidos + linha] ^= 0x80;
+        },
+        |pasta, bytes| trocar_o_numero(bytes, pagina(pasta, "interacoes"), 3, 2),
+    ];
+    for estragar in estragos {
+        let (pasta, canal) = com_dois_velhos(estragar);
+        drop(canal);
+        let tamanho = || {
+            drop(CanalDaPessoa::abrir(&pasta.0).unwrap());
+            fs::metadata(pasta.arquivo()).unwrap().len()
+        };
+        let primeiro = tamanho();
+        for _ in 0..5 {
+            assert_eq!(tamanho(), primeiro);
+        }
+    }
+}
+
+/// A conferência do SQLite não olha as páginas livres, e uma delas pode ter a cópia de outra.
+#[test]
+fn prazo_nao_deixa_texto_na_pagina_livre() {
+    for sozinho in [false, true] {
+        let pasta = Pasta::nova();
+        let canal = pasta.abrir();
+        for _ in 0..300 {
+            let quando = SystemTime::now() - Duration::from_secs(40 * 86_400);
+            let dados = Dados { quando, ..dados() };
+            canal.registrar(canal.marcar(), Meio::Voz, "girassol".into(), dados);
+        }
+        canal.registrar(canal.marcar(), Meio::Voz, "hortelã".into(), dados());
+        for id in 51..=250 {
+            canal.apagar(Id(id)).unwrap();
+        }
+        drop(canal);
+        let mut bytes = fs::read(pasta.arquivo()).unwrap();
+        // O cabeçalho diz qual é a primeira página da lista das livres, e ela diz quais são as outras.
+        let numero = |onde: usize| {
+            u32::from_be_bytes(bytes[onde..onde + 4].try_into().unwrap()) as usize - 1
+        };
+        let livre = numero(numero(32) * 4096 + 8) * 4096;
+        assert!(bytes[livre..livre + 4096].iter().all(|byte| *byte == 0));
+        let com_texto = (4096..bytes.len()).step_by(4096).find(|onde| {
+            let folha = &bytes[*onde..onde + 4096];
+            folha[0] == 13 && folha.windows(8).any(|trecho| trecho == b"girassol")
+        });
+        let com_texto = com_texto.unwrap();
+        bytes.copy_within(com_texto..com_texto + 4096, livre);
+        fs::write(pasta.arquivo(), bytes).unwrap();
+        let canal = CanalDaPessoa::abrir(&pasta.0).unwrap();
+        assert!(vencer_em_trinta(&canal, sozinho));
+        assert_eq!(pedidos(&canal), ["hortelã"]);
+        assert!(!pasta.contem("girassol"), "{sozinho}");
+    }
+}
+
+/// Uma tabela que aponta para a página de outra não leva as linhas da outra.
+#[test]
+fn tabela_na_pagina_de_outra_nao_leva_as_linhas_dela() {
+    let nomes = ["sqlite_sequence", "ajustes", "totais", "estranhas"];
+    for (qual, outra) in nomes.iter().flat_map(|qual| {
+        let outras = ["interacoes", "totais", "estranhas"];
+        outras
+            .map(|outra| (*qual, outra))
+            .into_iter()
+            .filter(|(a, b)| a != b)
+    }) {
+        let (pasta, canal) = com_dois_velhos(|_, _| {});
+        drop(canal);
+        mexer(
+            &pasta,
+            "INSERT INTO totais VALUES ('2026-01', 'voz', 'concluido', 5, 6, 7, 8, 0);
+             INSERT INTO estranhas VALUES (4000000000000, 'uma'), (4000000000001, 'outra');",
+        );
+        let mut bytes = fs::read(pasta.arquivo()).unwrap();
+        dividir_a_pagina(&mut bytes, qual, outra);
+        fs::write(pasta.arquivo(), bytes).unwrap();
+        let canal = CanalDaPessoa::abrir(&pasta.0).unwrap();
+        let caso = format!("{qual} na de {outra}");
+        assert_eq!(pedidos(&canal), ["tulipa", "girassol", "hortelã"], "{caso}");
+        let lido = canal.ler().unwrap();
+        if qual != "totais" {
+            assert_eq!(lido.totais.len(), 1, "{caso}");
+        }
+        if qual != "estranhas" {
+            assert!(lido.ilegiveis.len() >= 2, "{caso}");
+        }
+        assert_eq!(canal.falhas(), 0, "{caso}");
+    }
 }
