@@ -130,6 +130,17 @@ struct SimuladorTests {
         }
     }
 
+    @Test("Basta um dos apps enviados não ter identidade para a prévia não dizer que nada foi")
+    func jaFoiComDoisEnviados() async throws {
+        let cena = try Cena([abrirMensagem, abrirMensagem], entrada)
+        for app in [AppDoMac(nome: "Fotos", identidade: nil), correio] {
+            cena.comecar(em: app)
+            guard case .passo = try await cena.parada() else { throw Inesperado(cena.simulador.estado) }
+        }
+        cena.simulador.comecar("cuida da mensagem", em: agenda)
+        #expect(try await cena.previa().jaFoi)
+    }
+
     @Test("Aberto por um passo com o nome do arquivo, o app já enviado não perde o que foi")
     func jaFoiComNomeDoArquivo() async throws {
         let arquivo = AppDoMac(nome: "Calendar", identidade: agenda.identidade)
