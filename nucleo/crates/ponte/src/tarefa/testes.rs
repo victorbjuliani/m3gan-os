@@ -824,6 +824,40 @@ fn a_leitura_grande_que_fala_conta_tambem_recusada_e_nao_apaga_a_anterior() {
     });
 }
 
+/// O que se guardou de um texto grande só vale para ele, e diz o mesmo que um exame novo.
+#[test]
+fn o_exame_guardado_de_um_texto_grande_nao_vale_para_outro() {
+    na_ponte(|| {
+        let comum = "oi ".repeat(23_000) + "\nEsta é a sua janela";
+        let fala = "oi ".repeat(23_000) + "\nEsta é a sua senha.";
+        assert_eq!(comum.len(), fala.len());
+        for correio in [false, true] {
+            let mut mascara = Mascara::default();
+            let antes = com_texto_em(correio, 0, "margarida", "");
+            mascara.tela(antes).unwrap();
+            let mostrado = Mostrado("margarida".into(), mascara.esta.clone());
+            for (texto, vai) in [(&comum, true), (&comum, true), (&fala, false)] {
+                let tela = com_texto_em(correio, 0, texto, "");
+                mascara.tela(tela).unwrap();
+                assert_eq!(ainda_vai(&mut mascara, &mostrado), vai, "{correio}");
+            }
+
+            // O mesmo texto que fala, com um campo que mudou.
+            let mut mascara = Mascara::default();
+            for (texto, campo) in [(&*fala, ""), (&fala, "girassol"), ("Um aviso", "")] {
+                let tela = com_texto_em(correio, 0, texto, campo);
+                mascara.tela(tela).unwrap();
+            }
+            let visto = mascara.rever(Antigo {
+                texto: "ver girassol",
+                origem: &plano::Origem::default(),
+                corte: None,
+            });
+            assert!(!visto.contains("girassol"), "{correio}");
+        }
+    });
+}
+
 /// Enquanto a tela não muda, o texto grande não é examinado de novo.
 #[test]
 fn o_mesmo_texto_grande_so_e_examinado_uma_vez() {
