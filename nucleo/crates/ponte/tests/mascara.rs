@@ -799,11 +799,12 @@ async fn tempo(tela: &Tela, seguidas: u32) -> Duration {
 /// Quantas vezes `maior` custa mais do que `menor`. Vale o menor tempo de cada um, e eles se
 /// revezam: a máquina lenta atrasa os dois e não muda a conta. A cada rodada, o `menor` roda quatro
 /// vezes, em grupos de `seguidas`. Se o `maior` custa quatro vezes mais, as quatro vão juntas e duram
-/// como ele: numa máquina ocupada, uma medida curta acha uma folga que a longa nunca acha. A primeira
-/// rodada não aprova, porque um `menor` atrasado pela máquina esconderia o código lento.
+/// como ele: numa máquina ocupada, uma medida curta acha uma folga que a longa nunca acha. As três
+/// primeiras rodadas não aprovam, porque um `menor` atrasado pela máquina esconderia o código lento.
 async fn custa_ate(teto: f64, nome: &str, maior: Tela, menor: Tela, seguidas: u32) {
     let (mut do_maior, mut dos_menores) = (Duration::MAX, Duration::MAX);
     let inicio = Instant::now();
+    assert_eq!(4 % seguidas, 0);
     for rodada in 1.. {
         do_maior = do_maior.min(tempo(&maior, 1).await);
         for _ in 0..4 / seguidas {
@@ -812,7 +813,7 @@ async fn custa_ate(teto: f64, nome: &str, maior: Tela, menor: Tela, seguidas: u3
         let do_menor = dos_menores / seguidas;
         let vezes = do_maior.as_secs_f64() / do_menor.as_secs_f64();
         println!("{nome}: {vezes:.1} vezes, {do_maior:?} e {do_menor:?}");
-        if rodada > 1 && vezes < teto {
+        if rodada > 3 && vezes < teto {
             break;
         }
         assert!(inicio.elapsed() < PACIENCIA, "{nome}: passou de {teto}");
