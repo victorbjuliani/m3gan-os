@@ -99,6 +99,65 @@ struct SimuladorTests {
         #expect(try await outra.previa().app == falso)
     }
 
+    @Test("Com a tarefa só com o nome, a prévia sabe de que app a janela foi")
+    func jaFoiPelaJanela() async throws {
+        let (falso, soNome) = (AppDoMac(nome: "Correio", identidade: "com.falso.correio"), AppDoMac(nome: "Correio", identidade: nil))
+        let cena = try Cena([abrirMensagem, abrirMensagem], entrada)
+        cena.comecar()
+        guard case .passo = try await cena.parada() else { throw Inesperado(cena.simulador.estado) }
+        // O comando cita só o nome, e a janela que vai é a do app já aceito.
+        await cena.mac.trocarAFrente(correio)
+        cena.simulador.comecar("cuida da mensagem", em: soNome)
+        guard case .passo = try await cena.parada() else { throw Inesperado(cena.simulador.estado) }
+        #expect(cena.simulador.relatorio.chamadas.count == 1)
+        await cena.mac.trocarAFrente(falso)
+        cena.simulador.comecar("cuida da mensagem", em: falso)
+        #expect(try await !cena.previa().jaFoi)
+    }
+
+    @Test("Sem a identidade de um dos dois, a prévia não diz que nada foi, qualquer que seja o nome")
+    func jaFoiSemIdentidade() async throws {
+        let (soNome, outroNome) = (AppDoMac(nome: "Correio", identidade: nil), AppDoMac(nome: "Mail", identidade: nil))
+        for (enviado, visto, jaFoi) in [
+            (correio, soNome, true), (correio, outroNome, true), (soNome, correio, true), (outroNome, correio, true),
+            (correio, agenda, false), (correio, AppDoMac(nome: "Correio", identidade: "com.falso.correio"), false),
+        ] {
+            let cena = try Cena([abrirMensagem], entrada)
+            cena.comecar(em: enviado)
+            guard case .passo = try await cena.parada() else { throw Inesperado(cena.simulador.estado) }
+            cena.simulador.comecar("cuida da mensagem", em: visto)
+            #expect(try await cena.previa().jaFoi == jaFoi, "\(enviado) \(visto)")
+        }
+    }
+
+    @Test("Basta um dos apps enviados não ter identidade para a prévia não dizer que nada foi")
+    func jaFoiComDoisEnviados() async throws {
+        let cena = try Cena([abrirMensagem, abrirMensagem], entrada)
+        for app in [AppDoMac(nome: "Fotos", identidade: nil), correio] {
+            cena.comecar(em: app)
+            guard case .passo = try await cena.parada() else { throw Inesperado(cena.simulador.estado) }
+        }
+        cena.simulador.comecar("cuida da mensagem", em: agenda)
+        #expect(try await cena.previa().jaFoi)
+    }
+
+    @Test("Aberto por um passo com o nome do arquivo, o app já enviado não perde o que foi")
+    func jaFoiComNomeDoArquivo() async throws {
+        let arquivo = AppDoMac(nome: "Calendar", identidade: agenda.identidade)
+        let cena = try Cena([abrirAgenda, abrirMensagem], entrada, apps: ["Agenda": arquivo])
+        cena.comecar("abre a Agenda")
+        guard case .passo = try await cena.parada() else { throw Inesperado(cena.simulador.estado) }
+        await cena.mac.trocarAFrente(agenda)
+        cena.simulador.fiz()
+        #expect(try await cena.previa().app == agenda)
+        cena.simulador.aceitarEnvio()
+        guard case .passo = try await cena.parada() else { throw Inesperado(cena.simulador.estado) }
+        let soNome = AppDoMac(nome: "Calendar", identidade: nil)
+        await cena.mac.trocarAFrente(soNome)
+        cena.simulador.comecar("cuida da mensagem", em: soNome)
+        #expect(try await cena.previa().jaFoi)
+    }
+
     @Test("Mesmo com um limite para a conferência, nunca diz que terminou")
     func nuncaConclui() async throws {
         let cena = try Cena([abrirMensagem, fim], entrada, limite: 0.8)

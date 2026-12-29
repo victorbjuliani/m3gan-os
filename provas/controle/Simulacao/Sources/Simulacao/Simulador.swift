@@ -280,7 +280,7 @@ public final class Simulador {
                         .previa(
                             PreviaDoEnvio(
                                 app: app, conteudo: conteudo, feitos: feitos + [recente].compactMap { $0 },
-                                jaFoi: sairam.contains { $0.eOMesmo(que: app) }, anterior: vista)))
+                                jaFoi: sairam.contains { $0.podeSer(app) }, anterior: vista)))
                 }
             }
             // Só na primeira chamada da tarefa é certo que a ponte vai ao modelo. Depois, ela pode esperar o
@@ -288,8 +288,8 @@ public final class Simulador {
             if estado == .lendo { estado = pelaPrevia && relatorio.chamadas.isEmpty ? .enviou(app) : .pensando }
             // Vai esta leitura, sem outra no meio. Se o pedido falha ou para, ela já pode ter saído.
             let (chamadas, antesDesta) = (relatorio.chamadas.count, sairam)
-            sairam.insert(app)
             // O app da janela: o da tarefa pode ter só o nome.
+            sairam.insert(lida.app)
             idas.append((lida.app, chamadas))
             let andamento = try await tarefa.proximo(tela: montada.tela, sim: aceite.sim)
             if relatorio.chamadas.count == chamadas {
@@ -380,6 +380,9 @@ extension AppDoMac {
         guard let identidade, let dele = outro.identidade else { return nome.lowercased() == outro.nome.lowercased() }
         return identidade.lowercased() == dele.lowercased()
     }
+
+    /// Se não dá para garantir que são dois. O nome não garante: um app muda de nome com o idioma e aberto ou fechado.
+    func podeSer(_ outro: Self) -> Bool { identidade == nil || outro.identidade == nil || eOMesmo(que: outro) }
 
     /// O mesmo, e conhecido do mesmo jeito: só pelo nome, ele pode ser outro.
     func identificadoComo(_ outro: Self) -> Bool { eOMesmo(que: outro) && (identidade == nil) == (outro.identidade == nil) }
