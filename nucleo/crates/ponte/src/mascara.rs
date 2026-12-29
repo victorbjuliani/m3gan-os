@@ -13,7 +13,8 @@ use std::hash::{BuildHasher, RandomState};
 use std::ops::Range;
 
 use interacoes::{
-    cita_segredo, fala_de_frase, fala_de_segredo, formatos, rotula_segredo, segredos, trocar,
+    cita_segredo, fala_de_frase, fala_de_segredo, formatos, palavra_comum, rotula_segredo,
+    segredos, trocar,
 };
 use plano::{Antigo, AppAberto, Decisor, Elemento, Origem, Proposta, Risco, SemAvaliacao};
 use risco::Regras;
@@ -325,14 +326,32 @@ impl Mascara {
         let mut trechos = self.dos_campos.repetidos(texto);
         trechos.extend(self.da_leitura.repetidos(texto));
         trechos.extend(self.ao_lado_das_marcas(texto));
-        if passou_a_falar {
-            // Uma marca de antes tem algarismo, e pareceria uma senha.
-            let com_jeito = com_jeito_de_senha(texto).into_iter();
-            trechos.extend(com_jeito.filter(|onde| !tem_marca(&texto[onde.clone()])));
+        // O modelo pode ter levado a palavra para outra janela da tarefa, e escrito de outro jeito.
+        if !self.falaram.is_empty() {
+            let livre = self.sem_as_marcas(texto);
+            let palavras = livre.split_whitespace().map(|uma| {
+                let inicio = uma.as_ptr() as usize - livre.as_ptr() as usize;
+                inicio..inicio + uma.len()
+            });
+            trechos.extend(palavras.filter(|um| !palavra_comum(texto, um, !passou_a_falar)));
         }
         trechos.retain(|onde| onde.start < corte);
         let fim = trechos.iter().fold(corte, |fim, onde| fim.max(onde.end));
         self.esconder(&texto[..fim], trechos)
+    }
+
+    /// O texto com espaços no lugar das marcas. Se o número de uma nunca foi dado, pode ser um código.
+    fn sem_as_marcas(&self, texto: &str) -> String {
+        let mut livre = texto.to_owned();
+        for (onde, _) in texto.match_indices(MARCA) {
+            let numero = texto[onde + MARCA.len()..].split(']').next().unwrap_or("");
+            let dada = |um: usize| um > 0 && self.numeros.len() >= um && um.to_string() == numero;
+            let marca = MARCA.len() + numero.len() + 1;
+            if numero.parse().is_ok_and(dada) && onde + marca <= texto.len() {
+                livre.replace_range(onde..onde + marca, &" ".repeat(marca));
+            }
+        }
+        livre
     }
 
     /// Um texto antigo já veio com uma marca no lugar de cada número ou chave, e o campo que o repete

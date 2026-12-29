@@ -134,6 +134,8 @@ struct Regras {
     entre_numeros: Regex,
     longa: Regex,
     palavra_comum: Regex,
+    numero_comum: Regex,
+    so_letras: Regex,
 }
 
 static REGRAS: LazyLock<Regras> = LazyLock::new(|| {
@@ -142,6 +144,9 @@ static REGRAS: LazyLock<Regras> = LazyLock::new(|| {
     let chave_de = "api|acesso|seguran|secreta|privada|pix";
     let forte = format!("{UNIDADES}|{LETRAS}");
     let simbolo = format!("{forte}|{COMUNS}");
+    let ponta = r#"[.,:;!?…"“”'‘’()\[\]‹›«»]*"#;
+    let data = r"(?:0?[1-9]|[12]\d|3[01])/(?:0?[1-9]|1[0-2])(?:/(?:\d\d)?\d\d)?";
+    let hora = r"(?:[01]?\d|2[0-3])(?:h(?:[0-5]\d)?|(?::[0-5]\d){1,2})";
     Regras {
         segredo: regex(format!(
             r"\b(?:(?:contras)?senha\w*|palavras?[- ]passe|\w*password\w*|passcodes?|pins?\d*|cvvs?|cvcs?|tokens?|otp|api[ -]?key|segredos?|palavras? secretas?|frases? de recuperacao|credencia(?:l|is)|(?:chaves? (?:d[aeo] )?(?:{chave_de})|codigos? (?:d[aeo] )?(?:{codigo_de}))\w*)\b"
@@ -194,6 +199,12 @@ static REGRAS: LazyLock<Regras> = LazyLock::new(|| {
         entre_numeros: regex(r"(?i)^[\s,;.\-]*(e\s+)?$".into()),
         longa: regex(r"[\w\-]{20,}".into()),
         palavra_comum: regex(r"^\p{L}[\p{Ll}\p{M}]*$".into()),
+        numero_comum: regex(format!(
+            r"^{ponta}(?:{data}|{hora}|\d\d?|(?:R\$)?\d{{1,3}}(?:\.\d{{3}})?,\d\d){ponta}$"
+        )),
+        so_letras: regex(format!(
+            r"^(?:{ponta}[\p{{L}}\p{{M}}\-/'’]*{ponta}|[^\p{{L}}\p{{N}}]|R\$)$"
+        )),
     }
 });
 
@@ -313,6 +324,20 @@ pub fn rotula_segredo(texto: &str) -> bool {
 /// onde ela termina.
 pub fn fala_de_frase(texto: &str) -> bool {
     alguma_frase(texto, |linha| REGRAS.frase.is_match(linha))
+}
+
+/// Se a palavra não parece uma senha: só tem letras, com a pontuação de uma frase, ou é um sinal só. Com
+/// `numeros`, também o número do dia a dia, como "3/4", "14h30", "1.234,56" e "página 12". Só com sinais
+/// e letras soltas até o número mais perto, ele pode ser um pedaço de código.
+pub fn palavra_comum(texto: &str, palavra: &Range<usize>, numeros: bool) -> bool {
+    let sinal = |um: char| !um.is_alphanumeric() && !('\u{300}'..='\u{36f}').contains(&um);
+    let numero = |uma: &str| uma.contains(char::is_numeric);
+    let conta = |uma: &&str| numero(uma) || uma.matches(char::is_alphabetic).nth(1).is_some();
+    let antes = || texto[..palavra.start].rsplit(sinal).find(conta);
+    let depois = || texto[palavra.end..].split(sinal).find(conta);
+    let perto = || antes().is_some_and(numero) || depois().is_some_and(numero);
+    let esta = &texto[palavra.clone()];
+    REGRAS.so_letras.is_match(esta) || numeros && REGRAS.numero_comum.is_match(esta) && !perto()
 }
 
 /// O segundo hífen é o que não quebra linha, comum em página de ajuda. Um nome colado, como

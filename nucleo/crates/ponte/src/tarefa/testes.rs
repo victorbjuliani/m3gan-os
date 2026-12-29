@@ -582,6 +582,7 @@ fn o_efeito_enorme_nao_e_examinado_inteiro() {
 
 /// O que sai de um texto antigo de "Conta" depois que uma janela que fala de senha mostra os campos. Um
 /// ponto fica no lugar de cada marca. A leitura dos campos pode ser recusada, ou vir cortada e sem fala.
+/// Calada, nenhuma janela fala, e só o rótulo do campo diz que ele guarda um segredo.
 fn depois_dos_campos(antigo: &str, campos: &[(&str, &str, &str)], como: &str) -> String {
     let (recusada, cortada) = (como == "recusada", como == "cortada");
     let ler = |mascara: &mut Mascara, janela: &str, itens: &[_], texto: &str| {
@@ -601,7 +602,7 @@ fn depois_dos_campos(antigo: &str, campos: &[(&str, &str, &str)], como: &str) ->
     let origem = mascara.esta.clone();
     let fala = match como {
         "recusada" => "Esta é a sua frase de recuperação",
-        "cortada" => "Esta é a sua lista",
+        "cortada" | "calada" => "Esta é a sua lista",
         _ => "Esta é a sua senha",
     };
     assert_eq!(ler(&mut mascara, "Outra", campos, fala).is_err(), recusada);
@@ -663,12 +664,16 @@ fn o_campo_com_um_numero_no_meio_e_reconhecido_no_texto_antigo() {
             ),
             ("rosa azul\n529.982.247-25\nlilás", "•\n•\n•"),
         ] {
-            for rotulo in ["Endereço", "Senha"] {
-                let antigo = format!("Um aviso {repetido}, e fim");
+            for (rotulo, jeitos) in [
+                ("Endereço", &["inteira", "recusada"][..]),
+                ("Senha", &["inteira", "recusada"]),
+                ("Código", &["calada"]),
+            ] {
+                let antigo = format!("Um aviso {repetido} e fim");
                 let campos = [("campo", rotulo, repetido)];
-                for como in ["inteira", "recusada"] {
+                for como in jeitos {
                     // O que não é do campo continua.
-                    let esperado = format!("Um aviso {fica}, e fim");
+                    let esperado = format!("Um aviso {fica} e fim");
                     let visto = depois_dos_campos(&antigo, &campos, como);
                     assert_eq!(visto, esperado, "{rotulo} {como}");
                 }
@@ -712,14 +717,14 @@ fn o_campo_com_um_numero_nao_apaga_o_que_nao_repete() {
             ("Ver 529.982.247-25 hoje", "Uma nota comum", "Ver • hoje"),
             // A palavra escrita na tela, sem ser uma marca.
             (
-                "rosa “oculto1” azul",
+                "rosa “oculto” azul",
                 "rosa 529.982.247-25 azul",
-                "rosa “oculto1” azul",
+                "rosa “oculto” azul",
             ),
             (
-                "rosa [outro1] azul",
+                "rosa [outro] azul",
                 "rosa 529.982.247-25 azul",
-                "rosa [outro1] azul",
+                "rosa [outro] azul",
             ),
             (
                 "Pagar hoje 529.982.247-25 para a Ana",
@@ -749,25 +754,35 @@ fn o_campo_com_um_numero_nao_apaga_o_que_nao_repete() {
                 "rosa oculto2 azul",
                 "Ver • • • fim",
             ),
-            // O resto colado numa marca só sai se for de uma palavra do campo com um número.
-            (
-                "fim 529.982.247-254b2c lilás",
-                "529.982.247-25 rosa",
-                "fim •b2c lilás",
-            ),
-            // Todos os pedaços dele precisam ser do campo.
-            ("fim 529.982.247-25b2c", "529.982.247-25b7", "fim •b2c"),
             (
                 "fim margarida12345678",
                 "margarida 529.982.247-25",
                 "fim margarida•",
             ),
-            ("fim 529.982.247-25b2c", "529.982.247-25z7c", "fim •b2c"),
-            // Um sinal de número solto só sai se o campo tiver algum número.
-            ("fim 529.982.247-25²", "rosa", "fim •²"),
         ] {
             let campos = [("campo", "Nota", campo)];
             assert_eq!(depois_dos_campos(antigo, &campos, "inteira"), fica);
+        }
+        // O resto colado numa marca só sai se for de uma palavra do campo com um número, com todos os
+        // pedaços dele. Se uma janela falou, sai também o que tem jeito de senha.
+        for (antigo, campo, calada, falou) in [
+            ("529.982.247-254b2c", "529.982.247-25rosa", "•b2c", "••"),
+            ("529.982.247-25b2c", "529.982.247-25b7", "•b2c", "••"),
+            ("529.982.247-25b2c", "529.982.247-25z7c", "•b2c", "••"),
+            ("529.982.247-25b2c", "529.982.247-25b7c", "••", "••"),
+            (
+                "529.982.247-25verde",
+                "529.982.247-25b7",
+                "•verde",
+                "•verde",
+            ),
+            // Um sinal de número solto só sai se o campo tiver algum número.
+            ("529.982.247-25²", "rosa", "•²", "••"),
+        ] {
+            let campos = [("campo", "Código", campo)];
+            let visto = |como| depois_dos_campos(&format!("fim {antigo}"), &campos, como);
+            assert_eq!(visto("calada"), format!("fim {calada}"));
+            assert_eq!(visto("inteira"), format!("fim {falou}"));
         }
         // O campo escondido só porque a leitura veio cortada não é segredo nas seguintes.
         let campos = [("campo", "Nota", "rosa 529.982.247-25 azul")];
