@@ -506,8 +506,8 @@ pub(super) fn mexer(pasta: &Pasta, sql: &str) {
     };
     rodar(
         "PRAGMA secure_delete = ON; PRAGMA foreign_keys = OFF;
-         DROP TRIGGER IF EXISTS marcas_nao_mudam;
-         CREATE TEMP TABLE esquema AS SELECT name AS nome, sql AS era FROM sqlite_schema;",
+         CREATE TEMP TABLE esquema AS SELECT name AS nome, sql AS era FROM sqlite_schema;
+         DROP TRIGGER marcas_nao_mudam;",
     );
     // O número da linha continua sendo a chave.
     let mut solta = "replace(sql, 'INTEGER PRIMARY', '@')".to_string();
@@ -517,6 +517,10 @@ pub(super) fn mexer(pasta: &Pasta, sql: &str) {
     trocar(&format!("replace({solta}, '@', 'INTEGER PRIMARY')"));
     rodar(sql);
     trocar("(SELECT era FROM esquema WHERE nome = name)");
+    // Com o esquema inteiro de volta, o registro só vê o que `sql` mudou.
+    let gatilho = "SELECT era FROM esquema WHERE nome = 'marcas_nao_mudam'";
+    let gatilho = direto.query_row(gatilho, [], |linha| linha.get::<_, String>(0));
+    rodar(&gatilho.unwrap());
 }
 
 /// Três pedidos, com o do meio corrigido pelo último e estragado.
@@ -828,6 +832,13 @@ fn sem_conserto_nenhum_o_que_se_le_continua_a_vista() {
     );
     let canal = CanalDaPessoa::abrir(&pasta.0).unwrap();
     assert_eq!((pedidos(&canal).len(), canal.falhas()), (3, 1));
+    let ligadas = |banco: &mut Banco| {
+        let ler = |linha: &rusqlite::Row<'_>| linha.get::<_, bool>(0);
+        Ok(banco
+            .conexao
+            .pragma_query_value(None, "foreign_keys", ler)?)
+    };
+    assert!(canal.porta.pedir(ligadas).unwrap());
 }
 
 /// Um sim estragado não vale, mesmo se o arquivo não deixa apagá-lo.
@@ -2188,6 +2199,98 @@ fn abrir_o_arquivo_bom_nao_grava_as_paginas() {
     let depois = fs::read(pasta.arquivo()).unwrap();
     assert!(depois[100..] == antes[100..]);
     assert!(versao(&depois) - versao(&antes) <= 1);
+}
+
+/// Um arquivo inteiro, com o esquema de um novo, em que só mudou o que `sql` mudou.
+fn inteiro_com(sql: &str) -> (Pasta, CanalDaPessoa) {
+    let (pasta, canal) = com_dois_velhos(|_, _| {});
+    drop(canal);
+    let direto = Connection::open(pasta.arquivo()).unwrap();
+    let sql = format!("PRAGMA foreign_keys = OFF; {sql}");
+    direto.execute_batch(&sql).unwrap();
+    drop(direto);
+    let canal = CanalDaPessoa::abrir(&pasta.0).unwrap();
+    (pasta, canal)
+}
+
+#[test]
+fn arquivo_inteiro_com_uma_linha_estragada_tambem_se_conserta() {
+    let (_pasta, canal) = inteiro_com("UPDATE ajustes SET respondeu = 7");
+    let respondeu = canal.ajustes().unwrap().respondeu;
+    assert!(!respondeu, "um sim estragado valeu");
+
+    let total = "INSERT INTO totais VALUES ('2026-01', 'voz', 'concluido', -5, 6, 7, 8, 0)";
+    let (_pasta, canal) = inteiro_com(total);
+    let lido = canal.ler().unwrap();
+    assert_eq!((lido.totais.len(), lido.ilegiveis.len()), (0, 1));
+
+    let (_pasta, canal) = inteiro_com("UPDATE interacoes SET corrige = 777 WHERE id = 2");
+    let lista = canal.listar().unwrap();
+    assert!(lista.iter().all(|um| um.corrige.is_none()));
+}
+
+/// Um bit no tipo faz do texto um número. Ele não volta como um pedido que a pessoa não fez.
+#[test]
+fn texto_que_virou_numero_e_ilegivel() {
+    for no_trabalho in [false, true] {
+        let pasta = Pasta::nova();
+        let canal = pasta.abrir();
+        let pedido = if no_trabalho { "girassol" } else { "sai" };
+        let id = canal.registrar(canal.marcar(), Meio::Voz, pedido.into(), dados());
+        canal.indicar_trabalho(id, "sol".into());
+        drop(canal);
+        let mut bytes = fs::read(pasta.arquivo()).unwrap();
+        let folha = pagina(&pasta, "interacoes");
+        let linha = folha + (usize::from(bytes[folha + 8]) << 8 | usize::from(bytes[folha + 9]));
+        // Os tipos das colunas vêm em ordem, antes dos valores. 19 é um texto de três bytes.
+        let tipos = &bytes[linha..linha + 20];
+        let coluna = if no_trabalho {
+            tipos.iter().rposition(|tipo| *tipo == 19)
+        } else {
+            tipos
+                .iter()
+                .skip(6)
+                .position(|tipo| *tipo == 19)
+                .map(|n| n + 6)
+        };
+        bytes[linha + coluna.unwrap()] = 3;
+        fs::write(pasta.arquivo(), bytes).unwrap();
+        let canal = CanalDaPessoa::abrir(&pasta.0).unwrap();
+        let lido = canal.ler().unwrap();
+        assert!(lido.interacoes.is_empty(), "{no_trabalho}");
+        assert_eq!((lido.ilegiveis.len(), canal.falhas()), (1, 0));
+    }
+}
+
+/// Uma queda no meio do conserto pode deixar páginas velhas depois do fim do arquivo.
+#[test]
+fn texto_depois_do_fim_do_arquivo_sai() {
+    let (pasta, canal) = com_dois_velhos(|_, _| {});
+    drop(canal);
+    let mut bytes = fs::read(pasta.arquivo()).unwrap();
+    bytes.extend(b"jasmim".repeat(1000));
+    fs::write(pasta.arquivo(), bytes).unwrap();
+    let canal = CanalDaPessoa::abrir(&pasta.0).unwrap();
+    assert_eq!((pedidos(&canal).len(), canal.falhas()), (3, 0));
+    assert!(!pasta.contem("jasmim"));
+}
+
+/// Quem está com o app aberto e não pede nada também vê o prazo valer.
+#[test]
+fn vence_ao_abrir_sem_nenhuma_ordem() {
+    let (pasta, canal) = com_dois_velhos(|_, _| {});
+    estragar_aberto(&canal, "UPDATE interacoes SET quando = 0 WHERE id > 1");
+    // O canal some sem fechar o registro, como numa queda, e o vencido continua no arquivo.
+    let bytes = fs::read(pasta.arquivo()).unwrap();
+    drop(canal);
+    fs::write(pasta.arquivo(), bytes).unwrap();
+    assert!(pasta.contem("girassol"));
+    let _canal = CanalDaPessoa::abrir(&pasta.0).unwrap();
+    let limite = Instant::now() + Duration::from_secs(30);
+    while pasta.contem("girassol") {
+        assert!(Instant::now() < limite, "o vencido continua no arquivo");
+        thread::sleep(Duration::from_millis(10));
+    }
 }
 
 /// O arquivo pode estar inteiro e ter um pedido que o app nunca gravaria.

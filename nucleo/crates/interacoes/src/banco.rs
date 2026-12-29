@@ -9,9 +9,7 @@ use std::time::{Duration, SystemTime};
 
 use rusqlite::backup::{Backup, StepResult};
 use rusqlite::config::DbConfig;
-use rusqlite::ffi::{
-    SQLITE_CONSTRAINT_DATATYPE, SQLITE_CONSTRAINT_NOTNULL, SQLITE_CONSTRAINT_UNIQUE,
-};
+use rusqlite::ffi::{SQLITE_CONSTRAINT_NOTNULL as SEM_VALOR, SQLITE_CONSTRAINT_UNIQUE as REPETIDA};
 use rusqlite::types::ValueRef;
 use rusqlite::{Connection, ErrorCode, Params, Row, Transaction, ffi, params, params_from_iter};
 
@@ -556,8 +554,12 @@ fn examinar(conexao: &Connection) -> Result<Exame, Erro> {
             SELECT 1 FROM interacoes WHERE corrige NOT IN (SELECT id FROM interacoes))
             AND NOT EXISTS (SELECT 1 FROM sqlite_sequence WHERE name IS NOT 'interacoes')
             AND (SELECT freelist_count FROM pragma_freelist_count) = 0
+            AND ?1 IN (0, (SELECT page_count * page_size FROM pragma_page_count, pragma_page_size))
         FROM pragma_integrity_check(1)";
-    let inteiro = conexao.query_row(inteiro, [], |linha| linha.get(0));
+    // Uma queda antes de cortar o arquivo deixa páginas velhas depois do fim. O novo fica na memória.
+    let arquivo = conexao.path().and_then(|onde| fs::metadata(onde).ok());
+    let tamanho = arquivo.map_or(0, |arquivo| arquivo.len() as i64);
+    let inteiro = conexao.query_row(inteiro, [tamanho], |linha| linha.get(0));
     Ok(Exame {
         ajustes_bons,
         estragadas,
@@ -599,34 +601,38 @@ pub(crate) fn refazer(velho: &mut Connection, ajustes_bons: bool) -> Result<(), 
 /// Copia as linhas na ordem das colunas. A que não cabe na tabela nova vai para `estranhas`. Falha se
 /// dois pedidos têm o mesmo número, porque não dá para saber de qual ele é.
 fn copiar(velho: &Connection, novo: &Connection, tabela: &str) -> Result<(), Erro> {
+    let mut tipos = novo.prepare("SELECT type FROM pragma_table_info(?1)")?;
+    let tipos = tipos.query_map([tabela], |linha| linha.get(0))?;
+    let tipos = tipos.collect::<Result<Vec<String>, _>>()?;
     let mut consulta = velho.prepare(&format!("SELECT * FROM {tabela} NOT INDEXED"))?;
-    let lugares: Vec<_> = (1..=consulta.column_count())
-        .map(|n| format!("?{n}"))
-        .collect();
+    let colunas = 0..consulta.column_count();
+    let lugares: Vec<_> = colunas.clone().map(|n| format!("?{}", n + 1)).collect();
     let (soltos, citados) = (lugares.join(", "), lugares.join(") || ',' || quote("));
     let mut inserir = novo.prepare(&format!("INSERT INTO {tabela} VALUES ({soltos})"))?;
     let agora = desde_1970(SystemTime::now());
     let guardar = format!("INSERT INTO estranhas SELECT {agora}, quote({citados})");
     let mut linhas = consulta.query([])?;
     while let Some(linha) = linhas.next()? {
-        let valores = (0..lugares.len()).map(|n| linha.get_ref(n));
+        let valores = colunas.clone().map(|n| linha.get_ref(n));
         let valores = valores.collect::<Result<Vec<_>, _>>()?;
-        match inserir.execute(params_from_iter(&valores)) {
-            Err(rusqlite::Error::SqliteFailure(erro, _))
-                if matches!(
-                    erro.extended_code.get(),
-                    SQLITE_CONSTRAINT_DATATYPE
-                        | SQLITE_CONSTRAINT_NOTNULL
-                        | SQLITE_CONSTRAINT_UNIQUE
-                ) =>
-            {
-                // Uma contagem estragada na página inventa linhas sem nada dentro.
-                let vazio = |um: &ValueRef<'_>| matches!(um, ValueRef::Null | ValueRef::Integer(0));
-                if !valores.iter().all(vazio) {
-                    novo.execute(&guardar, params_from_iter(&valores))?;
+        // O SQLite aceitaria um número no lugar de um texto, e a pessoa veria um pedido que não fez.
+        let do_tipo = |(um, tipo): (&ValueRef<'_>, &String)| {
+            *um == ValueRef::Null || um.data_type().to_string().eq_ignore_ascii_case(tipo)
+        };
+        if valores.iter().zip(&tipos).all(do_tipo) {
+            match inserir.execute(params_from_iter(&valores)) {
+                Err(rusqlite::Error::SqliteFailure(erro, _))
+                    if matches!(erro.extended_code.get(), SEM_VALOR | REPETIDA) => {}
+                feito => {
+                    feito?;
+                    continue;
                 }
             }
-            feito => drop(feito?),
+        }
+        // Uma contagem estragada na página inventa linhas sem nada dentro.
+        let vazio = |um: &ValueRef<'_>| matches!(um, ValueRef::Null | ValueRef::Integer(0));
+        if !valores.iter().all(vazio) {
+            novo.execute(&guardar, params_from_iter(&valores))?;
         }
     }
     Ok(())

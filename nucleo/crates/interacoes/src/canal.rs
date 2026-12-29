@@ -101,6 +101,8 @@ fn trabalhar(mut banco: Banco, ordens: Receiver<Ordem>, porta: &Porta, intervalo
             porta.falhas.fetch_add(1, Ordering::Relaxed);
         }
     };
+    // O que venceu com o app fechado não espera uma ordem.
+    contar(banco.vencer());
     loop {
         let ordem = ordens.recv_timeout(intervalo);
         // Antes da ordem, para nenhuma lista mostrar interação vencida depois da resposta.
