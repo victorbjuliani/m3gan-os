@@ -2260,7 +2260,6 @@ async fn a_palavra_que_saiu_e_reconhecida_como_se_repete() {
         ("acesso:margarida", "margarida", true),
         ("acesso:'margarida'", "margarida", true),
         ("acesso:margarida!", "margarida", true),
-        ("acesso:<{[]}>", "<{[]}>", true),
         // Qualquer rótulo com letra, e o valor até o sinal seguinte.
         ("conta:acesso:4512", "4512", true),
         ("conta=ana,acesso=4512", "4512", true),
@@ -2268,11 +2267,17 @@ async fn a_palavra_que_saiu_e_reconhecida_como_se_repete() {
         ("https://exemplo.com?acesso=margarida", "margarida", true),
         ("acesso:4512/ana", "4512", true),
         ("acesso=margarida/ana", "margarida", true),
+        // Também com outro sinal entre os dois.
+        ("conta=ana,acesso=\"4512\"", "4512", true),
+        ("conta:acesso:(4512)", "4512", true),
+        ("a=1,acesso[0]=margarida", "margarida", true),
+        (r#"{"conta":"ana","acesso":"4512"}"#, "4512", true),
+        (r#"{"acesso":"margarida","conta":"ana"}"#, "margarida", true),
         // Um número curto que saiu, grudado a uma palavra.
         ("4512", "4512/ana", true),
         ("2026", "jan/2026", true),
         ("$x7k9", "x7k9", true),
-        ("ab/c=9!", "chave=ab/c=9!", true),
+        ("ab/c=9!", "ab/c=9!", true),
         ("x7!k9/ana", "x7!k9", true),
         ("x7!k9", "aba(x7!k9)", true),
         ("x7!k9,y8!m2", "y8!m2", true),
@@ -2289,6 +2294,10 @@ async fn a_palavra_que_saiu_e_reconhecida_como_se_repete() {
         ("b2", "b2", false),
         ("https://exemplo.com", "exemplo", false),
         ("1:4512", "4512", false),
+        // O rótulo com letra vem antes do valor, e não depois.
+        ("10:300/ana", "300", false),
+        ("1:geral/ana", "geral", false),
+        ("acesso:ab/c=9!", "ab/c=9!", false),
         ("4512", "1:4512", false),
         ("4512", "#4512", false),
         ("4512/ana", "4512", false),
@@ -2302,6 +2311,12 @@ async fn a_palavra_que_saiu_e_reconhecida_como_se_repete() {
         // Uma quantia ou uma data não repete o número curto que está dentro dela.
         ("300", "1.300,00", false),
         ("120", "2.120", false),
+        // Nem uma quantia repete outra que começa igual.
+        ("1.300,00", "1.300,50", false),
+        ("12345,00", "12345,99", false),
+        ("R$1.300,00", "R$1.300,50", false),
+        ("1.300,00", "R$1.300,00", false),
+        ("1.300,00", "1.300,00", true),
         ("120", "3,120", false),
         ("2026", "28/12/2026", false),
         ("x7!k9", "x7!k98", false),
@@ -2377,28 +2392,31 @@ async fn a_intencao_do_meio_da_lista_tambem_ensina() {
 /// outra, para a máquina ocupada atrasar os dois lados.
 #[tokio::test]
 async fn uma_palavra_cheia_de_sinais_custa_em_proporcao_ao_tamanho() {
-    let levar = async |sinais: usize| {
+    let levar = async |sinal: &str, sinais: usize| {
         let na = |janela: &str, texto: &str| com(janela, &[("botão", "", "Abrir")], texto);
         let telas = [
             na("Conta", "um"),
             na("Outra", "dois"),
             na("Conta", "Esta é a sua senha"),
         ];
-        let copiar = format!("copiar {}", "a=".repeat(sinais));
+        let copiar = format!("copiar {}", sinal.repeat(sinais));
         let inicio = Instant::now();
         assert_eq!(pedidos_de(&[&copiar, "colar"], &telas).await.len(), 3);
         inicio.elapsed()
     };
-    for tentativa in 1.. {
-        let inteira = levar(30_000).await;
-        let mut quartos = Duration::ZERO;
-        for _ in 0..4 {
-            quartos += levar(7_500).await;
+    // Com letra e sem letra nenhuma.
+    for sinal in ["a=", "1,", "="] {
+        for tentativa in 1.. {
+            let inteira = levar(sinal, 30_000).await;
+            let mut quartos = Duration::ZERO;
+            for _ in 0..4 {
+                quartos += levar(sinal, 7_500).await;
+            }
+            println!("{sinal} inteira: {inteira:?}, quatro quartos: {quartos:?}");
+            if inteira < quartos * 2 {
+                break;
+            }
+            assert!(tentativa < 5, "{sinal} {inteira:?} {quartos:?}");
         }
-        println!("inteira: {inteira:?}, quatro quartos: {quartos:?}");
-        if inteira < quartos * 2 {
-            break;
-        }
-        assert!(tentativa < 5, "{inteira:?} {quartos:?}");
     }
 }

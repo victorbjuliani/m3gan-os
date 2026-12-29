@@ -569,17 +569,18 @@ fn formas_de(palavra: &str, guardar: bool) -> Vec<String> {
     let curto = |uma: &str| uma.len() < 5 && uma.bytes().all(|um| um.is_ascii_digit());
     let mut formas = vec![palavra.trim_matches(ponta), miolo(palavra)];
     formas.retain(|uma| jeito(uma));
-    let mut valor = false;
-    for parte in palavra.split_inclusive(corte) {
-        let uma = parte.trim_end_matches(ponta);
+    let com_letra = letras(palavra.trim_start_matches("R$"));
+    // De uma quantia, só ela inteira.
+    let quantia = guardar && !com_letra && palavra.contains(',');
+    let (mut rotulo, mut valor) = (false, false);
+    for parte in palavra.split_inclusive(corte).filter(|_| !quantia) {
+        let uma = parte.trim_end_matches(corte);
         let nua = uma.trim_matches(|letra: char| !letra.is_alphanumeric());
-        let vale = |uma: &&&str| jeito(uma) && (!curto(uma) || !guardar && letras(palavra));
+        let vale = |uma: &&&str| jeito(uma) && (!curto(uma) || !guardar && com_letra);
         formas.extend([uma, nua].iter().filter(|uma| valor || vale(uma)));
-        valor = letras(uma) && parte.ends_with([':', '=']);
-    }
-    let rotulada = palavra.split_once([':', '=']);
-    if let Some((_, valor)) = rotulada.filter(|(rotulo, _)| letras(rotulo)) {
-        formas.extend([valor.trim_matches(ponta), miolo(valor)]);
+        rotulo |= letras(uma);
+        let segue = valor && uma.is_empty() && !parte.ends_with('/');
+        valor = segue || rotulo && parte.ends_with([':', '=']);
     }
     formas.retain(|uma| uma.chars().count() > 2);
     formas.iter().map(|uma| uma.to_lowercase()).collect()
