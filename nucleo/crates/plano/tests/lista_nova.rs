@@ -101,6 +101,103 @@ async fn a_acao_sem_resultado_diz_como_a_tela_ficou() {
     assert_eq!(cena.feitos().0, esperados);
 }
 
+/// Sem nada de novo para citar, a lista só diz que a tela já mostrava o resultado se ela ficou igual.
+#[tokio::test]
+async fn sem_o_que_citar_a_lista_diz_o_que_se_sabe() {
+    let nota = |nomes: &[&str], texto: &str| tela("Notas", nomes, texto);
+    let cortada = |nomes: &[&str], texto: &str| Tela {
+        incompleta: true,
+        ..nota(nomes, texto)
+    };
+    let (clicar, escrever, limpar) = (
+        r#"{"clicar": 1}"#,
+        r#"{"escrever": {"item": 2, "texto": "rosa"}}"#,
+        r#"{"escrever": {"item": 2, "texto": ""}}"#,
+    );
+    let com_rosa = nota(&["Mais", "Busca | rosa"], "");
+    for (acao_, antes, depois, resultado) in [
+        // Um de dois itens iguais saiu, ou entrou outro.
+        (
+            clicar,
+            nota(&["Mais", "Ata", "Ata"], ""),
+            nota(&["Mais", "Ata"], ""),
+            "a tela mudou",
+        ),
+        (
+            clicar,
+            nota(&["Mais", "Ata"], ""),
+            nota(&["Mais", "Ata", "Ata"], ""),
+            "a tela mudou",
+        ),
+        (
+            clicar,
+            nota(&["Mais"], "oi"),
+            nota(&["Mais"], "oi\noi"),
+            "a tela mudou",
+        ),
+        (
+            clicar,
+            nota(&["Mais", "B", "A"], ""),
+            nota(&["Mais", "A", "B"], ""),
+            "a tela mudou",
+        ),
+        (
+            clicar,
+            nota(&["Mais"], ""),
+            tela("", &["Sair"], ""),
+            "a tela mudou",
+        ),
+        (
+            limpar,
+            com_rosa.clone(),
+            cortada(&["Mais", "Busca"], ""),
+            "não deu para ler a tela até o fim",
+        ),
+        (
+            escrever,
+            com_rosa.clone(),
+            com_rosa.clone(),
+            "a tela já mostrava isso",
+        ),
+    ] {
+        let mut cena = cena_da_lista_nova(&[acao("seguir", acao_), fim()], 40);
+        assert_eq!(cena.seguir(&antes).await, "agir: seguir");
+        assert_eq!(
+            cena.seguir(&depois).await,
+            "conferir true".replace("true", if depois.incompleta { "false" } else { "true" }),
+            "{resultado}"
+        );
+        let feitos = cena.feitos().0;
+        assert!(
+            feitos[0].ends_with(&format!(" ({resultado})")),
+            "{feitos:?}"
+        );
+        assert!(!feitos[0].contains('>'), "{feitos:?}");
+    }
+}
+
+/// O nome de um app e as teclas também têm teto, que vem depois da máscara.
+#[tokio::test]
+async fn o_que_a_acao_cita_sem_item_tambem_tem_teto() {
+    let longo = "ã".repeat(400);
+    for (acao_, fez) in [
+        (
+            json!({ "abrir": longo }),
+            format!("abrir {}", "ã".repeat(300)),
+        ),
+        (
+            json!({ "apertar": ["cmd", longo] }),
+            format!("apertar cmd+{}", "ã".repeat(296)),
+        ),
+    ] {
+        let mut cena = cena_da_lista_nova(&[acao("seguir", &acao_.to_string()), fim()], 40);
+        cena.seguir(&documentos(&["Abrir"], "")).await;
+        cena.seguir(&tela("Outra", &["Ok"], "")).await;
+        let feitos = cena.feitos().0;
+        assert!(feitos[0].starts_with(&format!("{fez} > ")), "{feitos:?}");
+    }
+}
+
 /// Uma tela mostrou uma ação escrita, e ela ficou na lista. A tela seguinte já não a mostra, e copiá-la
 /// continua sem valer.
 #[tokio::test]
@@ -195,14 +292,88 @@ async fn cada_parte_da_lista_passa_por_quem_esconde() {
             }
         }
         assert_eq!(cena.feitos().0, [esperado]);
-        // O item, da leitura em que foi escolhido, e o efeito. Os dois e a intenção passam antes uma vez,
-        // para ensinar o que tirar das outras linhas.
-        let (item, efeito) = ((Some(300), 1), (Some(300), visto));
-        let passaram: Vec<_> = vistos.iter().map(|um| (um.0, um.1)).take(5).collect();
-        assert_eq!(passaram, [(None, 1), item, efeito, item, efeito]);
-        assert_eq!([vistos[1].2, vistos[3].2], [1, 1]);
-        assert!(vistos[2].2 > 1 && vistos[4].2 > 1);
+        // A intenção passa antes, para ensinar o que tirar das outras linhas. Depois, o item, da leitura
+        // em que foi escolhido, e o efeito.
+        let passaram: Vec<_> = vistos.iter().map(|um| (um.0, um.1)).take(3).collect();
+        assert_eq!(passaram, [(None, 1), (Some(300), 1), (Some(300), visto)]);
+        assert!(vistos[1].2 == 1 && vistos[2].2 > 1);
     }
+}
+
+/// O que passou por quem esconde no último pedido ao modelo: o corte, a janela e a leitura.
+async fn passaram(
+    cena: &mut Cena,
+    leituras: &[(u64, &Tela, Resposta)],
+) -> Vec<(Option<usize>, u64, u64)> {
+    let (mut ultimos, mut leitura) = (Vec::new(), 0);
+    for (titulo, tela, resposta) in leituras {
+        let mut resposta = *resposta;
+        for _ in 0..100 {
+            leitura += 1;
+            let origem = Origem {
+                titulo: *titulo,
+                leitura,
+                ..Origem::default()
+            };
+            cena.conducao.identificar_a_leitura(origem, &tela.janela);
+            let mut vistos = Vec::new();
+            let mut esconder = |antigo: Antigo| {
+                vistos.push((antigo.corte, antigo.origem.titulo, antigo.origem.leitura));
+                antigo.texto.into()
+            };
+            let agora = Duration::from_millis(100 * leitura);
+            let rumo = (cena.conducao).proximo(tela, agora, resposta, &mut esconder);
+            let rumo = rumo.await.ok().unwrap();
+            resposta = Resposta::Nenhuma;
+            if !vistos.is_empty() {
+                ultimos = vistos;
+            }
+            if !matches!(rumo, Rumo::OlharDeNovo | Rumo::Esperar) {
+                break;
+            }
+        }
+    }
+    ultimos
+}
+
+/// O item é da leitura em que foi escolhido, também na ação que não se repetiu, e o que a tela mostrou é
+/// da leitura depois da ação, também sem o resultado pedido.
+#[tokio::test]
+async fn cada_texto_da_lista_leva_a_leitura_de_onde_veio() {
+    let (antes, outra) = (documentos(&["ata.docx"], ""), tela("Outra", &["Ok"], ""));
+    let mut cena = cena_da_lista_nova(&[clicar(1), clicar(1), fim()], 1);
+    let leituras = [
+        (1, &antes, Resposta::Nenhuma),
+        (1, &antes, Resposta::Nenhuma),
+        (1, &antes, Resposta::Continuar),
+    ];
+    let vistos = passaram(&mut cena, &leituras).await;
+    assert!(cena.feitos().0[1].contains("(não repetido"));
+    let [um, dois, .., item_do_um, item_do_dois] = vistos[..] else {
+        panic!("{vistos:?}")
+    };
+    assert_eq!((um.0, dois.0), (None, None));
+    assert_eq!((item_do_um.0, item_do_dois.0), (Some(300), Some(300)));
+    assert_eq!((item_do_um.2, item_do_dois.2), (um.2, dois.2));
+    assert!(um.2 < dois.2);
+
+    let abrir = acao("abrir as notas", r#"{"abrir": "Notas"}"#);
+    let mut cena = cena_da_lista_nova(&[abrir, fim()], 40);
+    let leituras = [
+        (1, &antes, Resposta::Nenhuma),
+        (2, &outra, Resposta::Nenhuma),
+    ];
+    let vistos = passaram(&mut cena, &leituras).await;
+    let feitos = cena.feitos().0;
+    assert!(
+        feitos[0].contains("> janela: Outra (a tela mudou, mas"),
+        "{feitos:?}"
+    );
+    let [_, item, janela] = vistos[..] else {
+        panic!("{vistos:?}")
+    };
+    assert_eq!((item.0, item.1), (None, 1));
+    assert_eq!((janela.0, janela.1), (Some(300), 2));
 }
 
 /// As instruções da lista nova só mudam nas duas frases que falam dela.

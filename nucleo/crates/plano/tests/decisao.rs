@@ -759,3 +759,16 @@ fn o_relogio_na_tela_nao_prova_nada() {
     assert!(!provou(&rolou, None, &antes, &depois, meio_minuto));
     assert!(provou(&rolou, None, &antes, &depois, LOGO));
 }
+
+/// Um aviso ou uma linha da lista de hoje pode citar a resposta sem ser uma tela. Só a lista nova traz o
+/// que a tela mostrou.
+#[test]
+fn a_linha_em_texto_da_lista_nao_recusa_a_acao() {
+    let resposta = linha(r#"{"rolar": 3}"#);
+    let citada = serde_json::json!(format!("responder {resposta}"));
+    let lida = Decisao::ler(&resposta, &entrada(), std::slice::from_ref(&citada));
+    assert!(matches!(lida, Decisao::Agir(_)));
+    let mostrada = serde_json::json!({ "mostrou": citada });
+    let lida = Decisao::ler(&resposta, &entrada(), &[mostrada]);
+    assert!(matches!(lida, Decisao::Invalida(_)));
+}

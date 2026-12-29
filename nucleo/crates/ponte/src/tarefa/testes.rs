@@ -581,8 +581,9 @@ fn o_efeito_enorme_nao_e_examinado_inteiro() {
 }
 
 /// O que sai de um texto antigo de "Conta" depois que uma janela que fala de senha mostra os campos. Um
-/// ponto fica no lugar de cada marca. A última leitura pode ser recusada.
-fn depois_dos_campos(antigo: &str, campos: &[(&str, &str, &str)], recusada: bool) -> String {
+/// ponto fica no lugar de cada marca. A leitura dos campos pode ser recusada, ou vir cortada e sem fala.
+fn depois_dos_campos(antigo: &str, campos: &[(&str, &str, &str)], como: &str) -> String {
+    let (recusada, cortada) = (como == "recusada", como == "cortada");
     let ler = |mascara: &mut Mascara, janela: &str, itens: &[_], texto: &str| {
         let tela = Tela {
             app: "Notas".into(),
@@ -591,23 +592,30 @@ fn depois_dos_campos(antigo: &str, campos: &[(&str, &str, &str)], recusada: bool
             elementos: botao_e(itens),
             texto: texto.into(),
             mensagens: vec![],
-            incompleta: false,
+            incompleta: cortada && !itens.is_empty(),
         };
         mascara.tela(tela).map(|(tela, _)| tela.texto)
     };
     let mut mascara = Mascara::default();
     let texto = ler(&mut mascara, "Conta", &[], antigo).unwrap();
     let origem = mascara.esta.clone();
-    let fala = match recusada {
-        true => "Esta é a sua frase de recuperação",
-        false => "Esta é a sua senha",
+    let fala = match como {
+        "recusada" => "Esta é a sua frase de recuperação",
+        "cortada" => "Esta é a sua lista",
+        _ => "Esta é a sua senha",
     };
     assert_eq!(ler(&mut mascara, "Outra", campos, fala).is_err(), recusada);
-    let visto = mascara.rever(Antigo {
-        texto: &texto,
-        origem: &origem,
-        corte: Some(300),
-    });
+    let rever = |mascara: &mut Mascara| {
+        mascara.rever(Antigo {
+            texto: &texto,
+            origem: &origem,
+            corte: Some(300),
+        })
+    };
+    let visto = rever(&mut mascara);
+    // Vale até o fim da tarefa.
+    ler(&mut mascara, "Outra coisa", &[], "Um texto comum").unwrap();
+    assert_eq!(rever(&mut mascara), visto);
     let mut partes = visto.split("[oculto");
     let primeira = partes.next().unwrap().to_owned();
     partes.fold(primeira, |junto, parte| {
@@ -630,6 +638,10 @@ fn o_campo_com_um_numero_no_meio_e_reconhecido_no_texto_antigo() {
             // Pontuação grudada no número.
             ("margarida,529.982.247-25;lilás", "•,•;•"),
             ("rosa 529.982.247-254b2c lilás", "• ••"),
+            // Uma palavra só, com o número colado nela.
+            ("margarida12345678", "••"),
+            ("margarida77 529.982.247-25", "••"),
+            ("529.982.247-25lilás", "••"),
             // Uma chave só de letras e um número por extenso.
             ("rosa azul QWERTYUIOPASDFGHJKLZX lilás", "• • •"),
             ("rosa cinco dois nove nove oito dois lilás", "• • •"),
@@ -643,17 +655,17 @@ fn o_campo_com_um_numero_no_meio_e_reconhecido_no_texto_antigo() {
             for rotulo in ["Endereço", "Senha"] {
                 let antigo = format!("Um aviso {repetido}, e fim");
                 let campos = [("campo", rotulo, repetido)];
-                for recusada in [false, true] {
+                for como in ["inteira", "recusada"] {
                     // O que não é do campo continua.
                     let esperado = format!("Um aviso {fica}, e fim");
-                    let visto = depois_dos_campos(&antigo, &campos, recusada);
-                    assert_eq!(visto, esperado, "{rotulo} {recusada}");
+                    let visto = depois_dos_campos(&antigo, &campos, como);
+                    assert_eq!(visto, esperado, "{rotulo} {como}");
                 }
             }
         }
         // Perto de "cartão", a tela esconde um número mais curto, e o campo não tem a palavra.
         let campos = [("campo", "Nota", "rosa,4512,azul")];
-        let visto = depois_dos_campos("O cartão rosa,4512,azul e fim", &campos, false);
+        let visto = depois_dos_campos("O cartão rosa,4512,azul e fim", &campos, "inteira");
         assert_eq!(visto, "O cartão •,•,• e fim");
         // Um campo grande não toma o lugar de outro, nem deixa de ser reconhecido.
         let grande = "um texto comum 4512 ".repeat(5_000) + "azul 529.982.247-25";
@@ -664,7 +676,7 @@ fn o_campo_com_um_numero_no_meio_e_reconhecido_no_texto_antigo() {
         ];
         for cor in ["rosa", "azul", "verde"] {
             let antigo = format!("Uma {cor} 529.982.247-25 e fim");
-            let visto = depois_dos_campos(&antigo, &campos, false);
+            let visto = depois_dos_campos(&antigo, &campos, "inteira");
             assert_eq!(visto, "Uma • • e fim", "{cor}");
         }
     });
@@ -714,16 +726,32 @@ fn o_campo_com_um_numero_nao_apaga_o_que_nao_repete() {
                 "529.982.247-25 rosa azul",
                 "fim • • rosa",
             ),
-            // O resto colado numa marca só sai junto com a palavra seguinte.
+            // Uma marca não é uma palavra do campo, mesmo que ele traga o nome dela.
+            (
+                "Ver 529.982.247-25 rosa 111.444.777-35 fim",
+                "rosa oculto2 azul",
+                "Ver • • • fim",
+            ),
+            // O resto colado numa marca só sai se for de uma palavra do campo com um número.
             (
                 "fim 529.982.247-254b2c lilás",
                 "529.982.247-25 rosa",
                 "fim •b2c lilás",
             ),
+            (
+                "fim margarida12345678",
+                "margarida 529.982.247-25",
+                "fim margarida•",
+            ),
         ] {
             let campos = [("campo", "Nota", campo)];
-            assert_eq!(depois_dos_campos(antigo, &campos, false), fica);
+            assert_eq!(depois_dos_campos(antigo, &campos, "inteira"), fica);
         }
+        // O campo escondido só porque a leitura veio cortada não é segredo nas seguintes.
+        let campos = [("campo", "Nota", "rosa 529.982.247-25 azul")];
+        let antigo = "Um rosa 529.982.247-25 azul e fim";
+        let visto = depois_dos_campos(antigo, &campos, "cortada");
+        assert_eq!(visto, "Um rosa • azul e fim");
     });
 }
 
@@ -876,4 +904,182 @@ fn o_mesmo_texto_grande_so_e_examinado_uma_vez() {
         println!("primeira leitura: {primeira:?}, segunda: {segunda:?}");
         assert!(segunda * 3 < primeira, "{primeira:?} {segunda:?}");
     });
+}
+
+/// Um modelo que clica no primeiro item em todo pedido, e guarda o que leu.
+struct Clica(std::sync::Mutex<Vec<String>>);
+
+struct Linha(Option<String>);
+
+impl modelo::Fluxo for Linha {
+    fn proximo<'a>(&'a mut self, _: &'a mut modelo::Medicao) -> modelo::Futuro<'a, Option<String>> {
+        Box::pin(async { Ok(self.0.take()) })
+    }
+}
+
+impl modelo::Provedor for Clica {
+    fn nome(&self) -> &'static str {
+        "claude"
+    }
+
+    fn ficha(&self, _: &str) -> Option<modelo::Ficha> {
+        let normal = modelo::Tarifa {
+            entrada: 1,
+            cache_gravado: 0,
+            cache_lido: 0,
+            saida: 1,
+        };
+        Some(modelo::Ficha {
+            desliga_raciocinio: true,
+            preco: modelo::Preco {
+                normal,
+                longo: None,
+            },
+        })
+    }
+
+    fn preparar(&self) -> modelo::Futuro<'_, ()> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn planejar<'a>(
+        &'a self,
+        _: &'a str,
+        pedido: &'a modelo::Pedido,
+    ) -> modelo::Futuro<'a, Box<dyn modelo::Fluxo>> {
+        self.0.lock().unwrap().push(pedido.conteudo.clone());
+        let linha = r#"{"intencao": "ver", "acao": {"clicar": 1}}"#.to_owned() + "\n";
+        Box::pin(async { Ok(Box::new(Linha(Some(linha))) as Box<dyn modelo::Fluxo>) })
+    }
+
+    fn escolher<'a>(
+        &'a self,
+        _: &'a str,
+        _: &'a modelo::Pergunta,
+        _: &'a mut modelo::Medicao,
+    ) -> modelo::Futuro<'a, modelo::Escolha> {
+        Box::pin(async {
+            Ok(modelo::Escolha {
+                opcao: Some(2),
+                confianca: 0.99,
+            })
+        })
+    }
+}
+
+/// Os "feitos" de cada pedido, com a lista nova ligada. As telas de um passo antes da última só passam.
+async fn feitos_na_lista_nova(passos: &[Vec<Tela>]) -> Vec<String> {
+    let modelo = Arc::new(Clica(std::sync::Mutex::default()));
+    let configuracao = crate::cerebro::ConfiguracaoDoCerebro {
+        modelo_da_decisao: "m".into(),
+        modelo_da_conferencia: "fim".into(),
+        limite_da_conferencia: None,
+    };
+    let cerebro = Cerebro::com(vec![modelo.clone()], configuracao).unwrap();
+    let tarefa = cerebro.nova_tarefa("abre".into(), None).unwrap();
+    let condutor = cerebro.condutor(crate::uso::Usos::default().medidor(false));
+    tarefa.dentro.lock().await.nova = Some(Arc::new(condutor.unwrap().com_a_lista_nova()));
+    for telas in passos {
+        let (ultima, antes) = telas.split_last().unwrap();
+        for tela in antes {
+            let lida = tarefa.clone().proximo_ate(tela.clone(), None).await;
+            assert!(matches!(
+                lida.unwrap().agora,
+                Agora::OlharDeNovo | Agora::Esperar
+            ));
+        }
+        loop {
+            let andamento = tarefa.clone().proximo_ate(ultima.clone(), None).await;
+            match andamento.unwrap().agora {
+                Agora::OlharDeNovo => {}
+                Agora::Esperar => tokio::time::sleep(Duration::from_millis(20)).await,
+                Agora::Agir { liberado, .. } => {
+                    liberado.tirar_se(false).unwrap();
+                    break;
+                }
+                _ => panic!("não era para parar"),
+            }
+        }
+    }
+    let pedidos = modelo.0.lock().unwrap();
+    let feitos = pedidos.iter().map(|pedido| {
+        let pedido: serde_json::Value = serde_json::from_str(pedido).unwrap();
+        pedido["feitos"].to_string()
+    });
+    feitos.collect()
+}
+
+/// A lista nova diz o item, o que apareceu, o que sumiu e o título. Tudo passa pela mesma máscara dos
+/// textos antigos: sai quando a janela passa a falar de senha e quando um campo mostra que era segredo,
+/// também se isso só aparece numa leitura de passagem.
+#[tokio::test]
+async fn cada_parte_da_lista_nova_passa_pela_mascara() {
+    let abrir = ("botão", "", "Abrir");
+    let link = ("link", "", "margarida");
+    let na = |janela: &str, itens: &[_], texto: &str| Tela {
+        app: "Notas".into(),
+        identidade: Some("com.exemplo.notas".into()),
+        janela: janela.into(),
+        elementos: botao_e(itens).split_off(1),
+        texto: texto.into(),
+        mensagens: vec![],
+        incompleta: false,
+    };
+    let fala = |janela| na(janela, &[abrir, ("campo", "Senha", "")], "outro");
+    let revela = na("Conta", &[abrir, ("campo", "Senha", "margarida")], "outro");
+    let sair = vec![na("Fim", &[abrir], "nada")];
+    for (parte, antes, depois, revelou) in [
+        (
+            "mostrou",
+            na("Conta", &[abrir], "a"),
+            na("Conta", &[abrir], "a\nmargarida"),
+            "Conta",
+        ),
+        (
+            "sumiu",
+            na("Conta", &[abrir], "margarida"),
+            na("Conta", &[abrir], ""),
+            "Conta",
+        ),
+        (
+            "fez",
+            na("Conta", &[link], ""),
+            na("Conta", &[link, abrir], ""),
+            "Conta",
+        ),
+        (
+            "janela",
+            na("Outra", &[abrir], "a"),
+            na("margarida", &[abrir], "a"),
+            "margarida",
+        ),
+    ] {
+        for soube in [fala(revelou), revela.clone()] {
+            for passagem in [false, true] {
+                let terceiro = match passagem {
+                    false => vec![soube.clone()],
+                    true => vec![soube.clone(), na("Outra coisa", &[abrir], "b")],
+                };
+                let passos = [
+                    vec![antes.clone()],
+                    vec![depois.clone()],
+                    terceiro,
+                    sair.clone(),
+                ];
+                let feitos = feitos_na_lista_nova(&passos).await;
+                let campo = format!("\"{parte}\":\"");
+                assert!(
+                    feitos[1].contains("margarida") && feitos[1].contains(&campo),
+                    "{feitos:?}"
+                );
+                for depois in &feitos[2..] {
+                    assert!(
+                        !depois.contains("margarida"),
+                        "{parte} {passagem}: {depois}"
+                    );
+                    assert!(depois.contains("[oculto"), "{parte} {passagem}: {depois}");
+                }
+            }
+        }
+    }
 }

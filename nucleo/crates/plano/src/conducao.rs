@@ -13,12 +13,14 @@ use serde::Deserialize;
 
 use crate::decisao::{Decisao, Escolhida, pedir_decisao, provou};
 use crate::espera::{Leituras, Prazos, Reacao};
-use crate::feito::{Feito, Nova};
 use crate::relogio::{cronometro_andou, relogio_andou_ate};
 use crate::tela::{mesmo_app, sem_caixa};
 use crate::{
     Acao, AppAberto, Decisor, Efeito, Elemento, Passo, Proposta, Risco, SemAvaliacao, Tela,
 };
+
+mod feito;
+use feito::{Feito, Nova};
 
 /// Respostas que não servem e ações sem efeito, seguidas, até parar.
 const SEM_AVANCO: u8 = 2;
@@ -318,7 +320,6 @@ impl Conducao {
     /// As ações que mudaram a tela, em ordem, cada uma com o que apareceu depois dela. É o que a
     /// conferência do fim recebe. O efeito saiu da tela, e não do que o modelo esperava ver.
     pub fn provados(&self, esconder: &mut Esconder<'_>) -> Vec<Passo> {
-        self.ensinar(esconder);
         let provados = self.provados.iter();
         provados.map(|provado| provado.passo(esconder)).collect()
     }
@@ -521,20 +522,13 @@ impl Conducao {
         }
     }
 
-    /// Quem esconde pode aprender com uma intenção o que tirar de outra, também de uma que vem antes.
-    fn ensinar(&self, esconder: &mut Esconder<'_>) {
-        for feito in &self.feitos {
-            feito.linha(false, esconder);
-            let _ = (self.condutor.lista_nova).then(|| feito.linha(true, esconder));
-        }
-    }
-
     async fn decidir(&self, tela: &Tela, esconder: &mut Esconder<'_>) -> Result<Decisao, Falha> {
         let raciocinio = match self.parado {
             0 => Raciocinio::Desligado,
             _ => Raciocinio::Baixo,
         };
-        self.ensinar(esconder);
+        // Antes, uma vez: quem esconde pode aprender com uma intenção o que tirar de outra que vem antes.
+        let _: Vec<_> = (self.feitos.iter().map(|feito| feito.linha(false, esconder))).collect();
         let nova = self.condutor.lista_nova;
         let feitos = self.feitos.iter().map(|feito| feito.linha(nova, esconder));
         let feitos: Vec<_> = feitos.collect();
@@ -644,6 +638,18 @@ impl Conducao {
         }
         self.assentou = matches!(reacao, Reacao::Assentou);
         let intencao = escolhida.intencao.clone();
+        let efeito = efeito(vista, tela);
+        let (Efeito::Janela(novo) | Efeito::Aparece(novo) | Efeito::Some(novo)) = &efeito;
+        // O que sumiu era da tela anterior.
+        let do_efeito = match efeito {
+            Efeito::Some(_) => onde,
+            _ => &self.onde,
+        };
+        let ficou = novo.is_empty().then(|| match () {
+            _ if tela.mudou(vista, passou) => "a tela mudou",
+            _ if !tela.comparavel(vista) => "não deu para ler a tela até o fim",
+            _ => "a tela já mostrava isso",
+        });
         let feito = |como: Option<&'static str>, efeito| Feito {
             antes: String::new(),
             intencao: Some((intencao.clone(), escrita.clone())),
@@ -651,14 +657,8 @@ impl Conducao {
             nova: Nova {
                 acao: Some((escolhida.clone(), escrita.clone())),
                 efeito,
-                resultado: como,
+                resultado: como.or(ficou),
             },
-        };
-        let efeito = efeito(vista, tela);
-        // O que sumiu era da tela anterior.
-        let do_efeito = match efeito {
-            Efeito::Some(_) => onde,
-            _ => &self.onde,
         };
         if com_sim {
             // O texto escrito pode ser uma senha, e a pergunta não pode repeti-lo.
@@ -799,12 +799,7 @@ impl Origem {
     }
 
     /// O corte vem depois: um pedaço de um segredo não seria reconhecido.
-    pub(crate) fn rever(
-        &self,
-        texto: &str,
-        corte: Option<usize>,
-        esconder: &mut Esconder<'_>,
-    ) -> String {
+    fn rever(&self, texto: &str, corte: Option<usize>, esconder: &mut Esconder<'_>) -> String {
         let visto = esconder(Antigo {
             texto,
             origem: self,
@@ -848,7 +843,7 @@ impl Decidida {
 }
 
 /// Em letras. A conferência não precisa da página inteira para achar a prova.
-pub(crate) const EFEITO: usize = 300;
+const EFEITO: usize = 300;
 
 /// O que a tela de depois mostra que a de antes não mostrava.
 fn efeito(antes: &Tela, depois: &Tela) -> Efeito {
