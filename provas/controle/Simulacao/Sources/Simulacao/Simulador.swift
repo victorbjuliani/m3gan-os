@@ -42,7 +42,7 @@ public enum Momento: Equatable, Sendable {
     /// A primeira janela deste app foi para o modelo, que ainda não respondeu.
     case enviou(AppDoMac)
     /// A pessoa não aceitou. `tentarDeNovo()` mostra outra prévia. `jaFoi` diz se alguma janela já
-    /// pode ter saído do Mac desde que o simulador abriu.
+    /// pode ter saído do Mac, por este simulador ou por um anterior que ele lembra.
     case naoEnviou(AppDoMac, jaFoi: Bool)
     /// Desta janela, nada pode ir ao modelo.
     case nadaVai(motivo: String, jaFoi: Bool)
@@ -114,8 +114,8 @@ public final class Simulador {
 
     private var medido = Relatorio()
     private var aceitos: [AppDoMac] = []
-    /// Os apps de que alguma janela já pode ter saído do Mac, desde que este simulador abriu.
-    private var sairam: Set<AppDoMac> = []
+    /// Os apps de que alguma janela já pode ter saído do Mac, desde que este simulador abriu ou o anterior a ele.
+    public private(set) var sairam: Set<AppDoMac> = []
     /// Cada janela entregue à ponte neste comando, e quantas chamadas havia antes. As que vieram depois são
     /// dela, mesmo se o uso só chega depois de parar.
     private var idas: [(app: AppDoMac, antes: Int)] = []
@@ -164,6 +164,9 @@ public final class Simulador {
             }
         } catch { acabar(.falhou, .parou(motivo: emTexto(error))) }
     }
+
+    /// O que já saiu por um simulador anterior. O sim dado nele não vem junto.
+    public func lembrar(_ apps: Set<AppDoMac>) { sairam.formUnion(apps) }
 
     /// O sim vale para o que a prévia mostra. Se a janela ainda é aquela, ela vai, e as próximas deste app
     /// vão sem prévia, até este simulador ser solto. Antes de soltar, chame `parar()`: uma leitura em

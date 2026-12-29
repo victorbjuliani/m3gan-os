@@ -158,6 +158,26 @@ struct SimuladorTests {
         #expect(try await cena.previa().jaFoi)
     }
 
+    @Test("Outro simulador lembra o que já saiu, e pede o sim de novo")
+    func lembrar() async throws {
+        let antes = try Cena([abrirMensagem], entrada)
+        antes.comecar()
+        guard case .passo = try await antes.parada() else { throw Inesperado(antes.simulador.estado) }
+        #expect(antes.simulador.sairam == [correio])
+        let depois = try Cena([abrirMensagem], entrada)
+        depois.simulador.lembrar(antes.simulador.sairam)
+        depois.simulador.comecar("cuida da mensagem", em: agenda)
+        #expect(try await !depois.previa().jaFoi)
+        depois.simulador.parar()
+        #expect(depois.simulador.estado == .naoEnviou(agenda, jaFoi: true))
+        depois.simulador.comecar("cuida da mensagem", em: correio)
+        #expect(try await depois.previa().jaFoi && depois.simulador.relatorio.chamadas.isEmpty)
+        // Lembra todos, também o que só tem o nome, e não apaga o que este já tinha.
+        let fotos = AppDoMac(nome: "Fotos", identidade: nil)
+        depois.simulador.lembrar([agenda, fotos])
+        #expect(depois.simulador.sairam == [correio, agenda, fotos])
+    }
+
     @Test("Mesmo com um limite para a conferência, nunca diz que terminou")
     func nuncaConclui() async throws {
         let cena = try Cena([abrirMensagem, fim], entrada, limite: 0.8)
