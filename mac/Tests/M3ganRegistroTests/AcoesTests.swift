@@ -126,6 +126,61 @@ struct AcoesTests {
         }
     }
 
+    @Test("Encurtar o prazo diz se leva itens que não se leem, e só apaga com o sim")
+    func prazoComIlegiveis() async {
+        var registro = Exemplo.registro()
+        registro.ilegiveis = [Exemplo.agora, Exemplo.data(2026, 11, 24, 9, 0)]
+        let tambem = "Os itens que não consegui ler há mais tempo que isso também são apagados."
+        let (janela, guarda) = await Exemplo.janela(registro)
+        await janela.pede(.prazo(30))
+        #expect(janela.quadro?.paragrafos.first?.hasSuffix(tambem) == true)
+        #expect(janela.quadro?.sim == "Mudar e apagar 2 pedidos")
+        await janela.desiste()
+        #expect(janela.registro.ilegiveis.count == 2)
+        // Só com os que não se leem, a pergunta é outra.
+        let (sos, guardaDeles) = await Exemplo.janela(
+            Exemplo.registro([Exemplo.pedidos[0]]).com(ilegiveis: registro.ilegiveis))
+        await sos.pede(.prazo(30))
+        #expect(
+            sos.quadro
+                == .init(
+                    titulo: "Guardar por 30 dias?",
+                    paragrafos: [
+                        "Os itens que não consegui ler há mais tempo que isso são apagados agora, e não dá para desfazer."
+                    ], nao: "Manter o prazo de hoje", sim: "Mudar o prazo", apaga: true))
+        #expect(await guardaDeles.feitos == [])
+        await sos.confirma()
+        #expect(await guardaDeles.feitos == ["prazo 30"])
+        #expect(sos.registro.ilegiveis == [Exemplo.agora] && sos.registro.pedidos.count == 1)
+        // Se nenhum deles sai, a pergunta não fala deles, e sem nada vencido não há pergunta.
+        await guarda.naProximaLeitura { $0.ilegiveis.removeLast() }
+        await janela.pede(.prazo(30))
+        #expect(janela.quadro?.paragrafos.first?.contains("não consegui ler") == false)
+        await sos.pede(.prazo(7))
+        #expect(sos.pergunta == nil && sos.registro.prazo == 7)
+    }
+
+    @Test("Se um item que não se lê vence antes do sim, a pergunta volta e fala dele")
+    func ilegivelVenceNaHora() async {
+        // Os pedidos vencidos podem sair sozinhos na mesma hora, e sobrar só ele.
+        for (naOrdem, saem) in [(false, false), (false, true), (true, false), (true, true)] {
+            let (janela, guarda) = await Exemplo.janela()
+            await janela.pede(.prazo(30))
+            #expect(janela.quadro?.paragrafos.first?.contains("não consegui ler") == false)
+            let vence: @Sendable (inout Registro) -> Void = {
+                $0.ilegiveis = [Exemplo.data(2026, 11, 24, 9, 0)]
+                if saem { $0.pedidos.removeAll { [4, 5].contains($0.id) } }
+            }
+            await naOrdem ? guarda.naProximaOrdem(vence) : guarda.naProximaLeitura(vence)
+            await janela.confirma()
+            #expect(await guarda.feitos == [])
+            #expect(janela.pergunta == .prazo(30))
+            #expect(janela.quadro?.paragrafos.first?.contains("não consegui ler") == true)
+            await janela.confirma()
+            #expect(await guarda.feitos == ["prazo 30"] && janela.registro.ilegiveis == [])
+        }
+    }
+
     @Test("Se todos os pedidos já saíram, apagar os totais ainda pede um sim novo")
     func sobramOsTotais() async {
         let (janela, guarda) = await Exemplo.janela()

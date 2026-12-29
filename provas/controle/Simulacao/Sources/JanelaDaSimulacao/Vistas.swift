@@ -158,6 +158,7 @@ private struct VistaDasTeclas: View {
 
 struct VistaDoRelatorio: View {
     let relatorio: Relatorio
+    let envios: [Envio]
     let aviso: String?
 
     var body: some View {
@@ -165,7 +166,7 @@ struct VistaDoRelatorio: View {
             if let aviso { Text(aviso) }
             Text("Relatório desta execução").font(Visual.voz(30))
             Text("Aqui não há texto da tela, do pedido nem dos passos.")
-            Dados(dados: relatorio.resumo)
+            Dados(dados: relatorio.resumo(envios))
             Grid(alignment: .trailing, horizontalSpacing: 24, verticalSpacing: 8) {
                 GridRow {
                     Text("Etapa").gridColumnAlignment(.leading)
@@ -184,7 +185,7 @@ struct VistaDoRelatorio: View {
                 }
             }
             .monospacedDigit()
-            ForEach(relatorio.notas, id: \.self) { Text($0).foregroundStyle(.secondary) }
+            ForEach(relatorio.notas(envios), id: \.self) { Text($0).foregroundStyle(.secondary) }
         }
         .textSelection(.enabled)
     }

@@ -49,7 +49,8 @@ struct Janela: View {
 
     @ViewBuilder private func conteudo(_ rolagem: ScrollViewProxy) -> some View {
         if modelo.vendoRelatorio {
-            VistaDoRelatorio(relatorio: modelo.relatorio, aviso: modelo.salvamento?.texto)
+            let relatorio = modelo.relatorio
+            VistaDoRelatorio(relatorio: relatorio, envios: modelo.envios(em: relatorio), aviso: modelo.salvamento?.texto)
         } else if let previa = modelo.quadro?.previa {
             VistaDaPrevia(previa: previa) { rolagem.scrollTo($0, anchor: .top) }
         } else if let quadro = modelo.quadro {
