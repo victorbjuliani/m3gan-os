@@ -5,7 +5,7 @@ use std::time::{Duration, Instant, SystemTime};
 use rusqlite::Connection;
 
 use super::registro::{Pasta, apagar_tudo, dados, encher, mexer, pedidos};
-use crate::banco::migrar;
+use crate::banco::{Banco, migrar};
 use crate::canal::INTERVALO;
 use crate::dados::desde_1970;
 use crate::*;
@@ -389,13 +389,12 @@ fn exporta_em_json_sem_perder_campo() {
 fn sem_conseguir_gravar_vale_a_pausa() {
     let pasta = Pasta::nova();
     let canal = pasta.abrir();
-    let travar = |valor: bool| {
-        let feito = canal
-            .porta
-            .pedir(move |banco| Ok(banco.conexao.pragma_update(None, "query_only", valor)?));
-        feito.unwrap();
+    let rodar = |sql: &'static str| {
+        let feito = move |banco: &mut Banco| Ok(banco.conexao.execute_batch(sql)?);
+        canal.porta.pedir(feito).unwrap();
     };
-    travar(true);
+    canal.registrar(canal.marcar(), Meio::Voz, "velha".into(), dados());
+    rodar("UPDATE interacoes SET quando = 0; PRAGMA query_only = ON;");
     assert!(matches!(canal.pausar(), Err(Erro::Banco(_))));
     let ajustes = canal.ajustes().unwrap();
     assert!(ajustes.pausado && ajustes.pausa_so_ate_fechar);
@@ -403,7 +402,7 @@ fn sem_conseguir_gravar_vale_a_pausa() {
     assert!(canal.ajustes().unwrap().pausado);
     // O prazo também não pôde ser aplicado, e isso aparece.
     assert!(canal.falhas() > 0);
-    travar(false);
+    rodar("PRAGMA query_only = OFF");
     let antes = canal.falhas();
     canal.registrar(canal.marcar(), Meio::Voz, "em pausa".into(), dados());
     canal.pausar().unwrap();

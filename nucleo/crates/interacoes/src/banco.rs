@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime};
 
 use rusqlite::config::DbConfig;
-use rusqlite::{Connection, ErrorCode, Params, Row, Transaction, params, params_from_iter};
+use rusqlite::{Connection, ErrorCode, Params, Row, Transaction, ffi, params};
 
 use crate::canal::Erro;
 use crate::dados::{
@@ -31,8 +31,10 @@ pub(crate) const PASSOS: &[&str] = &[
 ///   página antiga. No modo exclusivo, o diário padrão ficaria na pasta com o conteúdo.
 /// - `EXCLUSIVE` impede uma segunda cópia do app de gravar no mesmo arquivo, com a mesma
 ///   numeração e sem saber da pausa.
+/// - `temp_store` deixa na memória a cópia que o `VACUUM` faz, com os pedidos dentro.
 const MODO: &str = "PRAGMA secure_delete = ON;
     PRAGMA locking_mode = EXCLUSIVE;
+    PRAGMA temp_store = MEMORY;
     PRAGMA journal_mode = TRUNCATE;";
 
 pub(crate) struct Banco {
@@ -41,6 +43,9 @@ pub(crate) struct Banco {
     pub(crate) respondeu: bool,
     /// Muda a cada resposta, pausa ou retomada. O pedido com a marca de outra fica de fora.
     pub(crate) fase: Arc<AtomicU64>,
+    /// Se falso, o arquivo tem um dano que [`sanear`] não resolveu. O prazo não vale nele: poderia
+    /// levar outro pedido, ou deixar no arquivo o texto do que venceu.
+    pub(crate) inteiro: bool,
 }
 
 /// Nenhuma fase se repete, nem ao reabrir o registro.
@@ -57,7 +62,7 @@ impl Banco {
         conexao.busy_timeout(Duration::from_secs(1))?;
         conexao.execute_batch(MODO)?;
         migrar(&mut conexao, PASSOS)?;
-        separar(&mut conexao)?;
+        let inteiro = separar(&mut conexao)?;
         // Achada no futuro, ela nunca sairia com o prazo. Se falhar, ela ainda sai com apagar tudo.
         let sql = "UPDATE estranhas SET achada_em = ?1
             WHERE achada_em > ?1 OR typeof(achada_em) <> 'integer'";
@@ -70,18 +75,16 @@ impl Banco {
             pausado,
             respondeu,
             fase: Arc::new(nova_fase().into()),
+            inteiro,
         };
-        banco.vencer()?;
+        // Sem poder apagar o que venceu, o registro ainda abre, e a pessoa pode apagar tudo.
+        banco.inteiro &= lido(banco.vencer())?.is_some();
         Ok(banco)
     }
 
     /// O primeiro número que nunca foi usado, nem por interação já apagada.
     pub(crate) fn proximo_id(&self) -> Result<i64, Erro> {
-        // Bem abaixo do `TETO`, para um número absurdo não puxar os seguintes para fora dele.
-        let sql = "SELECT CAST(1 + max(
-            coalesce((SELECT max(id) FROM interacoes WHERE id < 1 << 52), 0),
-            coalesce((SELECT max(seq) FROM sqlite_sequence WHERE seq < 1 << 52), 0)) AS INTEGER)";
-        Ok(self.conexao.query_row(sql, [], |linha| linha.get(0))?)
+        Ok(ultimo_id(&self.conexao)? + 1)
     }
 
     pub(crate) fn inserir(
@@ -207,7 +210,10 @@ impl Banco {
             Ok(limpo)
         });
         match refez {
-            Ok(true) => Ok(()),
+            Ok(true) => {
+                self.inteiro = true;
+                Ok(())
+            }
             Err(Erro::Banco(erro)) if !do_arquivo(&erro) => Err(erro.into()),
             _ => self.recomecar(PASSOS, fica),
         }
@@ -241,7 +247,7 @@ impl Banco {
             pausado: self.pausado,
             respondeu: self.respondeu,
             prazo_em_dias: lido(self.ajustes())?.map_or(PRAZO, |ajustes| ajustes.prazo_em_dias),
-            ultimo_id: self.proximo_id()? - 1,
+            ultimo_id: ultimo_id(&self.conexao)?,
         })
     }
 
@@ -278,6 +284,7 @@ impl Banco {
         fica.gravar(&transacao)?;
         transacao.commit()?;
         (self.pausado, self.respondeu) = (fica.pausado, fica.respondeu);
+        self.inteiro = true;
         Ok(())
     }
 
@@ -308,6 +315,10 @@ impl Banco {
         vistas: Vec<Id>,
         ilegiveis: u32,
     ) -> Result<(), Erro> {
+        if !self.inteiro {
+            let corrompido = ffi::Error::new(ffi::SQLITE_CORRUPT);
+            return Err(rusqlite::Error::SqliteFailure(corrompido, None).into());
+        }
         let transacao = self.conexao.transaction()?;
         transacao.execute("UPDATE ajustes SET prazo_em_dias = ?1", [dias])?;
         let agora = SystemTime::now();
@@ -320,26 +331,7 @@ impl Banco {
         if !transacao.query_row(&contar, valores, |linha| linha.get(0))? {
             return Err(Erro::Mudou);
         }
-        // Num arquivo danificado, o `DELETE` pode levar outra linha junto, ou no lugar da que venceu. Só
-        // vale se ficou exatamente o que não venceu, e a hora distingue as duas mesmo com número e texto
-        // iguais. Não é `Mudou`: perguntar de novo daria no mesmo.
-        let horas = |de: &str, valores: &[i64]| -> rusqlite::Result<Vec<i64>> {
-            let mut consulta = transacao.prepare(&format!("SELECT {de}"))?;
-            consulta
-                .query_map(params_from_iter(valores), |linha| linha.get(0))?
-                .collect()
-        };
-        let quando = "quando FROM interacoes";
-        let achada = format!("{ACHADA} FROM estranhas");
-        let hora = [desde_1970(agora)];
-        let ficam = (
-            horas(&format!("{quando} WHERE NOT ({VENCIDAS})"), &hora)?,
-            horas(&format!("{achada} WHERE NOT ({ilegiveis_vencidas})"), &hora)?,
-        );
         trocar_por_totais(&transacao, agora)?;
-        if (horas(quando, &[])?, horas(&achada, &hora)?) != ficam {
-            return Err(rusqlite::Error::StatementChangedRows(ficam.0.len()).into());
-        }
         Ok(transacao.commit()?)
     }
 
@@ -355,9 +347,10 @@ impl Banco {
         })
     }
 
-    /// Até a pessoa responder, nada vence sozinho. Só o que ela mandar some.
+    /// Até a pessoa responder, nada vence sozinho. Só o que ela mandar some. No arquivo que não está
+    /// inteiro, a falha já foi contada ao abrir.
     pub(crate) fn vencer(&mut self) -> Result<(), Erro> {
-        if !self.respondeu {
+        if !self.respondeu || !self.inteiro {
             return Ok(());
         }
         let transacao = self.conexao.transaction()?;
@@ -391,6 +384,15 @@ impl OQueFica {
 
 /// O de quem nunca escolheu, como em `esquema_2.sql`.
 const PRAZO: u16 = 90;
+
+/// O maior número já usado. Bem abaixo do `TETO`, para um absurdo não puxar os seguintes para fora
+/// dele.
+fn ultimo_id(conexao: &Connection) -> rusqlite::Result<i64> {
+    let sql = "SELECT CAST(max(
+        coalesce((SELECT max(id) FROM interacoes WHERE id < 1 << 52), 0),
+        coalesce((SELECT max(seq) FROM sqlite_sequence WHERE seq < 1 << 52), 0)) AS INTEGER)";
+    conexao.query_row(sql, [], |linha| linha.get(0))
+}
 
 /// Vazio se o arquivo não deixa ler. Uma falha do disco continua sendo erro.
 pub(crate) fn lido<T>(leitura: Result<T, Erro>) -> Result<Option<T>, Erro> {
@@ -437,6 +439,28 @@ fn conferir(
 /// Troca as interações vencidas pelos totais do mês.
 fn trocar_por_totais(transacao: &Transaction<'_>, agora: SystemTime) -> Result<(), Erro> {
     let agora = [desde_1970(agora)];
+    let ilegiveis_vencidas = VENCIDAS.replace("quando", ACHADA);
+    let algo = format!(
+        "SELECT EXISTS (SELECT 1 FROM interacoes WHERE {VENCIDAS})
+            OR EXISTS (SELECT 1 FROM estranhas WHERE {ilegiveis_vencidas})"
+    );
+    if !transacao.query_row(&algo, agora, |linha| linha.get(0))? {
+        return Ok(());
+    }
+    // Num arquivo danificado, o `DELETE` pode levar outra linha junto, ou no lugar da que venceu, e
+    // regravar a que a corrige. Só vale se ficou exatamente o que não venceu, e a hora distingue as
+    // duas mesmo com o número igual. Não é `Mudou`: perguntar de novo daria no mesmo.
+    let linhas = |de: &str| -> rusqlite::Result<Vec<(i64, i64)>> {
+        let mut consulta = transacao.prepare(&format!("SELECT {de} ORDER BY 1, 2"))?;
+        let ler = |linha: &Row<'_>| Ok((linha.get(0)?, linha.get(1)?));
+        consulta.query_map(agora, ler)?.collect()
+    };
+    let quando = "+quando, id FROM interacoes WHERE ?1 = ?1";
+    let achada = format!("{ACHADA}, rowid FROM estranhas WHERE ?1 = ?1");
+    let ficam = (
+        linhas(&format!("{quando} AND NOT ({VENCIDAS})"))?,
+        linhas(&format!("{achada} AND NOT ({ilegiveis_vencidas})"))?,
+    );
     // Cada duração entra com até 2^32 ms, cerca de 49 dias: um tempo absurdo estouraria a
     // soma, e nada mais venceria. Custo desconhecido fica vazio, e não zero.
     let somar = format!(
@@ -456,8 +480,11 @@ fn trocar_por_totais(transacao: &Transaction<'_>, agora: SystemTime) -> Result<(
     );
     transacao.execute(&somar, agora)?;
     transacao.execute(&format!("DELETE FROM interacoes WHERE {VENCIDAS}"), agora)?;
-    let estranhas = VENCIDAS.replace("quando", ACHADA);
-    transacao.execute(&format!("DELETE FROM estranhas WHERE {estranhas}"), agora)?;
+    let apagar = format!("DELETE FROM estranhas WHERE {ilegiveis_vencidas}");
+    transacao.execute(&apagar, agora)?;
+    if (linhas(quando)?, linhas(&achada)?) != ficam {
+        return Err(rusqlite::Error::StatementChangedRows(ficam.0.len()).into());
+    }
     Ok(())
 }
 
@@ -470,7 +497,23 @@ const TETO: i64 = 1 << 53;
 ///
 /// Ajustes estragados não valem como resposta. Voltam aos do começo, e nada entra nem vence até a
 /// pessoa responder de novo.
-fn separar(conexao: &mut Connection) -> Result<(), Erro> {
+///
+/// Devolve se o arquivo ficou inteiro.
+fn separar(conexao: &mut Connection) -> Result<bool, Erro> {
+    let mut inteiro = separar_uma_vez(conexao);
+    for _ in 0..2 {
+        if matches!(inteiro, Ok(true)) {
+            break;
+        }
+        // Se não der, a volta seguinte diz como o arquivo está.
+        let _ = sanear(conexao);
+        inteiro = separar_uma_vez(conexao);
+    }
+    inteiro
+}
+
+/// Devolve se não havia nada a consertar.
+fn separar_uma_vez(conexao: &mut Connection) -> Result<bool, Erro> {
     let ajustes = "SELECT count(*) = 1 AND min(
             typeof(pausado) = 'integer' AND pausado IN (0, 1)
             AND typeof(respondeu) = 'integer' AND respondeu IN (0, 1)
@@ -484,22 +527,40 @@ fn separar(conexao: &mut Connection) -> Result<(), Erro> {
         ("totais", estragadas(conexao, "totais", total)?),
     ];
     // Um índice estragado esconde uma linha boa, e às vezes a própria conferência falha nele. Uma
-    // correção pode citar um pedido que não existe.
+    // correção pode citar um pedido que não existe. E a tabela da numeração aceita qualquer coisa, até a
+    // página de outra, com os pedidos dentro.
     let inteiro = "SELECT integrity_check = 'ok' AND NOT EXISTS (
             SELECT 1 FROM interacoes WHERE corrige NOT IN (SELECT id FROM interacoes))
+            AND NOT EXISTS (SELECT 1 FROM sqlite_sequence
+                WHERE name IS NOT 'interacoes' OR typeof(seq) <> 'integer')
         FROM pragma_integrity_check(1)";
     let inteiro = conexao.query_row(inteiro, [], |linha| linha.get(0));
     let inteiro: bool = inteiro.unwrap_or(false);
     let legivel = ajustes_bons && estragadas.iter().all(|(_, linhas)| linhas.is_empty());
     if legivel && inteiro {
-        return Ok(());
+        return Ok(true);
     }
     // Apagar um pedido regrava as correções dele, e uma correção com o tipo errado recusaria.
     conexao.pragma_update(None, "foreign_keys", false)?;
     let feito = consertar(conexao, ajustes_bons, &estragadas);
-    conexao.pragma_update(None, "foreign_keys", true)?;
+    // Se o conserto se desfez, o SQLite precisa ler de novo os índices.
+    conexao.execute_batch("PRAGMA writable_schema = RESET; PRAGMA foreign_keys = ON;")?;
     // Se tudo dá para ler, o registro abre mesmo sem o conserto.
-    if legivel { Ok(()) } else { feito }
+    if !legivel {
+        feito?;
+    }
+    Ok(false)
+}
+
+/// Escreve o arquivo de novo, só com o que ainda se lê: o texto que ficou fora do alcance da lista sai
+/// dele. Se parar no meio, nada muda. Uma tabela com o tipo estragado ficaria para trás.
+pub(crate) fn sanear(conexao: &Connection) -> Result<(), Erro> {
+    let sql = "SELECT count(*) = 5 FROM sqlite_schema WHERE type = 'table'
+        AND name IN ('interacoes', 'totais', 'estranhas', 'ajustes', 'sqlite_sequence')";
+    if conexao.query_row(sql, [], |linha| linha.get(0))? {
+        conexao.execute_batch("VACUUM")?;
+    }
+    Ok(())
 }
 
 fn consertar(
@@ -508,15 +569,32 @@ fn consertar(
     estragadas: &[(&str, Vec<i64>)],
 ) -> Result<(), Erro> {
     let transacao = conexao.transaction()?;
+    let contar = "SELECT (SELECT count(*) FROM interacoes NOT INDEXED) || ' '
+        || (SELECT count(*) FROM totais NOT INDEXED) || ' ' || (SELECT count(*) FROM estranhas)
+        || ' ' || (SELECT count(*) FROM ajustes)";
+    let contar = || transacao.query_row(contar, [], |linha| linha.get::<_, String>(0));
+    let ultimo = ultimo_id(&transacao)?;
     if !ajustes_bons {
         transacao.execute_batch(
             "DELETE FROM ajustes;
              INSERT INTO ajustes (pausado, prazo_em_dias, respondeu) VALUES (0, 90, 0);",
         )?;
     }
+    let antes = contar()?;
+    // `DROP INDEX` leria as páginas do índice, e a estragada o faria falhar.
     transacao.execute_batch(
-        "DROP INDEX IF EXISTS interacoes_corrige; DROP INDEX IF EXISTS totais_chave;",
+        "PRAGMA writable_schema = ON;
+         DELETE FROM sqlite_schema WHERE name IN ('interacoes_corrige', 'totais_chave');
+         PRAGMA writable_schema = RESET;
+         DELETE FROM sqlite_sequence;",
     )?;
+    // A numeração pode dividir uma página com uma tabela, que sairia junto. Escrever o arquivo de novo
+    // separa as duas.
+    if contar()? != antes {
+        return Err(rusqlite::Error::StatementChangedRows(0).into());
+    }
+    let sql = "INSERT INTO sqlite_sequence VALUES ('interacoes', ?1)";
+    transacao.execute(sql, [ultimo])?;
     for (tabela, linhas) in estragadas {
         let linhas = serde_json::to_string(linhas)?;
         mover(

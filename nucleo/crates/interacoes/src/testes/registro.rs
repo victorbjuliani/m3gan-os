@@ -7,7 +7,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use rusqlite::Connection;
 
-use crate::banco::{ARQUIVO, Banco, PASSOS, do_arquivo, lido, migrar};
+use crate::banco::{ARQUIVO, Banco, PASSOS, do_arquivo, lido, migrar, sanear};
 use crate::canal::Ordem;
 use crate::*;
 
@@ -474,9 +474,11 @@ fn abre_no_modo_que_apaga_de_verdade() {
             conexao.pragma_query_value(None, "locking_mode", texto)?,
             // Quanto a segunda cópia do app espera, em milissegundos.
             conexao.pragma_query_value(None, "busy_timeout", numero)?,
+            // A cópia que o `VACUUM` faz fica na memória.
+            conexao.pragma_query_value(None, "temp_store", numero)?,
         ))
     });
-    let esperado = (1, "truncate".into(), "exclusive".into(), 1000);
+    let esperado = (1, "truncate".into(), "exclusive".into(), 1000, 2);
     assert_eq!(modo.unwrap(), esperado);
 }
 
@@ -1298,10 +1300,10 @@ fn prazo_menor_nunca_leva_pedido_novo_nem_deixa_o_que_venceu() {
     assert!(deram_certo > 0 && falharam > 0, "{deram_certo}, {falharam}");
 }
 
-/// O mesmo com os itens que não se leem: ou saem exatamente os que venceram, ou nada muda.
+/// O mesmo com os itens que não se leem. O número deles não importa a ninguém, e escrever o arquivo de
+/// novo dá outro a cada um: saem exatamente os que venceram.
 #[test]
 fn prazo_menor_nunca_leva_item_ilegivel_a_mais() {
-    let (mut deram_certo, mut falharam) = (0, 0);
     for velhos in 1..16u32 {
         for (de, para) in (1..=4).flat_map(|de| (1..=6).map(move |para| (de, para))) {
             let pasta = Pasta::nova();
@@ -1334,20 +1336,12 @@ fn prazo_menor_nunca_leva_item_ilegivel_a_mais() {
             let (venceram, novos): (Vec<_>, Vec<_>) =
                 antes.iter().partition(|achada| **achada <= limite);
             let caso = format!("{velhos:b}, {de}, {para}");
-            match canal.definir_prazo(30, vec![], venceram.len() as u32) {
-                Ok(()) => {
-                    deram_certo += 1;
-                    assert_eq!(horas(), novos, "{caso}");
-                }
-                Err(Erro::Banco(_)) => {
-                    falharam += 1;
-                    assert_eq!(horas(), antes, "{caso}");
-                }
-                Err(erro) => panic!("{caso}: {erro}"),
-            }
+            canal
+                .definir_prazo(30, vec![], venceram.len() as u32)
+                .unwrap();
+            assert_eq!(horas(), novos, "{caso}");
         }
     }
-    assert!(deram_certo > 0 && falharam > 0, "{deram_certo}, {falharam}");
 }
 
 /// Um item ilegível sem data que se leia não esconde os pedidos, e conta como achado agora.
@@ -1883,4 +1877,141 @@ fn fechar_espera_o_que_esta_na_fila() {
     soltar.send(()).unwrap();
     fechar.join().unwrap();
     assert!(pasta.contem("girassol"));
+}
+
+/// Muda o prazo para 30 dias com o que se lê agora, ou deixa que ele vença sozinho. Diz se deu certo.
+fn vencer_em_trinta(canal: &CanalDaPessoa, sozinho: bool) -> bool {
+    if sozinho {
+        estragar_aberto(canal, "UPDATE ajustes SET prazo_em_dias = 30");
+        canal.ajustes().unwrap();
+        return canal.falhas() == 0;
+    }
+    let limite = SystemTime::now() - Duration::from_secs(30 * 86_400);
+    let lista = canal.listar().unwrap();
+    let vencem = lista.iter().filter(|um| um.dados.quando <= limite);
+    let feito = canal.definir_prazo(30, vencem.map(|um| um.id).collect(), 0);
+    assert!(!matches!(feito, Err(Erro::Mudou)));
+    feito.is_ok()
+}
+
+/// Um pedido novo e dois de quarenta dias, num arquivo que se estraga depois.
+fn com_dois_velhos(estragar: impl Fn(&Pasta, &mut [u8])) -> (Pasta, CanalDaPessoa) {
+    let pasta = Pasta::nova();
+    let canal = pasta.abrir();
+    for (pedido, dias) in [("hortelã", 1), ("girassol", 40), ("tulipa", 40)] {
+        let quando = SystemTime::now() - Duration::from_secs(dias * 86_400);
+        let dados = Dados { quando, ..dados() };
+        canal.registrar(canal.marcar(), Meio::Voz, pedido.into(), dados);
+    }
+    drop(canal);
+    let mut bytes = fs::read(pasta.arquivo()).unwrap();
+    estragar(&pasta, &mut bytes);
+    fs::write(pasta.arquivo(), bytes).unwrap();
+    let canal = CanalDaPessoa::abrir(&pasta.0).unwrap();
+    (pasta, canal)
+}
+
+/// O texto que a lista já não alcança também sai, e o pedido novo fica.
+#[test]
+fn prazo_num_arquivo_danificado_nao_deixa_texto_do_que_venceu() {
+    type Estrago = fn(&Pasta, &mut [u8]);
+    let estragos: [(&str, Estrago); 4] = [
+        ("uma linha a menos na conta da página", |pasta, bytes| {
+            bytes[pagina(pasta, "interacoes") + 4] -= 1;
+        }),
+        ("pedidos no lugar da numeração", |pasta, bytes| {
+            let pedidos = pagina(pasta, "interacoes");
+            bytes.copy_within(pedidos..pedidos + 4096, pagina(pasta, "sqlite_sequence"));
+        }),
+        ("endereço estragado na numeração", |pasta, bytes| {
+            bytes[pagina(pasta, "sqlite_sequence") + 8] ^= 1;
+        }),
+        ("página do índice estragada", |pasta, bytes| {
+            bytes[pagina(pasta, "interacoes_corrige")] = 0;
+        }),
+    ];
+    for (nome, estragar) in estragos {
+        for sozinho in [false, true] {
+            let (pasta, canal) = com_dois_velhos(estragar);
+            assert!(vencer_em_trinta(&canal, sozinho), "{nome}, {sozinho}");
+            for texto in ["girassol", "tulipa"] {
+                assert!(!pasta.contem(texto), "{nome}, {sozinho}: {texto}");
+            }
+            assert_eq!(pedidos(&canal), ["hortelã"], "{nome}, {sozinho}");
+            let id = canal.registrar(canal.marcar(), Meio::Voz, "cravo".into(), dados());
+            assert!(id > Id(2), "{nome}, {sozinho}: {id:?}");
+            drop(canal);
+            assert_eq!(pedidos(&pasta.abrir()), ["cravo", "hortelã"], "{nome}");
+        }
+    }
+}
+
+/// Com dois pedidos de mesmo número, não dá para saber qual sai. Nada vence, o app conta uma falha só,
+/// e apagar tudo conserta.
+#[test]
+fn arquivo_sem_conserto_nao_vence_nem_diz_que_venceu() {
+    for sozinho in [false, true] {
+        let (pasta, canal) = com_dois_velhos(|pasta, bytes| {
+            trocar_o_numero(bytes, pagina(pasta, "interacoes"), 3, 2);
+        });
+        assert!(!vencer_em_trinta(&canal, sozinho));
+        for _ in 0..3 {
+            assert_eq!((canal.listar().unwrap().len(), canal.falhas()), (3, 1));
+        }
+        let prazo = canal.ajustes().unwrap().prazo_em_dias;
+        assert_eq!(prazo, if sozinho { 30 } else { 90 });
+        apagar_tudo(&canal).unwrap();
+        assert!(!pasta.contem("girassol") && !pasta.contem("hortelã"));
+        canal.definir_prazo(60, vec![], 0).unwrap();
+    }
+}
+
+/// O apagar tudo que não recomeça o arquivo também deixa o prazo valer de novo.
+#[test]
+fn sem_a_coluna_dos_totais_o_registro_abre_e_nada_vence() {
+    let (_pasta, canal) = com_dois_velhos(|_, bytes| {
+        let onde = bytes[..4096].windows(9).position(|t| t == b"sem_custo");
+        bytes[onde.unwrap()] = b'c';
+    });
+    assert!(!vencer_em_trinta(&canal, true));
+    drop(canal);
+    let canal = CanalDaPessoa::abrir(&_pasta.0).unwrap();
+    assert_eq!((canal.listar().unwrap().len(), canal.falhas()), (3, 1));
+}
+
+/// Se apagar um vencido leva outro junto, nada vence, nem sozinho.
+#[test]
+fn vencer_sozinho_nunca_leva_pedido_novo() {
+    for estrago in [
+        "DELETE FROM interacoes WHERE id = 1",
+        "UPDATE interacoes SET id = 9 WHERE id = 1",
+        "UPDATE interacoes SET quando = quando + 1 WHERE id = 1",
+        "INSERT INTO estranhas VALUES (4000000000000, 'a mais')",
+    ] {
+        let (_pasta, canal) = com_dois_velhos(|_, _| {});
+        let gatilho = format!(
+            "CREATE TEMP TRIGGER leva AFTER DELETE ON main.interacoes BEGIN {estrago}; END"
+        );
+        let criar = move |banco: &mut Banco| Ok(banco.conexao.execute_batch(&gatilho)?);
+        canal.porta.pedir(criar).unwrap();
+        assert!(!vencer_em_trinta(&canal, true), "{estrago}");
+        assert_eq!(pedidos(&canal), ["tulipa", "girassol", "hortelã"]);
+        assert!(canal.totais().unwrap().is_empty());
+    }
+}
+
+/// O conserto que para no meio não muda nada.
+#[test]
+fn conserto_interrompido_nao_perde_pedido() {
+    let (_pasta, canal) = com_dois_velhos(|_, _| {});
+    parar_no_vacuum(&canal, 1);
+    let feito = canal.porta.pedir(|banco| sanear(&banco.conexao));
+    let Err(Erro::Banco(erro)) = feito else {
+        panic!("não disse que falhou");
+    };
+    let codigo = erro.sqlite_error_code();
+    assert_eq!(codigo, Some(rusqlite::ErrorCode::OperationInterrupted));
+    assert_eq!(pedidos(&canal), ["tulipa", "girassol", "hortelã"]);
+    canal.porta.pedir(|banco| sanear(&banco.conexao)).unwrap();
+    assert_eq!(pedidos(&canal), ["tulipa", "girassol", "hortelã"]);
 }

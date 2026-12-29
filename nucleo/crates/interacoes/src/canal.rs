@@ -139,7 +139,7 @@ impl CanalDaPessoa {
             fila,
             proximo: AtomicI64::new(banco.proximo_id()?),
             fase: banco.fase.clone(),
-            falhas: AtomicU64::new(0),
+            falhas: AtomicU64::new((!banco.inteiro).into()),
         });
         let da_thread = porta.clone();
         let gravacao = thread::Builder::new()
