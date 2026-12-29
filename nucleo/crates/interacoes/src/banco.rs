@@ -1,7 +1,7 @@
 //! O arquivo SQLite. Só a thread de gravação chega aqui.
 
 use std::fs;
-use std::io::ErrorKind;
+use std::io::{self, ErrorKind};
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -34,8 +34,11 @@ pub(crate) const PASSOS: &[&str] = &[
 ///   página antiga. No modo exclusivo, o diário padrão ficaria na pasta com o conteúdo.
 /// - `EXCLUSIVE` impede uma segunda cópia do app de gravar no mesmo arquivo, com a mesma
 ///   numeração e sem saber da pausa.
+/// - `temp_store` deixa na memória o que ele guarda enquanto trabalha. Num arquivo, iriam os pedidos, e
+///   uma falha ao ler dele passaria por dano no registro.
 const MODO: &str = "PRAGMA secure_delete = ON;
     PRAGMA locking_mode = EXCLUSIVE;
+    PRAGMA temp_store = MEMORY;
     PRAGMA journal_mode = TRUNCATE;";
 
 pub(crate) struct Banco {
@@ -56,12 +59,25 @@ fn nova_fase() -> u64 {
 }
 
 impl Banco {
-    /// O SQLite diz que está danificado o arquivo que o disco não deixou ler. Por isso, antes de sair um
-    /// dano, ele é lido inteiro, já solto, e aberto mais uma vez.
     pub(crate) fn abrir(pasta: &Path) -> Result<Self, Erro> {
+        Self::abrir_relendo(pasta, &ler_por_fora)
+    }
+
+    /// O SQLite diz que está danificado o arquivo que o disco não deixou ler. Por isso, antes de sair um
+    /// dano, tudo o que ele lê ao abrir é lido por fora, já solto, e o registro é aberto mais uma vez. São
+    /// o banco e o diário, com o que uma queda deixou por desfazer. O resto fica na memória.
+    pub(crate) fn abrir_relendo(
+        pasta: &Path,
+        ler: &dyn Fn(&Path) -> io::Result<()>,
+    ) -> Result<Self, Erro> {
         match Self::abrir_uma_vez(pasta) {
             Err(erro) if erro.danificado() => {
-                fs::read(pasta.join(ARQUIVO))?;
+                for nome in [ARQUIVO.into(), format!("{ARQUIVO}-journal")] {
+                    let arquivo = pasta.join(nome);
+                    if arquivo.try_exists()? {
+                        ler(&arquivo)?;
+                    }
+                }
                 Self::abrir_uma_vez(pasta)
             }
             aberto => aberto,
@@ -99,8 +115,11 @@ impl Banco {
 
     /// Esvazia o arquivo danificado que nem abre. O próximo sim da pessoa vale como o primeiro. Se
     /// ele abrir, ou se a falha for outra, nada muda.
-    pub(crate) fn recomecar_fechado(pasta: &Path) -> Result<(), Erro> {
-        match Self::abrir(pasta) {
+    pub(crate) fn recomecar_fechado(
+        pasta: &Path,
+        ler: &dyn Fn(&Path) -> io::Result<()>,
+    ) -> Result<(), Erro> {
+        match Self::abrir_relendo(pasta, ler) {
             Ok(_) => return Err(Erro::Mudou),
             Err(erro) if erro.danificado() => {}
             Err(erro) => return Err(erro),
@@ -419,6 +438,11 @@ impl OQueFica {
     }
 }
 
+/// O que o SQLite não diz: se foi o disco que não deixou ler.
+pub(crate) fn ler_por_fora(arquivo: &Path) -> io::Result<()> {
+    fs::read(arquivo).map(drop)
+}
+
 /// O de quem nunca escolheu, como em `esquema_2.sql`.
 const PRAZO: u16 = 90;
 
@@ -624,7 +648,9 @@ pub(crate) fn refazer(velho: &mut Connection, ajustes_bons: bool) -> Result<(), 
     let mut novo = Connection::open_in_memory()?;
     migrar(&mut novo, PASSOS)?;
     // Sem o `secure_delete`, a página que se divide guarda restos dos pedidos que saíram dela.
-    novo.execute_batch("PRAGMA secure_delete = ON; PRAGMA foreign_keys = OFF; BEGIN;")?;
+    novo.execute_batch(
+        "PRAGMA temp_store = MEMORY; PRAGMA secure_delete = ON; PRAGMA foreign_keys = OFF; BEGIN;",
+    )?;
     for tabela in ["interacoes", "totais", "estranhas"] {
         copiar(velho, &novo, tabela)?;
     }

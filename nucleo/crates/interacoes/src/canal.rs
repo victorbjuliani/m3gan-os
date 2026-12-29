@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use rusqlite::ErrorCode;
 
-use crate::banco::{Banco, do_arquivo};
+use crate::banco::{Banco, do_arquivo, ler_por_fora};
 use crate::dados::{
     Ajustes, Avaliacao, Dados, Estrago, Id, Interacao, Marca, Meio, Origem, Registro, Total,
 };
@@ -150,7 +150,7 @@ impl CanalDaPessoa {
     /// Apaga o registro que não abre por dano e abre outro, vazio e sem a resposta da pessoa. Se ele
     /// abrir, nada é apagado, e o erro é [`Erro::Mudou`]. Nenhuma outra falha apaga nada.
     pub fn recomecar(pasta: &Path) -> Result<Self, Erro> {
-        Banco::recomecar_fechado(pasta)?;
+        Banco::recomecar_fechado(pasta, &ler_por_fora)?;
         Self::abrir(pasta)
     }
 

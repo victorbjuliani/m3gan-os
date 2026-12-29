@@ -1,5 +1,6 @@
 use std::fs;
-use std::path::PathBuf;
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc;
 use std::thread;
@@ -7,7 +8,9 @@ use std::time::{Duration, Instant, SystemTime};
 
 use rusqlite::Connection;
 
-use crate::banco::{ARQUIVO, Banco, PASSOS, do_arquivo, do_sqlite, lido, migrar, refazer, separar};
+use crate::banco::{
+    ARQUIVO, Banco, PASSOS, do_arquivo, do_sqlite, ler_por_fora, lido, migrar, refazer, separar,
+};
 use crate::canal::Ordem;
 use crate::*;
 
@@ -477,9 +480,11 @@ fn abre_no_modo_que_apaga_de_verdade() {
             conexao.pragma_query_value(None, "locking_mode", texto)?,
             // Quanto a segunda cópia do app espera, em milissegundos.
             conexao.pragma_query_value(None, "busy_timeout", numero)?,
+            // O que o SQLite guarda enquanto trabalha fica na memória.
+            conexao.pragma_query_value(None, "temp_store", numero)?,
         ))
     });
-    let esperado = (1, "truncate".into(), "exclusive".into(), 1000);
+    let esperado = (1, "truncate".into(), "exclusive".into(), 1000, 2);
     assert_eq!(modo.unwrap(), esperado);
 }
 
@@ -1932,7 +1937,6 @@ fn pasta_que_nao_existe_e_erro() {
 #[cfg(unix)]
 #[test]
 fn pasta_fechada_diz_que_falta_permissao() {
-    use std::io::ErrorKind;
     use std::os::unix::fs::PermissionsExt;
     let pasta = Pasta::nova();
     let trocar = |modo| fs::set_permissions(&pasta.0, fs::Permissions::from_mode(modo)).unwrap();
@@ -2474,8 +2478,12 @@ fn arquivo_que_nem_abre_da_para_apagar_e_recomeca_sem_resposta() {
     for (nome, estragar) in estragos {
         let pasta = que_nao_abre(estragar);
         assert!(pasta.contem("girassol") || nome == "arquivo cortado");
-        let erro = CanalDaPessoa::abrir(&pasta.0).err().unwrap();
-        assert!(erro.danificado(), "{nome}: {erro}");
+        // Sem o diário, que uma cópia da pasta pode não ter, dá no mesmo.
+        for _ in 0..2 {
+            let erro = CanalDaPessoa::abrir(&pasta.0).err().unwrap();
+            assert!(erro.danificado(), "{nome}: {erro}");
+            let _ = fs::remove_file(pasta.0.join(format!("{ARQUIVO}-journal")));
+        }
         let canal = CanalDaPessoa::recomecar(&pasta.0).unwrap();
         assert!(!pasta.contem("girassol"), "{nome}");
         assert!(!pasta.contem("com.exemplo"), "{nome}");
@@ -2560,40 +2568,128 @@ fn so_o_que_esta_escrito_no_arquivo_e_dano() {
 }
 
 /// Quando o disco não deixa ler, o SQLite responde que o arquivo está danificado. Um registro bom não pode
-/// ser oferecido para apagar por isso.
+/// ser oferecido para apagar por isso, nem depois de uma queda, com o diário por desfazer.
 #[cfg(unix)]
 #[test]
 fn leitura_que_falha_no_disco_nao_e_dano() {
-    let bom = que_nao_abre(|_, _| {});
-    let bytes = fs::read(bom.arquivo()).unwrap();
-    let (mut resolvidas, mut recusadas) = (0, 0);
-    for onde in (0..bytes.len()).step_by(4096) {
-        let mut conferir = |vezes, fecha: Option<PathBuf>| {
-            fs::write(bom.arquivo(), &bytes).unwrap();
-            disco_ruim::falhar(onde, vezes, fecha.clone());
-            // Um índice que não se lê é refeito, e o registro abre.
-            match Banco::abrir(&bom.0).map(drop) {
-                Ok(()) => resolvidas += 1,
-                Err(erro) => {
-                    recusadas += 1;
-                    assert!(!erro.danificado(), "{onde}, {vezes}: {erro}");
-                }
+    let diario = format!("{ARQUIVO}-journal");
+    for (bom, ruim, leituras) in [
+        // Uma abertura lê a mesma página do registro até duas vezes, e a do diário, uma.
+        (que_nao_abre(|_, _| {}), ARQUIVO, 2),
+        (depois_de_uma_queda(), ARQUIVO, 2),
+        (depois_de_uma_queda(), &diario, 1),
+    ] {
+        let ruim = bom.0.join(ruim);
+        let arquivos = [bom.arquivo(), bom.0.join(&diario)];
+        let bytes = arquivos.each_ref().map(|onde| fs::read(onde).unwrap());
+        let refazer = || {
+            for (onde, bytes) in arquivos.iter().zip(&bytes) {
+                fs::write(onde, bytes).unwrap();
             }
-            assert!(disco_ruim::faltam() < vezes, "{onde} não foi lida");
-            disco_ruim::falhar(onde, vezes, fecha);
-            let erro = Banco::recomecar_fechado(&bom.0).unwrap_err();
-            assert!(!erro.danificado(), "{onde}, {vezes}: {erro}");
-            disco_ruim::falhar(0, 0, None);
-            let canal = CanalDaPessoa::abrir(&bom.0).unwrap();
-            assert_eq!(pedidos(&canal).len(), 120, "{onde}, {vezes}");
         };
-        // O disco volta a ler depois de poucas falhas, e abrir de novo resolve.
-        conferir(1, None);
-        conferir(2, None);
-        // O disco não lê mais a página, nem fora do SQLite.
-        conferir(u32::MAX, Some(bom.arquivo()));
+        let (mut resolvidas, mut recusadas) = (0, 0);
+        for onde in (0..fs::read(&ruim).unwrap().len()).step_by(4096) {
+            // O disco volta a ler depois da primeira abertura, ou nunca mais, nem por fora do SQLite.
+            for vezes in [1, leituras, u32::MAX] {
+                let caso = format!("{}, {onde}, {vezes}", ruim.display());
+                let ler = |arquivo: &Path| match vezes {
+                    u32::MAX if arquivo == ruim => Err(ErrorKind::Other.into()),
+                    _ => ler_por_fora(arquivo),
+                };
+                refazer();
+                disco_ruim::falhar(&ruim, onde, vezes);
+                // Um índice que não se lê é refeito, e o registro abre.
+                match Banco::abrir_relendo(&bom.0, &ler).map(drop) {
+                    Ok(()) => resolvidas += 1,
+                    Err(erro) => {
+                        recusadas += 1;
+                        assert!(!erro.danificado(), "{caso}: {erro}");
+                    }
+                }
+                assert!(disco_ruim::parar() < vezes, "{caso}: não foi lida");
+                refazer();
+                disco_ruim::falhar(&ruim, onde, vezes);
+                let erro = Banco::recomecar_fechado(&bom.0, &ler).unwrap_err();
+                assert!(!erro.danificado(), "{caso}: {erro}");
+                disco_ruim::parar();
+                let canal = CanalDaPessoa::abrir(&bom.0).unwrap();
+                assert_eq!(pedidos(&canal).len(), 120, "{caso}");
+            }
+        }
+        assert!(resolvidas > 0 && recusadas > 0, "{}", ruim.display());
     }
-    assert!(resolvidas > 0 && recusadas > 0);
+}
+
+#[test]
+fn ler_por_fora_diz_quando_o_arquivo_nao_se_le() {
+    let pasta = que_nao_abre(|_, _| {});
+    assert!(ler_por_fora(&pasta.arquivo()).is_ok());
+    // Uma pasta abre, mas não se lê.
+    assert!(ler_por_fora(&pasta.0).is_err());
+}
+
+/// Se o SQLite lesse outro arquivo ao abrir, a falha dele também passaria por dano. O registro é grande
+/// para o que não cabe na memória do SQLite ter de ir para um arquivo.
+#[cfg(unix)]
+#[test]
+fn ao_abrir_o_sqlite_so_le_o_registro_e_o_diario() {
+    use std::collections::BTreeSet;
+    use std::os::unix::fs::MetadataExt;
+    type Estrago = fn(&Pasta, &mut Vec<u8>);
+    let estragos: [(&str, Estrago); 5] = [
+        ("bom", |_, _| {}),
+        ("modo WAL no cabeçalho", |_, bytes| bytes[18..20].fill(2)),
+        ("ajustes", |pasta, bytes| {
+            bytes[pagina(pasta, "ajustes")] = 0
+        }),
+        ("índice", |pasta, bytes| {
+            bytes[pagina(pasta, "interacoes_corrige")] = 0;
+        }),
+        ("pedidos", |pasta, bytes| {
+            bytes[pagina(pasta, "interacoes")] = 0;
+        }),
+    ];
+    let grande = Pasta::nova();
+    let canal = grande.abrir();
+    for _ in 0..12_000 {
+        let pedido = "girassol ".repeat(50);
+        canal.registrar(canal.marcar(), Meio::Voz, pedido, dados());
+    }
+    canal.listar().unwrap();
+    drop(canal);
+    for (nome, estragar) in estragos {
+        let pasta = Pasta::nova();
+        let mut bytes = fs::read(grande.arquivo()).unwrap();
+        estragar(&grande, &mut bytes);
+        fs::write(pasta.arquivo(), bytes).unwrap();
+        disco_ruim::lidos();
+        let aberto = Banco::abrir(&pasta.0).map(drop);
+        assert_eq!(aberto.is_ok(), nome != "pedidos", "{nome}");
+        let diario = pasta.0.join(format!("{ARQUIVO}-journal"));
+        let podem = [pasta.arquivo(), diario].map(|onde| fs::metadata(onde).unwrap().ino());
+        let lidos = disco_ruim::lidos();
+        assert!(!lidos.is_empty(), "{nome}");
+        assert!(lidos.is_subset(&BTreeSet::from(podem)), "{nome}: leu outro");
+    }
+}
+
+/// O registro de um app que caiu no meio de uma gravação: as páginas novas já estão nele, e as antigas, no
+/// diário.
+#[cfg(unix)]
+fn depois_de_uma_queda() -> Pasta {
+    let (inteiro, queda) = (que_nao_abre(|_, _| {}), Pasta::nova());
+    let gravando = Connection::open(inteiro.arquivo()).unwrap();
+    gravando
+        .execute_batch(
+            "PRAGMA journal_mode = TRUNCATE; PRAGMA cache_size = 1; BEGIN;
+             UPDATE interacoes SET pedido = 'pela metade';",
+        )
+        .unwrap();
+    for arquivo in [ARQUIVO.to_string(), format!("{ARQUIVO}-journal")] {
+        fs::copy(inteiro.0.join(&arquivo), queda.0.join(&arquivo)).unwrap();
+    }
+    assert!(queda.contem("pela metade"));
+    queda
 }
 
 /// Só o dano deixa recomeçar. O arquivo bom, preso, sem permissão ou de versão mais nova fica como está.
