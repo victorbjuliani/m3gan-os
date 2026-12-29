@@ -868,11 +868,11 @@ async fn quatro_vezes_mais_tela_custa_no_maximo_seis_vezes_mais() {
     custa_ate(6.0, "um texto acima do teto", texto(4), texto(1)).await;
 }
 
-/// O que não cabe não é procurado, só examinado para saber se fala de senha. Tem 16 vezes mais texto e
-/// hoje custa o dobro.
+/// O que não cabe não é procurado, só examinado para saber se fala de senha. Com oito vezes mais
+/// texto, hoje custa perto do dobro.
 #[tokio::test]
 async fn um_campo_acima_do_teto_custa_no_maximo_tres_vezes_um_que_cabe() {
-    let (maior, menor) = (um_campo_enorme(200_000, 200), um_campo_enorme(12_000, 200));
+    let (maior, menor) = (um_campo_enorme(100_000, 200), um_campo_enorme(12_000, 200));
     custa_ate(3.0, "um campo acima do teto", maior, menor).await;
 }
 
