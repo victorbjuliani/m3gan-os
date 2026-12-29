@@ -38,13 +38,10 @@ impl Erro {
     /// Se o que está escrito no arquivo não deixa ler. Preso por outra cópia do app, sem permissão ou
     /// com falha do disco, ele pode estar bom.
     pub fn danificado(&self) -> bool {
-        match self {
-            Self::Json(_) => true,
-            Self::Banco(erro) => {
-                do_arquivo(erro) || erro.sqlite_error_code() == Some(ErrorCode::NotADatabase)
-            }
-            _ => false,
-        }
+        let Self::Banco(erro) = self else {
+            return false;
+        };
+        do_arquivo(erro) || erro.sqlite_error_code() == Some(ErrorCode::NotADatabase)
     }
 }
 

@@ -2446,7 +2446,7 @@ fn que_nao_abre(estragar: impl Fn(&Pasta, &mut Vec<u8>)) -> Pasta {
 #[test]
 fn arquivo_que_nem_abre_da_para_apagar_e_recomeca_sem_resposta() {
     type Estrago = fn(&Pasta, &mut Vec<u8>);
-    let estragos: [(&str, Estrago); 5] = [
+    let estragos: [(&str, Estrago); 6] = [
         ("cabeçalho apagado", |_, bytes| bytes[..100].fill(0)),
         ("esquema apagado", |_, bytes| bytes[100..4096].fill(0)),
         ("tabela dos pedidos apagada", |pasta, bytes| {
@@ -2459,6 +2459,13 @@ fn arquivo_que_nem_abre_da_para_apagar_e_recomeca_sem_resposta() {
                 .position(|t| t == b"CREATE TABLE interacoes");
             bytes[onde.unwrap() + 13] = b'j';
         }),
+        ("numeração apagada e pedidos repetidos", |pasta, bytes| {
+            let numeracao = pagina(pasta, "sqlite_sequence");
+            bytes[numeracao] = 0;
+            // Dois endereços iguais na página que aponta para as outras.
+            let pedidos = pagina(pasta, "interacoes") + 12;
+            bytes.copy_within(pedidos..pedidos + 2, pedidos + 2);
+        }),
         ("arquivo cortado", |_, bytes| bytes.truncate(5000)),
     ];
     for (nome, estragar) in estragos {
@@ -2469,7 +2476,7 @@ fn arquivo_que_nem_abre_da_para_apagar_e_recomeca_sem_resposta() {
         let canal = CanalDaPessoa::recomecar(&pasta.0).unwrap();
         assert!(!pasta.contem("girassol"), "{nome}");
         assert!(!pasta.contem("com.exemplo"), "{nome}");
-        for _ in 0..2 {
+        for vez in 1..=2 {
             let lido = canal.ler().unwrap();
             assert!(
                 lido.interacoes.is_empty() && lido.totais.is_empty(),
@@ -2478,7 +2485,8 @@ fn arquivo_que_nem_abre_da_para_apagar_e_recomeca_sem_resposta() {
             let ajustes = lido.ajustes;
             assert!(!ajustes.respondeu && !ajustes.pausado, "{nome}");
             assert_eq!((ajustes.prazo_em_dias, canal.falhas()), (90, 0), "{nome}");
-            canal.registrar(canal.marcar(), Meio::Voz, "cedo".into(), dados());
+            let id = canal.registrar(canal.marcar(), Meio::Voz, "cedo".into(), dados());
+            assert_eq!(id, Id(vez), "{nome}");
         }
         canal.responder(true).unwrap();
         canal.registrar(canal.marcar(), Meio::Voz, "depois".into(), dados());

@@ -88,15 +88,14 @@ impl Banco {
     /// Esvazia o arquivo danificado que nem abre. O próximo sim da pessoa vale como o primeiro. Se
     /// ele abrir, ou se a falha for outra, nada muda.
     pub(crate) fn recomecar_fechado(pasta: &Path) -> Result<(), Erro> {
-        match Self::abrir(pasta) {
+        // Sem a numeração, o registro também não abre.
+        match Self::abrir(pasta).and_then(|banco| banco.proximo_id()) {
             Ok(_) => return Err(Erro::Mudou),
             Err(erro) if erro.danificado() => {}
             Err(erro) => return Err(erro),
         }
-        let conexao = Connection::open(pasta.join(ARQUIVO))?;
-        conexao.busy_timeout(Duration::from_secs(1))?;
         let mut banco = Self {
-            conexao,
+            conexao: Connection::open(pasta.join(ARQUIVO))?,
             pausado: true,
             respondeu: false,
             fase: Arc::new(nova_fase().into()),
