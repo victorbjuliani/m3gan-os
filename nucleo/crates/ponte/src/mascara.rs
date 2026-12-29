@@ -567,7 +567,8 @@ fn formas_de(palavra: &str, guardar: bool) -> Vec<String> {
     let cortes = |letra: char| ":=/.,;|\"'`“”‘’«»‹›<>()[]{}".contains(letra);
     let jeito = |uma: &&str| !guardar || !com_jeito_de_senha(uma).is_empty();
     let curto = |uma: &str| uma.len() < 5 && uma.bytes().all(|um| um.is_ascii_digit());
-    let pedacos = palavra.split(cortes).flat_map(|uma| {
+    let com_pontos = palavra.split(|letra| letra != '.' && cortes(letra));
+    let pedacos = palavra.split(cortes).chain(com_pontos).flat_map(|uma| {
         let nua = uma.trim_matches(|letra: char| !letra.is_alphanumeric());
         [uma, nua]
     });

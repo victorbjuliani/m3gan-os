@@ -2260,6 +2260,8 @@ async fn a_palavra_que_saiu_e_reconhecida_como_se_repete() {
         ("x7!k9/ana", "x7!k9", true),
         ("x7!k9", "aba(x7!k9)", true),
         ("x7!k9,y8!m2", "y8!m2", true),
+        ("q8.w7", "aba(q8.w7)", true),
+        ("aba(q8.w7)", "q8.w7", true),
         ("#bem-vindo", "bem-vindo", false),
         ("«Salvar»", "Salvar", false),
         ("v1/bem-vindo", "bem-vindo", false),
