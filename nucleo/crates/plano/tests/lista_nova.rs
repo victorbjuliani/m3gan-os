@@ -394,8 +394,8 @@ async fn cada_texto_da_lista_leva_a_leitura_de_onde_veio() {
         panic!("{vistos:?}")
     };
     assert_eq!((um.0, dois.0), (Some(300), Some(300)));
-    // A primeira escolha é da primeira leitura, e a segunda, de outra mais nova.
-    assert!(um.2 == 1 && dois.2 > 1);
+    // Cada uma é da leitura que foi ao modelo, e não da que valia quando a ação foi tirada.
+    assert_eq!((um.2, dois.2), (1, 19));
 
     let abrir = acao("abrir as notas", r#"{"abrir": "Notas"}"#);
     let mut cena = cena_da_lista_nova(&[abrir, fim()], 40);
