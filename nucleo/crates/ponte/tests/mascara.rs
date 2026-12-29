@@ -1611,12 +1611,14 @@ async fn a_previa_recusada_tambem_ensina_o_que_e_segredo() {
     let muitos = "x".repeat(70 * 1024);
     let botao = ("botão", "", "Abrir");
     let campo = ("campo", "Senha", FLOR);
+    let com_numero = ("campo", "Nome", "margarida 529.982.247-25 azul");
     let frase = "Esta é a sua frase de recuperação";
     let demais = ("botão", "", muitos.as_str());
     for (previa, esconde) in [
         (com("Conta", &[botao], frase), true),
         (com("Outra", &[campo], frase), true),
         (com("Outra", &[demais, campo], ""), true),
+        (com("Outra", &[com_numero], frase), true),
         (com("Conta", &[demais], "Esta é a sua senha"), true),
         (com("Outra", &[botao], frase), false),
         (com("Conta", &[demais], ""), false),

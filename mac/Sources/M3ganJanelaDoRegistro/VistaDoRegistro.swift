@@ -435,7 +435,7 @@
                     case .desistiu: break
                     }
                 } else if janela.aviso == nil, janela.pergunta != nil, let quadro = janela.quadro {
-                    // A conta mudou, e a pergunta voltou com outro número. Ninguém fica num sim.
+                    // A conta mudou, e a pergunta voltou. Ninguém fica num sim.
                     trocou = agora
                     anuncia(quadro.paragrafos[0])
                     leva((.nao, .titulo))

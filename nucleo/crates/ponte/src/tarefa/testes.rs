@@ -602,6 +602,20 @@ fn o_campo_com_um_numero_no_meio_e_reconhecido_no_texto_antigo() {
             ("529.982.247-25 margarida", "Endereço"),
             ("margarida 7", "Endereço"),
             ("kb xq 529.982.247-25 mv margarida", "Senha"),
+            // O que parece uma senha e não tem formato conhecido, junto de um que tem.
+            ("rosa margarida7 529.982.247-25 lilás", "Endereço"),
+            ("margarida b2c4 529.982.247-25 nº 4512", "Endereço"),
+            // Pontuação grudada no número.
+            ("margarida,529.982.247-25;lilás", "Endereço"),
+            // Formatos sem algarismo: uma chave só de letras e um número por extenso.
+            (
+                "rosa margarida QWERTYUIOPASDFGHJKLZX lilás azul",
+                "Endereço",
+            ),
+            ("margarida cinco dois nove nove oito dois lilás", "Endereço"),
+            // Em outra linha, e o número mais curto que a tela esconde perto de "cartão".
+            ("margarida azul\n529.982.247-25\nlilás", "Endereço"),
+            ("margarida cartão 4512 azul", "Endereço"),
         ] {
             let mut mascara = Mascara::default();
             let texto = format!("Um aviso {repetido}, e fim");
@@ -624,26 +638,59 @@ fn o_campo_com_um_numero_no_meio_e_reconhecido_no_texto_antigo() {
                 "{visto}"
             );
         }
-        // Num campo comprido, uma palavra curta entre dois números não sai do resto. Num curto, sai.
-        for (repetido, visto) in [
-            ("Dia 3 foi 5 e pronto", "A Ana foi à feira"),
-            ("Ana 7", "A [oculto2] foi à feira"),
-            ("Dia 3 feira 5 e pronto", "A Ana foi à [oculto2]"),
+        // O texto antigo, o campo e o que fica do texto, com uma marca no lugar do que saiu.
+        const ANTIGO: &str = "A Ana foi à feira dos avós e disse obrigado";
+        for (antigo, repetido, fica) in [
+            // Num campo comprido, uma palavra curta entre dois números não sai do resto.
+            (ANTIGO, "Dia 3 foi 5 e pronto", ANTIGO),
+            (ANTIGO, "Dia 3 avós 5 e pronto", ANTIGO),
+            (
+                ANTIGO,
+                "Dia 3 feira 5 e pronto",
+                "A Ana foi à • dos avós e disse obrigado",
+            ),
             // De um trecho com mais palavras, só ele inteiro.
-            ("Dia 3 feira nova 5 e pronto", "A Ana foi à feira"),
+            (ANTIGO, "Dia 3 feira nova 5 e pronto", ANTIGO),
+            // Com quatro palavras o campo já é comprido.
+            (ANTIGO, "Ana 7 e 8", ANTIGO),
+            (
+                ANTIGO,
+                "Ana 7 e",
+                "A • foi à feira dos avós e disse obrigado",
+            ),
+            // Sem formato nem número, vale só o conteúdo inteiro, e não cada linha dele.
+            (ANTIGO, "Obrigado\nlilás e rosa", ANTIGO),
+            // Uma palavra curta com algarismo parece uma senha.
+            (
+                "usar b2c4 aqui",
+                "QWERTYUIOPASDFGHJKLZX b2c4 QWERTYUIOPASDFGHJKLZX e pronto",
+                "usar • aqui",
+            ),
+            // Cada linha é lida sozinha, como na tela: por extenso, três palavras não são um número.
+            (
+                "cinco dois nove\noito dois um e QWERTYUIOPASDFGHJKLZX",
+                "cinco dois nove\noito dois um e QWERTYUIOPASDFGHJKLZX",
+                "•\n• •",
+            ),
         ] {
             let mut mascara = Mascara::default();
-            let texto = ler(&mut mascara, "Conta", &[], "A Ana foi à feira");
+            let texto = ler(&mut mascara, "Conta", &[], antigo);
             let origem = mascara.esta.clone();
             let campo = [("campo", "Nota", repetido)];
             ler(&mut mascara, "Outra", &campo, "Esta é a sua senha");
-            let antigo = Antigo {
+            let visto = mascara.rever(Antigo {
                 texto: &texto,
                 origem: &origem,
                 corte: Some(300),
-            };
-            let sem_numero = |texto: &str| texto.replace(|letra: char| letra.is_ascii_digit(), "");
-            assert_eq!(sem_numero(&mascara.rever(antigo)), sem_numero(visto));
+            });
+            let marcas = visto
+                .split("[oculto")
+                .enumerate()
+                .map(|(qual, parte)| match qual {
+                    0 => parte.to_owned(),
+                    _ => "•".to_owned() + parte.split_once(']').unwrap().1,
+                });
+            assert_eq!(marcas.collect::<String>(), fica, "{repetido}");
         }
     });
 }

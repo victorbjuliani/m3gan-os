@@ -254,14 +254,14 @@ struct ConteudoTests {
     @Test("A janela conta os itens que não conseguiu ler, e a falha de gravação vem antes")
     func ilegiveis() async {
         var registro = Exemplo.registro()
-        registro.ilegiveis = 1
+        registro.ilegiveis = [Exemplo.agora]
         let (um, _) = await Exemplo.janela(registro)
         #expect(um.recado?.falhou == true)
         #expect(
             um.recado?.texto
                 == "Não consegui ler 1 item do registro. Ele não aparece aqui nem na cópia exportada. “Apagar tudo” apaga esse item também."
         )
-        registro.ilegiveis = 2
+        registro.ilegiveis = [Exemplo.agora, Exemplo.agora]
         let (dois, _) = await Exemplo.janela(registro)
         #expect(
             dois.recado?.texto
@@ -276,9 +276,28 @@ struct ConteudoTests {
     func soIlegiveis() async {
         var registro = Exemplo.registro([], totais: [])
         #expect(await !Exemplo.janela(registro).0.temOQueApagar)
-        registro.ilegiveis = 1
+        registro.ilegiveis = [Exemplo.agora]
         let (janela, _) = await Exemplo.janela(registro)
         #expect(janela.vazia && janela.temOQueApagar && janela.faixa.resumo.isEmpty)
+        #expect(janela.quadro?.titulo == "Nenhum pedido para mostrar")
+        #expect(
+            janela.quadro?.paragrafos == [
+                "Só sobraram itens que não consegui ler. O próximo pedido que você fizer aparece nesta lista quando a tarefa acabar."
+            ])
+        await janela.pausa()
+        #expect(janela.quadro?.titulo == "Não estou guardando nada")
+        #expect(
+            janela.quadro?.paragrafos == [
+                "O registro está pausado, e só sobraram itens que não consegui ler. Ele continua pausado até você voltar a guardar, mesmo depois de reabrir o app."
+            ])
+        let (soAteFechar, _) = await Exemplo.janela(
+            Registro(
+                pedidos: [], totais: [], pausado: true, pausaSoAteFechar: true, prazo: 90,
+                respondeu: true, falhas: 0, ilegiveis: [Exemplo.agora]))
+        #expect(
+            soAteFechar.quadro?.paragrafos == [
+                "O registro está pausado, e só sobraram itens que não consegui ler. Não consegui gravar a pausa, e ela vale só até você fechar o app."
+            ])
         await janela.pede(.apagarTudo)
         #expect(janela.quadro?.paragrafos
                 == ["O arquivo do registro começa de novo, vazio. Não dá para desfazer."])
