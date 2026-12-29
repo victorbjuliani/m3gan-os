@@ -293,12 +293,12 @@
                     numeros: [.rotY: 0.9]),
             ])
         func material(_ caso: Material) throws {
-            var numeros = Self.numeros(caso.largura, caso.altura, caso.numeros)
+            var numeros = Self.numeros(caso.largura, caso.altura)
             if let estado = caso.estado {
                 numeros = Pose(estado, semMovimento: true).numeros(
                     tamanho: SIMD2(Float(caso.largura), Float(caso.altura)))
-                for (numero, valor) in caso.numeros { numeros[numero.rawValue] = valor }
             }
+            for (numero, valor) in caso.numeros { numeros[numero.rawValue] = valor }
             try Self.confere(
                 try Foto(try Pintor(), numeros, recorte: caso.recorte),
                 FormaDoPrototipo.material[caso.nome], caso.nome)
