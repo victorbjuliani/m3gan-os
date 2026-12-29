@@ -54,9 +54,12 @@ extension Veu {
     ///
     /// Sai `nil` para todas, e nada é desenhado, quando a conta do lugar avisa que o botão
     /// ficaria coberto, quando o monitor da ação não está na lista, quando não há recorte nem
-    /// botão e quando um dos dois não cabe na parte escura do monitor da ação. Neste último
-    /// caso, o resultado é de outro monitor ou de antes de uma mudança: sem isso, a tela
-    /// escureceria com o que vai ser enviado no escuro.
+    /// botão e quando um dos dois não cabe na parte escura do monitor da ação. Sem esta última
+    /// regra, a tela escureceria com o que vai ser enviado no escuro. Com o resultado e a janela
+    /// do mesmo monitor e da mesma hora, os dois cabem: a conta do lugar corta os dois na área.
+    /// Não cabem quando o resultado é de outro monitor, ou quando a janela e a área são uma de
+    /// antes e a outra de depois de uma mudança de monitor. O que conta é a parte escura da
+    /// janela, e não a área: o trecho na faixa de um Dock lateral cabe.
     ///
     /// - Parameters:
     ///   - lugar: o resultado da conta do lugar na área do monitor da ação.
@@ -95,7 +98,11 @@ extension Veu {
     }
 }
 
-/// Verdadeiro se `r` está inteiro em `a`. Encostar na borda por dentro conta.
+/// Verdadeiro se `r` está inteiro em `a`. Encostar na borda por dentro conta, e passar dela por
+/// até um centésimo de ponto também: a conta do lugar guarda a largura como a borda menos o x,
+/// e a soma de volta pode passar da borda por um resto de arredondamento.
 private func dentro(_ r: CGRect, _ a: CGRect) -> Bool {
-    r.minX >= a.minX && r.maxX <= a.maxX && r.minY >= a.minY && r.maxY <= a.maxY
+    let resto: CGFloat = 0.01
+    return r.minX >= a.minX - resto && r.maxX <= a.maxX + resto && r.minY >= a.minY - resto
+        && r.maxY <= a.maxY + resto
 }

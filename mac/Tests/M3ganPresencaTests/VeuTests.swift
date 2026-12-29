@@ -167,6 +167,47 @@ struct VeuTests {
         // Encostado por dentro nas quatro bordas, cabe.
         let cheio = CGRect(x: 0, y: 10, width: 600, height: 390)
         #expect(Self.veus(Self.lugar(cheio, cheio))[0]?.furos.map(\.lugar) == [cheio, cheio])
+        // O que vale é a parte escura, e não a área: com o Dock numa lateral, a área perde a
+        // faixa dele, e o trecho que fica nessa faixa cabe.
+        let naFaixa = CGRect(x: 10, y: 100, width: 40, height: 30)
+        for area in [
+            CGRect(x: 60, y: 10, width: 540, height: 390),
+            CGRect(x: 0, y: 10, width: 540, height: 390),
+        ] {
+            let comDock: [Veu.Monitor] = [(janela: Self.um.janela, area: area)]
+            let trecho = area.minX > 0 ? naFaixa : naFaixa.offsetBy(dx: 540, dy: 0)
+            #expect(
+                Self.veus(Self.lugar(trecho, nil), comDock)[0]?.furos == [Furo(lugar: trecho)],
+                "\(area)")
+            #expect(
+                Self.veus(Self.lugar(dentro, trecho), comDock)[0]?.furos.map(\.lugar)
+                    == [dentro, trecho], "\(area)")
+        }
+        // Passar da borda por meio centésimo de ponto é resto de conta, e cabe.
+        let porUmResto = [
+            CGRect(x: -0.005, y: 100, width: 80, height: 30),
+            CGRect(x: 520.005, y: 100, width: 80, height: 30),
+            CGRect(x: 100, y: 9.995, width: 80, height: 30),
+            CGRect(x: 100, y: 370.005, width: 80, height: 30),
+        ]
+        for trecho in porUmResto {
+            #expect(
+                Self.veus(Self.lugar(trecho, nil))[0]?.furos == [Furo(lugar: trecho)], "\(trecho)")
+            #expect(
+                Self.veus(Self.lugar(dentro, trecho))[0]?.furos.map(\.lugar) == [dentro, trecho],
+                "\(trecho)")
+        }
+        // Por dois centésimos, já não cabe.
+        let porPouco = [
+            CGRect(x: -0.02, y: 100, width: 80, height: 30),
+            CGRect(x: 520.02, y: 100, width: 80, height: 30),
+            CGRect(x: 100, y: 9.98, width: 80, height: 30),
+            CGRect(x: 100, y: 370.02, width: 80, height: 30),
+        ]
+        for trecho in porPouco {
+            #expect(Self.veus(Self.lugar(trecho, nil)) == nada, "\(trecho)")
+            #expect(Self.veus(Self.lugar(dentro, trecho)) == nada, "\(trecho)")
+        }
         // Número que não é finito não cabe em lugar nenhum.
         let ruins = [
             CGRect(x: CGFloat.nan, y: 100, width: 80, height: 30),
@@ -206,15 +247,29 @@ struct VeuTests {
             CGRect(x: 300, y: 150, width: 60, height: 20),
             Self.botao,
         ]
-        for botao in inteiroDentro + comParteFora {
+        // Passa de cada borda do recorte por meio centésimo de ponto, que é resto de conta e
+        // ainda conta como dentro, e por dois centésimos, que já é parte fora.
+        let porUmResto = [
+            CGRect(x: 99.995, y: 150, width: 60, height: 20),
+            CGRect(x: 240.005, y: 150, width: 60, height: 20),
+            CGRect(x: 150, y: 99.995, width: 60, height: 20),
+            CGRect(x: 150, y: 200.005, width: 60, height: 20),
+        ]
+        let porPouco = [
+            CGRect(x: 99.98, y: 150, width: 60, height: 20),
+            CGRect(x: 240.02, y: 150, width: 60, height: 20),
+            CGRect(x: 150, y: 99.98, width: 60, height: 20),
+            CGRect(x: 150, y: 200.02, width: 60, height: 20),
+        ]
+        for botao in inteiroDentro + porUmResto + comParteFora + porPouco {
             #expect(contornos(botao, true) == [true, true], "\(botao)")
         }
         // Na leitura da versão 4, o botão que está inteiro dentro do recorte perde o contorno
         // próprio. O recorte nunca perde o dele.
-        for botao in inteiroDentro {
+        for botao in inteiroDentro + porUmResto {
             #expect(contornos(botao, false) == [true, false], "\(botao)")
         }
-        for botao in comParteFora {
+        for botao in comParteFora + porPouco {
             #expect(contornos(botao, false) == [true, true], "\(botao)")
         }
         // Sem recorte, o botão tem contorno nas duas leituras.
@@ -275,5 +330,55 @@ struct VeuTests {
         let abaixo = CGRect(x: 600, y: 400, width: 500, height: 90)
         let semEscuro: [Veu.Monitor] = [Self.um, (janela: Self.outro.janela, area: abaixo)]
         #expect(Self.veus(lugar, monitor: 1, semEscuro) == [nil, nil])
+        // O monitor cresceu e a janela ainda é a de antes, de 600 por 400. O trecho que cabe na
+        // área nova e fica fora da janela não desenha nada: a janela escureceria inteira, com o
+        // que vai ser enviado fora dela.
+        let crescida: [Veu.Monitor] = [
+            (janela: Self.um.janela, area: CGRect(x: 0, y: 10, width: 1000, height: 790))
+        ]
+        let foraDaJanela = [
+            CGRect(x: 700, y: 100, width: 80, height: 30),
+            CGRect(x: 100, y: 500, width: 80, height: 30),
+        ]
+        for trecho in foraDaJanela {
+            #expect(Self.veus(Self.lugar(trecho, nil), crescida) == [nil], "\(trecho)")
+            #expect(Self.veus(Self.lugar(nil, trecho), crescida) == [nil], "\(trecho)")
+            #expect(Self.veus(Self.lugar(Self.recorte, trecho), crescida) == [nil], "\(trecho)")
+        }
+        // O que está na janela continua aparecendo com a área maior.
+        #expect(
+            Self.veus(Self.lugar(Self.recorte, nil), crescida)[0]?.furos
+                == [Furo(lugar: Self.recorte)])
+    }
+
+    @Test("Um resto de arredondamento na borda não recusa o resultado da conta do lugar")
+    func restoDeArredondamento() throws {
+        // Um monitor de 1440 por 900 à esquerda do principal, que começa em x -1000 e vai até
+        // 440. A conta do lugar corta o envio na borda e guarda a largura como a borda menos o
+        // x. A soma de volta pode passar da borda por um resto: aqui, dá 440,00000000000006.
+        let janela = CGRect(x: -1000, y: 0, width: 1440, height: 900)
+        let area = CGRect(x: -1000, y: 25, width: 1440, height: 875)
+        let aEsquerda: [Veu.Monitor] = [(janela: janela, area: area)]
+        let doEnvio = { (x: CGFloat) in
+            Lugar(
+                .pedindoConfirmacao, em: area,
+                envio: CGRect(x: x, y: 300, width: 900, height: 200), altura: { _, _ in 96 })
+        }
+        let exemplo = try #require(doEnvio(-109.2).recorte)
+        #expect(exemplo.maxX > 440)
+        #expect(exemplo.maxX < 440.01)
+        // O trecho claro é medido do canto da janela, que começa em x -1000.
+        #expect(
+            Self.veus(doEnvio(-109.2), aEsquerda)[0]?.furos
+                == [Furo(lugar: exemplo.offsetBy(dx: 1000, dy: 0))])
+        // De décimo em décimo de ponto, todo resultado da conta do lugar aparece.
+        var recusados: [CGFloat] = []
+        for decimo in -1300 ... -900 {
+            let lugar = doEnvio(CGFloat(decimo) / 10)
+            if lugar.recorte != nil, Self.veus(lugar, aEsquerda) == [nil] {
+                recusados.append(CGFloat(decimo) / 10)
+            }
+        }
+        #expect(recusados.isEmpty, "\(recusados)")
     }
 }
