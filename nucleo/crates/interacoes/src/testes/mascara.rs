@@ -1,5 +1,5 @@
 use crate::{
-    LIMITE, MARCA, cita_segredo, fala_de_frase, fala_de_segredo, formatos, mascarar, numero_comum,
+    LIMITE, MARCA, cita_segredo, fala_de_frase, fala_de_segredo, formatos, mascarar, palavra_comum,
     rotula_segredo, segredos, trocar,
 };
 
@@ -952,10 +952,53 @@ fn acha_os_formatos_em_qualquer_ponto_de_um_texto_longo() {
 }
 
 #[test]
+fn palavra_so_de_letras_e_comum_e_com_simbolo_nao() {
+    for (palavra, comum) in [
+        ("margarida", true),
+        ("Margarida!", true),
+        ("“Rosa”,", true),
+        ("(‘rosa’)", true),
+        ("«rosa»", true),
+        ("guarda-chuva", true),
+        ("e/ou", true),
+        ("d'água", true),
+        ("d’água", true),
+        // O acento num caractere separado, comum nos nomes de arquivo do Mac.
+        ("marc\u{327}o", true),
+        ("...", true),
+        // Um sinal só, como entre as partes de um título.
+        ("–", true),
+        ("=", true),
+        ("&", true),
+        ("R$", true),
+        ("lilas&", false),
+        ("+margarida", false),
+        ("margarida*", false),
+        ("*&+!!", false),
+        ("==", false),
+        ("rosa_azul", false),
+        ("rosa.azul", false),
+        ("rosa(azul)", false),
+        ("rosa@azul", false),
+        ("US$", false),
+        ("k9", false),
+        ("٤٥١", false),
+        ("Ⅷ", false),
+    ] {
+        for numeros in [false, true] {
+            let e_comum = palavra_comum(palavra, &(0..palavra.len()), numeros);
+            assert_eq!(e_comum, comum, "{palavra} {numeros}");
+        }
+    }
+    // Sem os números, nem o do dia a dia.
+    assert!(!palavra_comum("12", &(0..2), false));
+}
+
+#[test]
 fn numero_do_dia_a_dia_e_comum_so_quando_esta_sozinho() {
     let e_comum = |texto: &str, palavra: &str| {
         let inicio = texto.find(palavra).unwrap();
-        numero_comum(texto, inicio..inicio + palavra.len())
+        palavra_comum(texto, &(inicio..inicio + palavra.len()), true)
     };
     for comum in [
         "5",
@@ -978,12 +1021,11 @@ fn numero_do_dia_a_dia_e_comum_so_quando_esta_sozinho() {
         "0:45",
         "14:30",
         "14:30:05;",
-        "R$",
         "0,50",
         "12,90",
         "123,45",
         "1.234,56",
-        "12.345.678,90",
+        "482.913,45",
         "R$12,90",
         "(R$9,99).",
     ] {
@@ -992,7 +1034,6 @@ fn numero_do_dia_a_dia_e_comum_so_quando_esta_sozinho() {
         assert!(e_comum(&frase, comum), "{frase}");
     }
     for outro in [
-        "",
         "123",
         "2468",
         "a5",
@@ -1034,17 +1075,17 @@ fn numero_do_dia_a_dia_e_comum_so_quando_esta_sozinho() {
         "123.456",
         "R$1.234",
         "1.234.567,8",
+        "1.234.567,89",
         ",90",
         "R$12",
-        "R$",
         "$12,90",
         "US$12,90",
         "12-30",
         "3/4-5/4",
     ] {
-        assert_eq!(e_comum(outro, outro), outro == "R$", "{outro}");
+        assert!(!e_comum(outro, outro), "{outro}");
     }
-    // Ao lado de outro número, com qualquer sinal ou linha no meio, pode ser um pedaço de um código.
+    // Só com sinais, linhas ou letras soltas até outro número, pode ser um pedaço de um código.
     for (texto, palavra) in [
         ("12 34", "12"),
         ("12 34", "34"),
@@ -1056,10 +1097,17 @@ fn numero_do_dia_a_dia_e_comum_so_quando_esta_sozinho() {
         ("14:30 15:40", "15:40"),
         ("R$ 5,00 7,00", "5,00"),
         ("½ 34", "34"),
+        ("34 ½", "34"),
+        ("48 e 29", "48"),
+        ("48 e 29", "29"),
+        ("x 7 k 9", "7"),
+        ("7 k x9", "7"),
+        ("[oculto1] 34", "34"),
+        ("34 [oculto1]", "34"),
     ] {
         assert!(!e_comum(texto, palavra), "{texto}: {palavra}");
     }
     for palavra in ["12", "R$", "3,40"] {
-        assert!(e_comum("de 12 a R$ 3,40", palavra), "{palavra}");
+        assert!(e_comum("de 12 até R$ 3,40", palavra), "{palavra}");
     }
 }
