@@ -7,7 +7,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use rusqlite::Connection;
 
-use crate::banco::{ARQUIVO, Banco, PASSOS, do_arquivo, lido, migrar};
+use crate::banco::{ARQUIVO, Banco, PASSOS, do_arquivo, lido, migrar, refazer};
 use crate::canal::Ordem;
 use crate::*;
 
@@ -506,8 +506,8 @@ pub(super) fn mexer(pasta: &Pasta, sql: &str) {
     };
     rodar(
         "PRAGMA secure_delete = ON; PRAGMA foreign_keys = OFF;
-         DROP TRIGGER IF EXISTS marcas_nao_mudam;
-         CREATE TEMP TABLE esquema AS SELECT name AS nome, sql AS era FROM sqlite_schema;",
+         CREATE TEMP TABLE esquema AS SELECT name AS nome, sql AS era FROM sqlite_schema;
+         DROP TRIGGER marcas_nao_mudam;",
     );
     // O número da linha continua sendo a chave.
     let mut solta = "replace(sql, 'INTEGER PRIMARY', '@')".to_string();
@@ -517,6 +517,10 @@ pub(super) fn mexer(pasta: &Pasta, sql: &str) {
     trocar(&format!("replace({solta}, '@', 'INTEGER PRIMARY')"));
     rodar(sql);
     trocar("(SELECT era FROM esquema WHERE nome = name)");
+    // Com o esquema inteiro de volta, o registro só vê o que `sql` mudou.
+    let gatilho = "SELECT era FROM esquema WHERE nome = 'marcas_nao_mudam'";
+    let gatilho = direto.query_row(gatilho, [], |linha| linha.get::<_, String>(0));
+    rodar(&gatilho.unwrap());
 }
 
 /// Três pedidos, com o do meio corrigido pelo último e estragado.
@@ -724,12 +728,25 @@ fn correcao_de_um_pedido_que_nao_existe_perde_a_ligacao() {
 /// O conserto é recusado, mas tudo dá para ler.
 #[test]
 fn sem_conseguir_consertar_o_que_se_le_continua_aberto() {
-    let (_pasta, canal) = com_uma_estragada(
-        "corrige = 777; CREATE TRIGGER t BEFORE UPDATE ON interacoes
-            BEGIN SELECT RAISE(ABORT, 't'); END; SELECT 1 FROM interacoes",
-    );
+    let abrir = || {
+        com_uma_estragada(
+            "corrige = 777; CREATE TRIGGER t BEFORE UPDATE ON interacoes
+                BEGIN SELECT RAISE(ABORT, 't'); END; SELECT 1 FROM interacoes",
+        )
+    };
+    let (_pasta, canal) = abrir();
     assert_eq!(canal.ler().unwrap().interacoes.len(), 3);
     apagar_tudo(&canal).unwrap();
+
+    // Os índices continuam valendo depois do conserto que se desfez.
+    let (pasta, canal) = abrir();
+    canal.corrigir(Id(1), canal.marcar(), Meio::Voz, "nova".into(), dados());
+    assert_eq!(canal.ler().unwrap().interacoes.len(), 4);
+    drop(canal);
+    let direto = Connection::open(pasta.arquivo()).unwrap();
+    let sql = "SELECT integrity_check FROM pragma_integrity_check(1)";
+    let conferido = direto.query_row(sql, [], |linha| linha.get::<_, String>(0));
+    assert_eq!(conferido.unwrap(), "ok");
 }
 
 /// Em alguns estragos no índice, a conferência do SQLite devolve erro em vez de dizer o problema.
@@ -779,9 +796,54 @@ fn indice_que_nem_se_confere_nao_impede_abrir() {
     assert!(falharam > 0, "nenhum caso chegou à conferência que falha");
 }
 
+/// Com um pedido repetido, o arquivo não tem conserto. Aqui um gatilho também não deixa mudar nele o que
+/// o conserto antigo mudaria.
+fn sem_conserto_nenhum(sql: &str) -> Pasta {
+    let pasta = Pasta::nova();
+    let canal = pasta.abrir();
+    for _ in 0..3 {
+        canal.registrar(canal.marcar(), Meio::Voz, "girassol".into(), dados());
+    }
+    drop(canal);
+    mexer(&pasta, sql);
+    let mut bytes = fs::read(pasta.arquivo()).unwrap();
+    trocar_o_numero(&mut bytes, pagina(&pasta, "interacoes"), 3, 2);
+    fs::write(pasta.arquivo(), bytes).unwrap();
+    pasta
+}
+
 /// Um sim estragado não pode valer só porque o conserto falhou.
 #[test]
 fn ajustes_estragados_sem_conserto_nao_abrem() {
+    let pasta = sem_conserto_nenhum(
+        "UPDATE ajustes SET respondeu = 7; CREATE TRIGGER t BEFORE DELETE ON ajustes
+            BEGIN SELECT RAISE(ABORT, 't'); END;",
+    );
+    let aberto = CanalDaPessoa::abrir(&pasta.0);
+    assert!(matches!(aberto, Err(Erro::Banco(_))));
+}
+
+/// Se tudo dá para ler, o registro abre sem conserto nenhum.
+#[test]
+fn sem_conserto_nenhum_o_que_se_le_continua_a_vista() {
+    let pasta = sem_conserto_nenhum(
+        "UPDATE interacoes SET corrige = 777; CREATE TRIGGER t BEFORE UPDATE ON interacoes
+            BEGIN SELECT RAISE(ABORT, 't'); END;",
+    );
+    let canal = CanalDaPessoa::abrir(&pasta.0).unwrap();
+    assert_eq!((pedidos(&canal).len(), canal.falhas()), (3, 1));
+    let ligadas = |banco: &mut Banco| {
+        let ler = |linha: &rusqlite::Row<'_>| linha.get::<_, bool>(0);
+        Ok(banco
+            .conexao
+            .pragma_query_value(None, "foreign_keys", ler)?)
+    };
+    assert!(canal.porta.pedir(ligadas).unwrap());
+}
+
+/// Um sim estragado não vale, mesmo se o arquivo não deixa apagá-lo.
+#[test]
+fn ajustes_estragados_que_nao_saem_nao_valem() {
     let pasta = Pasta::nova();
     drop(pasta.abrir());
     mexer(
@@ -789,8 +851,8 @@ fn ajustes_estragados_sem_conserto_nao_abrem() {
         "UPDATE ajustes SET respondeu = 7; CREATE TRIGGER t BEFORE DELETE ON ajustes
             BEGIN SELECT RAISE(ABORT, 't'); END;",
     );
-    let aberto = CanalDaPessoa::abrir(&pasta.0);
-    assert!(matches!(aberto, Err(Erro::Banco(_))));
+    let canal = pasta.abrir_sem_resposta();
+    assert!(!canal.ajustes().unwrap().respondeu);
 }
 
 /// Troca uma letra nos bytes do arquivo, uma ocorrência por vez: na tabela ou no índice.
@@ -1257,6 +1319,26 @@ fn numero_repetido_ou_fora_de_ordem_nao_impede_de_apagar_tudo() {
     }
 }
 
+/// Procurar pelo número numa tabela fora de ordem pode não achar o pedido que está nela.
+#[test]
+fn numero_fora_de_ordem_nao_solta_a_correcao() {
+    let pasta = Pasta::nova();
+    let canal = pasta.abrir();
+    for _ in 0..8 {
+        canal.registrar(canal.marcar(), Meio::Voz, "girassol".into(), dados());
+    }
+    drop(canal);
+    mexer(&pasta, "UPDATE interacoes SET corrige = 6 WHERE id = 2");
+    let mut bytes = fs::read(pasta.arquivo()).unwrap();
+    // A busca começa pelo quarto, e o 9 a manda para o lado errado.
+    trocar_o_numero(&mut bytes, pagina(&pasta, "interacoes"), 4, 9);
+    fs::write(pasta.arquivo(), bytes).unwrap();
+    let lista = CanalDaPessoa::abrir(&pasta.0).unwrap().listar().unwrap();
+    assert!(lista.len() == 8 && lista.iter().any(|um| um.id == Id(6)));
+    let corrige = lista.iter().find(|um| um.id == Id(2)).unwrap().corrige;
+    assert_eq!(corrige, Some(Id(6)));
+}
+
 /// Com os números trocados, o SQLite pode apagar a linha errada. O prazo só muda se saiu exatamente o
 /// que venceu. Se não, nada sai, e o erro não manda perguntar de novo.
 #[test]
@@ -1298,10 +1380,10 @@ fn prazo_menor_nunca_leva_pedido_novo_nem_deixa_o_que_venceu() {
     assert!(deram_certo > 0 && falharam > 0, "{deram_certo}, {falharam}");
 }
 
-/// O mesmo com os itens que não se leem: ou saem exatamente os que venceram, ou nada muda.
+/// O mesmo com os itens que não se leem. O número deles não importa a ninguém, e escrever o arquivo de
+/// novo dá outro a cada um: saem exatamente os que venceram.
 #[test]
 fn prazo_menor_nunca_leva_item_ilegivel_a_mais() {
-    let (mut deram_certo, mut falharam) = (0, 0);
     for velhos in 1..16u32 {
         for (de, para) in (1..=4).flat_map(|de| (1..=6).map(move |para| (de, para))) {
             let pasta = Pasta::nova();
@@ -1334,20 +1416,12 @@ fn prazo_menor_nunca_leva_item_ilegivel_a_mais() {
             let (venceram, novos): (Vec<_>, Vec<_>) =
                 antes.iter().partition(|achada| **achada <= limite);
             let caso = format!("{velhos:b}, {de}, {para}");
-            match canal.definir_prazo(30, vec![], venceram.len() as u32) {
-                Ok(()) => {
-                    deram_certo += 1;
-                    assert_eq!(horas(), novos, "{caso}");
-                }
-                Err(Erro::Banco(_)) => {
-                    falharam += 1;
-                    assert_eq!(horas(), antes, "{caso}");
-                }
-                Err(erro) => panic!("{caso}: {erro}"),
-            }
+            canal
+                .definir_prazo(30, vec![], venceram.len() as u32)
+                .unwrap();
+            assert_eq!(horas(), novos, "{caso}");
         }
     }
-    assert!(deram_certo > 0 && falharam > 0, "{deram_certo}, {falharam}");
 }
 
 /// Um item ilegível sem data que se leia não esconde os pedidos, e conta como achado agora.
@@ -1554,9 +1628,9 @@ fn recomeco_nao_tira_a_pausa_que_nao_foi_gravada() {
 fn ajustes_na_pagina_das_estranhas_voltam_para_a_deles() {
     let (_pasta, canal) =
         com_o_esquema_estragado(|bytes| dividir_a_pagina(bytes, "ajustes", "estranhas"));
-    assert_eq!(canal.ler().unwrap().ilegiveis.len(), 1);
-    canal.apagar_tudo(vec![]).unwrap();
-    assert_eq!(canal.ler().unwrap().ilegiveis.len(), 0);
+    let lido = canal.ler().unwrap();
+    assert!(lido.ilegiveis.is_empty());
+    assert_eq!(canal.falhas(), 0);
 }
 
 /// Quatro pedidos numa lista que não se lê, porque a página conta uma linha a mais.
@@ -1579,7 +1653,10 @@ fn com_a_lista_ilegivel_depois_de(ultima: impl Fn(&CanalDaPessoa)) -> (Pasta, Ca
     ultima(&canal);
     drop(canal);
     let mut bytes = fs::read(pasta.arquivo()).unwrap();
-    bytes[pagina(&pasta, "interacoes") + 4] += 1;
+    let pagina = pagina(&pasta, "interacoes");
+    bytes[pagina + 4] += 1;
+    // Dois endereços iguais: com o número repetido, o arquivo não tem conserto.
+    bytes.copy_within(pagina + 8..pagina + 10, pagina + 10);
     fs::write(pasta.arquivo(), bytes).unwrap();
     let canal = CanalDaPessoa::abrir(&pasta.0).unwrap();
     (pasta, canal)
@@ -1883,4 +1960,471 @@ fn fechar_espera_o_que_esta_na_fila() {
     soltar.send(()).unwrap();
     fechar.join().unwrap();
     assert!(pasta.contem("girassol"));
+}
+
+/// Muda o prazo para 30 dias com o que se lê agora, ou deixa que ele vença sozinho. Diz se deu certo.
+fn vencer_em_trinta(canal: &CanalDaPessoa, sozinho: bool) -> bool {
+    if sozinho {
+        estragar_aberto(canal, "UPDATE ajustes SET prazo_em_dias = 30");
+        canal.ajustes().unwrap();
+        return canal.falhas() == 0;
+    }
+    let limite = SystemTime::now() - Duration::from_secs(30 * 86_400);
+    let lista = canal.listar().unwrap();
+    let vencem = lista.iter().filter(|um| um.dados.quando <= limite);
+    let feito = canal.definir_prazo(30, vencem.map(|um| um.id).collect(), 0);
+    assert!(!matches!(feito, Err(Erro::Mudou)));
+    feito.is_ok()
+}
+
+/// Um pedido novo e dois de quarenta dias, num arquivo que se estraga depois.
+fn com_dois_velhos(estragar: impl Fn(&Pasta, &mut [u8])) -> (Pasta, CanalDaPessoa) {
+    let pasta = Pasta::nova();
+    let canal = pasta.abrir();
+    for (pedido, dias) in [("hortelã", 1), ("girassol", 40), ("tulipa", 40)] {
+        let quando = SystemTime::now() - Duration::from_secs(dias * 86_400);
+        let dados = Dados { quando, ..dados() };
+        canal.registrar(canal.marcar(), Meio::Voz, pedido.into(), dados);
+    }
+    drop(canal);
+    let mut bytes = fs::read(pasta.arquivo()).unwrap();
+    estragar(&pasta, &mut bytes);
+    fs::write(pasta.arquivo(), bytes).unwrap();
+    let canal = CanalDaPessoa::abrir(&pasta.0).unwrap();
+    (pasta, canal)
+}
+
+/// O texto que a lista já não alcança também sai, e o pedido novo fica.
+#[test]
+fn prazo_num_arquivo_danificado_nao_deixa_texto_do_que_venceu() {
+    type Estrago = fn(&Pasta, &mut [u8]);
+    let estragos: [(&str, Estrago); 9] = [
+        ("uma linha a menos na conta da página", |pasta, bytes| {
+            bytes[pagina(pasta, "interacoes") + 4] -= 1;
+        }),
+        ("pedidos no lugar da numeração", |pasta, bytes| {
+            let pedidos = pagina(pasta, "interacoes");
+            bytes.copy_within(pedidos..pedidos + 4096, pagina(pasta, "sqlite_sequence"));
+        }),
+        ("numeração na página dos ajustes", |_, bytes| {
+            dividir_a_pagina(bytes, "sqlite_sequence", "ajustes");
+        }),
+        ("numeração na página dos pedidos", |_, bytes| {
+            dividir_a_pagina(bytes, "sqlite_sequence", "interacoes");
+        }),
+        ("itens ilegíveis que não existem", |pasta, bytes| {
+            bytes[pagina(pasta, "estranhas") + 3] = 1;
+        }),
+        ("pedidos que não existem", |pasta, bytes| {
+            bytes[pagina(pasta, "interacoes") + 3] = 1;
+        }),
+        ("página da numeração estragada", |pasta, bytes| {
+            bytes[pagina(pasta, "sqlite_sequence")] = 0;
+        }),
+        ("endereço estragado na numeração", |pasta, bytes| {
+            bytes[pagina(pasta, "sqlite_sequence") + 8] ^= 1;
+        }),
+        ("página do índice estragada", |pasta, bytes| {
+            bytes[pagina(pasta, "interacoes_corrige")] = 0;
+        }),
+    ];
+    for (nome, estragar) in estragos {
+        for sozinho in [false, true] {
+            let (pasta, canal) = com_dois_velhos(estragar);
+            assert!(vencer_em_trinta(&canal, sozinho), "{nome}, {sozinho}");
+            for texto in ["girassol", "tulipa"] {
+                assert!(!pasta.contem(texto), "{nome}, {sozinho}: {texto}");
+            }
+            assert_eq!(pedidos(&canal), ["hortelã"], "{nome}, {sozinho}");
+            assert!(canal.ler().unwrap().ilegiveis.is_empty(), "{nome}");
+            let id = canal.registrar(canal.marcar(), Meio::Voz, "cravo".into(), dados());
+            assert!(id > Id(2), "{nome}, {sozinho}: {id:?}");
+            drop(canal);
+            assert_eq!(pedidos(&pasta.abrir()), ["cravo", "hortelã"], "{nome}");
+            let direto = Connection::open(pasta.arquivo()).unwrap();
+            let sql = "SELECT count(*) FROM sqlite_sequence";
+            let numeracoes: u32 = direto.query_row(sql, [], |linha| linha.get(0)).unwrap();
+            assert_eq!(numeracoes, 1, "{nome}");
+        }
+    }
+}
+
+/// Com dois pedidos de mesmo número, não dá para saber qual sai. Nada vence, o app conta uma falha só,
+/// e apagar tudo conserta.
+#[test]
+fn arquivo_sem_conserto_nao_vence_nem_diz_que_venceu() {
+    for sozinho in [false, true] {
+        let (pasta, canal) = com_dois_velhos(|pasta, bytes| {
+            trocar_o_numero(bytes, pagina(pasta, "interacoes"), 3, 2);
+        });
+        assert!(!vencer_em_trinta(&canal, sozinho));
+        for _ in 0..3 {
+            assert_eq!((canal.listar().unwrap().len(), canal.falhas()), (3, 1));
+        }
+        let prazo = canal.ajustes().unwrap().prazo_em_dias;
+        assert_eq!(prazo, if sozinho { 30 } else { 90 });
+        apagar_tudo(&canal).unwrap();
+        assert!(!pasta.contem("girassol") && !pasta.contem("hortelã"));
+        canal.definir_prazo(60, vec![], 0).unwrap();
+    }
+}
+
+/// O nome de uma coluna estragado no esquema também tem conserto.
+#[test]
+fn coluna_com_o_nome_estragado_volta_ao_normal() {
+    for (nome, letra) in [
+        ("sem_custo", b'c'),
+        ("prazo_em_dias", b'q'),
+        ("pedido TEXT", b'q'),
+    ] {
+        let (pasta, canal) = com_dois_velhos(|_, bytes| {
+            let onde = bytes[..4096]
+                .windows(nome.len())
+                .position(|t| t == nome.as_bytes());
+            bytes[onde.unwrap()] = letra;
+        });
+        assert_eq!(pedidos(&canal), ["tulipa", "girassol", "hortelã"], "{nome}");
+        assert!(canal.ajustes().unwrap().respondeu || nome == "prazo_em_dias");
+        canal.responder(true).unwrap();
+        assert!(vencer_em_trinta(&canal, true), "{nome}");
+        assert_eq!(pedidos(&canal), ["hortelã"], "{nome}");
+        assert!(!pasta.contem("girassol"), "{nome}");
+    }
+}
+
+/// O dano que aparece com o app aberto conta uma falha só.
+#[test]
+fn vencer_que_falha_conta_uma_vez() {
+    let (_pasta, canal) = com_dois_velhos(|_, _| {});
+    estragar_aberto(
+        &canal,
+        "ALTER TABLE totais RENAME COLUMN sem_custo TO outra",
+    );
+    assert!(!vencer_em_trinta(&canal, true));
+    for _ in 0..3 {
+        assert_eq!((canal.listar().unwrap().len(), canal.falhas()), (3, 1));
+    }
+}
+
+/// Depois de um dano sem conserto, o prazo só volta a valer com o registro vazio.
+#[test]
+fn sem_conserto_o_prazo_espera_apagar_tudo() {
+    let (_pasta, canal) = com_dois_velhos(|_, _| {});
+    let marcar = |banco: &mut Banco| {
+        banco.inteiro = false;
+        Ok(())
+    };
+    canal.porta.pedir(marcar).unwrap();
+    assert!(!vencer_em_trinta(&canal, false));
+    assert_eq!(canal.listar().unwrap().len(), 3);
+    assert_eq!(canal.ajustes().unwrap().prazo_em_dias, 90);
+    apagar_tudo(&canal).unwrap();
+    assert!(vencer_em_trinta(&canal, false));
+}
+
+/// Escrever o arquivo de novo deixaria para trás a tabela com o tipo estragado.
+#[test]
+fn conserto_nao_perde_a_tabela_com_o_tipo_estragado() {
+    for tabela in ["tableajustes", "tableestranhas", "tablesqlite_sequence"] {
+        let (pasta, canal) = com_dois_velhos(|pasta, bytes| {
+            bytes[pagina(pasta, "interacoes_corrige")] = 0;
+            trocar_o_tipo(bytes, tabela);
+        });
+        assert_eq!(pedidos(&canal), ["tulipa", "girassol", "hortelã"]);
+        assert!(canal.ajustes().unwrap().respondeu, "{tabela}");
+        drop(canal);
+        let canal = CanalDaPessoa::abrir(&pasta.0).unwrap();
+        assert_eq!(pedidos(&canal), ["tulipa", "girassol", "hortelã"]);
+        assert!(canal.ler().unwrap().ajustes.respondeu, "{tabela}");
+    }
+}
+
+/// Se apagar um vencido leva outro junto, nada vence, nem sozinho.
+#[test]
+fn vencer_sozinho_nunca_leva_pedido_novo() {
+    for estrago in [
+        "DELETE FROM interacoes WHERE id = 1",
+        "UPDATE interacoes SET id = 9 WHERE id = 1",
+        "UPDATE interacoes SET quando = quando + 1 WHERE id = 1",
+        "INSERT INTO estranhas VALUES (4000000000000, 'a mais')",
+    ] {
+        let (_pasta, canal) = com_dois_velhos(|_, _| {});
+        let gatilho = format!(
+            "CREATE TEMP TRIGGER leva AFTER DELETE ON main.interacoes BEGIN {estrago}; END"
+        );
+        let criar = move |banco: &mut Banco| Ok(banco.conexao.execute_batch(&gatilho)?);
+        canal.porta.pedir(criar).unwrap();
+        assert!(!vencer_em_trinta(&canal, true), "{estrago}");
+        assert_eq!(pedidos(&canal), ["tulipa", "girassol", "hortelã"]);
+        assert!(canal.totais().unwrap().is_empty());
+    }
+}
+
+/// Sem poder gravar, o arquivo danificado fica como está.
+#[test]
+fn conserto_que_nao_grava_nao_muda_nada() {
+    let (pasta, canal) = com_dois_velhos(|_, _| {});
+    drop(canal);
+    let mut bytes = fs::read(pasta.arquivo()).unwrap();
+    bytes[pagina(&pasta, "interacoes") + 4] -= 1;
+    fs::write(pasta.arquivo(), &bytes).unwrap();
+    let mut conexao = Connection::open(pasta.arquivo()).unwrap();
+    conexao.busy_timeout(Duration::ZERO).unwrap();
+    // Quem está lendo não deixa gravar.
+    let outra = Connection::open(pasta.arquivo()).unwrap();
+    let ler = "BEGIN; SELECT * FROM ajustes;";
+    outra.execute_batch(ler).unwrap();
+    assert!(refazer(&mut conexao, true).is_err());
+    assert!(fs::read(pasta.arquivo()).unwrap() == bytes);
+    drop(outra);
+    refazer(&mut conexao, true).unwrap();
+    drop(conexao);
+    // O pedido que a conta da página escondia era um dos velhos.
+    let canal = CanalDaPessoa::abrir(&pasta.0).unwrap();
+    assert_eq!(pedidos(&canal), ["girassol", "hortelã"]);
+    assert!(!pasta.contem("tulipa"));
+}
+
+/// O arquivo bom não é escrito de novo a cada abertura.
+#[test]
+fn abrir_o_arquivo_bom_nao_grava_as_paginas() {
+    let (pasta, canal) = com_dois_velhos(|_, _| {});
+    canal.apagar(Id(1)).unwrap();
+    drop(canal);
+    drop(CanalDaPessoa::abrir(&pasta.0).unwrap());
+    let antes = fs::read(pasta.arquivo()).unwrap();
+    // A versão que o SQLite usa para saber se o arquivo mudou.
+    let versao = |bytes: &[u8]| u32::from_be_bytes(bytes[24..28].try_into().unwrap());
+    drop(CanalDaPessoa::abrir(&pasta.0).unwrap());
+    let depois = fs::read(pasta.arquivo()).unwrap();
+    assert!(depois[100..] == antes[100..]);
+    assert!(versao(&depois) - versao(&antes) <= 1);
+}
+
+/// Um arquivo inteiro, com o esquema de um novo, em que só mudou o que `sql` mudou.
+fn inteiro_com(sql: &str) -> (Pasta, CanalDaPessoa) {
+    let (pasta, canal) = com_dois_velhos(|_, _| {});
+    drop(canal);
+    let direto = Connection::open(pasta.arquivo()).unwrap();
+    let sql = format!("PRAGMA foreign_keys = OFF; {sql}");
+    direto.execute_batch(&sql).unwrap();
+    drop(direto);
+    let canal = CanalDaPessoa::abrir(&pasta.0).unwrap();
+    (pasta, canal)
+}
+
+#[test]
+fn arquivo_inteiro_com_uma_linha_estragada_tambem_se_conserta() {
+    let (_pasta, canal) = inteiro_com("UPDATE ajustes SET respondeu = 7");
+    let respondeu = canal.ajustes().unwrap().respondeu;
+    assert!(!respondeu, "um sim estragado valeu");
+
+    let total = "INSERT INTO totais VALUES ('2026-01', 'voz', 'concluido', -5, 6, 7, 8, 0)";
+    let (_pasta, canal) = inteiro_com(total);
+    let lido = canal.ler().unwrap();
+    assert_eq!((lido.totais.len(), lido.ilegiveis.len()), (0, 1));
+
+    let (_pasta, canal) = inteiro_com("UPDATE interacoes SET corrige = 777 WHERE id = 2");
+    let lista = canal.listar().unwrap();
+    assert!(lista.iter().all(|um| um.corrige.is_none()));
+}
+
+/// Um bit no tipo faz do texto um número. Ele não volta como um pedido que a pessoa não fez.
+#[test]
+fn texto_que_virou_numero_e_ilegivel() {
+    for no_trabalho in [false, true] {
+        let pasta = Pasta::nova();
+        let canal = pasta.abrir();
+        let pedido = if no_trabalho { "girassol" } else { "sai" };
+        let id = canal.registrar(canal.marcar(), Meio::Voz, pedido.into(), dados());
+        canal.indicar_trabalho(id, "sol".into());
+        drop(canal);
+        let mut bytes = fs::read(pasta.arquivo()).unwrap();
+        let folha = pagina(&pasta, "interacoes");
+        let linha = folha + (usize::from(bytes[folha + 8]) << 8 | usize::from(bytes[folha + 9]));
+        // Os tipos das colunas vêm em ordem, antes dos valores. 19 é um texto de três bytes.
+        let tipos = &bytes[linha..linha + 20];
+        let coluna = if no_trabalho {
+            tipos.iter().rposition(|tipo| *tipo == 19)
+        } else {
+            tipos
+                .iter()
+                .skip(6)
+                .position(|tipo| *tipo == 19)
+                .map(|n| n + 6)
+        };
+        bytes[linha + coluna.unwrap()] = 3;
+        fs::write(pasta.arquivo(), bytes).unwrap();
+        let canal = CanalDaPessoa::abrir(&pasta.0).unwrap();
+        let lido = canal.ler().unwrap();
+        assert!(lido.interacoes.is_empty(), "{no_trabalho}");
+        assert_eq!((lido.ilegiveis.len(), canal.falhas()), (1, 0));
+    }
+}
+
+/// Uma queda no meio do conserto pode deixar páginas velhas depois do fim do arquivo.
+#[test]
+fn texto_depois_do_fim_do_arquivo_sai() {
+    let (pasta, canal) = com_dois_velhos(|_, _| {});
+    drop(canal);
+    let mut bytes = fs::read(pasta.arquivo()).unwrap();
+    bytes.extend(b"jasmim".repeat(1000));
+    fs::write(pasta.arquivo(), bytes).unwrap();
+    let canal = CanalDaPessoa::abrir(&pasta.0).unwrap();
+    assert_eq!((pedidos(&canal).len(), canal.falhas()), (3, 0));
+    assert!(!pasta.contem("jasmim"));
+}
+
+/// Quem está com o app aberto e não pede nada também vê o prazo valer.
+#[test]
+fn vence_ao_abrir_sem_nenhuma_ordem() {
+    let (pasta, canal) = com_dois_velhos(|_, _| {});
+    estragar_aberto(&canal, "UPDATE interacoes SET quando = 0 WHERE id > 1");
+    // O canal some sem fechar o registro, como numa queda, e o vencido continua no arquivo.
+    let bytes = fs::read(pasta.arquivo()).unwrap();
+    drop(canal);
+    fs::write(pasta.arquivo(), bytes).unwrap();
+    assert!(pasta.contem("girassol"));
+    let _canal = CanalDaPessoa::abrir(&pasta.0).unwrap();
+    let limite = Instant::now() + Duration::from_secs(30);
+    while pasta.contem("girassol") {
+        assert!(Instant::now() < limite, "o vencido continua no arquivo");
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// O arquivo pode estar inteiro e ter um pedido que o app nunca gravaria.
+#[test]
+fn pedido_impossivel_num_arquivo_inteiro_vai_para_os_ilegiveis() {
+    let (pasta, canal) = com_dois_velhos(|_, _| {});
+    drop(canal);
+    let direto = Connection::open(pasta.arquivo()).unwrap();
+    let sql = "UPDATE interacoes SET quando = -1 WHERE id = 1";
+    direto.execute(sql, []).unwrap();
+    drop(direto);
+    let lido = CanalDaPessoa::abrir(&pasta.0).unwrap().ler().unwrap();
+    assert_eq!((lido.interacoes.len(), lido.ilegiveis.len()), (2, 1));
+}
+
+/// Um total que nem se lê não impede de abrir, de registrar nem de apagar tudo.
+#[test]
+fn total_ilegivel_nao_esconde_os_pedidos() {
+    let pasta = Pasta::nova();
+    let canal = pasta.abrir();
+    canal.registrar(canal.marcar(), Meio::Voz, "hortelã".into(), dados());
+    drop(canal);
+    mexer(
+        &pasta,
+        "INSERT INTO totais VALUES ('2026-01', 'voz', 'concluido', 5, 6, 7, 8, 0),
+            ('2026-02', 'texto', 'parado', 5, 6, 7, NULL, 5)",
+    );
+    let mut bytes = fs::read(pasta.arquivo()).unwrap();
+    bytes[pagina(&pasta, "totais") + 10] ^= 1;
+    fs::write(pasta.arquivo(), bytes).unwrap();
+    for _ in 0..2 {
+        let canal = CanalDaPessoa::abrir(&pasta.0).unwrap();
+        assert_eq!(pedidos(&canal), ["hortelã"]);
+    }
+    let canal = CanalDaPessoa::abrir(&pasta.0).unwrap();
+    canal.registrar(canal.marcar(), Meio::Voz, "cravo".into(), dados());
+    assert_eq!(pedidos(&canal), ["cravo", "hortelã"]);
+    apagar_tudo(&canal).unwrap();
+    assert!(!pasta.contem("hortelã"));
+}
+
+/// Com ou sem conserto, abrir muitas vezes não faz o arquivo crescer.
+#[test]
+fn arquivo_danificado_nao_cresce_a_cada_abertura() {
+    let estragos: [fn(&Pasta, &mut [u8]); 2] = [
+        |pasta, bytes| {
+            let pedidos = pagina(pasta, "interacoes");
+            let linha = usize::from(bytes[pedidos + 8]) << 8 | usize::from(bytes[pedidos + 9]);
+            bytes[pedidos + linha] ^= 0x80;
+        },
+        |pasta, bytes| trocar_o_numero(bytes, pagina(pasta, "interacoes"), 3, 2),
+    ];
+    for estragar in estragos {
+        let (pasta, canal) = com_dois_velhos(estragar);
+        drop(canal);
+        let tamanho = || {
+            drop(CanalDaPessoa::abrir(&pasta.0).unwrap());
+            fs::metadata(pasta.arquivo()).unwrap().len()
+        };
+        let primeiro = tamanho();
+        for _ in 0..5 {
+            assert_eq!(tamanho(), primeiro);
+        }
+    }
+}
+
+/// A conferência do SQLite não olha as páginas livres, e uma delas pode ter a cópia de outra.
+#[test]
+fn prazo_nao_deixa_texto_na_pagina_livre() {
+    for sozinho in [false, true] {
+        let pasta = Pasta::nova();
+        let canal = pasta.abrir();
+        for _ in 0..300 {
+            let quando = SystemTime::now() - Duration::from_secs(40 * 86_400);
+            let dados = Dados { quando, ..dados() };
+            canal.registrar(canal.marcar(), Meio::Voz, "girassol".into(), dados);
+        }
+        canal.registrar(canal.marcar(), Meio::Voz, "hortelã".into(), dados());
+        for id in 51..=250 {
+            canal.apagar(Id(id)).unwrap();
+        }
+        drop(canal);
+        let mut bytes = fs::read(pasta.arquivo()).unwrap();
+        // O cabeçalho diz qual é a primeira página da lista das livres, e ela diz quais são as outras.
+        let numero = |onde: usize| {
+            u32::from_be_bytes(bytes[onde..onde + 4].try_into().unwrap()) as usize - 1
+        };
+        let livre = numero(numero(32) * 4096 + 8) * 4096;
+        assert!(bytes[livre..livre + 4096].iter().all(|byte| *byte == 0));
+        let com_texto = (4096..bytes.len()).step_by(4096).find(|onde| {
+            let folha = &bytes[*onde..onde + 4096];
+            folha[0] == 13 && folha.windows(8).any(|trecho| trecho == b"girassol")
+        });
+        let com_texto = com_texto.unwrap();
+        bytes.copy_within(com_texto..com_texto + 4096, livre);
+        fs::write(pasta.arquivo(), bytes).unwrap();
+        let canal = CanalDaPessoa::abrir(&pasta.0).unwrap();
+        assert!(vencer_em_trinta(&canal, sozinho));
+        assert_eq!(pedidos(&canal), ["hortelã"]);
+        assert!(!pasta.contem("girassol"), "{sozinho}");
+    }
+}
+
+/// Uma tabela que aponta para a página de outra não leva as linhas da outra.
+#[test]
+fn tabela_na_pagina_de_outra_nao_leva_as_linhas_dela() {
+    let nomes = ["sqlite_sequence", "ajustes", "totais", "estranhas"];
+    for (qual, outra) in nomes.iter().flat_map(|qual| {
+        let outras = ["interacoes", "totais", "estranhas"];
+        outras
+            .map(|outra| (*qual, outra))
+            .into_iter()
+            .filter(|(a, b)| a != b)
+    }) {
+        let (pasta, canal) = com_dois_velhos(|_, _| {});
+        drop(canal);
+        mexer(
+            &pasta,
+            "INSERT INTO totais VALUES ('2026-01', 'voz', 'concluido', 5, 6, 7, 8, 0);
+             INSERT INTO estranhas VALUES (4000000000000, 'uma'), (4000000000001, 'outra');",
+        );
+        let mut bytes = fs::read(pasta.arquivo()).unwrap();
+        dividir_a_pagina(&mut bytes, qual, outra);
+        fs::write(pasta.arquivo(), bytes).unwrap();
+        let canal = CanalDaPessoa::abrir(&pasta.0).unwrap();
+        let caso = format!("{qual} na de {outra}");
+        assert_eq!(pedidos(&canal), ["tulipa", "girassol", "hortelã"], "{caso}");
+        let lido = canal.ler().unwrap();
+        if qual != "totais" {
+            assert_eq!(lido.totais.len(), 1, "{caso}");
+        }
+        if qual != "estranhas" {
+            assert!(lido.ilegiveis.len() >= 2, "{caso}");
+        }
+        assert_eq!(canal.falhas(), 0, "{caso}");
+    }
 }
