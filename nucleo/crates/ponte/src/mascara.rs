@@ -68,6 +68,8 @@ pub(crate) struct Mascara {
     falaram: Vec<(Origem, bool)>,
     /// O que os campos desta tarefa já esconderam por ser segredo, em qualquer leitura.
     dos_campos: DosCampos,
+    /// O resumo de cada palavra deles, de cada duas seguidas e dos pedaços em volta de um número.
+    pares: HashSet<u64>,
     /// O que os campos da última leitura escondem só porque ela veio cortada ou grande.
     da_leitura: DosCampos,
     /// A última leitura, também se foi recusada.
@@ -200,6 +202,16 @@ impl Mascara {
             do_campo.guardar(&um.nome, ordem < 2);
             if ordem < 2 || partes_de(um).iter().any(|parte| falam[*parte]) {
                 segredo.guardar(&um.nome, ordem < 2);
+                let baixo = um.nome.to_lowercase();
+                let todas: Vec<_> = palavras(&baixo).map(|onde| &baixo[onde]).collect();
+                let pares = todas.chunks(1).chain(todas.windows(2));
+                // O que pode sobrar de uma palavra com número, ao lado da marca ou entre duas.
+                let com_numero = todas.iter().filter(|uma| uma.contains(char::is_numeric));
+                let restos = com_numero.flat_map(|uma| uma.split(char::is_numeric).chain([""]));
+                let restos = restos.map(|resto| resto.to_owned() + "[");
+                let todos = pares.map(|par| par.join(" ")).chain(restos);
+                let todos = todos.map(|um| self.resumo.hash_one(um));
+                self.pares.extend(todos);
             }
         }
         self.dos_campos.juntar(segredo);
@@ -289,6 +301,7 @@ impl Mascara {
         let texto = sobra.map_or(texto, |onde| &texto[..corte + onde.start]);
         let mut trechos = self.dos_campos.repetidos(texto);
         trechos.extend(self.da_leitura.repetidos(texto));
+        trechos.extend(self.ao_lado_das_marcas(texto));
         if passou_a_falar {
             // Uma marca de antes tem algarismo, e pareceria uma senha.
             let com_jeito = com_jeito_de_senha(texto).into_iter();
@@ -297,6 +310,41 @@ impl Mascara {
         trechos.retain(|onde| onde.start < corte);
         let fim = trechos.iter().fold(corte, |fim, onde| fim.max(onde.end));
         self.esconder(&texto[..fim], trechos)
+    }
+
+    /// Um texto antigo já veio com uma marca no lugar de cada número ou chave, e o campo que o repete
+    /// não é igual a ele. Dos dois lados da marca, sai o que o campo tem na mesma ordem.
+    fn ao_lado_das_marcas(&self, texto: &str) -> Vec<Range<usize>> {
+        let todas: Vec<_> = palavras(texto).collect();
+        let e_marca = |um: &Range<usize>| {
+            texto[..um.start].ends_with('[') && texto[um.clone()].starts_with(&MARCA[1..])
+        };
+        let mut achados = Vec::new();
+        for (marca, qual) in todas.iter().zip(0..).filter(|(um, _)| e_marca(um)) {
+            for lado in [-1, 1] {
+                let (mut trecho, mut antes) = (None::<Range<usize>>, String::new());
+                for onde in (1..).map_while(|longe| todas.get((qual + lado * longe) as usize)) {
+                    let nova = texto[onde.clone()].to_lowercase();
+                    // O que está colado na marca é o resto de uma palavra que ela levou.
+                    let colada = onde.end + 1 == marca.start || marca.end + 1 == onde.start;
+                    let tem = |par: &str| self.pares.contains(&self.resumo.hash_one(par.trim()));
+                    let mut restos = nova.split(char::is_numeric);
+                    let sai = match lado {
+                        _ if colada => restos.all(|resto| tem(&format!("{resto}["))),
+                        1 => tem(&format!("{antes} {nova}")),
+                        _ => tem(&format!("{nova} {antes}")),
+                    };
+                    if e_marca(onde) || !sai {
+                        break;
+                    }
+                    antes = if colada { String::new() } else { nova };
+                    let ja = trecho.unwrap_or(onde.clone());
+                    trecho = Some(ja.start.min(onde.start)..ja.end.max(onde.end));
+                }
+                achados.extend(trecho);
+            }
+        }
+        achados
     }
 
     /// O nome ou o texto que vai, sem os formatos conhecidos nem o que saiu de um campo. Com a

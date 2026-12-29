@@ -579,3 +579,200 @@ fn o_efeito_enorme_nao_e_examinado_inteiro() {
         assert!(enorme < curto * 4, "{curto:?} {enorme:?}");
     });
 }
+
+/// O que sai de um texto antigo de "Conta" depois que uma janela que fala de senha mostra os campos. Um
+/// ponto fica no lugar de cada marca. A leitura dos campos pode ser recusada, ou vir cortada e sem fala.
+fn depois_dos_campos(antigo: &str, campos: &[(&str, &str, &str)], como: &str) -> String {
+    let (recusada, cortada) = (como == "recusada", como == "cortada");
+    let ler = |mascara: &mut Mascara, janela: &str, itens: &[_], texto: &str| {
+        let tela = Tela {
+            app: "Notas".into(),
+            identidade: Some("com.exemplo.notas".into()),
+            janela: janela.into(),
+            elementos: botao_e(itens),
+            texto: texto.into(),
+            mensagens: vec![],
+            incompleta: cortada && !itens.is_empty(),
+        };
+        mascara.tela(tela).map(|(tela, _)| tela.texto)
+    };
+    let mut mascara = Mascara::default();
+    let texto = ler(&mut mascara, "Conta", &[], antigo).unwrap();
+    let origem = mascara.esta.clone();
+    let fala = match como {
+        "recusada" => "Esta é a sua frase de recuperação",
+        "cortada" => "Esta é a sua lista",
+        _ => "Esta é a sua senha",
+    };
+    assert_eq!(ler(&mut mascara, "Outra", campos, fala).is_err(), recusada);
+    let rever = |mascara: &mut Mascara| {
+        mascara.rever(Antigo {
+            texto: &texto,
+            origem: &origem,
+            corte: Some(300),
+        })
+    };
+    let visto = rever(&mut mascara);
+    // Vale até o fim da tarefa.
+    ler(&mut mascara, "Outra coisa", &[], "Um texto comum").unwrap();
+    assert_eq!(rever(&mut mascara), visto);
+    let mut partes = visto.split("[oculto");
+    let primeira = partes.next().unwrap().to_owned();
+    partes.fold(primeira, |junto, parte| {
+        junto + "•" + parte.split_once(']').unwrap().1
+    })
+}
+
+/// O texto antigo já veio com uma marca no lugar de cada formato conhecido. O campo que o repete é
+/// reconhecido pelo que há dos dois lados dela, seja qual for o formato.
+#[test]
+fn o_campo_com_um_numero_no_meio_e_reconhecido_no_texto_antigo() {
+    na_ponte(|| {
+        for (repetido, fica) in [
+            ("rosa margarida 529.982.247-25 lilás azul", "• • •"),
+            ("529.982.247-25 margarida", "• •"),
+            ("Ana 529.982.247-25", "• •"),
+            // O que parece uma senha e não tem formato conhecido. A marca leva o "4", e sobra "b2c".
+            ("rosa b2c4 529.982.247-25 nº 4512", "•• •"),
+            ("rosa b2cd 529.982.247-25 nº 4512", "• • •"),
+            // Pontuação grudada no número.
+            ("margarida,529.982.247-25;lilás", "•,•;•"),
+            ("rosa 529.982.247-254b2c lilás", "• ••"),
+            // Uma palavra só, com o número colado nela.
+            ("margarida12345678", "••"),
+            ("margarida77 529.982.247-25", "••"),
+            ("529.982.247-25lilás", "••"),
+            // Ou entre dois, com letras e algarismos no meio.
+            ("123456rosa654321", "•••"),
+            ("529.982.247-25b2c111.444.777-35", "•••"),
+            ("azul 123456rosa654321 lilás", "• ••• •"),
+            // Um algarismo pode ter mais de um byte.
+            ("margarida٤٥١٢٤٥١٢", "••"),
+            ("123456b٢c654321", "•••"),
+            // O resto pode ter mais de um algarismo, ou um sinal de número que o formato não leva.
+            ("123456b22c654321", "•••"),
+            ("lilás²QWERTYUIOPASDFGHJKLZX", "••"),
+            ("QWERTYUIOPASDFGHJKLZX½lilás", "••"),
+            // Uma chave só de letras e um número por extenso.
+            ("rosa azul QWERTYUIOPASDFGHJKLZX lilás", "• • •"),
+            ("rosa cinco dois nove nove oito dois lilás", "• • •"),
+            // Dois números, e em outra linha.
+            (
+                "rosa 529.982.247-25 lilás azul QWERTYUIOPASDFGHJKLZX verde",
+                "• • • • •",
+            ),
+            ("rosa azul\n529.982.247-25\nlilás", "•\n•\n•"),
+        ] {
+            for rotulo in ["Endereço", "Senha"] {
+                let antigo = format!("Um aviso {repetido}, e fim");
+                let campos = [("campo", rotulo, repetido)];
+                for como in ["inteira", "recusada"] {
+                    // O que não é do campo continua.
+                    let esperado = format!("Um aviso {fica}, e fim");
+                    let visto = depois_dos_campos(&antigo, &campos, como);
+                    assert_eq!(visto, esperado, "{rotulo} {como}");
+                }
+            }
+        }
+        // Perto de "cartão", a tela esconde um número mais curto, e o campo não tem a palavra.
+        let campos = [("campo", "Nota", "rosa,4512,azul")];
+        let visto = depois_dos_campos("O cartão rosa,4512,azul e fim", &campos, "inteira");
+        assert_eq!(visto, "O cartão •,•,• e fim");
+        // Um campo grande não toma o lugar de outro, nem deixa de ser reconhecido.
+        let grande = "um texto comum 4512 ".repeat(5_000) + "azul 529.982.247-25";
+        let campos = [
+            ("campo", "Senha", "rosa 529.982.247-25"),
+            ("campo", "Senha", &*grande),
+            ("campo", "Senha", "verde 529.982.247-25"),
+        ];
+        for cor in ["rosa", "azul", "verde"] {
+            let antigo = format!("Uma {cor} 529.982.247-25 e fim");
+            let visto = depois_dos_campos(&antigo, &campos, "inteira");
+            assert_eq!(visto, "Uma • • e fim", "{cor}");
+        }
+    });
+}
+
+/// Longe de uma marca, uma palavra do campo é só uma palavra. Ao lado dela, sai o que segue a mesma
+/// ordem do campo, e mais nada.
+#[test]
+fn o_campo_com_um_numero_nao_apaga_o_que_nao_repete() {
+    na_ponte(|| {
+        for (antigo, campo, fica) in [
+            (
+                "A Ana foi à feira",
+                "Dia 3 a Ana foi 529.982.247-25",
+                "A Ana foi à feira",
+            ),
+            (
+                "Compras de segunda",
+                "Compras\n529.982.247-25\nsegunda",
+                "Compras de segunda",
+            ),
+            ("Ver 529.982.247-25 hoje", "Uma nota comum", "Ver • hoje"),
+            // A palavra escrita na tela, sem ser uma marca.
+            (
+                "rosa “oculto1” azul",
+                "rosa 529.982.247-25 azul",
+                "rosa “oculto1” azul",
+            ),
+            (
+                "rosa [outro1] azul",
+                "rosa 529.982.247-25 azul",
+                "rosa [outro1] azul",
+            ),
+            (
+                "Pagar hoje 529.982.247-25 para a Ana",
+                "hoje não pagar 529.982.247-25 para o Davi",
+                "Pagar • • • a Ana",
+            ),
+            // As mesmas palavras, em outra ordem.
+            (
+                "azul rosa 529.982.247-25 fim",
+                "rosa azul 529.982.247-25",
+                "azul • • fim",
+            ),
+            (
+                "fim 529.982.247-25 azul rosa",
+                "529.982.247-25 rosa azul",
+                "fim • • rosa",
+            ),
+            // A busca para na primeira palavra que o campo não tem, dos dois lados.
+            (
+                "Ver rosa na feira 529.982.247-25 na rosa e fim",
+                "rosa 529.982.247-25 rosa",
+                "Ver rosa na feira • na rosa e fim",
+            ),
+            // Uma marca não é uma palavra do campo, mesmo que ele traga o nome dela.
+            (
+                "Ver 529.982.247-25 rosa 111.444.777-35 fim",
+                "rosa oculto2 azul",
+                "Ver • • • fim",
+            ),
+            // O resto colado numa marca só sai se for de uma palavra do campo com um número.
+            (
+                "fim 529.982.247-254b2c lilás",
+                "529.982.247-25 rosa",
+                "fim •b2c lilás",
+            ),
+            // Todos os pedaços dele precisam ser do campo.
+            ("fim 529.982.247-25b2c", "529.982.247-25b7", "fim •b2c"),
+            (
+                "fim margarida12345678",
+                "margarida 529.982.247-25",
+                "fim margarida•",
+            ),
+            ("fim 529.982.247-25b2c", "529.982.247-25z7c", "fim •b2c"),
+            // Um sinal de número solto só sai se o campo tiver algum número.
+            ("fim 529.982.247-25²", "rosa", "fim •²"),
+        ] {
+            let campos = [("campo", "Nota", campo)];
+            assert_eq!(depois_dos_campos(antigo, &campos, "inteira"), fica);
+        }
+        // O campo escondido só porque a leitura veio cortada não é segredo nas seguintes.
+        let campos = [("campo", "Nota", "rosa 529.982.247-25 azul")];
+        let antigo = "Um rosa 529.982.247-25 azul e fim";
+        let visto = depois_dos_campos(antigo, &campos, "cortada");
+        assert_eq!(visto, "Um rosa • azul e fim");
+    });
+}
