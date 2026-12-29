@@ -573,12 +573,12 @@ fn formas_de(palavra: &str, guardar: bool) -> Vec<String> {
         [uma, nua]
     });
     let pedacos = pedacos.filter(|uma| !guardar || !curto(uma));
-    let inteiras = [palavra, palavra.trim_matches(cortes), miolo(palavra)];
+    let inteiras = [palavra.trim_matches(cortes), miolo(palavra)];
     let mut formas: Vec<_> = pedacos.chain(inteiras).filter(jeito).collect();
     // Depois de um rótulo, qualquer palavra pode ser a senha.
     let rotulada = palavra.split_once([':', '=']);
     if let Some((_, valor)) = rotulada.filter(|(rotulo, _)| rotulo.contains(char::is_alphabetic)) {
-        formas.extend([valor, valor.trim_matches(cortes), miolo(valor)]);
+        formas.extend([valor.trim_matches(cortes), miolo(valor)]);
     }
     formas.retain(|uma| uma.chars().count() > 2);
     formas.iter().map(|uma| uma.to_lowercase()).collect()
