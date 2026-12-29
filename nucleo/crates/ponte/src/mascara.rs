@@ -230,11 +230,9 @@ impl Mascara {
                 let baixo = um.nome.to_lowercase();
                 let todas: Vec<_> = palavras(&baixo).map(|onde| &baixo[onde]).collect();
                 let pares = todas.chunks(1).chain(todas.windows(2));
-                // O que pode sobrar de uma palavra com número, de um lado ou do outro da marca.
-                let restos = todas.iter().filter(|uma| uma.len() <= 256).flat_map(|uma| {
-                    let numeros = uma.match_indices(char::is_numeric);
-                    numeros.flat_map(|(onde, um)| [&uma[..onde], &uma[onde + um.len()..]])
-                });
+                // O que pode sobrar de uma palavra com número, ao lado da marca ou entre duas.
+                let com_numero = todas.iter().filter(|uma| uma.contains(char::is_numeric));
+                let restos = com_numero.flat_map(|uma| uma.split(char::is_numeric));
                 let restos = restos.map(|resto| resto.to_owned() + "[");
                 let todos = pares.map(|par| par.join(" ")).chain(restos);
                 let todos = todos.map(|um| self.resumo.hash_one(um));
@@ -363,12 +361,14 @@ impl Mascara {
                     let nova = texto[onde.clone()].to_lowercase();
                     // O que está colado na marca é o resto de uma palavra que ela levou.
                     let colada = onde.end + 1 == marca.start || marca.end + 1 == onde.start;
-                    let par = match lado {
-                        _ if colada => format!("{nova}["),
-                        1 => format!("{antes} {nova}"),
-                        _ => format!("{nova} {antes}"),
+                    let tem = |par: &str| self.pares.contains(&self.resumo.hash_one(par.trim()));
+                    let mut restos = nova.split(char::is_numeric);
+                    let sai = match lado {
+                        _ if colada => restos.all(|resto| tem(&format!("{resto}["))),
+                        1 => tem(&format!("{antes} {nova}")),
+                        _ => tem(&format!("{nova} {antes}")),
                     };
-                    if e_marca(onde) || !self.pares.contains(&self.resumo.hash_one(par.trim())) {
+                    if e_marca(onde) || !sai {
                         break;
                     }
                     antes = if colada { String::new() } else { nova };
@@ -560,24 +560,25 @@ fn separadas(texto: &str) -> impl Iterator<Item = Range<usize>> {
     })
 }
 
-/// Como uma palavra que saiu pode se repetir: igual, sem os símbolos das pontas ou só o valor, sem o
-/// rótulo grudado nele. Para `guardar`, sem o que apagaria uma palavra ou um número comum: "geral" de
+/// Como uma palavra que saiu pode se repetir: igual, sem os sinais das pontas, só o valor de um rótulo
+/// ou um pedaço dela. Para `guardar`, sem o que apagaria uma palavra ou um número comum: "geral" de
 /// "#geral", "30" de "10:30" e "2026" de "jan/2026".
 fn formas_de(palavra: &str, guardar: bool) -> Vec<String> {
-    let letras = |uma: &str| uma.contains(char::is_alphabetic);
-    let mista = |uma: &str| !guardar || letras(uma) && !uma.chars().all(char::is_alphabetic);
-    let mut formas = vec![miolo(palavra)];
-    for (onde, qual) in palavra.match_indices([':', '=', '/']) {
-        let (rotulo, valor) = (&palavra[..onde], miolo(&palavra[onde + 1..]));
-        let longo = valor.len() > 4 || !valor.bytes().all(|um| um.is_ascii_digit());
-        let comum = qual == "/" && (!longo || valor.chars().all(char::is_alphabetic));
-        if !guardar || letras(rotulo) && !comum {
-            formas.push(valor);
-        }
-    }
-    for qual in 0..formas.len() {
-        let nua = formas[qual].trim_matches(|letra: char| !letra.is_alphanumeric());
-        formas.extend(mista(nua).then_some(nua));
+    let cortes = |letra: char| ":=/.,;|\"'`“”‘’«»‹›<>()[]{}".contains(letra);
+    let jeito = |uma: &&str| !guardar || !com_jeito_de_senha(uma).is_empty();
+    let curto = |uma: &str| uma.len() < 5 && uma.bytes().all(|um| um.is_ascii_digit());
+    let com_pontos = palavra.split(|letra| letra != '.' && cortes(letra));
+    let pedacos = palavra.split(cortes).chain(com_pontos).flat_map(|uma| {
+        let nua = uma.trim_matches(|letra: char| !letra.is_alphanumeric());
+        [uma, nua]
+    });
+    let pedacos = pedacos.filter(|uma| !guardar || !curto(uma));
+    let inteiras = [palavra.trim_matches(cortes), miolo(palavra)];
+    let mut formas: Vec<_> = pedacos.chain(inteiras).filter(jeito).collect();
+    // Depois de um rótulo, qualquer palavra pode ser a senha.
+    let rotulada = palavra.split_once([':', '=']);
+    if let Some((_, valor)) = rotulada.filter(|(rotulo, _)| rotulo.contains(char::is_alphabetic)) {
+        formas.extend([valor.trim_matches(cortes), miolo(valor)]);
     }
     formas.retain(|uma| uma.chars().count() > 2);
     formas.iter().map(|uma| uma.to_lowercase()).collect()
