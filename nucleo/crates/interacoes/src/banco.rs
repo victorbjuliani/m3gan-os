@@ -1,7 +1,7 @@
 //! O arquivo SQLite. Só a thread de gravação chega aqui.
 
 use std::fs;
-use std::io::ErrorKind;
+use std::io::{self, ErrorKind};
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -34,8 +34,11 @@ pub(crate) const PASSOS: &[&str] = &[
 ///   página antiga. No modo exclusivo, o diário padrão ficaria na pasta com o conteúdo.
 /// - `EXCLUSIVE` impede uma segunda cópia do app de gravar no mesmo arquivo, com a mesma
 ///   numeração e sem saber da pausa.
+/// - `temp_store` deixa na memória o que ele guarda enquanto trabalha. Num arquivo, iriam os pedidos, e
+///   uma falha ao ler dele passaria por dano no registro.
 const MODO: &str = "PRAGMA secure_delete = ON;
     PRAGMA locking_mode = EXCLUSIVE;
+    PRAGMA temp_store = MEMORY;
     PRAGMA journal_mode = TRUNCATE;";
 
 pub(crate) struct Banco {
@@ -57,10 +60,40 @@ fn nova_fase() -> u64 {
 
 impl Banco {
     pub(crate) fn abrir(pasta: &Path) -> Result<Self, Erro> {
+        Self::abrir_relendo(pasta, &ler_por_fora)
+    }
+
+    /// O SQLite diz que está danificado o arquivo que o disco não deixou ler. Por isso, antes de sair um
+    /// dano, tudo o que ele lê ao abrir é lido por fora, já solto, e o registro é aberto mais uma vez. São
+    /// o banco e o diário, com o que uma queda deixou por desfazer. O resto fica na memória.
+    pub(crate) fn abrir_relendo(
+        pasta: &Path,
+        ler: &dyn Fn(&Path) -> io::Result<()>,
+    ) -> Result<Self, Erro> {
+        match Self::abrir_uma_vez(pasta) {
+            Err(erro) if erro.danificado() => {
+                for nome in [ARQUIVO.into(), format!("{ARQUIVO}-journal")] {
+                    let arquivo = pasta.join(nome);
+                    if arquivo.try_exists()? {
+                        ler(&arquivo)?;
+                    }
+                }
+                Self::abrir_uma_vez(pasta)
+            }
+            aberto => aberto,
+        }
+    }
+
+    fn abrir_uma_vez(pasta: &Path) -> Result<Self, Erro> {
         let arquivo = pasta.join(ARQUIVO);
         criar_so_para_o_dono(&arquivo)?;
         let mut conexao = Connection::open(arquivo)?;
         conexao.busy_timeout(Duration::from_secs(1))?;
+        // Antes de tudo, porque um esquema mais novo pode parecer danificado.
+        let versao: u32 = conexao.pragma_query_value(None, "user_version", |l| l.get(0))?;
+        if versao as usize > PASSOS.len() {
+            return Err(Erro::VersaoMaisNova);
+        }
         conexao.execute_batch(MODO)?;
         migrar(&mut conexao, PASSOS)?;
         let inteiro = separar(&mut conexao)?;
@@ -78,6 +111,33 @@ impl Banco {
             fase: Arc::new(nova_fase().into()),
             inteiro,
         })
+    }
+
+    /// Esvazia o arquivo danificado que nem abre. O próximo sim da pessoa vale como o primeiro. Se
+    /// ele abrir, ou se a falha for outra, nada muda.
+    pub(crate) fn recomecar_fechado(
+        pasta: &Path,
+        ler: &dyn Fn(&Path) -> io::Result<()>,
+    ) -> Result<(), Erro> {
+        match Self::abrir_relendo(pasta, ler) {
+            Ok(_) => return Err(Erro::Mudou),
+            Err(erro) if erro.danificado() => {}
+            Err(erro) => return Err(erro),
+        }
+        let mut banco = Self {
+            conexao: Connection::open(pasta.join(ARQUIVO))?,
+            pausado: true,
+            respondeu: false,
+            fase: Arc::new(nova_fase().into()),
+            inteiro: false,
+        };
+        let fica = OQueFica {
+            pausado: false,
+            respondeu: false,
+            prazo_em_dias: PRAZO,
+            ultimo_id: 0,
+        };
+        banco.recomecar(PASSOS, fica)
     }
 
     /// O primeiro número que nunca foi usado, nem por interação já apagada.
@@ -306,7 +366,7 @@ impl Banco {
         ilegiveis: u32,
     ) -> Result<(), Erro> {
         if !self.inteiro {
-            return Err(corrompido());
+            return Err(do_sqlite(ffi::SQLITE_CORRUPT));
         }
         let transacao = self.conexao.transaction()?;
         transacao.execute("UPDATE ajustes SET prazo_em_dias = ?1", [dias])?;
@@ -376,6 +436,11 @@ impl OQueFica {
         transacao.execute(sql, [self.ultimo_id])?;
         Ok(())
     }
+}
+
+/// O que o SQLite não diz: se foi o disco que não deixou ler.
+pub(crate) fn ler_por_fora(arquivo: &Path) -> io::Result<()> {
+    fs::read(arquivo).map(drop)
 }
 
 /// O de quem nunca escolheu, como em `esquema_2.sql`.
@@ -496,15 +561,23 @@ const TETO: i64 = 1 << 53;
 ///
 /// Devolve se o arquivo está inteiro. O danificado é escrito de novo, só com o que ainda se lê. Se não
 /// der, ele fica como está, menos o que não se lê.
-fn separar(conexao: &mut Connection) -> Result<bool, Erro> {
+pub(crate) fn separar(conexao: &mut Connection) -> Result<bool, Erro> {
     let exame = examinar(conexao);
     if exame.as_ref().is_ok_and(Exame::bom) {
         return Ok(true);
     }
     let ajustes_bons = exame.as_ref().is_ok_and(|exame| exame.ajustes_bons);
-    if refazer(conexao, ajustes_bons).is_ok() {
+    let Err(refeito) = refazer(conexao, ajustes_bons) else {
         return Ok(true);
+    };
+    match separar_no_lugar(conexao, exame) {
+        // Com o disco cheio ou o arquivo preso, ele ainda pode ter conserto. Não é dano.
+        Err(_) if !refeito.danificado() => Err(refeito),
+        feito => feito.map(|()| false),
     }
+}
+
+fn separar_no_lugar(conexao: &mut Connection, exame: Result<Exame, Erro>) -> Result<(), Erro> {
     let exame = exame?;
     // Apagar um pedido regrava as correções dele, e uma correção com o tipo errado recusaria.
     conexao.pragma_update(None, "foreign_keys", false)?;
@@ -514,7 +587,9 @@ fn separar(conexao: &mut Connection) -> Result<bool, Erro> {
     if !exame.legivel() {
         feito?;
     }
-    Ok(false)
+    // Sem a numeração, ele não abre.
+    ultimo_id(conexao)?;
+    Ok(())
 }
 
 struct Exame {
@@ -573,7 +648,9 @@ pub(crate) fn refazer(velho: &mut Connection, ajustes_bons: bool) -> Result<(), 
     let mut novo = Connection::open_in_memory()?;
     migrar(&mut novo, PASSOS)?;
     // Sem o `secure_delete`, a página que se divide guarda restos dos pedidos que saíram dela.
-    novo.execute_batch("PRAGMA secure_delete = ON; PRAGMA foreign_keys = OFF; BEGIN;")?;
+    novo.execute_batch(
+        "PRAGMA temp_store = MEMORY; PRAGMA secure_delete = ON; PRAGMA foreign_keys = OFF; BEGIN;",
+    )?;
     for tabela in ["interacoes", "totais", "estranhas"] {
         copiar(velho, &novo, tabela)?;
     }
@@ -594,7 +671,8 @@ pub(crate) fn refazer(velho: &mut Connection, ajustes_bons: bool) -> Result<(), 
     debug_assert!(examinar(&novo).is_ok_and(|exame| exame.bom()));
     match Backup::new(&novo, velho)?.step(-1)? {
         StepResult::Done => Ok(()),
-        _ => Err(corrompido()),
+        // Outra conexão o prende.
+        _ => Err(do_sqlite(ffi::SQLITE_BUSY)),
     }
 }
 
@@ -638,8 +716,8 @@ fn copiar(velho: &Connection, novo: &Connection, tabela: &str) -> Result<(), Err
     Ok(())
 }
 
-fn corrompido() -> Erro {
-    rusqlite::Error::SqliteFailure(ffi::Error::new(ffi::SQLITE_CORRUPT), None).into()
+pub(crate) fn do_sqlite(codigo: i32) -> Erro {
+    rusqlite::Error::SqliteFailure(ffi::Error::new(codigo), None).into()
 }
 
 /// Com o esquema danificado, duas tabelas podem dividir a mesma página, e uma mostra as linhas da outra.

@@ -66,13 +66,21 @@ public final class RegistroNoDisco: GuardaDoRegistro {
         return saida
     }
 
-    /// Só uma abertura por vez. A que falha é tentada de novo na próxima vez.
-    private func abre() async throws -> SoltaFora<Ponte.Registro> {
+    /// Só uma abertura por vez. A que falha é tentada de novo na próxima vez. `recomecando` apaga o
+    /// arquivo danificado que não abre.
+    @discardableResult
+    private func abre(recomecando: Bool = false) async throws -> SoltaFora<Ponte.Registro> {
         if saida != nil { throw ErroRegistro.SemAcesso }
         if let aberto { return aberto }
         let pasta = pasta
         let abertura =
-            abrindo ?? Task.detached { SoltaFora(try await Ponte.Registro.abrir(pasta: pasta)) }
+            abrindo
+            ?? Task.detached {
+                SoltaFora(
+                    recomecando
+                        ? try await Ponte.Registro.recomecar(pasta: pasta)
+                        : try await Ponte.Registro.abrir(pasta: pasta))
+            }
         abrindo = abertura
         defer { if abrindo == abertura { abrindo = nil } }
         let novo = try await traduz { try await abertura.value }
@@ -84,6 +92,10 @@ public final class RegistroNoDisco: GuardaDoRegistro {
     private func traduz<T: Sendable>(_ ordem: () async throws -> T) async throws -> T {
         do { return try await ordem() } catch ErroRegistro.VersaoMaisNova {
             throw VersaoMaisNova()
+        } catch ErroRegistro.Danificado {
+            // Nada se lê, nem a resposta da pessoa, que será pedida de novo.
+            throw Danificado(
+                pedidos: nil, temTotais: true, pausado: false, respondeu: false, prazo: nil)
         } catch ErroRegistro.Mudou {
             throw Mudou()
         }
@@ -123,6 +135,10 @@ public final class RegistroNoDisco: GuardaDoRegistro {
         try await abre().faz { try await $0.voltarAGuardar() }
     }
     public func apagarSemVer() async throws {
+        do { try await abre() } catch is Danificado {
+            try await abre(recomecando: true)
+            return
+        }
         try await traduz { try await abre().faz { try await $0.apagarSemVer() } }
     }
     public func mudarPrazo(dias: Int, vistos: [Int64], ilegiveis: Int) async throws {

@@ -786,6 +786,14 @@ async fn o_registro_que_nao_abre_diz_por_que() {
         pasta.abrir().await.err(),
         Some(ErroRegistro::VersaoMaisNova)
     );
+    let recomecar = || Registro::recomecar(pasta.0.to_str().unwrap().into());
+    assert_eq!(recomecar().await.err(), Some(ErroRegistro::VersaoMaisNova));
+    // Um arquivo que já não é um registro.
+    let arquivo = pasta.0.join("interacoes.sqlite3");
+    std::fs::write(&arquivo, [b'x'; 8192]).unwrap();
+    assert_eq!(pasta.abrir().await.err(), Some(ErroRegistro::Danificado));
+    drop(recomecar().await.unwrap());
+    assert_eq!(recomecar().await.err(), Some(ErroRegistro::Mudou));
     let sem_pasta = Registro::abrir("/nao/existe".into()).await;
     assert_eq!(sem_pasta.err(), Some(ErroRegistro::SemAcesso));
 }

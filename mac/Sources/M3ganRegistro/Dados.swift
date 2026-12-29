@@ -83,7 +83,7 @@ public struct VersaoMaisNova: Error {
     public init() {}
 }
 
-/// O arquivo abriu, mas está danificado e não se lê inteiro. Traz o que ainda se sabe dele.
+/// O arquivo está danificado e não abre ou não se lê inteiro. Traz o que ainda se sabe dele.
 public struct Danificado: Error, Equatable {
     /// `nil` se a lista não se lê.
     public var pedidos: [Int64]?
