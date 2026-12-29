@@ -1,0 +1,20 @@
+name: Conta de instruções (temporário)
+on:
+  push:
+    branches: [prova/conta-instrucoes]
+permissions:
+  contents: read
+jobs:
+  conta:
+    name: Conta de instruções
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+        working-directory: nucleo
+      - run: |
+          t=$(date +%s); sudo apt-get update -qq; sudo apt-get install -y -qq valgrind >/dev/null; echo "@@ instalar $(( $(date +%s) - t )) s"
+      - run: python3 -u .github/mutar.py
