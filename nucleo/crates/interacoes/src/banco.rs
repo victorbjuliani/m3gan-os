@@ -61,6 +61,11 @@ impl Banco {
         criar_so_para_o_dono(&arquivo)?;
         let mut conexao = Connection::open(arquivo)?;
         conexao.busy_timeout(Duration::from_secs(1))?;
+        // Antes de tudo, porque um esquema mais novo pode parecer danificado.
+        let versao: u32 = conexao.pragma_query_value(None, "user_version", |l| l.get(0))?;
+        if versao as usize > PASSOS.len() {
+            return Err(Erro::VersaoMaisNova);
+        }
         conexao.execute_batch(MODO)?;
         migrar(&mut conexao, PASSOS)?;
         let inteiro = separar(&mut conexao)?;
@@ -78,6 +83,32 @@ impl Banco {
             fase: Arc::new(nova_fase().into()),
             inteiro,
         })
+    }
+
+    /// Esvazia o arquivo danificado que nem abre. O próximo sim da pessoa vale como o primeiro. Se
+    /// ele abrir, ou se a falha for outra, nada muda.
+    pub(crate) fn recomecar_fechado(pasta: &Path) -> Result<(), Erro> {
+        match Self::abrir(pasta) {
+            Ok(_) => return Err(Erro::Mudou),
+            Err(erro) if erro.danificado() => {}
+            Err(erro) => return Err(erro),
+        }
+        let conexao = Connection::open(pasta.join(ARQUIVO))?;
+        conexao.busy_timeout(Duration::from_secs(1))?;
+        let mut banco = Self {
+            conexao,
+            pausado: true,
+            respondeu: false,
+            fase: Arc::new(nova_fase().into()),
+            inteiro: false,
+        };
+        let fica = OQueFica {
+            pausado: false,
+            respondeu: false,
+            prazo_em_dias: PRAZO,
+            ultimo_id: 0,
+        };
+        banco.recomecar(PASSOS, fica)
     }
 
     /// O primeiro número que nunca foi usado, nem por interação já apagada.

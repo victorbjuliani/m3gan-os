@@ -2428,3 +2428,113 @@ fn tabela_na_pagina_de_outra_nao_leva_as_linhas_dela() {
         assert_eq!(canal.falhas(), 0, "{caso}");
     }
 }
+
+/// Um registro com pedidos, estragado a ponto de não abrir.
+fn que_nao_abre(estragar: impl Fn(&Pasta, &mut Vec<u8>)) -> Pasta {
+    let pasta = Pasta::nova();
+    let canal = pasta.abrir();
+    encher(&canal, &dados());
+    canal.definir_prazo(30, vec![], 0).unwrap();
+    canal.pausar().unwrap();
+    drop(canal);
+    let mut bytes = fs::read(pasta.arquivo()).unwrap();
+    estragar(&pasta, &mut bytes);
+    fs::write(pasta.arquivo(), bytes).unwrap();
+    pasta
+}
+
+#[test]
+fn arquivo_que_nem_abre_da_para_apagar_e_recomeca_sem_resposta() {
+    type Estrago = fn(&Pasta, &mut Vec<u8>);
+    let estragos: [(&str, Estrago); 5] = [
+        ("cabeçalho apagado", |_, bytes| bytes[..100].fill(0)),
+        ("esquema apagado", |_, bytes| bytes[100..4096].fill(0)),
+        ("tabela dos pedidos apagada", |pasta, bytes| {
+            let pagina = pagina(pasta, "interacoes");
+            bytes[pagina] = 0;
+        }),
+        ("tabela sem nome", |_, bytes| {
+            let onde = bytes
+                .windows(23)
+                .position(|t| t == b"CREATE TABLE interacoes");
+            bytes[onde.unwrap() + 13] = b'j';
+        }),
+        ("arquivo cortado", |_, bytes| bytes.truncate(5000)),
+    ];
+    for (nome, estragar) in estragos {
+        let pasta = que_nao_abre(estragar);
+        assert!(pasta.contem("girassol") || nome == "arquivo cortado");
+        let erro = CanalDaPessoa::abrir(&pasta.0).err().unwrap();
+        assert!(erro.danificado(), "{nome}: {erro}");
+        let canal = CanalDaPessoa::recomecar(&pasta.0).unwrap();
+        assert!(!pasta.contem("girassol"), "{nome}");
+        assert!(!pasta.contem("com.exemplo"), "{nome}");
+        for _ in 0..2 {
+            let lido = canal.ler().unwrap();
+            assert!(
+                lido.interacoes.is_empty() && lido.totais.is_empty(),
+                "{nome}"
+            );
+            let ajustes = lido.ajustes;
+            assert!(!ajustes.respondeu && !ajustes.pausado, "{nome}");
+            assert_eq!((ajustes.prazo_em_dias, canal.falhas()), (90, 0), "{nome}");
+            canal.registrar(canal.marcar(), Meio::Voz, "cedo".into(), dados());
+        }
+        canal.responder(true).unwrap();
+        canal.registrar(canal.marcar(), Meio::Voz, "depois".into(), dados());
+        drop(canal);
+        assert_eq!(pedidos(&pasta.abrir()), ["depois"], "{nome}");
+    }
+}
+
+/// Só o dano deixa recomeçar. O arquivo bom, preso, sem permissão ou de versão mais nova fica como está.
+#[test]
+fn recomecar_so_mexe_no_arquivo_danificado() {
+    let recusa = |pasta: &Pasta, danificado: bool| {
+        let antes = fs::read(pasta.arquivo()).unwrap();
+        let erro = CanalDaPessoa::recomecar(&pasta.0).err().unwrap();
+        assert_eq!(erro.danificado(), danificado, "{erro}");
+        // Só o contador de aberturas, no cabeçalho, pode mudar.
+        let depois = fs::read(pasta.arquivo()).unwrap();
+        assert!(depois[100..] == antes[100..], "{erro}");
+        erro
+    };
+    let bom = que_nao_abre(|_, _| {});
+    assert!(matches!(recusa(&bom, false), Erro::Mudou));
+
+    let aberta = CanalDaPessoa::abrir(&bom.0).unwrap();
+    assert!(matches!(recusa(&bom, false), Erro::Banco(_)));
+    drop(aberta);
+
+    // Danificado, mas preso por outra cópia do app.
+    let preso = que_nao_abre(|pasta, bytes| {
+        let pagina = pagina(pasta, "interacoes");
+        bytes[pagina] = 0;
+    });
+    let outra = Connection::open(preso.arquivo()).unwrap();
+    outra.execute_batch("BEGIN EXCLUSIVE").unwrap();
+    assert!(matches!(recusa(&preso, false), Erro::Banco(_)));
+    drop(outra);
+
+    // O esquema que esta versão não entende.
+    let novo = que_nao_abre(|_, bytes| {
+        bytes[63] = PASSOS.len() as u8 + 1;
+        let onde = bytes.windows(12).position(|t| t == b"CREATE TABLE");
+        bytes[onde.unwrap()] = b'K';
+    });
+    assert!(matches!(recusa(&novo, false), Erro::VersaoMaisNova));
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let fechada = que_nao_abre(|_, bytes| bytes[100..4096].fill(0));
+        let permitir = |modo| {
+            fs::set_permissions(&fechada.0, fs::Permissions::from_mode(modo)).unwrap();
+        };
+        permitir(0o000);
+        let erro = CanalDaPessoa::recomecar(&fechada.0).err().unwrap();
+        permitir(0o700);
+        assert!(!erro.danificado(), "{erro}");
+        assert!(fechada.contem("girassol"));
+    }
+}

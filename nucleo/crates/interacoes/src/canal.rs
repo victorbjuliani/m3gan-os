@@ -7,7 +7,9 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use crate::banco::Banco;
+use rusqlite::ErrorCode;
+
+use crate::banco::{Banco, do_arquivo};
 use crate::dados::{
     Ajustes, Avaliacao, Dados, Estrago, Id, Interacao, Marca, Meio, Origem, Registro, Total,
 };
@@ -30,6 +32,20 @@ pub enum Erro {
     Fechado,
     #[error("os pedidos mudaram desde que a pessoa os viu")]
     Mudou,
+}
+
+impl Erro {
+    /// Se o que está escrito no arquivo não deixa ler. Preso por outra cópia do app, sem permissão ou
+    /// com falha do disco, ele pode estar bom.
+    pub fn danificado(&self) -> bool {
+        match self {
+            Self::Json(_) => true,
+            Self::Banco(erro) => {
+                do_arquivo(erro) || erro.sqlite_error_code() == Some(ErrorCode::NotADatabase)
+            }
+            _ => false,
+        }
+    }
 }
 
 type Gravacao = Box<dyn FnOnce(&Banco) -> Result<(), Erro> + Send>;
@@ -132,6 +148,13 @@ impl CanalDaPessoa {
     /// cópia do app, espera até 1 segundo e devolve erro.
     pub fn abrir(pasta: &Path) -> Result<Self, Erro> {
         Self::abrir_com(pasta, INTERVALO)
+    }
+
+    /// Apaga o registro que não abre por dano e abre outro, vazio e sem a resposta da pessoa. Se ele
+    /// abrir, nada é apagado, e o erro é [`Erro::Mudou`]. Nenhuma outra falha apaga nada.
+    pub fn recomecar(pasta: &Path) -> Result<Self, Erro> {
+        Banco::recomecar_fechado(pasta)?;
+        Self::abrir(pasta)
     }
 
     pub(crate) fn abrir_com(pasta: &Path, intervalo: Duration) -> Result<Self, Erro> {

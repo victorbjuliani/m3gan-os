@@ -37,7 +37,9 @@ pub enum ErroRegistro {
     SemAcesso,
     #[error("Este registro é de uma versão mais nova do app.")]
     VersaoMaisNova,
-    // A pessoa não lê os dois textos seguintes. Quem escolhe o que dizer é a janela.
+    // A pessoa não lê os três textos seguintes. Quem escolhe o que dizer é a janela.
+    #[error("o arquivo do registro está danificado")]
+    Danificado,
     #[error("os pedidos não são mais os que a pessoa viu")]
     Mudou,
     #[error("a leitura ou a gravação falhou")]
@@ -97,14 +99,14 @@ impl Registro {
     /// `pasta` é a pasta de dados do app e já existe. Espera o disco, fora da thread de quem chama.
     #[uniffi::constructor]
     pub async fn abrir(pasta: String) -> Result<Arc<Self>, ErroRegistro> {
-        match no_disco(move || CanalDaPessoa::abrir(Path::new(&pasta))).await {
-            Ok(canal) => {
-                let em_curso = EmCurso(Arc::new(watch::Sender::new(0)));
-                Ok(Arc::new(Self(canal, em_curso)))
-            }
-            Err(ErroRegistro::VersaoMaisNova) => Err(ErroRegistro::VersaoMaisNova),
-            Err(_) => Err(ErroRegistro::SemAcesso),
-        }
+        Self::com(move || CanalDaPessoa::abrir(Path::new(&pasta))).await
+    }
+
+    /// Depois de `abrir` dizer `Danificado` e a pessoa confirmar: apaga o arquivo e abre outro, vazio e
+    /// sem a resposta dela. Se ele abrir, nada é apagado, e o erro é `Mudou`.
+    #[uniffi::constructor]
+    pub async fn recomecar(pasta: String) -> Result<Arc<Self>, ErroRegistro> {
+        Self::com(move || CanalDaPessoa::recomecar(Path::new(&pasta))).await
     }
 
     /// Chame quando a pessoa faz o pedido, e não quando ele começa a ser atendido.
@@ -127,6 +129,23 @@ impl Registro {
     /// Quantas gravações falharam desde a abertura.
     pub fn falhas(&self) -> Result<u64, ErroRegistro> {
         Ok(self.0.falhas())
+    }
+}
+
+impl Registro {
+    async fn com(
+        abrir: impl FnOnce() -> Result<CanalDaPessoa, Erro> + Send + 'static,
+    ) -> Result<Arc<Self>, ErroRegistro> {
+        let aberto = no_disco(move || {
+            Ok(abrir().map_err(|erro| match erro {
+                Erro::VersaoMaisNova | Erro::Mudou => erro.into(),
+                erro if erro.danificado() => ErroRegistro::Danificado,
+                _ => ErroRegistro::SemAcesso,
+            }))
+        });
+        let canal = aberto.await.map_err(|_| ErroRegistro::SemAcesso)??;
+        let em_curso = EmCurso(Arc::new(watch::Sender::new(0)));
+        Ok(Arc::new(Self(canal, em_curso)))
     }
 }
 

@@ -389,6 +389,39 @@ struct RegistroNoDiscoTests {
         }
     }
 
+    @Test("O arquivo que nem abre por dano sai com o sim da pessoa, e o registro pergunta de novo")
+    func naoAbre() async throws {
+        try await naPasta { pasta in
+            let antes = registro(pasta)
+            try await antes.responder(guardar: true)
+            try pede(antes, "girassol")
+            await antes.fecha().value
+            let lugar = URL(fileURLWithPath: pasta).appendingPathComponent("interacoes.sqlite3")
+            var arquivo = try Data(contentsOf: lugar)
+            arquivo.replaceSubrange(0..<100, with: Data(count: 100))
+            try arquivo.write(to: lugar)
+
+            let registro = registro(pasta)
+            let janela = JanelaDoRegistro(guarda: registro)
+            // Quem solta o arquivo de antes é outra thread, um pouco depois.
+            for _ in 0..<30 where janela.tela != .danificado { await janela.atualiza() }
+            #expect(janela.tela == .danificado && registro.anota(.voz) == nil)
+            await janela.pede(.apagarTudo)
+            #expect(janela.quadro?.titulo == "Apagar o registro sem ver a lista?")
+            #expect(janela.quadro?.pontos.first?.hasPrefix("Falta a sua resposta") == true)
+            await janela.desiste()
+            #expect(try Data(contentsOf: lugar) == arquivo)
+            await janela.pede(.apagarTudo)
+            await janela.confirma()
+            #expect(janela.tela == .aberta && janela.vazia && janela.pergunta == .primeiraVez)
+            #expect(try Data(contentsOf: lugar).range(of: Data("girassol".utf8)) == nil)
+            try pede(registro, "cedo")
+            await janela.confirma()
+            try pede(registro, "depois")
+            #expect(try await registro.ler().pedidos.map(\.texto) == ["depois"])
+        }
+    }
+
     @Test("Se a lista não se lê, a janela diz que nada é guardado, e é verdade")
     func listaIlegivel() async throws {
         try await naPasta { pasta in
