@@ -2124,3 +2124,79 @@ async fn passo_que_escreve_ou_abre_algo_escondido_para_a_tarefa() {
     let depois = tarefa.previa(comum()).await.unwrap();
     assert!(depois.elementos.is_empty() && depois.aviso.unwrap().starts_with("Parei"));
 }
+
+/// O modelo lê a lista e pode repetir, numa intenção escrita em outra janela, uma palavra que veio da
+/// primeira, e escrevê-la lá. Quando a primeira fala de senha, a palavra sai das duas, em qualquer
+/// ordem, e do que a outra janela mostrou.
+#[tokio::test]
+async fn a_palavra_que_sai_de_uma_intencao_sai_das_que_a_repetem() {
+    let botao = ("botão", "", "Abrir");
+    let na = |janela: &str, texto: &str| com(janela, &[botao], texto);
+    let fala = na("Conta", "Esta é a sua senha");
+    let volta = na("Conta", "outro texto comum");
+    let colou = na("Outra", "x7!k9 colado");
+    // As intenções de cada passo e a terceira tela. A primeira é da janela que passa a falar, a segunda
+    // é da outra, e a terceira é de onde a terceira tela estiver.
+    for (intencoes, terceira, esconde) in [
+        (
+            ["copiar x7!k9", "colar x7!k9 na aba 2026", "abrir"],
+            &volta,
+            true,
+        ),
+        (
+            ["voltar", "colar x7!k9 na aba 2026", "copiar x7!k9"],
+            &volta,
+            true,
+        ),
+        (
+            ["copiar x7!k9", "colar x7!k9 na aba 2026", "abrir"],
+            &colou,
+            true,
+        ),
+        (
+            ["voltar", "colar x7!k9 na aba 2026", "abrir"],
+            &volta,
+            false,
+        ),
+        (
+            ["copiar b2", "colar b2 na aba 2026", "abrir"],
+            &volta,
+            false,
+        ),
+    ] {
+        let telas = [
+            na("Conta", "um texto comum"),
+            na("Outra", "um texto comum"),
+            terceira.clone(),
+            fala.clone(),
+            com("Outra", &[("botão", "", "Sair")], ""),
+        ];
+        let decisoes = intencoes.map(|intencao| {
+            let acao = r#"{"clicar": 1}"#;
+            diz(&format!(r#"{{"intencao": "{intencao}", "acao": {acao}}}"#))
+        });
+        let ver = r#"{"intencao": "fechar", "acao": {"clicar": 1}}"#;
+        let decisoes = decisoes.into_iter().chain([diz(ver), diz(FIM)]).collect();
+        let (tarefa, modelo) = tarefa_com("abre", decisoes, &[Resposta::Diz(2, 0.99)]);
+        for tela in &telas {
+            let andamento = seguir(&tarefa, tela, None).await;
+            if let Agora::Agir { liberado, .. } = andamento.agora {
+                liberado.tirar_se(false).unwrap();
+            }
+        }
+        let pedidos = modelo.pedidos.lock().unwrap();
+        let conferencias = modelo.conferencias.lock().unwrap();
+        // Na decisão da leitura que fala, na seguinte e na conferência do fim.
+        let depois = pedidos[3..].iter().chain(conferencias.iter());
+        assert_eq!(depois.clone().count(), 3);
+        for enviado in depois {
+            assert!(!esconde || !enviado.contains("x7!k9"), "{enviado}");
+            assert_eq!(enviado.contains("colar [oculto"), esconde, "{enviado}");
+            // Um número que não saiu de nenhuma continua.
+            assert!(enviado.contains(" na aba 2026"), "{enviado}");
+            // A janela que fala perde também a palavra curta, e só ela.
+            let curtas = ["copiar", "colar"].map(|verbo| enviado.contains(&format!("{verbo} b2")));
+            assert_eq!(curtas, [false, intencoes[0] == "copiar b2"], "{enviado}");
+        }
+    }
+}

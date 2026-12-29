@@ -1760,7 +1760,8 @@ async fn o_que_veio_de_outra_tela_passa_por_quem_esconde() {
         });
         assert!(provados[0].efeito == esperado);
         assert_eq!(provados[0].intencao, "ver a • (a tela não mudou)");
-        assert_eq!(vistos, [(Some(300), de_onde), (None, 1)]);
+        // Cada intenção da lista passa antes de tudo, para ensinar o que tirar das outras.
+        assert_eq!(vistos, [(None, 1), (Some(300), de_onde), (None, 1)]);
         // Guardado inteiro, e escondido só na cópia.
         assert_eq!(
             cena.conducao.provados(&mut igual)[0].intencao,

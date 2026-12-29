@@ -68,6 +68,8 @@ pub(crate) struct Mascara {
     falaram: Vec<(Origem, bool)>,
     /// O que os campos desta tarefa já esconderam por ser segredo, em qualquer leitura.
     dos_campos: DosCampos,
+    /// As palavras que saíram de uma intenção porque a janela dela passou a falar.
+    das_intencoes: DosCampos,
     /// O que os campos da última leitura escondem só porque ela veio cortada ou grande.
     da_leitura: DosCampos,
     /// A última leitura, também se foi recusada.
@@ -310,8 +312,16 @@ impl Mascara {
         if passou_a_falar {
             // Uma marca de antes tem algarismo, e pareceria uma senha.
             let com_jeito = com_jeito_de_senha(texto).into_iter();
-            trechos.extend(com_jeito.filter(|onde| !tem_marca(&texto[onde.clone()])));
+            let com_jeito = com_jeito.filter(|onde| !tem_marca(&texto[onde.clone()]));
+            let mut palavras = DosCampos::com(&self.resumo);
+            for onde in com_jeito {
+                palavras.guardar(&texto[onde.clone()], false);
+                trechos.push(onde);
+            }
+            self.das_intencoes.juntar(palavras);
         }
+        // O modelo pode repetir uma delas numa intenção de outra janela, e escrevê-la lá.
+        trechos.extend(self.das_intencoes.repetidos(texto));
         trechos.retain(|onde| onde.start < corte);
         let fim = trechos.iter().fold(corte, |fim, onde| fim.max(onde.end));
         self.esconder(&texto[..fim], trechos)
