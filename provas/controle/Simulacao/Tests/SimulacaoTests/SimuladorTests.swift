@@ -113,27 +113,35 @@ struct SimuladorTests {
         await cena.mac.trocarAFrente(falso)
         cena.simulador.comecar("cuida da mensagem", em: falso)
         #expect(try await !cena.previa().jaFoi)
-
-        // Se a janela que foi só tinha o nome, ela pode ser de qualquer um dos dois.
-        let outra = try Cena([abrirMensagem], entrada)
-        outra.comecar(em: soNome)
-        guard case .passo = try await outra.parada() else { throw Inesperado(outra.simulador.estado) }
-        outra.simulador.comecar("cuida da mensagem", em: falso)
-        #expect(try await outra.previa().jaFoi)
     }
 
-    @Test("Um app já enviado com dois nomes conta pelos dois: o da tarefa e o da janela", arguments: [false, true])
-    func jaFoiPelosDoisNomes(naJanela: Bool) async throws {
-        let mail = AppDoMac(nome: "Mail", identidade: correio.identidade)
-        let cena = try Cena([abrirMensagem, abrirMensagem], entrada)
-        cena.comecar()
+    @Test("Sem a identidade de um dos dois, a prévia não diz que nada foi, qualquer que seja o nome")
+    func jaFoiSemIdentidade() async throws {
+        let (soNome, outroNome) = (AppDoMac(nome: "Correio", identidade: nil), AppDoMac(nome: "Mail", identidade: nil))
+        for (enviado, visto, jaFoi) in [
+            (correio, soNome, true), (correio, outroNome, true), (soNome, correio, true), (outroNome, correio, true),
+            (correio, agenda, false), (correio, AppDoMac(nome: "Correio", identidade: "com.falso.correio"), false),
+        ] {
+            let cena = try Cena([abrirMensagem], entrada)
+            cena.comecar(em: enviado)
+            guard case .passo = try await cena.parada() else { throw Inesperado(cena.simulador.estado) }
+            cena.simulador.comecar("cuida da mensagem", em: visto)
+            #expect(try await cena.previa().jaFoi == jaFoi, "\(enviado) \(visto)")
+        }
+    }
+
+    @Test("Aberto por um passo com o nome do arquivo, o app já enviado não perde o que foi")
+    func jaFoiComNomeDoArquivo() async throws {
+        let arquivo = AppDoMac(nome: "Calendar", identidade: agenda.identidade)
+        let cena = try Cena([abrirAgenda, abrirMensagem], entrada, apps: ["Agenda": arquivo])
+        cena.comecar("abre a Agenda")
         guard case .passo = try await cena.parada() else { throw Inesperado(cena.simulador.estado) }
-        // Já aceito, ele envia sem prévia, com o outro nome só num dos lados.
-        await cena.mac.trocarAFrente(naJanela ? mail : correio)
-        cena.simulador.comecar("cuida da mensagem", em: naJanela ? correio : mail)
+        await cena.mac.trocarAFrente(agenda)
+        cena.simulador.fiz()
+        #expect(try await cena.previa().app == agenda)
+        cena.simulador.aceitarEnvio()
         guard case .passo = try await cena.parada() else { throw Inesperado(cena.simulador.estado) }
-        // Um app só com esse nome pode ser ele.
-        let soNome = AppDoMac(nome: "Mail", identidade: nil)
+        let soNome = AppDoMac(nome: "Calendar", identidade: nil)
         await cena.mac.trocarAFrente(soNome)
         cena.simulador.comecar("cuida da mensagem", em: soNome)
         #expect(try await cena.previa().jaFoi)
