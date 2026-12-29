@@ -763,6 +763,8 @@ fn o_campo_com_um_numero_nao_apaga_o_que_nao_repete() {
                 "fim margarida•",
             ),
             ("fim 529.982.247-25b2c", "529.982.247-25z7c", "fim •b2c"),
+            // Um sinal de número solto só sai se o campo tiver algum número.
+            ("fim 529.982.247-25²", "rosa", "fim •²"),
         ] {
             let campos = [("campo", "Nota", campo)];
             assert_eq!(depois_dos_campos(antigo, &campos, "inteira"), fica);
