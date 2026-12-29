@@ -122,6 +122,23 @@ struct SimuladorTests {
         #expect(try await outra.previa().jaFoi)
     }
 
+    @Test("Um app já enviado com dois nomes conta pelos dois: o da tarefa e o da janela", arguments: [false, true])
+    func jaFoiPelosDoisNomes(naJanela: Bool) async throws {
+        let mail = AppDoMac(nome: "Mail", identidade: correio.identidade)
+        let cena = try Cena([abrirMensagem, abrirMensagem], entrada)
+        cena.comecar()
+        guard case .passo = try await cena.parada() else { throw Inesperado(cena.simulador.estado) }
+        // Já aceito, ele envia sem prévia, com o outro nome só num dos lados.
+        await cena.mac.trocarAFrente(naJanela ? mail : correio)
+        cena.simulador.comecar("cuida da mensagem", em: naJanela ? correio : mail)
+        guard case .passo = try await cena.parada() else { throw Inesperado(cena.simulador.estado) }
+        // Um app só com esse nome pode ser ele.
+        let soNome = AppDoMac(nome: "Mail", identidade: nil)
+        await cena.mac.trocarAFrente(soNome)
+        cena.simulador.comecar("cuida da mensagem", em: soNome)
+        #expect(try await cena.previa().jaFoi)
+    }
+
     @Test("Mesmo com um limite para a conferência, nunca diz que terminou")
     func nuncaConclui() async throws {
         let cena = try Cena([abrirMensagem, fim], entrada, limite: 0.8)
