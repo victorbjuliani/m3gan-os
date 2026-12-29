@@ -201,14 +201,8 @@ impl Mascara {
             do_campo.guardar(&um.nome, ordem < 2);
             if ordem < 2 || partes_de(um).iter().any(|parte| falam[*parte]) {
                 segredo.guardar(&um.nome, ordem < 2);
-                // O texto antigo já veio sem os formatos conhecidos. O que há entre eles também conta.
-                let palavras: Vec<_> = um.nome.split_whitespace().collect();
-                let com_numero = |uma: &&str| uma.contains(|letra: char| letra.is_ascii_digit());
-                // Uma palavra curta sozinha, num texto comprido, apagaria "para" ou "foi" à toa.
-                let curta = |trecho: &[&str]| trecho.len() == 1 && trecho[0].chars().count() < 5;
-                let vale = |trecho: &&[&str]| !curta(trecho) || palavras.len() < 4;
-                for trecho in palavras.split(com_numero).filter(vale) {
-                    entre.guardar(&trecho.join(" "), false);
+                for trecho in em_volta(&um.nome) {
+                    entre.guardar(&trecho, false);
                 }
             }
         }
@@ -458,6 +452,36 @@ impl DosCampos {
         }
         achados
     }
+}
+
+/// O que um campo tem em volta dos formatos e dos números. Um texto antigo já veio sem eles.
+fn em_volta(conteudo: &str) -> Vec<String> {
+    let mut trechos = vec![];
+    for linha in conteudo.lines() {
+        let mut de = 0;
+        for onde in formatos(linha) {
+            trechos.push(linha[de..onde.start].to_owned());
+            de = onde.end;
+        }
+        trechos.push(linha[de..].to_owned());
+    }
+    // Sem formato nenhum, basta o conteúdo inteiro.
+    if trechos.len() == conteudo.lines().count() {
+        trechos.clear();
+    }
+    // Perto de "cartão", a tela esconde também um número mais curto.
+    let separadas: Vec<_> = conteudo.split_whitespace().collect();
+    let numero = |uma: &&str| uma.contains(|letra: char| letra.is_ascii_digit());
+    trechos.extend(separadas.split(numero).map(|trecho| trecho.join(" ")));
+    // Uma palavra curta sozinha, num texto comprido, apagaria "para" ou "foi" à toa.
+    let comprido = palavras(conteudo).count() > 3;
+    let curta = |uma: &str| uma.chars().count() < 5 && uma.chars().all(char::is_alphabetic);
+    trechos.retain(|trecho| {
+        let mut dele = palavras(trecho);
+        let sozinha = dele.next().filter(|_| dele.next().is_none());
+        !(comprido && sozinha.is_some_and(|onde| curta(&trecho[onde])))
+    });
+    trechos
 }
 
 /// Onde está cada palavra, sem os símbolos em volta.

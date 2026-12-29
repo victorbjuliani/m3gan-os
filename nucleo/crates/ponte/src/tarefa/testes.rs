@@ -602,6 +602,20 @@ fn o_campo_com_um_numero_no_meio_e_reconhecido_no_texto_antigo() {
             ("529.982.247-25 margarida", "Endereço"),
             ("margarida 7", "Endereço"),
             ("kb xq 529.982.247-25 mv margarida", "Senha"),
+            // O que parece uma senha e não tem formato conhecido, junto de um que tem.
+            ("rosa margarida7 529.982.247-25 lilás", "Endereço"),
+            ("margarida b2c4 529.982.247-25 nº 4512", "Endereço"),
+            // Pontuação grudada no número.
+            ("margarida,529.982.247-25;lilás", "Endereço"),
+            // Formatos sem algarismo: uma chave só de letras e um número por extenso.
+            (
+                "rosa margarida QWERTYUIOPASDFGHJKLZX lilás azul",
+                "Endereço",
+            ),
+            ("margarida cinco dois nove nove oito dois lilás", "Endereço"),
+            // Em outra linha, e o número mais curto que a tela esconde perto de "cartão".
+            ("margarida azul\n529.982.247-25\nlilás", "Endereço"),
+            ("margarida cartão 4512 azul", "Endereço"),
         ] {
             let mut mascara = Mascara::default();
             let texto = format!("Um aviso {repetido}, e fim");
@@ -631,6 +645,10 @@ fn o_campo_com_um_numero_no_meio_e_reconhecido_no_texto_antigo() {
             ("Dia 3 feira 5 e pronto", "A Ana foi à [oculto2]"),
             // De um trecho com mais palavras, só ele inteiro.
             ("Dia 3 feira nova 5 e pronto", "A Ana foi à feira"),
+            // Com quatro palavras o campo já é comprido, e três letras ou quatro são poucas.
+            ("Ana 7 e 8", "A Ana foi à feira"),
+            ("Ana 7 e", "A [oculto2] foi à feira"),
+            ("Dia 3 avós 5 e pronto", "A Ana foi à feira"),
         ] {
             let mut mascara = Mascara::default();
             let texto = ler(&mut mascara, "Conta", &[], "A Ana foi à feira");
