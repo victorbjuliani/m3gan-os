@@ -560,27 +560,25 @@ fn separadas(texto: &str) -> impl Iterator<Item = Range<usize>> {
     })
 }
 
-/// Como uma palavra que saiu pode se repetir: igual, sem os símbolos das pontas ou só o valor, sem o
-/// rótulo grudado nele. Para `guardar`, sem o que apagaria uma palavra ou um número comum: "geral" de
+/// Como uma palavra que saiu pode se repetir: igual, sem os sinais das pontas, só o valor de um rótulo
+/// ou um pedaço dela. Para `guardar`, sem o que apagaria uma palavra ou um número comum: "geral" de
 /// "#geral", "30" de "10:30" e "2026" de "jan/2026".
 fn formas_de(palavra: &str, guardar: bool) -> Vec<String> {
-    let letras = |uma: &str| uma.contains(char::is_alphabetic);
-    let mista = |uma: &str| !guardar || letras(uma) && !uma.chars().all(char::is_alphabetic);
-    let mut formas = vec![miolo(palavra)];
-    for (onde, qual) in palavra.match_indices([':', '=', '/']) {
-        let (rotulo, valor) = (&palavra[..onde], miolo(&palavra[onde + 1..]));
-        let longo = valor.len() > 4 || !valor.bytes().all(|um| um.is_ascii_digit());
-        let comum = qual == "/" && (!longo || valor.chars().all(char::is_alphabetic));
-        if !guardar || letras(rotulo) && !comum {
-            formas.push(valor);
-        }
-    }
-    for qual in 0..formas.len() {
-        let nua = formas[qual].trim_matches(|letra: char| !letra.is_alphanumeric());
-        formas.extend(mista(nua).then_some(nua));
-    }
-    formas.retain(|uma| uma.chars().count() > 2);
-    formas.iter().map(|uma| uma.to_lowercase()).collect()
+    let cortes = |letra: char| ":=/,;|\"'`“”‘’«»‹›<>()[]{}".contains(letra);
+    let curto = |uma: &str| uma.len() < 5 && uma.bytes().all(|um| um.is_ascii_digit());
+    let vale = |uma: &&str| !guardar || !curto(uma) && !com_jeito_de_senha(uma).is_empty();
+    let rotulada = palavra.split_once([':', '=']);
+    let rotulada = rotulada.filter(|(rotulo, _)| rotulo.contains(char::is_alphabetic));
+    let inteiras = [Some(palavra), rotulada.map(|(_, valor)| valor)];
+    let inteiras = inteiras.into_iter().flatten();
+    let inteiras = inteiras.flat_map(|uma| [uma, uma.trim_matches(cortes), miolo(uma)]);
+    let pedacos = palavra.split(cortes).flat_map(|uma| {
+        let nua = uma.trim_matches(|letra: char| !letra.is_alphanumeric());
+        [uma, nua]
+    });
+    let formas = inteiras.chain(pedacos.filter(vale));
+    let formas = formas.filter(|uma| uma.chars().count() > 2);
+    formas.map(str::to_lowercase).collect()
 }
 
 /// O texto para a pessoa, que nunca vê uma marca. O original também não volta: a pergunta pode ser
