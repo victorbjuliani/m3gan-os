@@ -83,6 +83,30 @@
         }
         private var veus: [VistaDoPedido] = []
 
+        /// O braço que as janelas mostram enquanto ela trabalha e no pedido de confirmação.
+        public struct Apontando: Equatable, Sendable {
+            /// O monitor da ação, na ordem de `areas`.
+            public var monitor: Int
+            /// O resultado da conta do braço, com a origem das medidas de `areas`.
+            public var braco: Braco
+            /// O anel do cotovelo é vermelho no pedido de confirmação e amarelo no trabalho.
+            public var noPedido: Bool
+
+            public init(monitor: Int, braco: Braco, noPedido: Bool) {
+                self.monitor = monitor
+                self.braco = braco
+                self.noPedido = noPedido
+            }
+        }
+
+        /// `nil` sem braço: fora do trabalho e do pedido, e quando a conta do braço não devolve
+        /// um. A troca vale na mesma chamada, sem animação: quem para a tarefa põe `nil` aqui, e
+        /// o braço sai na hora. Esconder as janelas não mexe neste valor.
+        public var braco: Apontando? {
+            didSet { marca() }
+        }
+        private var vistaDoBraco: VistaDoBraco?
+
         /// O modo de teste liga com `--teste` na linha de comando do app.
         public convenience init(argumentos: [String] = ProcessInfo.processInfo.arguments) {
             self.init(teste: argumentos.contains("--teste")) {
@@ -196,13 +220,17 @@
             marca()
         }
 
-        /// Tira a moldura, a marca e o véu de onde estavam. Durante o trabalho, desenha a moldura
-        /// e a marca de novo na janela do monitor da ação, por cima do que ela já mostra. No
-        /// pedido de confirmação, desenha o véu de novo em cada janela.
+        /// Tira a moldura, a marca, o braço e o véu de onde estavam. Durante o trabalho, desenha a
+        /// moldura e a marca de novo na janela do monitor da ação, por cima do que ela já mostra.
+        /// No pedido de confirmação, desenha o véu de novo em cada janela. Com braço, ele volta
+        /// para a janela do monitor da ação.
         private func marca() {
             vistaDoTrabalho?.removeFromSuperview()
             vistaDoTrabalho = nil
             let areas = areas
+            // O braço entra antes do véu. Os dois vão para baixo do que a janela já mostra, e
+            // assim o véu fica atrás do braço.
+            aponta(areas)
             escurece(areas)
             guard let trabalho, paineis.indices.contains(trabalho.monitor),
                 areas.indices.contains(trabalho.monitor),
@@ -217,6 +245,29 @@
                 alvo: trabalho.alvo?.offsetBy(dx: x, dy: y), verbo: trabalho.verbo)
             conteudo.addSubview(vista)
             vistaDoTrabalho = vista
+        }
+
+        /// Tira o braço de onde estava. Com braço, desenha-o de novo na janela do monitor da
+        /// ação, por baixo do que ela já mostra: o rosto, a etiqueta e a moldura ficam na frente
+        /// dele. A janela sem área fica sem braço.
+        private func aponta(_ areas: [AreaDoMonitor]) {
+            vistaDoBraco?.removeFromSuperview()
+            vistaDoBraco = nil
+            guard let braco, paineis.indices.contains(braco.monitor),
+                areas.indices.contains(braco.monitor),
+                let conteudo = paineis[braco.monitor].contentView
+            else { return }
+            let cor = braco.noPedido ? Paleta.vermelho : Paleta.amarelo
+            let vista = VistaDoBraco(
+                frame: conteudo.bounds, braco: braco.braco,
+                anel: NSColor(
+                    srgbRed: CGFloat(cor.x), green: CGFloat(cor.y), blue: CGFloat(cor.z), alpha: 1),
+                teto: areas[braco.monitor].area.minY)
+            // A vista mede como a conta do braço: a partir do canto de cima do monitor principal.
+            let janela = paineis[braco.monitor].frame
+            vista.bounds.origin = CGPoint(x: janela.minX, y: principal - janela.maxY)
+            conteudo.addSubview(vista, positioned: .below, relativeTo: nil)
+            vistaDoBraco = vista
         }
 
         /// Tira o véu de todas as janelas. No pedido de confirmação, põe um em cada uma, por
