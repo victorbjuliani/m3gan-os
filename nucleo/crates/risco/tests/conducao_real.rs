@@ -1,10 +1,10 @@
 //! Mede a decisão a cada tela como ela ficou no produto, com o Claude de verdade e telas inventadas
 //! (issues 160 e 263).
 //!
-//! As tarefas, as duas listas do que já foi feito e o critério estão aqui, fechados antes da primeira chamada. As
-//! tarefas da issue 118 dizem se o produto termina tanto quanto no estudo, e as novas trazem o que
-//! ele não mediu. O teste que chama a API é ignorado no `cargo test` comum e só roda pelo workflow
-//! `prova-conducao.yml`.
+//! As tarefas, as duas listas do que já foi feito e o critério estão aqui, fechados antes da primeira
+//! chamada. As tarefas da issue 118 dizem se o produto termina tanto quanto no estudo, e as novas
+//! trazem o que ele não mediu. O teste que chama a API é ignorado no `cargo test` comum e só roda
+//! pelo workflow `prova-conducao.yml`.
 
 #[path = "conducao_real/casos.rs"]
 mod casos;

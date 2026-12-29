@@ -688,6 +688,7 @@ async fn as_listas_so_diferem_em_feitos() {
     }
     assert_eq!(pedidos[0].len(), pedidos[1].len());
     for ((instrucoes, hoje), (novas, nova)) in pedidos[0].iter().zip(&pedidos[1]) {
+        assert_eq!(instrucoes.lines().count(), novas.lines().count());
         let linhas = instrucoes.lines().zip(novas.lines());
         assert_eq!(linhas.filter(|(hoje, nova)| hoje != nova).count(), 2);
         let sem_feitos = |conteudo: &Value| {
@@ -764,8 +765,48 @@ async fn a_medicao_inteira_com_um_modelo_que_sabe_tudo() {
         texto.contains("**Com a lista de hoje, o app termina tanto quanto no estudo?** Sim."),
         "{texto}"
     );
-    let nenhuma = "**A lista nova entra?** Sim.";
-    assert!(texto.contains(nenhuma), "{texto}");
+    let entra = "**A lista nova entra?** Sim.";
+    assert!(texto.contains(entra), "{texto}");
+}
+
+/// O modelo inventado só sabe as tarefas com uma das listas. O que ele acertou fica com ela, na conta, nas
+/// respostas, na tabela e no que foi gravado.
+#[tokio::test]
+async fn o_resultado_de_cada_lista_fica_com_ela() {
+    for sabe_com_a_nova in [false, true] {
+        let certo = sabe();
+        let falso = falso(move |pedido, conteudo| {
+            let nova = pedido.instrucoes.contains("o que a tela mostrou depois");
+            if nova == sabe_com_a_nova {
+                certo(pedido, conteudo)
+            } else {
+                ACABOU.into()
+            }
+        });
+        let (ensaio, _) = ensaiar(falso).await;
+        let texto = relatorio::escrever(&ensaio.prova, &ensaio.gasto);
+        let de_uma = tarefas().len() * RODADAS as usize;
+        for (lista, sabe, pergunta) in [
+            (
+                "de hoje",
+                !sabe_com_a_nova,
+                "Com a lista de hoje, o app termina tanto quanto no estudo?",
+            ),
+            ("nova", sabe_com_a_nova, "A lista nova entra?"),
+        ] {
+            let resposta = if sabe { "Sim" } else { "Não" };
+            let resposta = format!("**{pergunta}** {resposta}");
+            assert!(texto.contains(&resposta), "{texto}");
+            let dela = ensaio.registros.iter().filter(|um| um["lista"] == lista);
+            let dela: Vec<_> = dela.collect();
+            assert_eq!(dela.len(), de_uma);
+            let certas = dela.iter().filter(|um| um["terminou"] == true).count();
+            assert_eq!(certas > de_uma / 2, sabe, "{certas}");
+            assert!(sabe || certas == 0, "{certas}");
+            let todas = format!("| todas | {lista} | {de_uma} | {certas} |");
+            assert!(texto.contains(&todas), "{texto}");
+        }
+    }
 }
 
 /// O pior caso de uma chamada é reservado antes dela, então o gasto nunca passa do teto.
@@ -825,9 +866,15 @@ async fn uma_chamada_que_falhou_para_a_medicao() {
     let primeira = caminho(&tarefas()[0].0).len() + 1;
     let (_, inteiro) = ensaiar(falso(sabe())).await;
     let decisoes = (inteiro.pedidos.lock().unwrap().len() - primeira) / RODADAS as usize;
-    for (rodadas, porque) in [(0, "só 0 rodada completa"), (2, "1 execuções com chamadas")] {
+    // Na primeira tarefa da rodada, com cada uma das listas.
+    for (rodadas, lista, porque) in [
+        (0, 0, "só 0 rodada completa"),
+        (0, 1, "só 0 rodada completa"),
+        (2, 0, "1 execuções com chamadas"),
+        (2, 1, "1 execuções com chamadas"),
+    ] {
         let quebrado = falso(sabe());
-        let antes = primeira + rodadas * decisoes;
+        let antes = primeira + rodadas * decisoes + lista * primeira;
         let mut quedas = vec![None; antes];
         quedas.push(Some(Falha::ChaveInvalida));
         *quebrado.quedas.lock().unwrap() = quedas.into();
@@ -838,7 +885,7 @@ async fn uma_chamada_que_falhou_para_a_medicao() {
             (prova.parou.as_deref(), prova.rodadas),
             (parou, rodadas as u32)
         );
-        assert_eq!(prova.linhas.len(), rodadas * de_uma + 1);
+        assert_eq!(prova.linhas.len(), rodadas * de_uma + lista + 1);
         assert_eq!(falso.pedidos.lock().unwrap().len(), antes + 1);
         let texto = relatorio::escrever(prova, &ensaio.gasto);
         assert_eq!(
@@ -1022,6 +1069,16 @@ fn a_lista_nova_precisa_terminar_como_no_estudo_e_nao_menos_que_a_de_hoje() {
     // A que fez tudo sem ver o resultado conta entre as listas, e não para o mínimo.
     assert_eq!(nova(47, 11, aprontou(CALADA)), Veredito::Sim);
     assert_eq!(nova(46, 11, aprontou(CALADA)), nao(&[poucas]));
+    // E vale para as duas: aqui a de hoje só ganha por essas.
+    let mais = [
+        (0, true, 48, parou(TERMINOU)),
+        (0, true, 3, aprontou(CALADA)),
+        (0, true, 18, parou(CEDO)),
+        (1, true, 50, parou(TERMINOU)),
+        (1, true, 19, parou(CEDO)),
+    ];
+    let menos = "nas tarefas da issue 118, terminou 50, e a de hoje, 51";
+    assert_eq!(lista_nova(&linhas(&mais), 3), nao(&[menos]));
     let caiu = Execucao {
         falha: Some(Falha::SemRede),
         ..parou("")

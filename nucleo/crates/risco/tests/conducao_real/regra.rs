@@ -1,4 +1,4 @@
-//! O critério da issue 160, fechado antes da primeira chamada.
+//! O critério das issues 160 e 263, fechado antes da primeira chamada de cada uma.
 
 use crate::conduzir::Execucao;
 

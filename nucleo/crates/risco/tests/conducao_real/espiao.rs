@@ -1,4 +1,4 @@
-//! O que fica entre o produto e o modelo: troca as instruções, reserva o gasto de cada chamada e
+//! O que fica entre o produto e o modelo: diz qual lista usar, reserva o gasto de cada chamada e
 //! anota o que foi visto.
 
 use std::sync::{Arc, Mutex};
