@@ -23,6 +23,10 @@
         /// Diz se a placa terminou o comando sem erro. Quem chama é a placa, numa thread dela.
         /// Vem de fora para o teste fazer o quadro da tela terminar com erro.
         var terminou: @Sendable (MTLCommandBuffer) -> Bool = { Pintor.terminou($0.status) }
+        /// Chamado pela placa, na thread dela, quando a vista acabou de tratar ali o fim de um
+        /// quadro: se houve erro, o aviso já está na fila da thread da tela. No app fica vazio.
+        /// Quem põe é o teste, para conferir só depois que a thread da tela atendeu o aviso.
+        var fimTratado: (@Sendable () -> Void)?
 
         var pose: Pose {
             didSet { desenha() }
@@ -64,13 +68,34 @@
             ajusta()
         }
 
-        /// O desenho tem os pixels da tela em que a vista está.
+        /// O que um aviso do AppKit traz: a janela, a escala dela e o tamanho da vista.
+        private struct Aviso: Equatable {
+            let janela: ObjectIdentifier
+            let escala: CGFloat
+            let tamanho: CGSize
+        }
+
+        /// O último aviso que pediu o desenho. Fora de uma janela, nenhum.
+        private var avisado: Aviso?
+
+        /// O desenho tem os pixels da tela em que a vista está. O AppKit avisa a entrada numa
+        /// janela mais de uma vez. O aviso que repete a janela, a escala e o tamanho do anterior
+        /// acerta a camada e não pede o desenho de novo: com o desenho falhando, cada pedido
+        /// contaria como uma tentativa, sem a espera. Fora da janela a vista esquece o aviso, e
+        /// a volta pede o desenho.
         private func ajusta() {
-            guard let camada = layer as? CAMetalLayer, let escala = window?.backingScaleFactor
-            else { return }
+            guard let camada = layer as? CAMetalLayer, let janela = window else {
+                avisado = nil
+                return
+            }
+            let escala = janela.backingScaleFactor
             camada.contentsScale = escala
             camada.drawableSize = CGSize(
                 width: bounds.width * escala, height: bounds.height * escala)
+            let aviso = Aviso(
+                janela: ObjectIdentifier(janela), escala: escala, tamanho: bounds.size)
+            guard aviso != avisado else { return }
+            avisado = aviso
             desenha()
         }
 
@@ -116,7 +141,10 @@
             guard let quadro = camada.nextDrawable() else { return false }
             if let tenta { return tenta(numeros, quadro.texture, quadro) != nil }
             let terminou = self.terminou
+            let fimTratado = self.fimTratado
             let aviso: @Sendable (MTLCommandBuffer) -> Void = { [weak self] comandos in
+                // Roda por último, com erro ou sem: depois que o aviso do erro entrou na fila.
+                defer { fimTratado?() }
                 guard !terminou(comandos) else { return }
                 DispatchQueue.main.async { [weak self] in
                     MainActor.assumeIsolated { self?.errou(numeros) }
