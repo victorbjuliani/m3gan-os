@@ -469,6 +469,20 @@ async fn o_que_saiu_de_um_campo_sai_dos_nomes_e_do_titulo() {
             "{rotulo} {tamanhos:?} {botao}"
         );
     }
+    // Os que só saem porque a leitura é grande têm os 64 KB só para eles, sem os de segredo.
+    let cheios = [65_535, 11_000].map(|bytes| "x".repeat(bytes));
+    let itens = [
+        ("campo", "Código", &*cheios[0]),
+        ("campo", "Notas", &*cheios[1]),
+        ("campo", "Nome", "rosa azul"),
+        ("botão", "", "Ver rosa azul"),
+    ];
+    let vista = previa(com("Conta", &itens, "")).await;
+    assert!(
+        nomes(&vista)[3].starts_with("Ver [oculto"),
+        "{:?}",
+        nomes(&vista)[3]
+    );
     // Um conteúdo de até duas letras apagaria nomes à toa.
     let itens = [("campo", "Senha", "de"), ("botão", "", "Termos de uso")];
     assert_eq!(
