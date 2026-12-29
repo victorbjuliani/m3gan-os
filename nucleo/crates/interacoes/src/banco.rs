@@ -9,6 +9,9 @@ use std::time::{Duration, SystemTime};
 
 use rusqlite::backup::{Backup, StepResult};
 use rusqlite::config::DbConfig;
+use rusqlite::ffi::{
+    SQLITE_CONSTRAINT_DATATYPE, SQLITE_CONSTRAINT_NOTNULL, SQLITE_CONSTRAINT_UNIQUE,
+};
 use rusqlite::types::ValueRef;
 use rusqlite::{Connection, ErrorCode, Params, Row, Transaction, ffi, params, params_from_iter};
 
@@ -496,11 +499,10 @@ const TETO: i64 = 1 << 53;
 /// Devolve se o arquivo está inteiro. O danificado é escrito de novo, só com o que ainda se lê. Se não
 /// der, ele fica como está, menos o que não se lê.
 fn separar(conexao: &mut Connection) -> Result<bool, Erro> {
-    let exame = match examinar(conexao) {
-        Ok(exame) if exame.bom() => return Ok(true),
-        Err(Erro::Banco(erro)) if !do_arquivo(&erro) => return Err(erro.into()),
-        exame => exame,
-    };
+    let exame = examinar(conexao);
+    if exame.as_ref().is_ok_and(Exame::bom) {
+        return Ok(true);
+    }
     let ajustes_bons = exame.as_ref().is_ok_and(|exame| exame.ajustes_bons);
     if refazer(conexao, ajustes_bons).is_ok() {
         return Ok(true);
@@ -581,14 +583,14 @@ pub(crate) fn refazer(velho: &mut Connection, ajustes_bons: bool) -> Result<(), 
     novo.execute(sql, [ultimo])?;
     novo.execute_batch("COMMIT")?;
     let exame = examinar(&novo)?;
-    if !exame.bom() {
-        consertar(&mut novo, &exame)?;
-        novo.execute_batch("VACUUM")?;
+    consertar(&mut novo, &exame)?;
+    // Uma página livre faria o arquivo ser refeito a cada abertura.
+    novo.execute_batch("VACUUM")?;
+    debug_assert!(examinar(&novo).is_ok_and(|exame| exame.bom()));
+    match Backup::new(&novo, velho)?.step(-1)? {
+        StepResult::Done => Ok(()),
+        _ => Err(corrompido()),
     }
-    if !examinar(&novo)?.bom() || Backup::new(&novo, velho)?.step(-1)? != StepResult::Done {
-        return Err(corrompido());
-    }
-    Ok(())
 }
 
 /// Copia as linhas na ordem das colunas. A que não cabe na tabela nova vai para `estranhas`. Falha se
@@ -608,8 +610,12 @@ fn copiar(velho: &Connection, novo: &Connection, tabela: &str) -> Result<(), Err
         let valores = valores.collect::<Result<Vec<_>, _>>()?;
         match inserir.execute(params_from_iter(&valores)) {
             Err(rusqlite::Error::SqliteFailure(erro, _))
-                if erro.code == ErrorCode::ConstraintViolation
-                    && erro.extended_code.get() != ffi::SQLITE_CONSTRAINT_PRIMARYKEY =>
+                if matches!(
+                    erro.extended_code.get(),
+                    SQLITE_CONSTRAINT_DATATYPE
+                        | SQLITE_CONSTRAINT_NOTNULL
+                        | SQLITE_CONSTRAINT_UNIQUE
+                ) =>
             {
                 // Uma contagem estragada na página inventa linhas sem nada dentro.
                 let vazio = |um: &ValueRef<'_>| matches!(um, ValueRef::Null | ValueRef::Integer(0));

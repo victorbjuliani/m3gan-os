@@ -792,6 +792,44 @@ fn indice_que_nem_se_confere_nao_impede_abrir() {
     assert!(falharam > 0, "nenhum caso chegou à conferência que falha");
 }
 
+/// Com um pedido repetido, o arquivo não tem conserto. Aqui um gatilho também não deixa mudar nele o que
+/// o conserto antigo mudaria.
+fn sem_conserto_nenhum(sql: &str) -> Pasta {
+    let pasta = Pasta::nova();
+    let canal = pasta.abrir();
+    for _ in 0..3 {
+        canal.registrar(canal.marcar(), Meio::Voz, "girassol".into(), dados());
+    }
+    drop(canal);
+    mexer(&pasta, sql);
+    let mut bytes = fs::read(pasta.arquivo()).unwrap();
+    trocar_o_numero(&mut bytes, pagina(&pasta, "interacoes"), 3, 2);
+    fs::write(pasta.arquivo(), bytes).unwrap();
+    pasta
+}
+
+/// Um sim estragado não pode valer só porque o conserto falhou.
+#[test]
+fn ajustes_estragados_sem_conserto_nao_abrem() {
+    let pasta = sem_conserto_nenhum(
+        "UPDATE ajustes SET respondeu = 7; CREATE TRIGGER t BEFORE DELETE ON ajustes
+            BEGIN SELECT RAISE(ABORT, 't'); END;",
+    );
+    let aberto = CanalDaPessoa::abrir(&pasta.0);
+    assert!(matches!(aberto, Err(Erro::Banco(_))));
+}
+
+/// Se tudo dá para ler, o registro abre sem conserto nenhum.
+#[test]
+fn sem_conserto_nenhum_o_que_se_le_continua_a_vista() {
+    let pasta = sem_conserto_nenhum(
+        "UPDATE interacoes SET corrige = 777; CREATE TRIGGER t BEFORE UPDATE ON interacoes
+            BEGIN SELECT RAISE(ABORT, 't'); END;",
+    );
+    let canal = CanalDaPessoa::abrir(&pasta.0).unwrap();
+    assert_eq!((pedidos(&canal).len(), canal.falhas()), (3, 1));
+}
+
 /// Um sim estragado não vale, mesmo se o arquivo não deixa apagá-lo.
 #[test]
 fn ajustes_estragados_que_nao_saem_nao_valem() {
@@ -1949,7 +1987,7 @@ fn com_dois_velhos(estragar: impl Fn(&Pasta, &mut [u8])) -> (Pasta, CanalDaPesso
 #[test]
 fn prazo_num_arquivo_danificado_nao_deixa_texto_do_que_venceu() {
     type Estrago = fn(&Pasta, &mut [u8]);
-    let estragos: [(&str, Estrago); 8] = [
+    let estragos: [(&str, Estrago); 9] = [
         ("uma linha a menos na conta da página", |pasta, bytes| {
             bytes[pagina(pasta, "interacoes") + 4] -= 1;
         }),
@@ -1968,6 +2006,9 @@ fn prazo_num_arquivo_danificado_nao_deixa_texto_do_que_venceu() {
         }),
         ("pedidos que não existem", |pasta, bytes| {
             bytes[pagina(pasta, "interacoes") + 3] = 1;
+        }),
+        ("página da numeração estragada", |pasta, bytes| {
+            bytes[pagina(pasta, "sqlite_sequence")] = 0;
         }),
         ("endereço estragado na numeração", |pasta, bytes| {
             bytes[pagina(pasta, "sqlite_sequence") + 8] ^= 1;
@@ -1989,6 +2030,10 @@ fn prazo_num_arquivo_danificado_nao_deixa_texto_do_que_venceu() {
             assert!(id > Id(2), "{nome}, {sozinho}: {id:?}");
             drop(canal);
             assert_eq!(pedidos(&pasta.abrir()), ["cravo", "hortelã"], "{nome}");
+            let direto = Connection::open(pasta.arquivo()).unwrap();
+            let sql = "SELECT count(*) FROM sqlite_sequence";
+            let numeracoes: u32 = direto.query_row(sql, [], |linha| linha.get(0)).unwrap();
+            assert_eq!(numeracoes, 1, "{nome}");
         }
     }
 }
@@ -2143,6 +2188,19 @@ fn abrir_o_arquivo_bom_nao_grava_as_paginas() {
     let depois = fs::read(pasta.arquivo()).unwrap();
     assert!(depois[100..] == antes[100..]);
     assert!(versao(&depois) - versao(&antes) <= 1);
+}
+
+/// O arquivo pode estar inteiro e ter um pedido que o app nunca gravaria.
+#[test]
+fn pedido_impossivel_num_arquivo_inteiro_vai_para_os_ilegiveis() {
+    let (pasta, canal) = com_dois_velhos(|_, _| {});
+    drop(canal);
+    let direto = Connection::open(pasta.arquivo()).unwrap();
+    let sql = "UPDATE interacoes SET quando = -1 WHERE id = 1";
+    direto.execute(sql, []).unwrap();
+    drop(direto);
+    let lido = CanalDaPessoa::abrir(&pasta.0).unwrap().ler().unwrap();
+    assert_eq!((lido.interacoes.len(), lido.ilegiveis.len()), (2, 1));
 }
 
 /// Um total que nem se lê não impede de abrir, de registrar nem de apagar tudo.
