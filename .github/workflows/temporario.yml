@@ -1,0 +1,46 @@
+name: Issue 309 no Mac (temporário)
+on:
+  push:
+    branches: [prova/braco-309]
+permissions:
+  contents: read
+jobs:
+  mac:
+    name: Issue 309 no Mac, fatia ${{ matrix.fatia }}
+    runs-on: macos-26-intel
+    # Três jobs dividem os mutantes. Só a fatia 1 roda a rodada vermelha, a suíte inteira e as capturas.
+    strategy:
+      fail-fast: false
+      matrix:
+        fatia: ['1/3', '2/3', '3/3']
+    timeout-minutes: 100
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+        working-directory: nucleo
+      - run: ./ponte.sh
+        working-directory: mac
+        timeout-minutes: 15
+      # Como no job de testes da CI: sem este ajuste, o Mac só dá o foco do teclado a campos de texto.
+      - run: defaults write -g AppleKeyboardUIMode -int 2
+      - run: swift --version
+      # A primeira compilação fica fora do limite de tempo de cada rodada.
+      - name: Compila o pacote e os testes
+        run: swift build --build-tests --package-path mac
+        timeout-minutes: 20
+      - name: Rodada vermelha, suíte inteira e capturas
+        if: matrix.fatia == '1/3'
+        run: mkdir -p capturas && CAPTURAS="$PWD/capturas" FASE=base python3 -u .github/mutar.py
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always() && matrix.fatia == '1/3'
+        with:
+          name: capturas-da-issue-309
+          path: capturas/
+          retention-days: 90
+      - name: Mutantes
+        run: FASE=mutantes FATIA="${{ matrix.fatia }}" python3 -u .github/mutar.py
