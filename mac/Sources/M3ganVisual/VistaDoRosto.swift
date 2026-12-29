@@ -68,13 +68,34 @@
             ajusta()
         }
 
-        /// O desenho tem os pixels da tela em que a vista está.
+        /// O que um aviso do AppKit traz: a janela, a escala dela e o tamanho da vista.
+        private struct Aviso: Equatable {
+            let janela: ObjectIdentifier
+            let escala: CGFloat
+            let tamanho: CGSize
+        }
+
+        /// O último aviso que pediu o desenho. Fora de uma janela, nenhum.
+        private var avisado: Aviso?
+
+        /// O desenho tem os pixels da tela em que a vista está. O AppKit avisa a entrada numa
+        /// janela mais de uma vez. O aviso que repete a janela, a escala e o tamanho do anterior
+        /// acerta a camada e não pede o desenho de novo: com o desenho falhando, cada pedido
+        /// contaria como uma tentativa, sem a espera. Fora da janela a vista esquece o aviso, e
+        /// a volta pede o desenho.
         private func ajusta() {
-            guard let camada = layer as? CAMetalLayer, let escala = window?.backingScaleFactor
-            else { return }
+            guard let camada = layer as? CAMetalLayer, let janela = window else {
+                avisado = nil
+                return
+            }
+            let escala = janela.backingScaleFactor
             camada.contentsScale = escala
             camada.drawableSize = CGSize(
                 width: bounds.width * escala, height: bounds.height * escala)
+            let aviso = Aviso(
+                janela: ObjectIdentifier(janela), escala: escala, tamanho: bounds.size)
+            guard aviso != avisado else { return }
+            avisado = aviso
             desenha()
         }
 
