@@ -21,6 +21,8 @@ async fn pedidos() -> String {
     let escrita = tela("Entrada", &["Abrir", "Ler", "Busca | rosa9"], "Lida");
     let mut cortada = mensagem("");
     cortada.incompleta = true;
+    let mut cortada_antes = entrada("");
+    cortada_antes.incompleta = true;
     let mut vazia = entrada("");
     vazia.elementos.clear();
     let mut cenas = vec![];
@@ -73,6 +75,11 @@ async fn pedidos() -> String {
                 tela("Entrada", &["Apagar", "Ata"], ""),
                 mensagem(""),
             ],
+        ),
+        // E com a leitura de antes cortada.
+        (
+            vec![escrever(), rolar(), fim()],
+            vec![cortada_antes, escrita.clone(), mensagem("")],
         ),
         // A conferência não aceitou o fim.
         (

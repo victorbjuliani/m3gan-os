@@ -428,6 +428,7 @@ fn as_instrucoes_da_lista_nova_mudam_em_duas_frases() {
         pedido.instrucoes
     });
     assert_eq!(hoje, include_str!("instrucoes_medidas.txt"));
+    assert_eq!(hoje.lines().count(), nova.lines().count());
     let mudaram: Vec<_> = hoje
         .lines()
         .zip(nova.lines())
