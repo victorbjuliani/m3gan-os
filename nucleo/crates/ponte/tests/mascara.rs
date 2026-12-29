@@ -3,7 +3,7 @@
 mod comum;
 
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use comum::*;
 use m3gan_ponte::{Agora, Andamento, Mensagem, Previa, TarefaEmAndamento, Tela};
@@ -781,36 +781,6 @@ async fn texto_acima_do_teto_nao_vai_nem_e_procurado() {
     }
 }
 
-/// Quanto insistir numa proporção. O vizinho barulhento passa, e o código lento não.
-const PACIENCIA: Duration = Duration::from_secs(20);
-
-async fn tempo(tela: &Tela) -> Duration {
-    let (tarefa, tela) = (nova(), tela.clone());
-    let inicio = Instant::now();
-    tarefa.previa(tela).await.unwrap();
-    inicio.elapsed()
-}
-
-/// Quantas vezes `maior` custa mais do que `menor`. Vale o menor tempo de cada um, e eles se
-/// revezam: a máquina lenta atrasa os dois e não muda a conta. A primeira rodada não aprova, porque
-/// um `menor` atrasado pela máquina esconderia o código lento.
-async fn custa_ate(teto: f64, nome: &str, maior: Tela, menor: Tela) {
-    let (mut do_maior, mut do_menor) = (Duration::MAX, Duration::MAX);
-    let inicio = Instant::now();
-    for rodada in 1.. {
-        do_maior = do_maior.min(tempo(&maior).await);
-        for _ in 0..3 {
-            do_menor = do_menor.min(tempo(&menor).await);
-        }
-        let vezes = do_maior.as_secs_f64() / do_menor.as_secs_f64();
-        println!("{nome}: {vezes:.1} vezes, {do_maior:?} e {do_menor:?}");
-        if rodada > 1 && vezes < teto {
-            break;
-        }
-        assert!(inicio.elapsed() < PACIENCIA, "{nome}: passou de {teto}");
-    }
-}
-
 /// Palavras de quatro letras, que não se repetem.
 fn palavra(mut n: usize) -> String {
     let letra = |_| {
@@ -853,27 +823,33 @@ fn muitos_campos(campos: usize, compridos: usize, no_nome: usize) -> Tela {
     com("Conta", &itens, "")
 }
 
-/// Hoje são perto de 4 vezes, em qualquer máquina. Comparar cada campo com cada nome custaria 16.
-#[tokio::test]
-async fn quatro_vezes_mais_tela_custa_no_maximo_seis_vezes_mais() {
-    let campo = |vezes: usize| um_campo_enorme(1_000 * vezes, 500 * vezes);
-    custa_ate(6.0, "um campo enorme", campo(4), campo(1)).await;
-    let campos = |vezes: usize| muitos_campos(200 * vezes, 68, 1_000 * vezes);
-    custa_ate(6.0, "muitos campos", campos(4), campos(1)).await;
-    for rotulo in ["Código do produto ", "Chave ", "Token "] {
-        let tela = |vezes: usize| um_rotulo_comprido(rotulo, 125 * vezes, 1_250 * vezes);
-        custa_ate(6.0, rotulo, tela(4), tela(1)).await;
+/// As telas em que se mede como o custo cresce, com `vezes` igual a 4 e a 1. Comparar cada campo
+/// com cada nome custaria 16 vezes mais, e não 4.
+fn tela_medida(caso: &str, vezes: usize) -> Tela {
+    match caso {
+        // O que qualquer prévia custa, com as listas de palavras montadas.
+        "nada" => com("Notas", &[], ""),
+        "um campo enorme" => um_campo_enorme(1_000 * vezes, 500 * vezes),
+        "muitos campos" => muitos_campos(200 * vezes, 68, 1_000 * vezes),
+        "Código do produto " | "Chave " | "Token " => {
+            um_rotulo_comprido(caso, 125 * vezes, 1_250 * vezes)
+        }
+        "um texto acima do teto" => com("Livro", &[], &"oi ".repeat(25_000 * vezes)),
+        // O que não cabe não é procurado, só examinado para saber se fala de senha. A grande tem
+        // oito vezes mais texto.
+        "um campo acima do teto" if vezes == 1 => um_campo_enorme(12_000, 200),
+        "um campo acima do teto" => um_campo_enorme(100_000, 200),
+        _ => panic!("caso desconhecido: {caso}"),
     }
-    let texto = |vezes: usize| com("Livro", &[], &"oi ".repeat(25_000 * vezes));
-    custa_ate(6.0, "um texto acima do teto", texto(4), texto(1)).await;
 }
 
-/// O que não cabe não é procurado, só examinado para saber se fala de senha. Com oito vezes mais
-/// texto, hoje custa perto do dobro.
+/// Uma prévia só, para o `custo_da_mascara.py` contar as instruções dela.
 #[tokio::test]
-async fn um_campo_acima_do_teto_custa_no_maximo_tres_vezes_um_que_cabe() {
-    let (maior, menor) = (um_campo_enorme(100_000, 200), um_campo_enorme(12_000, 200));
-    custa_ate(3.0, "um campo acima do teto", maior, menor).await;
+#[ignore = "roda no Valgrind, pelo custo_da_mascara.py"]
+async fn uma_previa_medida() {
+    let ler = |nome: &str| std::env::var(nome).unwrap();
+    let tela = tela_medida(&ler("CASO"), ler("VEZES").parse().unwrap());
+    std::hint::black_box(previa(tela).await);
 }
 
 /// A mesma tela escondida, lida de novo, não é o resultado de uma ação. Outra senha no campo é.
