@@ -1,5 +1,5 @@
 use crate::{
-    LIMITE, MARCA, cita_segredo, fala_de_frase, fala_de_segredo, formatos, mascarar,
+    LIMITE, MARCA, cita_segredo, fala_de_frase, fala_de_segredo, formatos, mascarar, palavra_comum,
     rotula_segredo, segredos, trocar,
 };
 
@@ -949,4 +949,175 @@ fn acha_os_formatos_em_qualquer_ponto_de_um_texto_longo() {
         (trocado.as_str(), vistos.join(",").as_str()),
         ("a 1 2", "bc,d")
     );
+}
+
+#[test]
+fn palavra_so_de_letras_e_comum_e_com_simbolo_nao() {
+    for (palavra, comum) in [
+        ("margarida", true),
+        ("Margarida!", true),
+        ("“Rosa”,", true),
+        ("(‘rosa’)", true),
+        ("«rosa»", true),
+        ("‹rosa›", true),
+        ("\"rosa\"", true),
+        ("rosa?", true),
+        ("rosa…", true),
+        ("guarda-chuva", true),
+        ("e/ou", true),
+        ("d'água", true),
+        ("d’água", true),
+        // O acento num caractere separado, comum nos nomes de arquivo do Mac.
+        ("marc\u{327}o", true),
+        ("...", true),
+        // Um sinal só, como entre as partes de um título.
+        ("–", true),
+        ("=", true),
+        ("&", true),
+        ("R$", true),
+        ("lilas&", false),
+        ("+margarida", false),
+        ("margarida*", false),
+        ("*&+!!", false),
+        ("==", false),
+        ("rosa_azul", false),
+        ("rosa.azul", false),
+        ("rosa(azul)", false),
+        ("rosa@azul", false),
+        ("US$", false),
+        ("k9", false),
+        ("٤٥١", false),
+        ("Ⅷ", false),
+    ] {
+        for numeros in [false, true] {
+            let e_comum = palavra_comum(palavra, &(0..palavra.len()), numeros);
+            assert_eq!(e_comum, comum, "{palavra} {numeros}");
+        }
+    }
+    // Sem os números, nem o do dia a dia.
+    assert!(!palavra_comum("12", &(0..2), false));
+}
+
+#[test]
+fn numero_do_dia_a_dia_e_comum_so_quando_esta_sozinho() {
+    let e_comum = |texto: &str, palavra: &str| {
+        let inicio = texto.find(palavra).unwrap();
+        palavra_comum(texto, &(inicio..inicio + palavra.len()), true)
+    };
+    for comum in [
+        "5",
+        "12",
+        "5.",
+        "(12)",
+        "\"12\"",
+        "“12”?",
+        "'12'",
+        "‘12’",
+        "[3],",
+        "2?!",
+        "3/4",
+        "03/04",
+        "31/12",
+        "3/4/26",
+        "03/04/2026,",
+        "9h",
+        "09h",
+        "16h,",
+        "6h30",
+        "14h30.",
+        "23h59",
+        "0:45",
+        "14:30",
+        "14:30:05;",
+        "0,50",
+        "12,90",
+        "123,45",
+        "1.234,56",
+        "482.913,45",
+        "R$12,90",
+        "(R$9,99).",
+    ] {
+        assert!(e_comum(comum, comum), "{comum}");
+        let frase = format!("O dia {comum} é bom");
+        assert!(e_comum(&frase, comum), "{frase}");
+    }
+    for outro in [
+        "123",
+        "2468",
+        "a5",
+        "5a",
+        "½",
+        "12%",
+        "#12",
+        "+12",
+        "0/4",
+        "32/4",
+        "3/0",
+        "3/13",
+        "3/4/2",
+        "3/4/026",
+        "3/4/20267",
+        "3/",
+        "/4",
+        "24h",
+        "14h3",
+        "14h60",
+        "14h305",
+        "h30",
+        "24:00",
+        "14:60",
+        "14:3",
+        "14:30:60",
+        "1:20:30:40",
+        "1234,56",
+        "12,9",
+        "12,905",
+        "1.23",
+        "1.2345",
+        "1.234.56",
+        "1.23,45",
+        "1.234",
+        "123.456",
+        "R$1.234",
+        "1.234.567,8",
+        "1.234.567,89",
+        "R$12",
+        "$12,90",
+        "US$12,90",
+        "12-30",
+        "3/4-5/4",
+    ] {
+        assert!(!e_comum(outro, outro), "{outro}");
+    }
+    // Só com sinais, linhas ou letras soltas até outro número, pode ser um pedaço de um código.
+    for (texto, palavra) in [
+        ("12 34", "12"),
+        ("12 34", "34"),
+        ("12, 34", "12"),
+        ("12 - 34", "34"),
+        ("12\n34", "34"),
+        ("k9 34", "34"),
+        ("34 9k", "34"),
+        ("14:30 15:40", "15:40"),
+        ("R$ 5,00 7,00", "5,00"),
+        ("½ 34", "34"),
+        ("34 ½", "34"),
+        ("48 e 29", "48"),
+        ("48 e 29", "29"),
+        // A letra solta com acento, junto ou num caractere separado.
+        ("48 é 29", "48"),
+        ("48 e\u{301} 29", "29"),
+        ("x 7 k 9", "7"),
+        ("7 k x9", "7"),
+        ("[oculto1] 34", "34"),
+        ("34 [oculto1]", "34"),
+    ] {
+        assert!(!e_comum(texto, palavra), "{texto}: {palavra}");
+    }
+    for palavra in ["12", "R$", "3,40"] {
+        assert!(e_comum("de 12 até R$ 3,40", palavra), "{palavra}");
+    }
+    for texto in ["3/4 às 14h30", "3/4 a\u{300}s 14h30", "3/4 o\u{303}e 14h30"] {
+        assert!(e_comum(texto, "3/4") && e_comum(texto, "14h30"), "{texto}");
+    }
 }

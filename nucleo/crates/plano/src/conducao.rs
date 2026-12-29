@@ -19,6 +19,9 @@ use crate::{
     Acao, AppAberto, Decisor, Efeito, Elemento, Passo, Proposta, Risco, SemAvaliacao, Tela,
 };
 
+mod feito;
+use feito::{Feito, Nova};
+
 /// Respostas que não servem e ações sem efeito, seguidas, até parar.
 const SEM_AVANCO: u8 = 2;
 /// Quantas vezes a hora de um item precisa andar no tempo certo para ele ser um relógio.
@@ -42,9 +45,18 @@ pub struct Condutor {
     prazos: Prazos,
     passos: u32,
     decisor: Arc<dyn Decisor>,
+    lista_nova: bool,
 }
 
 impl Condutor {
+    /// Liga a lista nova do que já foi feito. Só a medição da issue 263 chama: não vem da
+    /// configuração, da pessoa nem da tela. A issue 274 apaga isto.
+    #[doc(hidden)]
+    pub fn com_a_lista_nova(mut self) -> Self {
+        self.lista_nova = true;
+        self
+    }
+
     pub fn ligar(
         configuracao: ConfiguracaoDaConducao,
         provedores: &[Arc<dyn Provedor>],
@@ -68,6 +80,7 @@ impl Condutor {
             prazos,
             passos,
             decisor,
+            lista_nova: false,
         })
     }
 
@@ -491,8 +504,13 @@ impl Conducao {
                 self.parado += 1;
                 self.feitos.push(Feito {
                     antes: "(não repetido, porque não mudou a tela: ".into(),
-                    intencao: Some((escolhida.intencao, escrita)),
+                    intencao: Some((escolhida.intencao.clone(), escrita.clone())),
                     depois: ")".into(),
+                    nova: Nova {
+                        acao: Some((escolhida, escrita)),
+                        efeito: None,
+                        resultado: Some("não repetido, porque não mudou a tela"),
+                    },
                 });
                 continue;
             }
@@ -509,9 +527,10 @@ impl Conducao {
             0 => Raciocinio::Desligado,
             _ => Raciocinio::Baixo,
         };
-        let feitos = self.feitos.iter().map(|feito| feito.texto(esconder));
+        let nova = self.condutor.lista_nova;
+        let feitos = self.feitos.iter().map(|feito| feito.linha(nova, esconder));
         let feitos: Vec<_> = feitos.collect();
-        let pedido = pedir_decisao(&self.pedido, tela, &feitos, raciocinio);
+        let pedido = pedir_decisao(&self.pedido, tela, &feitos, raciocinio, nova);
         let mut linhas = self.condutor.modelos.planejar(&pedido).await?;
         let mut resposta = String::new();
         while let Some(linha) = linhas.proxima_linha().await {
@@ -523,7 +542,7 @@ impl Conducao {
                 Err(falha) => return Err(falha),
             }
         }
-        Ok(Decisao::ler(&resposta, tela))
+        Ok(Decisao::ler(&resposta, tela, &feitos))
     }
 
     fn aberto(&self, escolhida: &Escolhida) -> Option<&AppAberto> {
@@ -617,10 +636,27 @@ impl Conducao {
         }
         self.assentou = matches!(reacao, Reacao::Assentou);
         let intencao = escolhida.intencao.clone();
-        let feito = |depois: String| Feito {
+        let efeito = efeito(vista, tela);
+        let (Efeito::Janela(novo) | Efeito::Aparece(novo) | Efeito::Some(novo)) = &efeito;
+        // O que sumiu era da tela anterior.
+        let do_efeito = match efeito {
+            Efeito::Some(_) => onde,
+            _ => &self.onde,
+        };
+        let ficou = novo.is_empty().then(|| match () {
+            _ if tela.mudou(vista, passou) => "a tela mudou",
+            _ if !tela.comparavel(vista) => "não deu para ler a tela até o fim",
+            _ => "a tela já mostrava isso",
+        });
+        let feito = |como: Option<&'static str>, efeito| Feito {
             antes: String::new(),
             intencao: Some((intencao.clone(), escrita.clone())),
-            depois,
+            depois: como.map(|como| format!(" ({como})")).unwrap_or_default(),
+            nova: Nova {
+                acao: Some((escolhida.clone(), escrita.clone())),
+                efeito,
+                resultado: como.or(ficou),
+            },
         };
         if com_sim {
             // O texto escrito pode ser uma senha, e a pergunta não pode repeti-lo.
@@ -636,13 +672,8 @@ impl Conducao {
                 .push((escolhida.acao.chave(), vista.clone(), feita));
         }
         if provou {
-            self.feitos.push(feito(String::new()));
-            let efeito = efeito(vista, tela);
-            // O que sumiu era da tela anterior.
-            let do_efeito = match efeito {
-                Efeito::Some(_) => onde,
-                _ => &self.onde,
-            };
+            let mostrou = Some((efeito.clone(), do_efeito.clone()));
+            self.feitos.push(feito(None, mostrou));
             self.provados.push(Provado {
                 passo: Passo {
                     intencao: intencao.clone(),
@@ -663,7 +694,8 @@ impl Conducao {
         // Um campo pode mudar o jeito do que foi escrito, como num telefone. Algo aconteceu.
         if cheia && tela.mudou(vista, passou) {
             let mudou = "a tela mudou, mas não mostrou o resultado";
-            self.feitos.push(feito(format!(" ({mudou})")));
+            let mostrou = Some((efeito, do_efeito.clone()));
+            self.feitos.push(feito(Some(mudou), mostrou));
             return true;
         }
         let como = match () {
@@ -671,7 +703,7 @@ impl Conducao {
             _ if !tela.comparavel(vista) => "não deu para ler a tela até o fim",
             _ => "a tela não mudou",
         };
-        self.feitos.push(feito(format!(" ({como})")));
+        self.feitos.push(feito(Some(como), None));
         self.encerrada = com_sim.then_some(intencao);
         self.sem_efeito = Some(Decidida {
             escolhida: escolhida.clone(),
@@ -772,29 +804,6 @@ impl Origem {
             corte,
         });
         visto.chars().take(corte.unwrap_or(usize::MAX)).collect()
-    }
-}
-
-/// Uma linha da lista que o modelo lê. Só a intenção pode citar uma tela, e só ela é refeita.
-struct Feito {
-    antes: String,
-    intencao: Option<(String, Origem)>,
-    depois: String,
-}
-
-impl Feito {
-    fn aviso(antes: String) -> Self {
-        Self {
-            antes,
-            intencao: None,
-            depois: String::new(),
-        }
-    }
-
-    fn texto(&self, esconder: &mut Esconder<'_>) -> String {
-        let ver = |(texto, origem): &(String, Origem)| origem.rever(texto, None, esconder);
-        let intencao = self.intencao.as_ref().map(ver).unwrap_or_default();
-        format!("{}{intencao}{}", self.antes, self.depois)
     }
 }
 

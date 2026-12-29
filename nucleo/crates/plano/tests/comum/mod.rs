@@ -161,6 +161,20 @@ fn ligar_com(
     Conducao::nova(Arc::new(condutor.ok().unwrap()), PEDIDO.into())
 }
 
+/// Como [`cena_de`], com a lista nova do que já foi feito, que só a medição liga.
+pub fn cena_da_lista_nova(respostas: &[String], passos: u32) -> Cena {
+    let respostas = respostas
+        .iter()
+        .map(|linha| plano(std::slice::from_ref(linha)));
+    let mut cena = cena_de(respostas.collect(), passos);
+    let provedor = [cena.modelo.clone() as Arc<dyn Provedor>];
+    let regras = cena.regras.clone();
+    let condutor = Condutor::ligar(sem_prazos(passos), &provedor, Arc::new(|_| {}), regras);
+    let condutor = condutor.ok().unwrap().com_a_lista_nova();
+    cena.conducao = Conducao::nova(Arc::new(condutor), PEDIDO.into());
+    cena
+}
+
 pub fn cena_de(respostas: Planos, passos: u32) -> Cena {
     montar(sem_prazos(passos), respostas)
 }
@@ -256,9 +270,24 @@ impl Cena {
         let pedidos = self.modelo.pedidos.lock().unwrap();
         let (_, conteudo, raciocinio) = pedidos.last().unwrap();
         let conteudo: Value = serde_json::from_str(conteudo).unwrap();
-        let feitos = serde_json::from_value(conteudo["feitos"].clone()).unwrap();
-        (feitos, *raciocinio != Raciocinio::Desligado)
+        let feitos = conteudo["feitos"].as_array().unwrap().iter().map(feito);
+        (feitos.collect(), *raciocinio != Raciocinio::Desligado)
     }
+}
+
+/// Um aviso, ou uma ação como "clicar em botão: Abrir > janela: Mensagem (a tela não mudou)".
+fn feito(feito: &Value) -> String {
+    let Some(campos) = feito.as_object() else {
+        return feito.as_str().unwrap().into();
+    };
+    let texto = |campo: &str| campos.get(campo).map(|texto| texto.as_str().unwrap());
+    let mut linha = texto("fez").unwrap().to_owned();
+    for campo in ["janela", "mostrou", "sumiu"] {
+        if let Some(texto) = texto(campo) {
+            linha += &format!(" > {campo}: {texto}");
+        }
+    }
+    texto("resultado").map_or(linha.clone(), |resultado| format!("{linha} ({resultado})"))
 }
 
 /// Os elementos vêm como "nome" ou "nome | detalhe", numerados a partir de 1.
