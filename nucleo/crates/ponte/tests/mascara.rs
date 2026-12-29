@@ -440,13 +440,15 @@ async fn o_que_saiu_de_um_campo_sai_dos_nomes_e_do_titulo() {
         let vista = previa(com("Conta", &itens, "")).await;
         assert_eq!(nomes(&vista)[2], "Copiar [oculto2]", "{cheio_de}, {rotulo}");
     }
-    // A soma vai até 64 KB. O campo que não cabe não gasta o espaço dos seguintes.
+    // Os de uma janela que fala de senha somam até 1 MB. Os que só saem porque a leitura é grande, até
+    // 64 KB, e o que não cabe não gasta o espaço dos seguintes.
     let cabe = 64 * 1024 - FLOR.len();
-    for (rotulo, tamanhos, sai) in [
-        ("Notas", [cabe, 0], true),
-        ("Notas", [cabe, 1], false),
-        ("Notas", [70_000, cabe], true),
-        ("Token", [70_000, 70_000], true),
+    for (rotulo, tamanhos, botao, sai) in [
+        ("Notas", [cabe, 1], "Senha", true),
+        ("Notas", [70_000, 70_000], "Senha", true),
+        ("Notas", [cabe, 1], "Ok", false),
+        ("Notas", [70_000, cabe], "Ok", true),
+        ("Token", [70_000, 70_000], "Ok", true),
     ] {
         let cheios = tamanhos.map(|bytes| "x".repeat(bytes));
         let itens = [
@@ -458,13 +460,13 @@ async fn o_que_saiu_de_um_campo_sai_dos_nomes_e_do_titulo() {
                 FLOR,
             ),
             ("botão", "", "Copiar margarida"),
-            ("botão", "", "Senha"),
+            ("botão", "", botao),
         ];
         let vista = previa(com("Conta", &itens, "")).await;
         assert_eq!(
             nomes(&vista)[3] != "Copiar margarida",
             sai,
-            "{rotulo} {tamanhos:?}"
+            "{rotulo} {tamanhos:?} {botao}"
         );
     }
     // Um conteúdo de até duas letras apagaria nomes à toa.
@@ -868,12 +870,11 @@ async fn quatro_vezes_mais_tela_custa_no_maximo_seis_vezes_mais() {
     custa_ate(6.0, "um texto acima do teto", texto(4), texto(1)).await;
 }
 
-/// O que não cabe não é procurado, só examinado para saber se fala de senha. Com oito vezes mais
-/// texto, hoje custa perto do dobro.
+/// O que não vai ao modelo, por passar de 64 KB, ainda é procurado nos textos antigos.
 #[tokio::test]
-async fn um_campo_acima_do_teto_custa_no_maximo_tres_vezes_um_que_cabe() {
-    let (maior, menor) = (um_campo_enorme(100_000, 200), um_campo_enorme(12_000, 200));
-    custa_ate(3.0, "um campo acima do teto", maior, menor).await;
+async fn um_campo_grande_custa_em_proporcao_ao_que_tem() {
+    let (maior, menor) = (um_campo_enorme(100_000, 200), um_campo_enorme(25_000, 200));
+    custa_ate(6.0, "um campo acima do teto", maior, menor).await;
 }
 
 /// A mesma tela escondida, lida de novo, não é o resultado de uma ação. Outra senha no campo é.

@@ -698,6 +698,70 @@ fn o_campo_com_um_numero_no_meio_e_reconhecido_no_texto_antigo() {
     });
 }
 
+/// Os campos de segredo de uma leitura podem somar mais do que os 64 KB que vão ao modelo, e o que passa
+/// disso também é reconhecido. Se passam de 1 MB, não dá para conferir tudo, e nenhum texto antigo vai.
+#[test]
+fn o_campo_que_passa_do_limite_e_reconhecido_num_texto_antigo() {
+    na_ponte(|| {
+        let grande = "um texto comum ".repeat(4_700);
+        let pedaco = "outra palavra comum e mais uma ".repeat(35);
+        let enorme = "um texto comum ".repeat(70_000);
+        let longo: String = (0..40).map(|n| format!("flor{n} ")).collect();
+        let longo = longo.trim_end();
+        let no_grande = format!("{grande}{longo} {grande}");
+        let nome = ("campo", "Nome", "rosa azul");
+        let muitos = vec![("campo", "Nota", &*pedaco); 70];
+        let fala = |valor| ("campo", "Nota", valor);
+        let senha = |valor| ("campo", "Senha", valor);
+        for (campos, antigo, fica) in [
+            (
+                vec![fala(&*grande), nome],
+                "Ver rosa azul e fim",
+                "Ver • e fim",
+            ),
+            (
+                vec![senha(&*grande), senha("lilás")],
+                "Ver lilás e fim",
+                "Ver • e fim",
+            ),
+            (
+                [muitos, vec![nome]].concat(),
+                "Ver rosa azul e fim",
+                "Ver • e fim",
+            ),
+            (vec![fala(&*no_grande)], longo, "•"),
+            // O que nenhum campo repete continua.
+            (
+                vec![fala(&*grande), nome],
+                "Ver rosa verde e fim",
+                "Ver rosa verde e fim",
+            ),
+            // Acima do teto, nem o que não se repete vai.
+            (vec![fala(&*enorme), nome], "Ver rosa verde e fim", "•"),
+        ] {
+            assert_eq!(
+                depois_dos_campos(antigo, &campos, "inteira"),
+                fica,
+                "{antigo}"
+            );
+        }
+        // Nem a intenção, que vai sem corte, numa leitura em que nenhum texto antigo repete nada.
+        let mut mascara = Mascara::default();
+        let origem = mascara.esta.clone();
+        for (valor, vai) in [(&grande, true), (&enorme, false)] {
+            let mut tela = com_texto_em(false, 0, "Esta é a sua senha", "");
+            tela.elementos = botao_e(&[("campo", "Nota", valor)]);
+            mascara.tela(tela).unwrap();
+            let visto = mascara.rever(Antigo {
+                texto: "abrir a pasta",
+                origem: &origem,
+                corte: None,
+            });
+            assert_eq!(visto == "abrir a pasta", vai, "{visto}");
+        }
+    });
+}
+
 /// Longe de uma marca, uma palavra do campo é só uma palavra. Ao lado dela, sai o que segue a mesma
 /// ordem do campo, e mais nada.
 #[test]
