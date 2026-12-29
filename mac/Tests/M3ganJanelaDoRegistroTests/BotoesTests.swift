@@ -20,8 +20,8 @@
         private(set) var vozes: [VistaDoRegistro.Foco?] = []
         /// A hora da janela, em segundos, quando o teste a controla.
         var hora: TimeInterval?
-        /// Quanto a hora anda com o painel de salvar aberto.
-        var painelDemora: TimeInterval = 0
+        /// Enquanto verdadeiro, a cópia não acaba de ser gravada depois de o painel fechar.
+        var discoLento = false
 
         init(
             _ dados: Registro, erroAoLer: (any Error)? = nil, falhaAoMudar: Bool = false,
@@ -48,14 +48,16 @@
                 self?.falas.append(fala)
             } salva: { [weak self] copia in
                 self?.copias.append(copia)
-                if let self, let hora = self.hora { self.hora = hora + painelDemora }
                 try? await Task.sleep(for: .seconds(painelAberto))
+                // Como o macOS avisa que o painel fechou.
+                NotificationCenter.default.post(name: NSWindow.didEndSheetNotification, object: nil)
+                while self?.discoLento == true {
+                    try? await Task.sleep(for: .milliseconds(5))
+                }
                 return salvou
             }
             conteudo.cliqueDuplo = cliqueDuplo
-            conteudo.relogio = { [weak self] in
-                self?.hora ?? ProcessInfo.processInfo.systemUptime
-            }
+            if hora != nil { conteudo.relogio = { [weak self] in self?.hora ?? 0 } }
             conteudo.voz = { [weak self] foco in
                 self?.vozes.append(foco)
                 return foco
@@ -653,13 +655,6 @@
             try await presa.aperta("Voltar a guardar")
             #expect(await presa.guarda.feitos == [])
 
-            // Pausar nunca espera.
-            let pausa = try await JanelaAberta(GuardaDaVista.cheio(), cliqueDuplo: 1000)
-            try await pausa.aperta("Apagar tudo…")
-            try await pausa.aperta("Não apagar")
-            try await pausa.aperta("Pausar o registro")
-            #expect(await pausa.guarda.feitos == ["pausar"])
-
             let depois = try await JanelaAberta(GuardaDaVista.cheio(), cliqueDuplo: 1.5)
             try await depois.aperta("Pausar o registro")
             try await Task.sleep(for: .seconds(1.6))
@@ -704,13 +699,22 @@
             #expect(await presa.guarda.feitos == [])
 
             let painel = try await JanelaAberta(GuardaDaVista.cheio(), cliqueDuplo: 1, hora: 100)
-            painel.painelDemora = 10
             try await painel.aperta("Exportar…")
             painel.hora = 102
+            painel.discoLento = true
             try await painel.aperta("Escolher onde salvar…")
-            #expect(painel.copias.count == 1 && painel.hora == 112)
+            #expect(painel.copias.count == 1)
             try await painel.aperta("Pausar o registro")
             #expect(await painel.guarda.feitos == [])
+            // Com a cópia ainda sendo gravada, a pausa pedida depois vale, e a cópia pronta não a segura.
+            painel.hora = 103.1
+            try await painel.aperta("Pausar o registro")
+            #expect(await painel.guarda.feitos == ["pausar"])
+            painel.hora = 105
+            painel.discoLento = false
+            try await painel.assenta()
+            try await painel.aperta("Voltar a guardar")
+            #expect(await painel.guarda.feitos == ["pausar", "voltar"])
         }
 
         @Test("Com a janela parada, um toque só pausa na hora")
@@ -726,13 +730,42 @@
             try await aberta.aperta("Pausar o registro")
             #expect(await aberta.guarda.feitos == ["pausar"])
 
-            // Voltar a guardar espera, também depois de um não.
-            let pausada = try await JanelaAberta(
-                GuardaDaVista.cheio(pausado: true), cliqueDuplo: 1000, hora: 100)
-            try await pausada.aperta("Apagar tudo…")
-            try await pausada.aperta("Não apagar")
-            try await pausada.aperta("Voltar a guardar")
-            #expect(await pausada.guarda.feitos == [])
+            // Nem o fim dela, porque o botão não saiu da tela.
+            let apagada = try await JanelaAberta(GuardaDaVista.cheio(), cliqueDuplo: 1, hora: 100)
+            try await apagada.aperta("abre o Outlook")
+            try await apagada.aperta("Apagar este pedido…")
+            apagada.hora = 102
+            try await apagada.aperta("Apagar")
+            try await apagada.aperta("Pausar o registro")
+            #expect(await apagada.guarda.feitos == ["apagar 10", "pausar"])
+        }
+
+        @Test("O segundo toque do não e o de quem tenta de novo depois de um não também não contam")
+        func cliqueDuploDepoisDoNao() async throws {
+            for pausado in [false, true] {
+                let botao = pausado ? "Voltar a guardar" : "Pausar o registro"
+                let tela = try await JanelaAberta(
+                    GuardaDaVista.cheio(pausado: pausado), cliqueDuplo: 1, hora: 100)
+                try await tela.aperta("Apagar tudo…")
+                try await tela.aperta("Não apagar")
+                try await tela.aperta(botao)
+                #expect(await tela.guarda.feitos == [])
+
+                // O arquivo cai e volta com a pessoa em outro app.
+                await tela.guarda.quebra()
+                await tela.registro.atualiza()
+                try await tela.assenta()
+                #expect(tela.botoes == ["Tentar de novo"])
+                tela.hora = 200
+                await tela.guarda.conserta()
+                await tela.registro.atualiza()
+                try await tela.assenta()
+                try await tela.aperta(botao)
+                #expect(await tela.guarda.feitos == [])
+                tela.hora = 201.1
+                try await tela.aperta(botao)
+                #expect(await tela.guarda.feitos == [pausado ? "voltar" : "pausar"])
+            }
         }
 
         @Test("Com o arquivo danificado, dá para apagar tudo, e só depois da pergunta")
