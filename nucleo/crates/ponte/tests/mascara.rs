@@ -2281,6 +2281,7 @@ async fn a_palavra_que_saiu_e_reconhecida_como_se_repete() {
         ("$x7k9", "x7k9", true),
         ("ab/c=9!", "chave=ab/c=9!", true),
         ("acesso:ab/c=9!", "ab/c=9!", true),
+        ("acesso:'ab/c=9!'", "ab/c=9!", true),
         ("conta:ana,acesso:ab/c=9!", "ab/c=9!", true),
         ("acesso:<{[]}>", "<{[]}>", true),
         ("x7!k9/ana", "x7!k9", true),
@@ -2308,6 +2309,7 @@ async fn a_palavra_que_saiu_e_reconhecida_como_se_repete() {
         ("4512", "#4512", false),
         ("4512/ana", "4512", false),
         ("acesso:4512/nota", "nota", false),
+        ("acesso:4512,nota", "nota", false),
         ("x7!k9.y8!m2", "x7!k9", false),
         ("aba(ab,c9)", "ab,c9", false),
         ("k9!!!", "**k9!!!**", false),
@@ -2415,12 +2417,12 @@ async fn uma_palavra_cheia_de_sinais_custa_em_proporcao_ao_tamanho() {
         inicio.elapsed()
     };
     // Com letra e sem letra nenhuma.
-    for sinal in ["a=", "1,", "="] {
+    for (sinal, sinais) in [("a=", 32_000), ("1,", 8_000), ("=", 8_000)] {
         for tentativa in 1.. {
-            let inteira = levar(sinal, 8_000).await;
+            let inteira = levar(sinal, sinais).await;
             let mut quartos = Duration::ZERO;
             for _ in 0..4 {
-                quartos += levar(sinal, 2_000).await;
+                quartos += levar(sinal, sinais / 4).await;
             }
             println!("{sinal} inteira: {inteira:?}, quatro quartos: {quartos:?}");
             if inteira < quartos * 2 {
