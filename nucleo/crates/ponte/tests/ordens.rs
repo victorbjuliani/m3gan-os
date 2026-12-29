@@ -138,7 +138,11 @@ async fn a_pausa_que_nao_grava_vale_ate_fechar_e_a_leitura_diz() {
     let registro = pasta.abrir().await;
     registro.clone().responder(true).await.unwrap();
     drop(registro);
-    pasta.sql("CREATE TRIGGER t BEFORE UPDATE ON ajustes BEGIN SELECT RAISE(ABORT, 'cheio'); END");
+    // A coluna a mais impede o conserto ao abrir, que tiraria o gatilho.
+    pasta.sql(
+        "ALTER TABLE interacoes ADD COLUMN a_mais TEXT;
+         CREATE TRIGGER t BEFORE UPDATE ON ajustes BEGIN SELECT RAISE(ABORT, 'cheio'); END",
+    );
     let registro = pasta.abrir().await;
     let pausa = registro.clone().pausar().await;
     assert_eq!(pausa, Err(ErroRegistro::Falhou));
@@ -259,8 +263,10 @@ async fn esvaziar_espera_a_fila_e_nenhuma_ordem_prende_quem_chama() {
     let registro = pasta.abrir().await;
     registro.clone().responder(true).await.unwrap();
     drop(registro);
+    // A coluna a mais impede o conserto ao abrir, que tiraria o gatilho, e conta uma falha.
     pasta.sql(
-        "CREATE TRIGGER t BEFORE INSERT ON interacoes BEGIN SELECT RAISE(ABORT, 'cheio'); END",
+        "ALTER TABLE interacoes ADD COLUMN a_mais TEXT;
+         CREATE TRIGGER t BEFORE INSERT ON interacoes BEGIN SELECT RAISE(ABORT, 'cheio'); END",
     );
     let registro = pasta.abrir().await;
     for _ in 0..3000 {
@@ -275,6 +281,6 @@ async fn esvaziar_espera_a_fila_e_nenhuma_ordem_prende_quem_chama() {
     }
     registro.clone().esvaziar().await.unwrap();
     // Cada gravação da fila já foi tentada.
-    assert_eq!(registro.falhas(), Ok(3000));
-    assert_eq!(ler(&registro).await.falhas, 3000);
+    assert_eq!(registro.falhas(), Ok(3001));
+    assert_eq!(ler(&registro).await.falhas, 3001);
 }

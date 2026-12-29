@@ -61,6 +61,28 @@
         }
         private var vistaDoTrabalho: VistaDoTrabalho?
 
+        /// O que as janelas mostram no pedido de confirmação: o véu em todos os monitores e, no
+        /// da ação, o recorte e o botão aceso.
+        public struct Pedido: Equatable, Sendable {
+            /// O monitor da ação, na ordem de `areas`.
+            public var monitor: Int
+            /// O resultado da conta do lugar na área desse monitor.
+            public var lugar: Lugar
+
+            public init(monitor: Int, lugar: Lugar) {
+                self.monitor = monitor
+                self.lugar = lugar
+            }
+        }
+
+        /// `nil` fora do pedido de confirmação. A troca vale na mesma chamada, sem animação: quem
+        /// para a tarefa ou recusa o envio põe `nil` aqui, e o véu, o recorte e os contornos saem
+        /// na hora. Esconder as janelas não mexe neste valor.
+        public var pedido: Pedido? {
+            didSet { marca() }
+        }
+        private var veus: [VistaDoPedido] = []
+
         /// O modo de teste liga com `--teste` na linha de comando do app.
         public convenience init(argumentos: [String] = ProcessInfo.processInfo.arguments) {
             self.init(teste: argumentos.contains("--teste")) {
@@ -174,12 +196,14 @@
             marca()
         }
 
-        /// Tira a moldura e a marca de onde estavam. Durante o trabalho, desenha as duas de novo
-        /// na janela do monitor da ação, por cima do que ela já mostra.
+        /// Tira a moldura, a marca e o véu de onde estavam. Durante o trabalho, desenha a moldura
+        /// e a marca de novo na janela do monitor da ação, por cima do que ela já mostra. No
+        /// pedido de confirmação, desenha o véu de novo em cada janela.
         private func marca() {
             vistaDoTrabalho?.removeFromSuperview()
             vistaDoTrabalho = nil
             let areas = areas
+            escurece(areas)
             guard let trabalho, paineis.indices.contains(trabalho.monitor),
                 areas.indices.contains(trabalho.monitor),
                 let conteudo = paineis[trabalho.monitor].contentView
@@ -193,6 +217,31 @@
                 alvo: trabalho.alvo?.offsetBy(dx: x, dy: y), verbo: trabalho.verbo)
             conteudo.addSubview(vista)
             vistaDoTrabalho = vista
+        }
+
+        /// Tira o véu de todas as janelas. No pedido de confirmação, põe um em cada uma, por
+        /// baixo do que ela já mostra: o rosto, a etiqueta e a moldura ficam acesos.
+        private func escurece(_ areas: [AreaDoMonitor]) {
+            veus.forEach { $0.removeFromSuperview() }
+            veus = []
+            guard let pedido else { return }
+            // As contas medem a partir do canto de cima do monitor principal, e o macOS dá o
+            // quadro das janelas de baixo para cima. A janela sem área fica sem véu.
+            let principal = principal
+            let monitores: [Veu.Monitor] = zip(paineis, areas).map { janela, area in
+                let quadro = janela.frame
+                let naConta = CGRect(
+                    x: quadro.minX, y: principal - quadro.maxY, width: quadro.width,
+                    height: quadro.height)
+                return (janela: naConta, area: area.area)
+            }
+            let cada = Veu.deCadaJanela(pedido.lugar, monitor: pedido.monitor, monitores: monitores)
+            for (janela, veu) in zip(paineis, cada) {
+                guard let veu, let conteudo = janela.contentView else { continue }
+                let vista = VistaDoPedido(frame: conteudo.bounds, veu: veu)
+                conteudo.addSubview(vista, positioned: .below, relativeTo: nil)
+                veus.append(vista)
+            }
         }
 
         /// Liga o mouse das janelas só com o ponteiro em cima de um controle.

@@ -830,16 +830,23 @@ fn o_campo_com_um_numero_nao_apaga_o_que_nao_repete() {
         // O resto colado numa marca só sai se for de uma palavra do campo com um número, com todos os
         // pedaços dele. Se uma janela falou, sai também o que tem jeito de senha.
         for (antigo, campo, calada, falou) in [
-            ("fim 529.982.247-254b2c", "rosa", "fim •b2c", "fim ••"),
-            ("fim 529.982.247-25b2c", "b7", "fim •b2c", "fim ••"),
-            ("fim 529.982.247-25b2c", "z7c", "fim •b2c", "fim ••"),
-            ("fim 529.982.247-25b2c", "b7c", "fim ••", "fim ••"),
-            ("fim 529.982.247-25verde", "b7", "fim •verde", "fim •verde"),
+            ("529.982.247-254b2c", "529.982.247-25rosa", "•b2c", "••"),
+            ("529.982.247-25b2c", "529.982.247-25b7", "•b2c", "••"),
+            ("529.982.247-25b2c", "529.982.247-25z7c", "•b2c", "••"),
+            ("529.982.247-25b2c", "529.982.247-25b7c", "••", "••"),
+            (
+                "529.982.247-25verde",
+                "529.982.247-25b7",
+                "•verde",
+                "•verde",
+            ),
+            // Um sinal de número solto só sai se o campo tiver algum número.
+            ("529.982.247-25²", "rosa", "•²", "••"),
         ] {
-            let campo = format!("529.982.247-25{campo}");
-            let campos = [("campo", "Código", &*campo)];
-            assert_eq!(depois_dos_campos(antigo, &campos, "calada"), calada);
-            assert_eq!(depois_dos_campos(antigo, &campos, "inteira"), falou);
+            let campos = [("campo", "Código", campo)];
+            let visto = |como| depois_dos_campos(&format!("fim {antigo}"), &campos, como);
+            assert_eq!(visto("calada"), format!("fim {calada}"));
+            assert_eq!(visto("inteira"), format!("fim {falou}"));
         }
         // O campo escondido só porque a leitura veio cortada não é segredo nas seguintes.
         let campos = [("campo", "Nota", "rosa 529.982.247-25 azul")];
