@@ -233,6 +233,23 @@
                 nome: "tetoDaDobra", conta: .somaDoRecorte, a: [.rotX: 0.95, .rotY: 0.04],
                 recorte: Recorte(x: 380, y: 136, largura: 48, altura: 24),
                 prototipo: 248493, folga: 1664),
+            // No mesmo perfil, com o dobro do tamanho, o segundo reflexo do titânio, o que cresce
+            // no contorno, também enfraquece na dobra. Sem a dobra nesse reflexo, o protótipo dá
+            // 113863.
+            MedidaDoMaterial(
+                nome: "segundoReflexoDoTitanio", largura: 768, altura: 1536, conta: .entreRecortes,
+                a: [.rotX: 0.95, .rotY: 0.04],
+                recorte: Recorte(x: 536, y: 620, largura: 96, altura: 24),
+                segundo: Recorte(x: 536, y: 652, largura: 96, altura: 24),
+                prototipo: 117772, folga: 1954),
+            // De costas, com o dobro do tamanho, uma parte da luz do adesivo da nuca vem da conta
+            // das dobras: ele escurece onde a peça dobra. A medida é a soma de um recorte só, no
+            // relevo do adesivo. Sem a dobra nessa luz, o protótipo dá 823029.
+            MedidaDoMaterial(
+                nome: "dobraNoAdesivo", largura: 768, altura: 1536, conta: .somaDoRecorte,
+                a: [.rotX: 3.14, .rotY: 0.03, .seam: 1, .under: 1],
+                recorte: Recorte(x: 356, y: 596, largura: 64, altura: 24),
+                prototipo: 821544, folga: 742),
         ]
     }
 
