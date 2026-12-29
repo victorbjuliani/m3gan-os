@@ -403,6 +403,35 @@ struct JanelaTests {
         #expect(contas.chaves == ["chave-inventada", "outra"] && contas.encerradas == 1)
     }
 
+    @Test("Trocar a chave não faz esquecer o que já foi, nem quando a nova demora a abrir")
+    func chaveNovaLembra() async throws {
+        let contas = Contas()
+        let modelo = novoModelo { try contas.abrir($0) }
+        await modelo.fazer(.comecar)
+        #expect(modelo.quadro != nil)
+        try await aceitar(modelo)
+        #expect(try await parada(modelo).passo != nil)
+        contas.falhas = 1
+        await modelo.fazer(.novoComando)
+        modelo.chave = "outra"
+        await modelo.fazer(.comecar)
+        #expect(modelo.quadro?.botoes.first?.acao == .tentarDeNovo && contas.chaves.count == 1)
+        await modelo.fazer(.tentarDeNovo)
+        // O sim dado com a chave anterior não vale, e a prévia não diz que nada foi.
+        let previa = try await parada(modelo)
+        #expect(contas.chaves == ["chave-inventada", "outra"] && previa.previa != nil && previa.lado == nil)
+        // De outro app, nada foi.
+        await modelo.fazer(.novoComando)
+        modelo.app = agenda
+        await modelo.fazer(.comecar)
+        #expect(try await parada(modelo).lado == "Ainda não enviei")
+        // Fechar o app esquece tudo.
+        await modelo.encerrar()
+        (modelo.app, modelo.chave) = (outlook, "outra")
+        await modelo.fazer(.comecar)
+        #expect(try await parada(modelo).lado == "Ainda não enviei")
+    }
+
     /// O AppKit às vezes para o laço em que está. Se for o principal, que o Swift Testing usa, o processo sai
     /// no meio da suíte, com sucesso. Por isso, o que abre janela ou manda tecla roda num laço de dentro.
     func noLaco<Valor>(_ fazer: @escaping () throws -> Valor) throws -> Valor {
