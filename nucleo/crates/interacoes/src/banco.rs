@@ -612,7 +612,8 @@ fn copiar(velho: &Connection, novo: &Connection, tabela: &str) -> Result<(), Err
                     && erro.extended_code.get() != ffi::SQLITE_CONSTRAINT_PRIMARYKEY =>
             {
                 // Uma contagem estragada na página inventa linhas sem nada dentro.
-                if valores.iter().any(|um| *um != ValueRef::Null) {
+                let vazio = |um: &ValueRef<'_>| matches!(um, ValueRef::Null | ValueRef::Integer(0));
+                if !valores.iter().all(vazio) {
                     novo.execute(&guardar, params_from_iter(&valores))?;
                 }
             }

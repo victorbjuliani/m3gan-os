@@ -1949,7 +1949,7 @@ fn com_dois_velhos(estragar: impl Fn(&Pasta, &mut [u8])) -> (Pasta, CanalDaPesso
 #[test]
 fn prazo_num_arquivo_danificado_nao_deixa_texto_do_que_venceu() {
     type Estrago = fn(&Pasta, &mut [u8]);
-    let estragos: [(&str, Estrago); 7] = [
+    let estragos: [(&str, Estrago); 8] = [
         ("uma linha a menos na conta da página", |pasta, bytes| {
             bytes[pagina(pasta, "interacoes") + 4] -= 1;
         }),
@@ -1966,6 +1966,9 @@ fn prazo_num_arquivo_danificado_nao_deixa_texto_do_que_venceu() {
         ("itens ilegíveis que não existem", |pasta, bytes| {
             bytes[pagina(pasta, "estranhas") + 3] = 1;
         }),
+        ("pedidos que não existem", |pasta, bytes| {
+            bytes[pagina(pasta, "interacoes") + 3] = 1;
+        }),
         ("endereço estragado na numeração", |pasta, bytes| {
             bytes[pagina(pasta, "sqlite_sequence") + 8] ^= 1;
         }),
@@ -1981,6 +1984,7 @@ fn prazo_num_arquivo_danificado_nao_deixa_texto_do_que_venceu() {
                 assert!(!pasta.contem(texto), "{nome}, {sozinho}: {texto}");
             }
             assert_eq!(pedidos(&canal), ["hortelã"], "{nome}, {sozinho}");
+            assert!(canal.ler().unwrap().ilegiveis.is_empty(), "{nome}");
             let id = canal.registrar(canal.marcar(), Meio::Voz, "cravo".into(), dados());
             assert!(id > Id(2), "{nome}, {sozinho}: {id:?}");
             drop(canal);

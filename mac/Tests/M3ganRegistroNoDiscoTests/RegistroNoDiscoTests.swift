@@ -396,11 +396,13 @@ struct RegistroNoDiscoTests {
             try await antes.responder(guardar: true)
             for numero in 1...4 { try pede(antes, "pedido \(numero)") }
             await antes.fecha().value
-            // A tabela dos pedidos está na segunda página. Aqui a página perde a conta das linhas.
+            // A tabela dos pedidos está na segunda página. Aqui a página perde a conta das linhas, e um
+            // pedido aparece duas vezes. Só a conta teria conserto.
             let lugar = URL(fileURLWithPath: pasta).appendingPathComponent("interacoes.sqlite3")
             var arquivo = try Data(contentsOf: lugar)
             #expect(arquivo[4096 + 4] == 4)
             arquivo[4096 + 4] = 5
+            arquivo.replaceSubrange(4096 + 10..<4096 + 12, with: arquivo[4096 + 8..<4096 + 10])
             try arquivo.write(to: lugar)
 
             let registro = registro(pasta)
