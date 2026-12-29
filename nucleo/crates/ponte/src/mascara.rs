@@ -564,7 +564,7 @@ fn separadas(texto: &str) -> impl Iterator<Item = Range<usize>> {
 /// ou um pedaço dela. Para `guardar`, sem o que apagaria uma palavra ou um número comum: "geral" de
 /// "#geral", "30" de "10:30" e "2026" de "jan/2026".
 fn formas_de(palavra: &str, guardar: bool) -> Vec<String> {
-    let cortes = |letra: char| ":=/,;|\"'`“”‘’«»‹›<>()[]{}".contains(letra);
+    let cortes = |letra: char| ":=/.,;|\"'`“”‘’«»‹›<>()[]{}".contains(letra);
     let curto = |uma: &str| uma.len() < 5 && uma.bytes().all(|um| um.is_ascii_digit());
     let vale = |uma: &&str| !guardar || !curto(uma) && !com_jeito_de_senha(uma).is_empty();
     let rotulada = palavra.split_once([':', '=']);
