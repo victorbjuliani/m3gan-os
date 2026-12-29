@@ -18,12 +18,18 @@
         private(set) var falas: [String] = []
         /// Para onde a janela mandou o VoiceOver, em ordem.
         private(set) var vozes: [VistaDoRegistro.Foco?] = []
+        /// A hora da janela, em segundos, quando o teste a controla.
+        var hora: TimeInterval?
+        /// Quanto a hora anda com o painel de salvar aberto.
+        var painelDemora: TimeInterval = 0
 
         init(
             _ dados: Registro, erroAoLer: (any Error)? = nil, falhaAoMudar: Bool = false,
             largura: CGFloat = 860, altura: CGFloat = 1500, cliqueDuplo: TimeInterval = 0,
-            salvou: VistaDoRegistro.Salvou = .desistiu, painelAberto: TimeInterval = 0
+            salvou: VistaDoRegistro.Salvou = .desistiu, painelAberto: TimeInterval = 0,
+            hora: TimeInterval? = nil
         ) async throws {
+            self.hora = hora
             NSApplication.shared.accessibilitySetValue(
                 true, forAttribute: .init(rawValue: "AXEnhancedUserInterface"))
             guarda = GuardaDaVista(dados, erroAoLer: erroAoLer, falhaAoMudar: falhaAoMudar)
@@ -42,10 +48,14 @@
                 self?.falas.append(fala)
             } salva: { [weak self] copia in
                 self?.copias.append(copia)
+                if let self, let hora = self.hora { self.hora = hora + painelDemora }
                 try? await Task.sleep(for: .seconds(painelAberto))
                 return salvou
             }
             conteudo.cliqueDuplo = cliqueDuplo
+            conteudo.relogio = { [weak self] in
+                self?.hora ?? ProcessInfo.processInfo.systemUptime
+            }
             conteudo.voz = { [weak self] foco in
                 self?.vozes.append(foco)
                 return foco
@@ -657,6 +667,74 @@
             #expect(await depois.guarda.feitos == ["pausar", "voltar"])
         }
 
+        @Test("O intervalo conta de quando o botão da pausa troca de nome, e o toque ignorado o recomeça")
+        func pausaComDiscoLento() async throws {
+            let tela = try await JanelaAberta(GuardaDaVista.cheio(), cliqueDuplo: 1, hora: 100)
+            await tela.guarda.prende()
+            try await tela.aperta("Pausar o registro")
+            tela.hora = 110
+            await tela.guarda.solta()
+            try await tela.assenta()
+            for hora in [110.5, 111.4, 112.3] {
+                tela.hora = hora
+                try await tela.aperta("Voltar a guardar")
+                #expect(await tela.guarda.feitos == ["pausar"], "\(hora)")
+            }
+            tela.hora = 113.4
+            try await tela.aperta("Voltar a guardar")
+            #expect(await tela.guarda.feitos == ["pausar", "voltar"])
+        }
+
+        @Test("O segundo toque de quem volta a guardar, tenta de novo ou fecha o painel não pausa")
+        func cliqueDuploNaoPausa() async throws {
+            let volta = try await JanelaAberta(
+                GuardaDaVista.cheio(pausado: true), cliqueDuplo: 1, hora: 100)
+            try await volta.aperta("Voltar a guardar")
+            try await volta.aperta("Pausar o registro")
+            #expect(await volta.guarda.feitos == ["voltar"])
+            volta.hora = 101.1
+            try await volta.aperta("Pausar o registro")
+            #expect(await volta.guarda.feitos == ["voltar", "pausar"])
+
+            let presa = try await JanelaAberta(
+                GuardaDaVista.cheio(), erroAoLer: GuardaDaVista.Quebrou(), cliqueDuplo: 1, hora: 100)
+            await presa.guarda.conserta()
+            try await presa.aperta("Tentar de novo")
+            try await presa.aperta("Pausar o registro")
+            #expect(await presa.guarda.feitos == [])
+
+            let painel = try await JanelaAberta(GuardaDaVista.cheio(), cliqueDuplo: 1, hora: 100)
+            painel.painelDemora = 10
+            try await painel.aperta("Exportar…")
+            painel.hora = 102
+            try await painel.aperta("Escolher onde salvar…")
+            #expect(painel.copias.count == 1 && painel.hora == 112)
+            try await painel.aperta("Pausar o registro")
+            #expect(await painel.guarda.feitos == [])
+        }
+
+        @Test("Com a janela parada, um toque só pausa na hora")
+        func pausaNaHora() async throws {
+            let tela = try await JanelaAberta(GuardaDaVista.cheio(), cliqueDuplo: 1000, hora: 100)
+            try await tela.aperta("Pausar o registro")
+            #expect(await tela.guarda.feitos == ["pausar"])
+
+            // Nem a pergunta de apagar um segura a pausa.
+            let aberta = try await JanelaAberta(GuardaDaVista.cheio(), cliqueDuplo: 1000, hora: 100)
+            try await aberta.aperta("abre o Outlook")
+            try await aberta.aperta("Apagar este pedido…")
+            try await aberta.aperta("Pausar o registro")
+            #expect(await aberta.guarda.feitos == ["pausar"])
+
+            // Voltar a guardar espera, também depois de um não.
+            let pausada = try await JanelaAberta(
+                GuardaDaVista.cheio(pausado: true), cliqueDuplo: 1000, hora: 100)
+            try await pausada.aperta("Apagar tudo…")
+            try await pausada.aperta("Não apagar")
+            try await pausada.aperta("Voltar a guardar")
+            #expect(await pausada.guarda.feitos == [])
+        }
+
         @Test("Com o arquivo danificado, dá para apagar tudo, e só depois da pergunta")
         func danificado() async throws {
             let tela = try await JanelaAberta(
@@ -710,7 +788,9 @@
 
         @Test("A mesma falha duas vezes é falada duas vezes")
         func falhaRepetida() async throws {
-            let tela = try await JanelaAberta(GuardaDaVista.cheio(), falhaAoMudar: true)
+            // A pausa que falhou pode ser pedida de novo na hora.
+            let tela = try await JanelaAberta(
+                GuardaDaVista.cheio(), falhaAoMudar: true, cliqueDuplo: 1000)
             try await tela.aperta("Pausar o registro")
             try await tela.aperta("Pausar o registro")
             #expect(tela.falas.filter { $0.hasPrefix("Não consegui gravar a pausa.") }.count == 2)
