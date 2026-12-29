@@ -648,6 +648,11 @@ fn o_campo_com_um_numero_no_meio_e_reconhecido_no_texto_antigo() {
             ("azul 123456rosa654321 lilás", "• ••• •"),
             // Um algarismo pode ter mais de um byte.
             ("margarida٤٥١٢٤٥١٢", "••"),
+            ("123456b٢c654321", "•••"),
+            // O resto pode ter mais de um algarismo, ou um sinal de número que o formato não leva.
+            ("123456b22c654321", "•••"),
+            ("lilás²QWERTYUIOPASDFGHJKLZX", "••"),
+            ("QWERTYUIOPASDFGHJKLZX½lilás", "••"),
             // Uma chave só de letras e um número por extenso.
             ("rosa azul QWERTYUIOPASDFGHJKLZX lilás", "• • •"),
             ("rosa cinco dois nove nove oito dois lilás", "• • •"),
@@ -757,6 +762,7 @@ fn o_campo_com_um_numero_nao_apaga_o_que_nao_repete() {
                 "margarida 529.982.247-25",
                 "fim margarida•",
             ),
+            ("fim 529.982.247-25b2c", "529.982.247-25z7c", "fim •b2c"),
         ] {
             let campos = [("campo", "Nota", campo)];
             assert_eq!(depois_dos_campos(antigo, &campos, "inteira"), fica);
