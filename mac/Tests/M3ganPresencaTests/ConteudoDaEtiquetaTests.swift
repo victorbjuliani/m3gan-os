@@ -196,4 +196,21 @@ struct ConteudoDaEtiquetaTests {
             Self.mudanca(instante: Self.instante.addingTimeInterval(60)), frase: "")
         #expect(depois.tempo(ate: Self.instante.addingTimeInterval(75)) == "15 s")
     }
+
+    @Test("O instante com fração de segundo fica como veio, e o tempo conta a diferença inteira")
+    func instanteComFracao() {
+        // A parte comum entrega o instante com os nanossegundos do relógio: quase nunca é redondo.
+        let instante = Date(timeIntervalSince1970: 1_800_000_000.75)
+        let conteudo = ConteudoDaEtiqueta(Self.mudanca(instante: instante), frase: "")
+        #expect(conteudo.instante == instante)
+        // Meio segundo depois, o relógio já mostra o segundo seguinte, e ainda não passou um.
+        #expect(conteudo.tempo(ate: instante.addingTimeInterval(0.5)) == "0 s")
+        #expect(conteudo.tempo(ate: instante.addingTimeInterval(1)) == "1 s")
+        // Dos dois lados de um minuto.
+        let tempo = { (segundos: TimeInterval) in
+            ConteudoDaEtiqueta.tempo(desde: instante, ate: instante.addingTimeInterval(segundos))
+        }
+        #expect(tempo(59.5) == "59 s")
+        #expect(tempo(60) == "1 min 0 s")
+    }
 }
