@@ -784,24 +784,29 @@ async fn texto_acima_do_teto_nao_vai_nem_e_procurado() {
 /// Quanto insistir numa proporção. O vizinho barulhento passa, e o código lento não.
 const PACIENCIA: Duration = Duration::from_secs(20);
 
-async fn tempo(tela: &Tela) -> Duration {
-    let (tarefa, tela) = (nova(), tela.clone());
-    let inicio = Instant::now();
-    tarefa.previa(tela).await.unwrap();
-    inicio.elapsed()
+/// O tempo de tantas prévias, uma logo depois da outra.
+async fn tempo(tela: &Tela, seguidas: u32) -> Duration {
+    let mut soma = Duration::ZERO;
+    for _ in 0..seguidas {
+        let (tarefa, tela) = (nova(), tela.clone());
+        let inicio = Instant::now();
+        tarefa.previa(tela).await.unwrap();
+        soma += inicio.elapsed();
+    }
+    soma
 }
 
 /// Quantas vezes `maior` custa mais do que `menor`. Vale o menor tempo de cada um, e eles se
-/// revezam: a máquina lenta atrasa os dois e não muda a conta. A primeira rodada não aprova, porque
-/// um `menor` atrasado pela máquina esconderia o código lento.
-async fn custa_ate(teto: f64, nome: &str, maior: Tela, menor: Tela) {
-    let (mut do_maior, mut do_menor) = (Duration::MAX, Duration::MAX);
+/// revezam: a máquina lenta atrasa os dois e não muda a conta. `seguidas` do `menor` duram perto de um
+/// `maior`: numa máquina ocupada, uma medida curta acha uma folga que a longa nunca acha. A primeira
+/// rodada não aprova, porque um `menor` atrasado pela máquina esconderia o código lento.
+async fn custa_ate(teto: f64, nome: &str, maior: Tela, menor: Tela, seguidas: u32) {
+    let (mut do_maior, mut dos_menores) = (Duration::MAX, Duration::MAX);
     let inicio = Instant::now();
     for rodada in 1.. {
-        do_maior = do_maior.min(tempo(&maior).await);
-        for _ in 0..3 {
-            do_menor = do_menor.min(tempo(&menor).await);
-        }
+        do_maior = do_maior.min(tempo(&maior, 1).await);
+        dos_menores = dos_menores.min(tempo(&menor, seguidas).await);
+        let do_menor = dos_menores / seguidas;
         let vezes = do_maior.as_secs_f64() / do_menor.as_secs_f64();
         println!("{nome}: {vezes:.1} vezes, {do_maior:?} e {do_menor:?}");
         if rodada > 1 && vezes < teto {
@@ -857,22 +862,22 @@ fn muitos_campos(campos: usize, compridos: usize, no_nome: usize) -> Tela {
 #[tokio::test]
 async fn quatro_vezes_mais_tela_custa_no_maximo_seis_vezes_mais() {
     let campo = |vezes: usize| um_campo_enorme(1_000 * vezes, 500 * vezes);
-    custa_ate(6.0, "um campo enorme", campo(4), campo(1)).await;
+    custa_ate(6.0, "um campo enorme", campo(4), campo(1), 4).await;
     let campos = |vezes: usize| muitos_campos(100 * vezes, 68 * vezes, 1_000 * vezes);
-    custa_ate(6.0, "muitos campos", campos(4), campos(1)).await;
+    custa_ate(6.0, "muitos campos", campos(4), campos(1), 4).await;
     for rotulo in ["Código do produto ", "Chave ", "Token "] {
         let tela = |vezes: usize| um_rotulo_comprido(rotulo, 125 * vezes, 1_250 * vezes);
-        custa_ate(6.0, rotulo, tela(4), tela(1)).await;
+        custa_ate(6.0, rotulo, tela(4), tela(1), 4).await;
     }
     let texto = |vezes: usize| com("Livro", &[], &"oi ".repeat(25_000 * vezes));
-    custa_ate(6.0, "um texto acima do teto", texto(4), texto(1)).await;
+    custa_ate(6.0, "um texto acima do teto", texto(4), texto(1), 4).await;
 }
 
 /// O que não cabe não é procurado. Hoje custa menos da metade.
 #[tokio::test]
 async fn um_campo_acima_do_teto_nao_custa_mais_do_que_um_que_cabe() {
     let (maior, menor) = (um_campo_enorme(200_000, 200), um_campo_enorme(12_000, 200));
-    custa_ate(1.5, "um campo acima do teto", maior, menor).await;
+    custa_ate(1.5, "um campo acima do teto", maior, menor, 1).await;
 }
 
 /// A mesma tela escondida, lida de novo, não é o resultado de uma ação. Outra senha no campo é.
