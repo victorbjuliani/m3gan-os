@@ -445,8 +445,10 @@ async fn cancelar_durante_a_mascara_nao_chama_o_modelo() {
 async fn esvaziar_espera_a_tarefa_cancelada_que_ainda_esta_acabando() {
     let pasta = Pasta::nova(Some(true));
     // Só a tentativa de gravar é contada, na hora em que ela acontece.
+    // A coluna a mais impede o conserto ao abrir, que tiraria o gatilho, e conta uma falha.
     pasta.sql(
-        "CREATE TRIGGER t BEFORE INSERT ON interacoes BEGIN SELECT RAISE(ABORT, 'cheio'); END",
+        "ALTER TABLE interacoes ADD COLUMN a_mais TEXT;
+         CREATE TRIGGER t BEFORE INSERT ON interacoes BEGIN SELECT RAISE(ABORT, 'cheio'); END",
     );
     let registro = pasta.abrir().await.unwrap();
     let grande = entrada(&"palavra comum ".repeat(4000));
@@ -469,7 +471,7 @@ async fn esvaziar_espera_a_tarefa_cancelada_que_ainda_esta_acabando() {
         let _ = leitura.await.unwrap();
         let esvaziou = timeout(PRAZO, registro.clone().esvaziar()).await;
         esvaziou.unwrap().unwrap();
-        assert_eq!(registro.falhas(), Ok(vez));
+        assert_eq!(registro.falhas(), Ok(1 + vez));
         drop(anotacao);
     }
 }
@@ -791,18 +793,20 @@ async fn o_registro_que_nao_abre_diz_por_que() {
 #[tokio::test]
 async fn as_falhas_de_gravacao_sao_contadas() {
     let pasta = Pasta::nova(Some(true));
+    // A coluna a mais impede o conserto ao abrir, que tiraria o gatilho, e conta uma falha.
     pasta.sql(
-        "CREATE TRIGGER t BEFORE INSERT ON interacoes BEGIN SELECT RAISE(ABORT, 'cheio'); END",
+        "ALTER TABLE interacoes ADD COLUMN a_mais TEXT;
+         CREATE TRIGGER t BEFORE INSERT ON interacoes BEGIN SELECT RAISE(ABORT, 'cheio'); END",
     );
     let registro = pasta.abrir().await.unwrap();
-    assert_eq!(registro.falhas().unwrap(), 0);
+    assert_eq!(registro.falhas().unwrap(), 1);
     let anotacao = registro
         .clone()
         .anotar(Meio::Voz, SystemTime::now())
         .unwrap();
     anotacao.comando("desce".into(), None, true).unwrap();
     for _ in 0..500 {
-        if registro.falhas().unwrap() == 1 {
+        if registro.falhas().unwrap() == 2 {
             return;
         }
         sleep(Duration::from_millis(10)).await;
