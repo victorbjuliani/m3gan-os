@@ -58,7 +58,7 @@ extension JanelaDoRegistro {
 
     public var vazia: Bool { registro.pedidos.isEmpty && registro.totais.isEmpty }
     /// O que não se lê também sai com "Apagar tudo".
-    public var temOQueApagar: Bool { !vazia || registro.ilegiveis > 0 }
+    public var temOQueApagar: Bool { !vazia || !registro.ilegiveis.isEmpty }
 
     public var faixa: Faixa {
         switch tela {
@@ -77,7 +77,7 @@ extension JanelaDoRegistro {
             sinal: registro.pausado ? .pausa : .osso,
             titulo: registro.pausado ? "Registro pausado" : "Registro ligado",
             resumo: quantos == 0
-                ? (registro.ilegiveis > 0 ? "" : "Nenhum pedido guardado")
+                ? (registro.ilegiveis.isEmpty ? "Nenhum pedido guardado" : "")
                 : Textos.conta(quantos, "pedido guardado", "pedidos guardados"))
     }
 
@@ -110,19 +110,23 @@ extension JanelaDoRegistro {
         }
         if let quadro = pergunta.flatMap(quadro(da:)) { return quadro }
         if vazia {
+            let soIlegiveis = !registro.ilegiveis.isEmpty
             return registro.pausado
                 ? Quadro(
                     titulo: "Não estou guardando nada",
                     paragrafos: [
-                        "O registro está vazio e pausado. "
+                        (soIlegiveis
+                            ? "O registro está pausado, e só sobraram itens que não consegui ler. "
+                            : "O registro está vazio e pausado. ")
                             + (registro.pausaSoAteFechar
                                 ? Self.pausaQueAcaba
                                 : "Ele continua pausado até você voltar a guardar, mesmo depois de reabrir o app.")
                     ], pontos: Self.oQueFica)
                 : Quadro(
-                    titulo: "Ainda não há pedidos aqui",
+                    titulo: soIlegiveis ? "Nenhum pedido para mostrar" : "Ainda não há pedidos aqui",
                     paragrafos: [
-                        "O próximo pedido que você fizer aparece nesta lista quando a tarefa acabar."
+                        (soIlegiveis ? "Só sobraram itens que não consegui ler. " : "")
+                            + "O próximo pedido que você fizer aparece nesta lista quando a tarefa acabar."
                     ], pontos: Self.oQueFica)
         }
         if buscaVazia {
@@ -187,22 +191,33 @@ extension JanelaDoRegistro {
                     "\(aviso)Apagar o registro aqui não apaga a cópia.",
                 ], nao: "Cancelar", sim: "Escolher onde salvar…")
         case .prazo(let dias):
+            let titulo = "Guardar por \(Textos.prazo(dias))?"
+            let ficar = "Manter o prazo de hoje"
+            if somem == 0 {
+                return Quadro(
+                    titulo: titulo,
+                    paragrafos: [
+                        "Os itens que não consegui ler há mais tempo que isso são apagados agora, e não dá para desfazer."
+                    ], nao: ficar, sim: "Mudar o prazo", apaga: true)
+            }
+            let ilegiveis =
+                contados.ilegiveis == 0
+                ? "" : " Os itens que não consegui ler há mais tempo que isso também são apagados."
             return Quadro(
-                titulo: "Guardar por \(Textos.prazo(dias))?",
+                titulo: titulo,
                 paragrafos: [
-                    "\(pedidos) \(somem == 1 ? "é mais antigo que isso e é apagado" : "são mais antigos que isso e são apagados") agora. Ficam só os totais do mês, e não dá para desfazer."
-                ], nao: "Manter o prazo de hoje", sim: "Mudar e apagar \(pedidos)", apaga: true)
+                    "\(pedidos) \(somem == 1 ? "é mais antigo que isso e é apagado" : "são mais antigos que isso e são apagados") agora. Ficam só os totais do mês, e não dá para desfazer.\(ilegiveis)"
+                ], nao: ficar, sim: "Mudar e apagar \(pedidos)", apaga: true)
         }
     }
 
     /// O que apagar tudo não muda.
     private var oQueContinua: String {
-        if dano?.respondeu == false {
-            let prazo = dano?.perdeuOPrazo == true ? " O prazo fica em \(Textos.prazo(90))." : ""
-            return "Falta a sua resposta sobre guardar os seus pedidos, e nada é guardado até lá.\(prazo)"
+        if let dano, !dano.respondeu {
+            return "Falta a sua resposta sobre guardar os seus pedidos, e nada é guardado até lá. O prazo fica em \(Textos.prazo(dano.prazo ?? 90))."
         }
         let estado = (dano?.pausado ?? registro.pausado) ? "pausado" : "ligado"
-        return dano?.perdeuOPrazo == true
+        return dano != nil && dano?.prazo == nil
             ? "O registro continua \(estado). Não consegui ler o prazo que você escolheu, e ele volta para \(Textos.prazo(90))."
             : "O registro continua \(estado), e o prazo não muda."
     }
@@ -211,8 +226,8 @@ extension JanelaDoRegistro {
     public var recado: Aviso? {
         if let aviso { return aviso }
         guard tela == .aberta else { return nil }
-        if registro.falhas == 0, registro.ilegiveis > 0 {
-            return Aviso(texto: Textos.ilegiveis(registro.ilegiveis), falhou: true)
+        if registro.falhas == 0, !registro.ilegiveis.isEmpty {
+            return Aviso(texto: Textos.ilegiveis(registro.ilegiveis.count), falhou: true)
         }
         guard registro.falhas > 0 else { return nil }
         let vezes = Textos.conta(registro.falhas, "vez", "vezes")

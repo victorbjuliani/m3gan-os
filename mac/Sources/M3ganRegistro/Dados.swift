@@ -66,12 +66,12 @@ public struct Registro: Equatable, Sendable {
     public var respondeu: Bool
     /// Quantas gravações falharam desde que o app abriu.
     public var falhas: Int
-    /// Quantos pedidos e totais do arquivo não deu para ler.
-    public var ilegiveis: Int
+    /// Quando foi achado cada pedido ou total do arquivo que não deu para ler. O prazo conta daí.
+    public var ilegiveis: [Date]
 
     public init(
         pedidos: [Pedido], totais: [Total], pausado: Bool, pausaSoAteFechar: Bool = false,
-        prazo: Int, respondeu: Bool, falhas: Int, ilegiveis: Int = 0
+        prazo: Int, respondeu: Bool, falhas: Int, ilegiveis: [Date] = []
     ) {
         (self.pedidos, self.totais, self.pausado) = (pedidos, totais, pausado)
         (self.pausaSoAteFechar, self.prazo, self.respondeu) = (pausaSoAteFechar, prazo, respondeu)
@@ -91,13 +91,14 @@ public struct Danificado: Error, Equatable {
     public var temTotais: Bool
     public var pausado: Bool
     public var respondeu: Bool
-    public var perdeuOPrazo: Bool
+    /// Em dias. `nil` se o que a pessoa escolheu não se lê mais.
+    public var prazo: Int?
 
     public init(
-        pedidos: [Int64]?, temTotais: Bool, pausado: Bool, respondeu: Bool, perdeuOPrazo: Bool
+        pedidos: [Int64]?, temTotais: Bool, pausado: Bool, respondeu: Bool, prazo: Int?
     ) {
         (self.pedidos, self.temTotais, self.pausado) = (pedidos, temTotais, pausado)
-        (self.respondeu, self.perdeuOPrazo) = (respondeu, perdeuOPrazo)
+        (self.respondeu, self.prazo) = (respondeu, prazo)
     }
 }
 
@@ -125,6 +126,6 @@ public protocol GuardaDoRegistro: Sendable {
     /// Se a gravação falhar, o registro continua pausado.
     func voltarAGuardar() async throws
     /// Os pedidos vencidos com o prazo novo são apagados na hora. `vistos` são eles, como em
-    /// `apagarTudo`.
-    func mudarPrazo(dias: Int, vistos: [Int64]) async throws
+    /// `apagarTudo`, e `ilegiveis`, quantos dos que não se leem saem junto.
+    func mudarPrazo(dias: Int, vistos: [Int64], ilegiveis: Int) async throws
 }

@@ -93,7 +93,7 @@ pub struct Estrago {
     pub tem_totais: bool,
     pub pausado: bool,
     pub respondeu: bool,
-    pub perdeu_o_prazo: bool,
+    pub prazo_em_dias: Option<u16>,
 }
 
 /// O registro inteiro, de um momento só.
@@ -103,9 +103,9 @@ pub struct Leitura {
     pub interacoes: Vec<Interacao>,
     pub totais: Vec<Total>,
     pub ajustes: Ajustes,
-    /// Quantos pedidos e totais do arquivo não deu para ler. Eles não estão acima, e saem quando
-    /// passa o prazo desde que foram achados, ou com `apagar_tudo`.
-    pub ilegiveis: u64,
+    /// Quando foi achado cada pedido ou total que não deu para ler. Eles não estão acima, e saem
+    /// quando passa o prazo desde esse dia, ou com `apagar_tudo`.
+    pub ilegiveis: Vec<SystemTime>,
     /// Quantas gravações falharam desde a abertura, contadas depois de ler o resto.
     pub falhas: u64,
 }
@@ -173,13 +173,14 @@ impl Registro {
     }
 
     /// Os pedidos que vencem com o prazo novo são apagados na hora. `vistos` são eles, como em
-    /// [`Self::apagar_tudo`].
+    /// [`Self::apagar_tudo`], e `ilegiveis`, quantos dos que não deu para ler saem junto.
     pub async fn mudar_prazo(
         self: Arc<Self>,
         dias: u16,
         vistos: Vec<Id>,
+        ilegiveis: u32,
     ) -> Result<(), ErroRegistro> {
-        self.mandar(move |canal| canal.definir_prazo(dias, vistos))
+        self.mandar(move |canal| canal.definir_prazo(dias, vistos, ilegiveis))
             .await
     }
 

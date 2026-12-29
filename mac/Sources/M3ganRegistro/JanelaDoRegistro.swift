@@ -39,10 +39,16 @@ public final class JanelaDoRegistro {
     let calendario: Calendar
     let agora: () -> Date
     private let guarda: any GuardaDoRegistro
-    /// Os pedidos que a pergunta contou, um por um: se sai um e entra outro, ela também
-    /// volta. Num arquivo danificado, dois podem ter o mesmo número.
-    private var contados: [Int64] = []
-    var somem: Int { contados.count }
+    struct Conta: Equatable {
+        /// Um por um: se sai um e entra outro, a pergunta também volta. Num arquivo danificado, dois
+        /// podem ter o mesmo número.
+        var pedidos: [Int64] = []
+        /// Quantos dos que não se leem saem com o prazo novo.
+        var ilegiveis = 0
+    }
+    /// O que a pergunta disse que some.
+    private(set) var contados = Conta()
+    var somem: Int { contados.pedidos.count }
     /// A pessoa voltou para a janela com uma pergunta aberta, e a leitura ficou para depois dela.
     private var faltaLer = false
 
@@ -90,8 +96,8 @@ public final class JanelaDoRegistro {
             guard self.pergunta == nil else { return }
             self.contados = self.quais(nova)
             switch nova {
-            // Sem pedido vencido, mudar o prazo não apaga nada, e não há o que perguntar.
-            case .prazo where self.somem == 0: _ = await self.faz(nova)
+            // Sem nada vencido, mudar o prazo não apaga nada, e não há o que perguntar.
+            case .prazo where self.contados == Conta(): _ = await self.faz(nova)
             case .apagar where self.somem == 0:
                 self.aviso = Aviso(texto: Textos.jaNaoEstava, falhou: false)
             // O pedido fechou durante a leitura, ou a busca o esconde: vale como não.
@@ -131,7 +137,7 @@ public final class JanelaDoRegistro {
             case .apagar where self.somem == 0:
                 self.pergunta = nil
                 return self.aviso = Aviso(texto: Textos.jaNaoEstava, falhou: false)
-            case .prazo where self.somem == 0: break
+            case .prazo where self.contados == Conta(): break
             // Os pedidos mudaram desde a pergunta, ou o que se sabe deles: ela volta com a conta
             // nova, e nada é apagado.
             default: guard self.contados == ditos, self.dano == danoDito else { return }
@@ -167,22 +173,23 @@ public final class JanelaDoRegistro {
     public var esperaResposta: Bool { pergunta.map(cabe) ?? false }
 
     /// Vale a conta do registro: o pedido vence no instante em que completa o prazo.
-    private func quais(_ pergunta: Pergunta) -> [Int64] {
-        if let dano { return dano.pedidos ?? [] }
-        let hora = agora()
-        let pedidos = registro.pedidos.filter { pedido in
-            switch pergunta {
-            case .apagar(let id): pedido.id == id
-            case .prazo(let dias): pedido.quando <= hora.addingTimeInterval(-86400 * Double(dias))
-            case .apagarTudo, .exportar: true
-            case .primeiraVez: false
-            }
+    private func quais(_ pergunta: Pergunta) -> Conta {
+        if let dano { return Conta(pedidos: dano.pedidos ?? []) }
+        let ids = registro.pedidos.map(\.id)
+        switch pergunta {
+        case .apagar(let id): return Conta(pedidos: ids.filter { $0 == id })
+        case .prazo(let dias):
+            let limite = agora().addingTimeInterval(-86400 * Double(dias))
+            return Conta(
+                pedidos: registro.pedidos.filter { $0.quando <= limite }.map(\.id),
+                ilegiveis: registro.ilegiveis.filter { $0 <= limite }.count)
+        case .apagarTudo, .exportar: return Conta(pedidos: ids)
+        case .primeiraVez: return Conta()
         }
-        return pedidos.map(\.id)
     }
 
     private func faz(_ pergunta: Pergunta) async -> String? {
-        let (errado, vistos) = (falha(pergunta), contados)
+        let (errado, vistos, ilegiveis) = (falha(pergunta), contados.pedidos, contados.ilegiveis)
         switch pergunta {
         case .apagar(let id):
             aberto = nil
@@ -198,7 +205,7 @@ public final class JanelaDoRegistro {
             }
         case .prazo(let dias):
             await tenta(certo: Textos.mudou(oPrazoPara: dias), errado: errado, deNovo: pergunta) {
-                try await $0.mudarPrazo(dias: dias, vistos: vistos)
+                try await $0.mudarPrazo(dias: dias, vistos: vistos, ilegiveis: ilegiveis)
             }
         case .exportar:
             do { return try await guarda.exportar() } catch { falhou(pergunta) }
@@ -256,7 +263,7 @@ public final class JanelaDoRegistro {
         if mudou, let deNovo, cabe(deNovo), pergunta == nil {
             contados = quais(deNovo)
             // O que ia vencer já saiu sozinho, e mudar o prazo não apaga mais nada.
-            if case .prazo = deNovo, somem == 0 {
+            if case .prazo = deNovo, contados == Conta() {
                 _ = await faz(deNovo)
                 return aviso?.falhou == false
             }

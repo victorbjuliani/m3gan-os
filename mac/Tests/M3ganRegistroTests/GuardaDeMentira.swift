@@ -84,7 +84,7 @@ actor GuardaDeMentira: GuardaDoRegistro {
     func apagarTudo(vistos: [Int64]) async throws {
         try confere(vistos) { _ in true }
         try await muda("apagar tudo") {
-            ($0.pedidos, $0.totais, $0.ilegiveis) = ([], [], 0)
+            ($0.pedidos, $0.totais, $0.ilegiveis) = ([], [], [])
         }
         if falhaAoLer is Danificado { falhaAoLer = nil }
     }
@@ -97,7 +97,7 @@ actor GuardaDeMentira: GuardaDoRegistro {
         antesDeMudar = nil
         guard (falhaAoLer as? Danificado).map({ $0.pedidos == nil }) == true else { throw Mudou() }
         try await muda("apagar sem ver") {
-            ($0.pedidos, $0.totais, $0.ilegiveis) = ([], [], 0)
+            ($0.pedidos, $0.totais, $0.ilegiveis) = ([], [], [])
         }
         falhaAoLer = nil
     }
@@ -111,13 +111,23 @@ actor GuardaDeMentira: GuardaDoRegistro {
         try await muda("pausar") { $0.pausaSoAteFechar = false }
     }
     func voltarAGuardar() async throws { try await muda("voltar") { ($0.pausado, $0.pausaSoAteFechar) = (false, false) } }
-    func mudarPrazo(dias: Int, vistos: [Int64]) async throws {
+    func mudarPrazo(dias: Int, vistos: [Int64], ilegiveis: Int) async throws {
         let limite = agora.addingTimeInterval(-86400 * Double(dias))
         try confere(vistos) { $0.quando <= limite }
+        if registro.ilegiveis.filter({ $0 <= limite }).count != ilegiveis { throw Mudou() }
         try await muda("prazo \(dias)") {
             $0.prazo = dias
             $0.pedidos.removeAll { $0.quando <= limite }
+            $0.ilegiveis.removeAll { $0 <= limite }
         }
+    }
+}
+
+extension Registro {
+    func com(ilegiveis: [Date]) -> Registro {
+        var outro = self
+        outro.ilegiveis = ilegiveis
+        return outro
     }
 }
 

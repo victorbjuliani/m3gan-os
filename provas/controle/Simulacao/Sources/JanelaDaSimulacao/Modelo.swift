@@ -57,6 +57,8 @@ final class Modelo {
     var pedido: String { caso.map { Self.comandos[$0] } ?? escrito.trimmingCharacters(in: .whitespacesAndNewlines) }
     /// Lido a cada vez: o uso de um pedido cancelado chega um pouco depois da parada.
     var relatorio: Relatorio { aberta?.simulador.relatorio ?? Relatorio() }
+    /// Só para a tela. Salvar guarda só o relatório.
+    func envios(em relatorio: Relatorio) -> [Envio] { aberta?.simulador.envios(em: relatorio) ?? [] }
     /// `nil` se dá para começar.
     var motivoParaEsperar: String? {
         if chave.isEmpty { return "Cole a chave para começar." }
