@@ -69,7 +69,7 @@ pub(crate) struct Mascara {
     falaram: Vec<(Origem, bool)>,
     /// O que os campos desta tarefa já esconderam por ser segredo, em qualquer leitura.
     dos_campos: DosCampos,
-    /// O resumo de cada palavra deles, e de cada duas seguidas. Só vale ao lado de uma marca.
+    /// O resumo de cada palavra deles, de cada duas seguidas e dos pedaços em volta de um número.
     pares: HashSet<u64>,
     /// O que os campos da última leitura escondem só porque ela veio cortada ou grande.
     da_leitura: DosCampos,
@@ -231,7 +231,7 @@ impl Mascara {
                 let pares = todas.chunks(1).chain(todas.windows(2));
                 // O que pode sobrar de uma palavra com número, ao lado da marca ou entre duas.
                 let com_numero = todas.iter().filter(|uma| uma.contains(char::is_numeric));
-                let restos = com_numero.flat_map(|uma| uma.split(char::is_numeric));
+                let restos = com_numero.flat_map(|uma| uma.split(char::is_numeric).chain([""]));
                 let restos = restos.map(|resto| resto.to_owned() + "[");
                 let todos = pares.map(|par| par.join(" ")).chain(restos);
                 let todos = todos.map(|um| self.resumo.hash_one(um));
