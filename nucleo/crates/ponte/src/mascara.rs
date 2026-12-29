@@ -345,7 +345,7 @@ impl Mascara {
         let mut livre = texto.to_owned();
         for (onde, _) in texto.match_indices(MARCA) {
             let numero = texto[onde + MARCA.len()..].split(']').next().unwrap_or("");
-            let dada = |um: usize| um <= self.numeros.len() && um.to_string() == numero;
+            let dada = |um: usize| um > 0 && self.numeros.len() >= um && um.to_string() == numero;
             let marca = MARCA.len() + numero.len() + 1;
             if numero.parse().is_ok_and(dada) && onde + marca <= texto.len() {
                 livre.replace_range(onde..onde + marca, &" ".repeat(marca));

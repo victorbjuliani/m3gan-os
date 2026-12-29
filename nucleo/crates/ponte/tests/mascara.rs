@@ -1514,6 +1514,7 @@ async fn depois_que_uma_janela_fala_nenhum_texto_antigo_leva_palavra_com_jeito_d
         // Nem a que nunca foi dada.
         ("ver [oculto4512] aqui", "4512"),
         ("ver [oculto01] aqui", "01"),
+        ("ver [oculto0] aqui", "oculto0"),
         // Nem a que acaba com o texto, sem fechar.
         ("ver aqui [oculto1", "[oculto1\""),
         // Ao lado de uma, o número pode ser o resto do que ela levou.

@@ -200,7 +200,7 @@ static REGRAS: LazyLock<Regras> = LazyLock::new(|| {
         longa: regex(r"[\w\-]{20,}".into()),
         palavra_comum: regex(r"^\p{L}[\p{Ll}\p{M}]*$".into()),
         numero_comum: regex(format!(
-            r"^[(\[]?(?:{data}|{hora}|\d\d?|(?:R\$)?\d{{1,3}}(?:\.\d{{3}})?,\d\d)[)\]]?[.,;:!?]*$"
+            r"^{ponta}(?:{data}|{hora}|\d\d?|(?:R\$)?\d{{1,3}}(?:\.\d{{3}})?,\d\d){ponta}$"
         )),
         so_letras: regex(format!(
             r"^(?:{ponta}[\p{{L}}\p{{M}}\-/'’]*{ponta}|[^\p{{L}}\p{{N}}]|R\$)$"
@@ -330,9 +330,9 @@ pub fn fala_de_frase(texto: &str) -> bool {
 /// `numeros`, também o número do dia a dia, como "3/4", "14h30", "1.234,56" e "página 12". Só com sinais
 /// e letras soltas até o número mais perto, ele pode ser um pedaço de código.
 pub fn palavra_comum(texto: &str, palavra: &Range<usize>, numeros: bool) -> bool {
-    let sinal = |letra: char| !letra.is_alphanumeric();
+    let sinal = |um: char| !um.is_alphanumeric() && !('\u{300}'..='\u{36f}').contains(&um);
     let numero = |uma: &str| uma.contains(char::is_numeric);
-    let conta = |uma: &&str| numero(uma) || uma.chars().nth(1).is_some();
+    let conta = |uma: &&str| numero(uma) || uma.matches(char::is_alphabetic).nth(1).is_some();
     let antes = || texto[..palavra.start].rsplit(sinal).find(conta);
     let depois = || texto[palavra.end..].split(sinal).find(conta);
     let perto = || antes().is_some_and(numero) || depois().is_some_and(numero);

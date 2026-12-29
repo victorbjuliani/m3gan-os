@@ -959,6 +959,10 @@ fn palavra_so_de_letras_e_comum_e_com_simbolo_nao() {
         ("“Rosa”,", true),
         ("(‘rosa’)", true),
         ("«rosa»", true),
+        ("‹rosa›", true),
+        ("\"rosa\"", true),
+        ("rosa?", true),
+        ("rosa…", true),
         ("guarda-chuva", true),
         ("e/ou", true),
         ("d'água", true),
@@ -1005,6 +1009,8 @@ fn numero_do_dia_a_dia_e_comum_so_quando_esta_sozinho() {
         "12",
         "5.",
         "(12)",
+        "\"12\"",
+        "“12”?",
         "[3],",
         "2?!",
         "3/4",
@@ -1042,8 +1048,6 @@ fn numero_do_dia_a_dia_e_comum_so_quando_esta_sozinho() {
         "12%",
         "#12",
         "+12",
-        "((12",
-        "“12”",
         "0/4",
         "32/4",
         "3/0",
@@ -1063,7 +1067,6 @@ fn numero_do_dia_a_dia_e_comum_so_quando_esta_sozinho() {
         "14:3",
         "14:30:60",
         "1:20:30:40",
-        ":30",
         "1234,56",
         "12,9",
         "12,905",
@@ -1076,7 +1079,6 @@ fn numero_do_dia_a_dia_e_comum_so_quando_esta_sozinho() {
         "R$1.234",
         "1.234.567,8",
         "1.234.567,89",
-        ",90",
         "R$12",
         "$12,90",
         "US$12,90",
@@ -1100,6 +1102,9 @@ fn numero_do_dia_a_dia_e_comum_so_quando_esta_sozinho() {
         ("34 ½", "34"),
         ("48 e 29", "48"),
         ("48 e 29", "29"),
+        // A letra solta com acento, junto ou num caractere separado.
+        ("48 é 29", "48"),
+        ("48 e\u{301} 29", "29"),
         ("x 7 k 9", "7"),
         ("7 k x9", "7"),
         ("[oculto1] 34", "34"),
@@ -1109,5 +1114,8 @@ fn numero_do_dia_a_dia_e_comum_so_quando_esta_sozinho() {
     }
     for palavra in ["12", "R$", "3,40"] {
         assert!(e_comum("de 12 até R$ 3,40", palavra), "{palavra}");
+    }
+    for texto in ["3/4 às 14h30", "3/4 a\u{300}s 14h30"] {
+        assert!(e_comum(texto, "3/4") && e_comum(texto, "14h30"), "{texto}");
     }
 }
