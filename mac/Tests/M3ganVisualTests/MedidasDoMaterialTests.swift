@@ -53,11 +53,12 @@
 
     /// Uma medida de um uso do material do rosto: um número só, tirado de um desenho ou da
     /// comparação de dois. Cada uma olha uma pose e um lugar em que só aquele uso responde, e
-    /// reprova quando ele sai do shader ou muda.
+    /// reprova quando ele sai do shader ou muda mais do que a metade do efeito dele.
     ///
     /// O número de referência é o que a medida dá no protótipo aprovado na #3, desenhado fora do
     /// app como as assinaturas de `FormaDoPrototipo`. A folga é a metade da distância até o que o
-    /// protótipo dá com o uso trocado. Nenhum dos dois sai do desenho do app.
+    /// protótipo dá com o uso trocado: uma mudança menor do que essa metade passa. Nenhum dos
+    /// dois números sai do desenho do app.
     struct MedidaDoMaterial: Sendable, CustomTestStringConvertible {
         enum Conta: Sendable {
             /// A soma do recorte no desenho `a` menos a soma no desenho `b`.
@@ -67,6 +68,8 @@
             case pixelsQueMudam
             /// No desenho `a`, a soma do recorte menos a do segundo recorte.
             case entreRecortes
+            /// No desenho `a`, a soma do recorte.
+            case somaDoRecorte
         }
 
         let nome: String
@@ -190,13 +193,46 @@
                 recorte: Recorte(x: 348, y: 636, largura: 64, altura: 12),
                 segundo: Recorte(x: 348, y: 652, largura: 64, altura: 12),
                 prototipo: 38194, folga: 1161),
-            // Visto de baixo, a luz direta do pescoço também some nas dobras. Sem a dobra, o
-            // protótipo dá 35186.
+            // Visto de baixo, a luz direta do pescoço também some nas dobras, e no fundo delas
+            // sobra um quarto. O desenho tem 1536 pixels de altura e 512 de largura. Sem a dobra, o
+            // protótipo dá -2029. Com o fundo descendo a zero, -8025.
             MedidaDoMaterial(
-                nome: "dobraDoPescocoDeBaixo", conta: .entreRecortes, a: [.rotY: -0.9],
-                recorte: Recorte(x: 348, y: 576, largura: 64, altura: 16),
-                segundo: Recorte(x: 348, y: 592, largura: 64, altura: 16),
-                prototipo: 30347, folga: 2419),
+                nome: "luzNaDobraDoPescoco", largura: 512, altura: 1536, conta: .entreRecortes,
+                a: [.rotY: -0.9], recorte: Recorte(x: 280, y: 1172, largura: 32, altura: 48),
+                segundo: Recorte(x: 280, y: 1220, largura: 32, altura: 48),
+                prototipo: -6472, folga: 776),
+            // Também de baixo, o reflexo do esmalte enfraquece nas dobras do rosto e não chega a
+            // sumir. Sem a dobra, o protótipo dá -3224. Com ela descendo a zero, -8391.
+            MedidaDoMaterial(
+                nome: "reflexoDoEsmalteNaDobra", conta: .entreRecortes, a: [.rotY: -0.9],
+                recorte: Recorte(x: 436, y: 364, largura: 24, altura: 64),
+                segundo: Recorte(x: 468, y: 364, largura: 24, altura: 64),
+                prototipo: -6024, folga: 1183),
+            // Com os olhos apagados, as lâminas do diafragma ainda levam um pouco da cor do estado.
+            // A medida é o verde e o azul do desenho com a luz cor de osso menos os do desenho com
+            // a vermelha, num desenho de 1536 pixels de altura e 512 de largura. Com as lâminas
+            // sempre na cor de osso, o protótipo dá 282383.
+            MedidaDoMaterial(
+                nome: "corDoEstadoNasLaminas", largura: 512, altura: 1536,
+                comum: [.glow: 0, .halo: 0], a: MedidaDoMaterial.osso, b: MedidaDoMaterial.vermelha,
+                recorte: Recorte(x: 384, y: 720, largura: 48, altura: 64), canais: [.verde, .azul],
+                prototipo: 293977, folga: 5797),
+            // Do outro perfil, o reflexo escovado do titânio enfraquece na dobra da lateral da
+            // cabeça e não chega a sumir. O desenho tem 1536 pixels de altura e 768 de largura. Com
+            // ele descendo a zero, o protótipo dá 97812.
+            MedidaDoMaterial(
+                nome: "dobraNoTitanio", largura: 768, altura: 1536, conta: .entreRecortes,
+                a: [.rotX: 0.95, .rotY: 0.04],
+                recorte: Recorte(x: 528, y: 632, largura: 128, altura: 16),
+                segundo: Recorte(x: 528, y: 656, largura: 128, altura: 16),
+                prototipo: 87151, folga: 5330),
+            // No mesmo perfil, a conta das dobras não passa de 1: numa parte saliente, ela não
+            // clareia a peça. A medida é a soma de um recorte só, no alto da calota de titânio. Sem
+            // esse teto, o protótipo dá 251821.
+            MedidaDoMaterial(
+                nome: "tetoDaDobra", conta: .somaDoRecorte, a: [.rotX: 0.95, .rotY: 0.04],
+                recorte: Recorte(x: 380, y: 136, largura: 48, altura: 24),
+                prototipo: 248493, folga: 1664),
         ]
     }
 
@@ -221,6 +257,8 @@
                 let segundo = try #require(medida.segundo, "\(medida.nome) pede dois recortes")
                 return a.soma(medida.recorte, lido: lido, medida.canais)
                     - a.soma(segundo, lido: lido, medida.canais)
+            case .somaDoRecorte:
+                return a.soma(medida.recorte, lido: lido, medida.canais)
             case .entreDesenhos:
                 let b = try foto(medida.b)
                 return a.soma(medida.recorte, lido: lido, medida.canais)
