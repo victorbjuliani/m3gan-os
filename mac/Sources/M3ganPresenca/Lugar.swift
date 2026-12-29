@@ -39,6 +39,9 @@ public struct Lugar: Equatable, Sendable {
     /// botão largo demais para ela desviar. Com este aviso ligado, quem desenha não mostra o
     /// pedido de confirmação.
     public var botaoCoberto = false
+    /// O botão aceso: a parte do botão que está no monitor, com a folga de 5 pt. No pedido de
+    /// confirmação, fica clara e ganha contorno. `nil` sem botão à vista.
+    public var aceso: CGRect? = nil
 
     /// A parte do quadrado que a cabeça ocupa.
     public var cabeca: CGRect {
@@ -75,6 +78,7 @@ extension Lugar {
             dedo = CGPoint(x: botao.midX, y: botao.midY)
             // O aviso olha o mesmo botão da conta do lugar: só a parte que está no monitor.
             if let livre = noMonitor(botao, area) {
+                aceso = livre
                 botaoCoberto = cruza(etiqueta, livre) || cruza(cabeca, livre)
             }
         }
