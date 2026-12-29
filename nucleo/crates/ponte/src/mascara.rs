@@ -570,17 +570,31 @@ fn formas_de(palavra: &str, guardar: bool) -> Vec<String> {
     let mut formas = vec![palavra.trim_matches(ponta), miolo(palavra)];
     formas.retain(|uma| jeito(uma));
     let com_letra = letras(palavra.trim_start_matches("R$"));
-    // De uma quantia, só ela inteira.
-    let quantia = guardar && !com_letra && palavra.contains(',');
-    let (mut rotulo, mut valor) = (false, false);
-    for parte in palavra.split_inclusive(corte).filter(|_| !quantia) {
-        let uma = parte.trim_end_matches(corte);
-        let nua = uma.trim_matches(|letra: char| !letra.is_alphanumeric());
-        let vale = |uma: &&&str| jeito(uma) && (!curto(uma) || !guardar && com_letra);
-        formas.extend([uma, nua].iter().filter(|uma| valor || vale(uma)));
-        rotulo |= letras(uma);
-        let segue = valor && uma.is_empty() && !parte.ends_with('/');
-        valor = segue || rotulo && parte.ends_with([':', '=']);
+    // Uma quantia só se repete inteira.
+    let quantia = !com_letra && palavra.contains(',');
+    // Estes três podem ser parte da senha ou separar uma palavra da outra. Valem os dois jeitos.
+    for outros in ["", "&-_"] {
+        let separa = |letra: char| corte(letra) || outros.contains(letra);
+        let (mut rotulo, mut valor) = (false, false);
+        for parte in palavra.split_inclusive(separa).filter(|_| !quantia) {
+            let uma = parte.trim_end_matches(separa);
+            let nua = uma.trim_matches(|letra: char| !letra.is_alphanumeric());
+            let vale = |uma: &&&str| jeito(uma) && (!curto(uma) || !guardar && com_letra);
+            formas.extend([uma, nua].iter().filter(|uma| valor || vale(uma)));
+            rotulo |= letras(uma);
+            let segue = valor && uma.is_empty() && !parte.ends_with('/');
+            valor = segue || rotulo && parte.ends_with([':', '=']);
+        }
+    }
+    // E pode ter qualquer sinal dentro: o que vem depois de um rótulo vale também inteiro. Só dos
+    // primeiros, para o custo seguir o tamanho da palavra.
+    let letra = palavra.find(char::is_alphabetic).unwrap_or(palavra.len());
+    let rotulos = palavra.match_indices([':', '=']);
+    for (onde, _) in rotulos.filter(|(onde, _)| *onde > letra).take(8) {
+        let valor = &palavra[onde + 1..];
+        if !valor.starts_with('/') {
+            formas.extend([valor.trim_matches(ponta), miolo(valor)]);
+        }
     }
     formas.retain(|uma| uma.chars().count() > 2);
     formas.iter().map(|uma| uma.to_lowercase()).collect()

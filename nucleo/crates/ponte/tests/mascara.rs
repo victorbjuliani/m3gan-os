@@ -2277,7 +2277,10 @@ async fn a_palavra_que_saiu_e_reconhecida_como_se_repete() {
         ("4512", "4512/ana", true),
         ("2026", "jan/2026", true),
         ("$x7k9", "x7k9", true),
-        ("ab/c=9!", "ab/c=9!", true),
+        ("ab/c=9!", "chave=ab/c=9!", true),
+        ("acesso:ab/c=9!", "ab/c=9!", true),
+        ("conta:ana,acesso:ab/c=9!", "ab/c=9!", true),
+        ("acesso:<{[]}>", "<{[]}>", true),
         ("x7!k9/ana", "x7!k9", true),
         ("x7!k9", "aba(x7!k9)", true),
         ("x7!k9,y8!m2", "y8!m2", true),
@@ -2297,14 +2300,12 @@ async fn a_palavra_que_saiu_e_reconhecida_como_se_repete() {
         // O rótulo com letra vem antes do valor, e não depois.
         ("10:300/ana", "300", false),
         ("1:geral/ana", "geral", false),
-        ("acesso:ab/c=9!", "ab/c=9!", false),
+        ("1:ab/c=9!", "ab/c=9!", false),
+        ("https://intranet", "intranet", false),
         ("4512", "1:4512", false),
         ("4512", "#4512", false),
         ("4512/ana", "4512", false),
         ("acesso:4512/nota", "nota", false),
-        ("x7!k9-ana", "x7!k9", false),
-        ("x7!k9_ana", "x7!k9", false),
-        ("x7!k9&ana", "x7!k9", false),
         ("x7!k9.y8!m2", "x7!k9", false),
         ("aba(ab,c9)", "ab,c9", false),
         ("k9!!!", "**k9!!!**", false),
@@ -2313,6 +2314,8 @@ async fn a_palavra_que_saiu_e_reconhecida_como_se_repete() {
         ("120", "2.120", false),
         // Nem uma quantia repete outra que começa igual.
         ("1.300,00", "1.300,50", false),
+        ("1.300", "1.300,50", false),
+        ("1.300,50", "1.300", false),
         ("12345,00", "12345,99", false),
         ("R$1.300,00", "R$1.300,50", false),
         ("1.300,00", "R$1.300,00", false),
@@ -2327,7 +2330,12 @@ async fn a_palavra_que_saiu_e_reconhecida_como_se_repete() {
     for sinal in ":=/,;|\"'`“”‘’«»‹›<>()[]{}→·•…".chars() {
         casos.push((format!("x7!k9{sinal}ana"), "x7!k9".into(), true));
     }
-    // E estes podem estar dentro de uma senha.
+    // Estes três também, mas podem estar dentro da senha, como os seguintes.
+    for sinal in "&-_".chars() {
+        casos.push((format!("x7!k9{sinal}ana"), "x7!k9".into(), true));
+        casos.push(("x7!k9".into(), format!("ana{sinal}x7!k9"), true));
+        casos.push((format!("acesso=4512{sinal}ana"), "4512".into(), true));
+    }
     for sinal in "!?@#$%^&*+-_~.\\".chars() {
         let senha = format!("b1{sinal}k9");
         casos.push((senha.clone(), format!("aba({senha})"), true));
