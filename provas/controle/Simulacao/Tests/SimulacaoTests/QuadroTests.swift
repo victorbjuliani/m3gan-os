@@ -260,7 +260,7 @@ struct QuadroTests {
     @Test("O relatório sai em linhas, com vírgula, e o total não conta a espera pela pessoa")
     func relatorio() {
         var medido = Relatorio()
-        #expect(medido.resumo.map(\.valor) == ["Parou", "0", "Nenhum", "Pico de 0 MB", "0,0 s"])
+        #expect(medido.resumo([]).map(\.valor) == ["Parou", "0", "Nenhum", "Nenhuma janela", "Pico de 0 MB", "0,0 s"])
         (medido.segundosLendo, medido.segundosEsperandoOApp) = (0.94, 3.4)
         (medido.segundosNoTotal, medido.segundosEsperandoAPessoa) = (56.6, 48.2)
         (medido.passosFeitos, medido.picoDeMemoriaMB, medido.resultado) = (4, 184, .semConfirmacao)
@@ -270,7 +270,7 @@ struct QuadroTests {
                 segundosAtePrimeiroTexto: nil, segundos: segundos, dolares: dolares)
         }
         medido.chamadas = [chamada(.decisao, 1, 0.004), chamada(.decisao, 1.5, nil), chamada(.conferencia, 1.2, 0.0018)]
-        #expect(medido.resumo.map(\.valor) == ["Sem confirmação", "4", "modelo", "Pico de 184 MB", "48,2 s"])
+        #expect(medido.resumo([]).map(\.valor) == ["Sem confirmação", "4", "modelo", "Nenhuma janela", "Pico de 184 MB", "48,2 s"])
         #expect(
             medido.etapas.map(\.nome) == ["Ler a janela", "Escolher os passos", "Esperar o app reagir", "Conferir o fim", "Total"])
         #expect(medido.etapas.map(\.chamadas) == [0, 2, 0, 1, 3])
@@ -281,8 +281,8 @@ struct QuadroTests {
             medido.segundosNoTotal = total
             #expect(medido.gasto[0].valor == tempo)
         }
-        #expect(medido.notas == ["O custo é uma estimativa. Chamadas sem preço, fora da conta: 1 de 3. Se você não salvar, estes números somem no próximo comando."])
-        #expect(Relatorio().notas == ["O custo é uma estimativa. Se você não salvar, estes números somem no próximo comando."])
+        #expect(medido.notas([]) == ["O custo é uma estimativa. Chamadas sem preço, fora da conta: 1 de 3. Se você não salvar, estes números somem no próximo comando."])
+        #expect(Relatorio().notas([]) == ["O custo é uma estimativa. Se você não salvar, estes números somem no próximo comando."])
         let nomes: [Relatorio.Resultado] = [.comandoSimples, .parou, .falhou]
         #expect(nomes.map(\.emTexto) == ["Comando simples", "Parou", "Falhou"])
     }

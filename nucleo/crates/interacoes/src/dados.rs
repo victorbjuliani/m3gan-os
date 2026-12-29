@@ -188,8 +188,8 @@ pub struct Estrago {
     pub tem_totais: bool,
     pub pausado: bool,
     pub respondeu: bool,
-    /// O prazo que a pessoa escolheu não se lê mais.
-    pub perdeu_o_prazo: bool,
+    /// Vazio se o prazo que a pessoa escolheu não se lê mais.
+    pub prazo_em_dias: Option<u16>,
 }
 
 /// Tudo o que está guardado, lido de uma vez.
@@ -200,9 +200,11 @@ pub struct Registro {
     /// O que sobrou das interações vencidas, por mês, origem e resultado.
     pub totais: Vec<Total>,
     pub ajustes: Ajustes,
-    /// Quantas interações e totais do arquivo não deu para ler. Ficam guardados à parte e somem quando
-    /// passa o prazo desde que foram achados, ou com [`crate::CanalDaPessoa::apagar_tudo`].
-    pub ilegiveis: u64,
+    /// Quando foi achado cada pedido ou total do arquivo que não deu para ler. Ficam guardados à parte
+    /// e somem quando passa o prazo desde esse dia, ou com [`crate::CanalDaPessoa::apagar_tudo`]. Na
+    /// cópia exportada, vai só quantos são.
+    #[serde(serialize_with = "exportar_quantos")]
+    pub ilegiveis: Vec<SystemTime>,
 }
 
 pub(crate) fn em_ms(duracao: Duration) -> i64 {
@@ -219,6 +221,10 @@ pub(crate) fn desde_1970(instante: SystemTime) -> i64 {
 
 fn exportar_instante<S: Serializer>(instante: &SystemTime, saida: S) -> Result<S::Ok, S::Error> {
     saida.serialize_i64(desde_1970(*instante))
+}
+
+fn exportar_quantos<S: Serializer>(ilegiveis: &[SystemTime], saida: S) -> Result<S::Ok, S::Error> {
+    ilegiveis.len().serialize(saida)
 }
 
 fn exportar_duracao<S: Serializer>(duracao: &Duration, saida: S) -> Result<S::Ok, S::Error> {

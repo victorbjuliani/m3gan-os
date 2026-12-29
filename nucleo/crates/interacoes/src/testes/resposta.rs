@@ -190,7 +190,7 @@ fn antes_da_resposta_so_some_o_que_a_pessoa_manda() {
     let pasta = da_terceira_versao();
     let (canal, ids) = canal_de(&pasta);
     // O prazo novo vence o que ela viu que vencia.
-    canal.definir_prazo(30, vec![ids[1]]).unwrap();
+    canal.definir_prazo(30, vec![ids[1]], 0).unwrap();
     let lido = canal.ler().unwrap();
     assert_eq!((lido.interacoes.len(), lido.totais.len()), (1, 2));
     assert_eq!(
@@ -236,15 +236,18 @@ fn mudar_o_prazo_recusa_se_a_pessoa_nao_viu_o_que_vence() {
     let canal = pasta.abrir();
     let [novo, a, b] = [1, 40, 50].map(|dias| em_dias(&canal, dias));
     for vistas in [vec![], vec![a], vec![novo, a, b]] {
-        assert!(matches!(canal.definir_prazo(30, vistas), Err(Erro::Mudou)));
+        assert!(matches!(
+            canal.definir_prazo(30, vistas, 0),
+            Err(Erro::Mudou)
+        ));
     }
     assert_eq!(canal.ajustes().unwrap().prazo_em_dias, 90);
     assert_eq!(canal.listar().unwrap().len(), 3);
     // A ordem em que a janela manda não conta.
-    canal.definir_prazo(30, vec![b, a]).unwrap();
+    canal.definir_prazo(30, vec![b, a], 0).unwrap();
     assert_eq!(pedidos(&canal), ["há 1 dias"]);
     assert_eq!(canal.ajustes().unwrap().prazo_em_dias, 30);
-    canal.definir_prazo(60, vec![]).unwrap();
+    canal.definir_prazo(60, vec![], 0).unwrap();
     assert_eq!(canal.ajustes().unwrap().prazo_em_dias, 60);
 }
 
@@ -258,6 +261,6 @@ fn o_prazo_novo_nao_leva_o_que_ainda_ia_vencer() {
         ..dados()
     };
     canal.registrar(canal.marcar(), Meio::Voz, "faltam 30 minutos".into(), dados);
-    canal.definir_prazo(30, vec![]).unwrap();
+    canal.definir_prazo(30, vec![], 0).unwrap();
     assert_eq!(pedidos(&canal), ["faltam 30 minutos"]);
 }

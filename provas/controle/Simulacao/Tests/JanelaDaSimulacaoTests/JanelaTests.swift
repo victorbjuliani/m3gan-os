@@ -311,9 +311,30 @@ struct JanelaTests {
         let aVista = try noLaco { try textos(modelo) }
         #expect(aVista.contains("Agenda") && !aVista.contains("Outlook"))
         await modelo.fazer(.parar)
+        await modelo.fazer(.verRelatorio)
+        let relatorio = try noLaco { try textos(modelo) }
+        let linha = try #require(relatorio.firstIndex(of: "Enviado ao Claude"))
+        #expect(relatorio[linha - 2] == "Modelo" && relatorio[linha + 1] == "Outlook, 1 vez. Agenda, 1 vez.")
+        #expect(relatorio.contains { $0.hasPrefix("A conta de envios inclui") })
+        await modelo.fazer(.parar)
         await modelo.fazer(.novoComando)
         await modelo.fazer(.comecar)
         #expect(modelo.appEmUso == modelo.app)
+        // Um comando resolvido no Mac não envia nada.
+        modelo.escrito = "desce"
+        await modelo.fazer(.novoComando)
+        await modelo.fazer(.comecar)
+        await modelo.fazer(.verRelatorio)
+        #expect(try noLaco { try textos(modelo) }.contains("Nenhuma janela"))
+    }
+
+    @Test("Uma lista longa de envios quebra a linha, sem cortar")
+    func enviosLongos() {
+        func altura(_ quantos: Int) -> CGFloat {
+            let envios = (1...quantos).map { Envio(app: AppDoMac(nome: "Aplicativo inventado \($0)", identidade: "com.exemplo.\($0)"), vezes: $0) }
+            return NSHostingView(rootView: VistaDoRelatorio(relatorio: Relatorio(), envios: envios, aviso: nil).frame(width: 812)).fittingSize.height
+        }
+        #expect(altura(12) > altura(1) + 20 && altura(24) > altura(12) + 20)
     }
 
     @Test("O relatório salvo é o de agora, e a falha diz o que fazer")
@@ -334,7 +355,9 @@ struct JanelaTests {
         #expect(modelo.salvamento?.certo == true && modelo.salvamento?.texto.contains("a.json") == true)
         let salvo = try JSONDecoder().decode(Relatorio.self, from: Data(contentsOf: pasta.appendingPathComponent("a.json")))
         #expect(salvo.chamadas.count == 1)
+        let arquivo = try String(contentsOf: pasta.appendingPathComponent("a.json"), encoding: .utf8)
         let depois = try noLaco { try textos(modelo) }
+        #expect(depois.contains("Outlook, 1 vez.") && !arquivo.contains("Outlook"))
         #expect(depois.suffix(2) == ["Salvar outra cópia…", "Novo comando"] && depois.contains { $0.hasPrefix("Relatório salvo como a.json") })
         await modelo.fazer(.novoComando)
         #expect(modelo.salvamento == nil)
@@ -549,7 +572,7 @@ struct JanelaTests {
     func capturas() async throws {
         let pasta = ProcessInfo.processInfo.environment["CAPTURAS"].map { URL(fileURLWithPath: $0) }
         let semMomento: [(String, Momento?)] = [
-            ("comeco", nil), ("sem-chave", nil), ("sem-permissao", nil), ("relatorio", nil), ("relatorio-salvo", nil), ("abrindo", nil), ("muitos-passos", .passo(passo())),
+            ("comeco", nil), ("sem-chave", nil), ("sem-permissao", nil), ("relatorio", nil), ("relatorio-salvo", nil), ("relatorio-envios", nil), ("abrindo", nil), ("muitos-passos", .passo(passo())),
         ]
         // Cada prévia segura o botão de enviar por um instante, e a captura mostra o botão pronto. Todas
         // esperam juntas, antes de abrir janela: uma espera com janela aberta pode acabar com o processo.
@@ -560,6 +583,18 @@ struct JanelaTests {
                 modelo.mostrar(momento, em: telas)
                 prontas[nome + tema] = modelo
             }
+        }
+        for tema in ["claro", "escuro"] {
+            let modelo = novoModelo { _ in try aberta(abrirAgenda, rolar) }
+            modelo.escrito = "abre a Agenda"
+            await modelo.fazer(.comecar)
+            try await aceitar(modelo)
+            _ = try await parada(modelo)
+            await modelo.fazer(.fizOPasso)
+            _ = try await parada(modelo)
+            try await aceitar(modelo)
+            _ = try await parada(modelo)
+            prontas["relatorio-envios" + tema] = modelo
         }
         for modelo in prontas.values { while modelo.segurandoOEnvio { try await Task.sleep(for: .milliseconds(10)) } }
         for (nome, momento) in semMomento + previas.map({ ($0.0, nil) }) + estados.map({ ($0.0, Optional($0.1)) }) {

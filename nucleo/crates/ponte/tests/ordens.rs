@@ -176,14 +176,14 @@ async fn so_some_o_que_a_pessoa_viu() {
 
     let tudo = registro.clone().apagar_tudo(vistos.clone()).await;
     assert_eq!(tudo, Err(ErroRegistro::Mudou));
-    let prazo = registro.clone().mudar_prazo(20, vec![]).await;
+    let prazo = registro.clone().mudar_prazo(20, vec![], 0).await;
     assert_eq!(prazo, Err(ErroRegistro::Mudou));
     let lido = ler(&registro).await;
     assert_eq!((lido.interacoes.len(), lido.totais.len()), (2, 1));
     assert_eq!(lido.ajustes.prazo_em_dias, 90);
 
     // O de quarenta dias vence com o prazo novo e vai para a soma do mês dele.
-    registro.clone().mudar_prazo(20, vistos).await.unwrap();
+    registro.clone().mudar_prazo(20, vistos, 0).await.unwrap();
     let lido = ler(&registro).await;
     assert_eq!((lido.interacoes.len(), lido.ajustes.prazo_em_dias), (1, 20));
     let somados: i64 = lido.totais.iter().map(|total| total.quantidade).sum();
@@ -208,10 +208,10 @@ async fn uma_linha_estranha_no_arquivo_nao_esconde_o_resto() {
     pasta.sql("UPDATE interacoes SET passos = -1 WHERE id = 1");
     let registro = pasta.abrir().await;
     assert_eq!(pedidos(&registro).await, ["desce"]);
-    assert_eq!(ler(&registro).await.ilegiveis, 1);
+    assert_eq!(ler(&registro).await.ilegiveis.len(), 1);
     let vistos = ids(&registro).await;
     registro.clone().apagar_tudo(vistos).await.unwrap();
-    assert_eq!(ler(&registro).await.ilegiveis, 0);
+    assert_eq!(ler(&registro).await.ilegiveis.len(), 0);
 }
 
 #[tokio::test]

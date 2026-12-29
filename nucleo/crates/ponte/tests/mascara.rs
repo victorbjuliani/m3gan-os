@@ -840,8 +840,8 @@ fn um_rotulo_comprido(rotulo: &str, repete: usize, palavras: usize) -> Tela {
     com("Conta", &[("campo", &rotulo, &"aa ".repeat(palavras))], "")
 }
 
-/// Campos com o mesmo começo, de até tantas palavras, e um nome que o repete. Com
-/// quatro vezes mais em cada medida, o conteúdo cresce 16 vezes e passa do teto do que se guarda.
+/// Campos com o mesmo começo, de até tantas palavras, e um nome que o repete. Com quatro vezes mais
+/// campos, o conteúdo passa do teto do que se guarda.
 fn muitos_campos(campos: usize, compridos: usize, no_nome: usize) -> Tela {
     let valores: Vec<_> = (0..campos)
         .map(|n| "aa ".repeat(1 + n % compridos) + &palavra(n))
@@ -858,9 +858,8 @@ fn muitos_campos(campos: usize, compridos: usize, no_nome: usize) -> Tela {
 async fn quatro_vezes_mais_tela_custa_no_maximo_seis_vezes_mais() {
     let campo = |vezes: usize| um_campo_enorme(1_000 * vezes, 500 * vezes);
     custa_ate(6.0, "um campo enorme", campo(4), campo(1)).await;
-    let campos = |vezes: usize| muitos_campos(100 * vezes, 68 * vezes, 1_000 * vezes);
-    // O conteúdo cresce 16 vezes e passa do teto. Dele só se quer saber se fala de senha.
-    custa_ate(12.0, "muitos campos", campos(4), campos(1)).await;
+    let campos = |vezes: usize| muitos_campos(200 * vezes, 68, 1_000 * vezes);
+    custa_ate(6.0, "muitos campos", campos(4), campos(1)).await;
     for rotulo in ["Código do produto ", "Chave ", "Token "] {
         let tela = |vezes: usize| um_rotulo_comprido(rotulo, 125 * vezes, 1_250 * vezes);
         custa_ate(6.0, rotulo, tela(4), tela(1)).await;
@@ -872,7 +871,7 @@ async fn quatro_vezes_mais_tela_custa_no_maximo_seis_vezes_mais() {
 /// O que não cabe não é procurado, só examinado para saber se fala de senha. Tem 16 vezes mais texto e
 /// hoje custa o dobro.
 #[tokio::test]
-async fn um_campo_acima_do_teto_nao_custa_mais_do_que_um_que_cabe() {
+async fn um_campo_acima_do_teto_custa_no_maximo_tres_vezes_um_que_cabe() {
     let (maior, menor) = (um_campo_enorme(200_000, 200), um_campo_enorme(12_000, 200));
     custa_ate(3.0, "um campo acima do teto", maior, menor).await;
 }
@@ -1611,12 +1610,14 @@ async fn a_previa_recusada_tambem_ensina_o_que_e_segredo() {
     let muitos = "x".repeat(70 * 1024);
     let botao = ("botão", "", "Abrir");
     let campo = ("campo", "Senha", FLOR);
+    let com_numero = ("campo", "Nome", "margarida 529.982.247-25 azul");
     let frase = "Esta é a sua frase de recuperação";
     let demais = ("botão", "", muitos.as_str());
     for (previa, esconde) in [
         (com("Conta", &[botao], frase), true),
         (com("Outra", &[campo], frase), true),
         (com("Outra", &[demais, campo], ""), true),
+        (com("Outra", &[com_numero], frase), true),
         (com("Conta", &[demais], "Esta é a sua senha"), true),
         (com("Outra", &[botao], frase), false),
         (com("Conta", &[demais], ""), false),

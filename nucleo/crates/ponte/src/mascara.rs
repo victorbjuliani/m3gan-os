@@ -39,7 +39,7 @@ fn esta_em(um: &str, lista: &str) -> bool {
     lista.split('|').any(|outro| outro == um)
 }
 
-/// Em bytes, para os nomes e, à parte, para o conteúdo, que acima dele não é examinado.
+/// Em bytes, para os nomes e, à parte, para o conteúdo, que acima dele não vai.
 /// Também é o máximo de conteúdo de campos que se procura no resto da tela.
 const TETO: usize = 64 * 1024;
 /// Quantas palavras seguidas a procura do conteúdo de um campo compara.
@@ -72,6 +72,8 @@ pub(crate) struct Mascara {
     das_intencoes: DosCampos,
     /// O que os campos da última leitura escondem só porque ela veio cortada ou grande.
     da_leitura: DosCampos,
+    /// Os textos grandes da última leitura e se cada um fala. Examinar de novo levaria tempo.
+    grandes: HashMap<u64, usize>,
     /// A última leitura, também se foi recusada.
     pub esta: Origem,
 }
@@ -163,18 +165,31 @@ impl Mascara {
             }
         }
         // De um texto grande só se quer saber se ele fala. Ele já não vai, e a tela de agora não muda.
-        let campos = elementos
-            .iter()
-            .filter(|um| !com_nome(um))
-            .map(|um| &um.nome);
-        let fala = |texto: &String| fala_de_frase(texto) || fala_de_segredo(texto);
-        let fala_no_grande = grande && textos.iter().chain(campos).any(fala);
+        let mut vistos = HashMap::new();
+        let mut fala = |texto: &String| {
+            let qual = self.resumo.hash_one(texto);
+            let examinar = || usize::from(fala_de_frase(texto) || fala_de_segredo(texto));
+            let fala = self.grandes.get(&qual).copied().unwrap_or_else(examinar);
+            vistos.insert(qual, fala);
+            fala > 0
+        };
+        let mut no_grande = vec![false; textos.len()];
+        for (parte, texto) in textos.iter().enumerate().filter(|_| grande) {
+            no_grande[parte] = fala(texto);
+        }
+        for um in elementos.iter().filter(|um| grande && !com_nome(um)) {
+            let fala = fala(&um.nome);
+            for parte in partes_de(um) {
+                no_grande[*parte] |= fala;
+            }
+        }
+        self.grandes = vistos;
         // Uma mensagem com a frase some inteira.
         let recusa = (nomes > TETO).then_some(DEMAIS);
         let recusa = recusa.or(com_frase[0].then_some(FRASE));
         let mut janelas = self.falaram.iter().filter(|(_, janela)| *janela);
         let desde = janelas.find_map(|(um, _)| um.mesma_janela(&self.esta).then_some(um.leitura));
-        if fala_no_grande || falam.contains(&true) {
+        if no_grande.contains(&true) || falam.contains(&true) {
             let janela = falam[0] && recusa.is_none();
             self.falaram.push((self.esta.clone(), janela));
         }
@@ -184,7 +199,7 @@ impl Mascara {
             self.falaram.push((Origem { leitura, ..esta }, true));
         }
         falam[0] |= desde.is_some();
-        self.esta.escondida = falam[0] && !separa;
+        self.esta.escondida = (falam[0] || no_grande[0]) && !separa;
         let ligada = |um: &Elemento| {
             let mut dele = partes_de(um).iter();
             dele.find(|parte| sem_texto || falam[**parte]).copied()
@@ -208,16 +223,11 @@ impl Mascara {
         let mut entre = DosCampos::com(&self.resumo);
         for (ordem, um) in campos {
             do_campo.guardar(&um.nome, ordem < 2);
-            if ordem < 2 || partes_de(um).iter().any(|parte| falam[*parte]) {
+            let fala = |parte: &usize| falam[*parte] || no_grande[*parte];
+            if ordem < 2 || partes_de(um).iter().any(fala) {
                 segredo.guardar(&um.nome, ordem < 2);
-                // O texto antigo já veio sem os formatos conhecidos. O que há entre eles também conta.
-                let palavras: Vec<_> = um.nome.split_whitespace().collect();
-                let com_numero = |uma: &&str| uma.contains(|letra: char| letra.is_ascii_digit());
-                // Uma palavra curta sozinha, num texto comprido, apagaria "para" ou "foi" à toa.
-                let curta = |trecho: &[&str]| trecho.len() == 1 && trecho[0].chars().count() < 5;
-                let vale = |trecho: &&[&str]| !curta(trecho) || palavras.len() < 4;
-                for trecho in palavras.split(com_numero).filter(vale) {
-                    entre.guardar(&trecho.join(" "), false);
+                for trecho in em_volta(&um.nome) {
+                    entre.guardar(&trecho, false);
                 }
             }
         }
@@ -475,6 +485,36 @@ impl DosCampos {
         }
         achados
     }
+}
+
+/// O que um campo tem em volta dos formatos e dos números. Um texto antigo já veio sem eles.
+fn em_volta(conteudo: &str) -> Vec<String> {
+    let mut trechos = vec![];
+    for linha in conteudo.lines() {
+        let mut de = 0;
+        for onde in formatos(linha) {
+            trechos.push(linha[de..onde.start].to_owned());
+            de = onde.end;
+        }
+        trechos.push(linha[de..].to_owned());
+    }
+    // Sem formato nenhum, basta o conteúdo inteiro.
+    if trechos.len() == conteudo.lines().count() {
+        trechos.clear();
+    }
+    // Perto de "cartão", a tela esconde também um número mais curto.
+    let separadas: Vec<_> = conteudo.split_whitespace().collect();
+    let numero = |uma: &&str| uma.contains(|letra: char| letra.is_ascii_digit());
+    trechos.extend(separadas.split(numero).map(|trecho| trecho.join(" ")));
+    // Uma palavra curta sozinha, num texto comprido, apagaria "para" ou "foi" à toa.
+    let comprido = palavras(conteudo).count() > 3;
+    let curta = |uma: &str| uma.chars().count() < 5 && uma.chars().all(char::is_alphabetic);
+    trechos.retain(|trecho| {
+        let mut dele = palavras(trecho);
+        let sozinha = dele.next().filter(|_| dele.next().is_none());
+        !(comprido && sozinha.is_some_and(|onde| curta(&trecho[onde])))
+    });
+    trechos
 }
 
 /// Onde está cada palavra, sem os símbolos em volta.

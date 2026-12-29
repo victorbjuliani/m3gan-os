@@ -602,6 +602,20 @@ fn o_campo_com_um_numero_no_meio_e_reconhecido_no_texto_antigo() {
             ("529.982.247-25 margarida", "Endereço"),
             ("margarida 7", "Endereço"),
             ("kb xq 529.982.247-25 mv margarida", "Senha"),
+            // O que parece uma senha e não tem formato conhecido, junto de um que tem.
+            ("rosa margarida7 529.982.247-25 lilás", "Endereço"),
+            ("margarida b2c4 529.982.247-25 nº 4512", "Endereço"),
+            // Pontuação grudada no número.
+            ("margarida,529.982.247-25;lilás", "Endereço"),
+            // Formatos sem algarismo: uma chave só de letras e um número por extenso.
+            (
+                "rosa margarida QWERTYUIOPASDFGHJKLZX lilás azul",
+                "Endereço",
+            ),
+            ("margarida cinco dois nove nove oito dois lilás", "Endereço"),
+            // Em outra linha, e o número mais curto que a tela esconde perto de "cartão".
+            ("margarida azul\n529.982.247-25\nlilás", "Endereço"),
+            ("margarida cartão 4512 azul", "Endereço"),
         ] {
             let mut mascara = Mascara::default();
             let texto = format!("Um aviso {repetido}, e fim");
@@ -624,69 +638,176 @@ fn o_campo_com_um_numero_no_meio_e_reconhecido_no_texto_antigo() {
                 "{visto}"
             );
         }
-        // Num campo comprido, uma palavra curta entre dois números não sai do resto. Num curto, sai.
-        for (repetido, visto) in [
-            ("Dia 3 foi 5 e pronto", "A Ana foi à feira"),
-            ("Ana 7", "A [oculto2] foi à feira"),
-            ("Dia 3 feira 5 e pronto", "A Ana foi à [oculto2]"),
+        // O texto antigo, o campo e o que fica do texto, com uma marca no lugar do que saiu.
+        const ANTIGO: &str = "A Ana foi à feira dos avós e disse obrigado";
+        for (antigo, repetido, fica) in [
+            // Num campo comprido, uma palavra curta entre dois números não sai do resto.
+            (ANTIGO, "Dia 3 foi 5 e pronto", ANTIGO),
+            (ANTIGO, "Dia 3 avós 5 e pronto", ANTIGO),
+            (
+                ANTIGO,
+                "Dia 3 feira 5 e pronto",
+                "A Ana foi à • dos avós e disse obrigado",
+            ),
             // De um trecho com mais palavras, só ele inteiro.
-            ("Dia 3 feira nova 5 e pronto", "A Ana foi à feira"),
+            (ANTIGO, "Dia 3 feira nova 5 e pronto", ANTIGO),
+            // Com quatro palavras o campo já é comprido.
+            (ANTIGO, "Ana 7 e 8", ANTIGO),
+            (
+                ANTIGO,
+                "Ana 7 e",
+                "A • foi à feira dos avós e disse obrigado",
+            ),
+            // Sem formato nem número, vale só o conteúdo inteiro, e não cada linha dele.
+            (ANTIGO, "Obrigado\nlilás e rosa", ANTIGO),
+            // Uma palavra curta com algarismo parece uma senha.
+            (
+                "usar b2c4 aqui",
+                "QWERTYUIOPASDFGHJKLZX b2c4 QWERTYUIOPASDFGHJKLZX e pronto",
+                "usar • aqui",
+            ),
+            // Cada linha é lida sozinha, como na tela: por extenso, três palavras não são um número.
+            (
+                "cinco dois nove\noito dois um e QWERTYUIOPASDFGHJKLZX",
+                "cinco dois nove\noito dois um e QWERTYUIOPASDFGHJKLZX",
+                "•\n• •",
+            ),
         ] {
             let mut mascara = Mascara::default();
-            let texto = ler(&mut mascara, "Conta", &[], "A Ana foi à feira");
+            let texto = ler(&mut mascara, "Conta", &[], antigo);
             let origem = mascara.esta.clone();
             let campo = [("campo", "Nota", repetido)];
             ler(&mut mascara, "Outra", &campo, "Esta é a sua senha");
-            let antigo = Antigo {
+            let visto = mascara.rever(Antigo {
                 texto: &texto,
                 origem: &origem,
                 corte: Some(300),
-            };
-            let sem_numero = |texto: &str| texto.replace(|letra: char| letra.is_ascii_digit(), "");
-            assert_eq!(sem_numero(&mascara.rever(antigo)), sem_numero(visto));
+            });
+            let marcas = visto
+                .split("[oculto")
+                .enumerate()
+                .map(|(qual, parte)| match qual {
+                    0 => parte.to_owned(),
+                    _ => "•".to_owned() + parte.split_once(']').unwrap().1,
+                });
+            assert_eq!(marcas.collect::<String>(), fica, "{repetido}");
         }
     });
 }
 
-/// O texto acima do teto não vai nem é examinado por inteiro. Se é nele que a janela, ou uma mensagem,
-/// fala de senha, o que ela mostrou antes também sai, e a tela seguinte continua como era.
+/// Uma leitura do Mail ou de um app comum, com o texto na janela, numa mensagem ou num campo de uma
+/// das duas, e mais um campo sem rótulo de segredo ao lado dele.
+fn com_texto_em(correio: bool, onde: usize, texto: &str, campo: &str) -> Tela {
+    let em = |qual| if onde == qual { texto } else { "" };
+    let mensagem = crate::tarefa::Mensagem {
+        // Os campos, quando o texto é da mensagem ou está num campo dela.
+        elementos: if onde % 2 == 1 { vec![2, 3] } else { vec![] },
+        texto: em(1).into(),
+    };
+    let (app, identidade) = match correio {
+        true => ("Mail", "com.apple.mail"),
+        false => ("Notas", "com.exemplo.notas"),
+    };
+    Tela {
+        app: app.into(),
+        identidade: Some(identidade.into()),
+        janela: "Entrada".into(),
+        elementos: botao_e(&[
+            ("campo", "Nota", &[em(2), em(3)].concat()),
+            ("campo", "Nome", campo),
+        ]),
+        texto: em(0).into(),
+        mensagens: vec![mensagem],
+        incompleta: false,
+    }
+}
+
+/// O texto acima do teto não vai. Se é nele que a janela, ou uma mensagem, fala de senha, o que ela
+/// mostrou antes também sai, e o que os campos dela têm vira segredo até o fim da tarefa. A tela
+/// seguinte continua como era.
 #[test]
 fn a_senha_num_texto_grande_tambem_esconde_o_que_a_janela_mostrou() {
     na_ponte(|| {
         let grande = "oi ".repeat(23_000);
         let com_senha = format!("{grande}\nEsta é a sua senha");
         let com_frase = format!("{grande}\nAs 12 palavras da carteira");
-        for (enorme, esconde) in [(&com_senha, true), (&com_frase, true), (&grande, false)] {
-            // Na janela, numa mensagem e no conteúdo de um campo.
-            for onde in 0..3 {
-                let ler = |mascara: &mut Mascara, texto: &str| {
-                    let em = |qual| if onde == qual { texto } else { "" };
-                    let mensagem = crate::tarefa::Mensagem {
-                        elementos: vec![],
-                        texto: em(1).into(),
-                    };
-                    let tela = Tela {
-                        app: "Mail".into(),
-                        identidade: Some("com.apple.mail".into()),
-                        janela: "Entrada".into(),
-                        elementos: botao_e(&[("campo", "Nota", em(2))]),
-                        texto: em(0).into(),
-                        mensagens: vec![mensagem],
-                        incompleta: false,
-                    };
-                    let tela = mascara.tela(tela).unwrap().0;
-                    let nome = &tela.elementos[1].nome;
-                    [tela.texto.as_str(), nome.as_str()].concat()
-                };
-                let mut mascara = Mascara::default();
-                let texto = ler(&mut mascara, "margarida");
-                let mostrado = Mostrado(texto, mascara.esta.clone());
-                assert!(ainda_vai(&mut mascara, &mostrado));
-                let agora = ler(&mut mascara, enorme);
-                assert!(!agora.contains("oi"), "{onde}");
-                assert_eq!(ainda_vai(&mut mascara, &mostrado), !esconde, "{onde}");
-                assert_eq!(ler(&mut mascara, "margarida"), "margarida", "{onde}");
+        let casos = [(&com_senha, true), (&com_frase, true), (&grande, false)];
+        let lugares = [false, true]
+            .into_iter()
+            .flat_map(|correio| (0..4).map(move |onde| (correio, onde)));
+        for ((enorme, esconde), (correio, onde)) in casos
+            .into_iter()
+            .flat_map(|caso| lugares.clone().map(move |lugar| (caso, lugar)))
+        {
+            let caso = format!("{correio} {onde} {esconde}");
+            let mut mascara = Mascara::default();
+            let ler = |mascara: &mut Mascara, texto: &str, campo: &str| {
+                let tela = mascara.tela(com_texto_em(correio, onde, texto, campo));
+                let tela = tela.unwrap().0;
+                [tela.texto.as_str(), &tela.elementos[1].nome].concat()
+            };
+            let texto = ler(&mut mascara, "margarida", "");
+            let mostrado = Mostrado(texto, mascara.esta.clone());
+            assert!(ainda_vai(&mut mascara, &mostrado), "{caso}");
+            let agora = ler(&mut mascara, enorme, "girassol");
+            assert!(!agora.contains("oi"), "{caso}");
+            assert_eq!(ainda_vai(&mut mascara, &mostrado), !esconde, "{caso}");
+            // A leitura seguinte vai como ia, e o campo daquela já não vai na intenção que o cita.
+            let agora = ler(&mut mascara, "margarida", "");
+            assert_eq!(agora.trim(), "margarida", "{caso}");
+            let outra = plano::Origem::default();
+            let intencao = mascara.rever(Antigo {
+                texto: "ver girassol",
+                origem: &outra,
+                corte: None,
+            });
+            assert_eq!(intencao.contains("girassol"), !esconde, "{caso}");
+        }
+    });
+}
+
+/// Recusada por ter nomes demais, a leitura grande que fala conta do mesmo jeito. E o que uma leitura
+/// grande que fala mostrou, como o nome de um botão, não sai por causa da seguinte.
+#[test]
+fn a_leitura_grande_que_fala_conta_tambem_recusada_e_nao_apaga_a_anterior() {
+    na_ponte(|| {
+        let enorme = "oi ".repeat(23_000) + "\nEsta é a sua senha";
+        let ler = |mascara: &mut Mascara, texto: &str, botao: &str| {
+            let mut tela = com_texto_em(false, 0, texto, "");
+            tela.elementos
+                .extend(botao_e(&[("botão", "", botao)]).pop());
+            mascara.tela(tela).is_ok()
+        };
+        let mut mascara = Mascara::default();
+        assert!(ler(&mut mascara, "margarida", ""));
+        let mostrado = Mostrado("margarida".into(), mascara.esta.clone());
+        assert!(!ler(&mut mascara, &enorme, &"x".repeat(70 * 1024)));
+        assert!(!ainda_vai(&mut mascara, &mostrado));
+
+        let mut mascara = Mascara::default();
+        assert!(ler(&mut mascara, &enorme, "Ver margarida"));
+        let mostrado = Mostrado("botão: Ver margarida".into(), mascara.esta.clone());
+        assert!(ler(&mut mascara, &enorme, "Fechar"));
+        assert!(ainda_vai(&mut mascara, &mostrado));
+    });
+}
+
+/// Enquanto a tela não muda, o texto grande não é examinado de novo.
+#[test]
+fn o_mesmo_texto_grande_so_e_examinado_uma_vez() {
+    na_ponte(|| {
+        let enorme = "uma linha comum de um texto\n".repeat(2_600);
+        let [mut primeira, mut segunda] = [Duration::MAX; 2];
+        for _ in 0..3 {
+            let mut mascara = Mascara::default();
+            for menor in [&mut primeira, &mut segunda] {
+                let tela = com_texto_em(false, 0, &enorme, "");
+                let inicio = Instant::now();
+                mascara.tela(tela).unwrap();
+                *menor = inicio.elapsed().min(*menor);
             }
         }
+        println!("primeira leitura: {primeira:?}, segunda: {segunda:?}");
+        assert!(segunda * 3 < primeira, "{primeira:?} {segunda:?}");
     });
 }
