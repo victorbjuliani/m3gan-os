@@ -203,8 +203,7 @@ impl Mascara {
             if ordem < 2 || partes_de(um).iter().any(|parte| falam[*parte]) {
                 segredo.guardar(&um.nome, ordem < 2);
                 let baixo = um.nome.to_lowercase();
-                let cabe = palavras(&baixo).filter(|_| baixo.len() <= TETO);
-                let todas: Vec<_> = cabe.map(|onde| &baixo[onde]).collect();
+                let todas: Vec<_> = palavras(&baixo).map(|onde| &baixo[onde]).collect();
                 let pares = todas.chunks(1).chain(todas.windows(2));
                 let pares = pares.map(|par| self.resumo.hash_one(par.join(" ")));
                 self.pares.extend(pares);

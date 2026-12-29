@@ -629,6 +629,7 @@ fn o_campo_com_um_numero_no_meio_e_reconhecido_no_texto_antigo() {
             ("rosa b2cd 529.982.247-25 nº 4512", "• • •"),
             // Pontuação grudada no número.
             ("margarida,529.982.247-25;lilás", "•,•;•"),
+            ("rosa 529.982.247-254b2c lilás", "• ••"),
             // Uma chave só de letras e um número por extenso.
             ("rosa azul QWERTYUIOPASDFGHJKLZX lilás", "• • •"),
             ("rosa cinco dois nove nove oito dois lilás", "• • •"),
@@ -654,14 +655,18 @@ fn o_campo_com_um_numero_no_meio_e_reconhecido_no_texto_antigo() {
         let campos = [("campo", "Nota", "rosa,4512,azul")];
         let visto = depois_dos_campos("O cartão rosa,4512,azul e fim", &campos, false);
         assert_eq!(visto, "O cartão •,•,• e fim");
-        // Um campo grande antes dele não toma o lugar.
-        let grande = "um texto comum 4512 ".repeat(2_500);
+        // Um campo grande não toma o lugar de outro, nem deixa de ser reconhecido.
+        let grande = "um texto comum 4512 ".repeat(5_000) + "azul 529.982.247-25";
         let campos = [
-            ("campo", "Nota", &*grande),
-            ("campo", "Nome", "rosa 529.982.247-25"),
+            ("campo", "Senha", "rosa 529.982.247-25"),
+            ("campo", "Senha", &*grande),
+            ("campo", "Senha", "verde 529.982.247-25"),
         ];
-        let visto = depois_dos_campos("Um rosa 529.982.247-25 e fim", &campos, false);
-        assert_eq!(visto, "Um • • e fim");
+        for cor in ["rosa", "azul", "verde"] {
+            let antigo = format!("Uma {cor} 529.982.247-25 e fim");
+            let visto = depois_dos_campos(&antigo, &campos, false);
+            assert_eq!(visto, "Uma • • e fim", "{cor}");
+        }
     });
 }
 
@@ -703,6 +708,17 @@ fn o_campo_com_um_numero_nao_apaga_o_que_nao_repete() {
                 "azul rosa 529.982.247-25 fim",
                 "rosa azul 529.982.247-25",
                 "azul • • fim",
+            ),
+            (
+                "fim 529.982.247-25 azul rosa",
+                "529.982.247-25 rosa azul",
+                "fim • • rosa",
+            ),
+            // O resto colado numa marca só sai junto com a palavra seguinte.
+            (
+                "fim 529.982.247-254b2c lilás",
+                "529.982.247-25 rosa",
+                "fim •b2c lilás",
             ),
         ] {
             let campos = [("campo", "Nota", campo)];
