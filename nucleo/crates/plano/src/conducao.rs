@@ -509,10 +509,8 @@ impl Conducao {
             0 => Raciocinio::Desligado,
             _ => Raciocinio::Baixo,
         };
-        // Quem esconde pode aprender com uma intenção o que tirar de outra, também de uma que vem antes.
-        self.feitos
-            .iter()
-            .for_each(|feito| drop(feito.texto(esconder)));
+        // Antes, uma vez: quem esconde pode aprender com uma intenção o que tirar de outra que vem antes.
+        let _: Vec<_> = (self.feitos.iter().map(|feito| feito.texto(esconder))).collect();
         let feitos = self.feitos.iter().map(|feito| feito.texto(esconder));
         let feitos: Vec<_> = feitos.collect();
         let pedido = pedir_decisao(&self.pedido, tela, &feitos, raciocinio);

@@ -569,7 +569,9 @@ fn formas_de(palavra: &str, guardar: bool) -> Vec<String> {
     let mut formas = vec![miolo(palavra)];
     for (onde, qual) in palavra.match_indices([':', '=', '/']) {
         let (rotulo, valor) = (&palavra[..onde], miolo(&palavra[onde + 1..]));
-        if !guardar || letras(rotulo) && (qual != "/" || mista(valor)) {
+        let longo = valor.len() > 4 || !valor.bytes().all(|um| um.is_ascii_digit());
+        let comum = qual == "/" && (!longo || valor.chars().all(char::is_alphabetic));
+        if !guardar || letras(rotulo) && !comum {
             formas.push(valor);
         }
     }
