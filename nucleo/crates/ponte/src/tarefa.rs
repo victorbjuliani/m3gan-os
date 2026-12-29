@@ -4,17 +4,17 @@
 //! travas da issue 4 entrarem e a issue 114 aprovar um limite para a conferência do fim.
 
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
 use interacoes::Resultado;
 use plano::{
-    Acao, AppAberto, Conducao, Condutor, Duvida, Elemento, Escolhida, JaFeita, Motivo, Resposta,
-    Rumo,
+    Acao, Antigo, AppAberto, Conducao, Condutor, Duvida, Elemento, Escolhida, JaFeita, Motivo,
+    Resposta, Rumo,
 };
 use risco::{Conferencia, Fim, citar};
 
-use crate::cerebro::{Cancelamento, Cerebro, ErroCerebro, fora_da_tela};
+use crate::cerebro::{Cancelamento, Cerebro, ErroCerebro, RUNTIME, fora_da_tela};
 use crate::mascara::{Mascara, sem_marca, tem_marca};
 use crate::registro::{Anotacao, Ficha};
 use crate::uso::UsoDaChamada;
@@ -264,6 +264,8 @@ struct Controle {
     /// contar o próprio uso.
     em_chamada: Mutex<bool>,
     ficha: Ficha,
+    /// Para apagar o que ela guardou quando é cancelada.
+    tarefa: OnceLock<Weak<TarefaEmAndamento>>,
 }
 
 impl Controle {
@@ -278,11 +280,17 @@ impl Controle {
                         este.ficha.vai_acabar();
                     } else {
                         este.ficha.acabar(Resultado::Parado);
+                        let tarefa = este.tarefa.get().and_then(Weak::upgrade);
+                        if let (Some(tarefa), Ok(runtime)) = (tarefa, RUNTIME.as_ref()) {
+                            // Uma prévia pode estar no meio, e a leitura que acabou, sendo solta.
+                            runtime.spawn(async move { tarefa.dentro.lock().await.esquecer() });
+                        }
                     }
                 }),
                 liberado: AtomicU64::new(0),
                 em_chamada: Mutex::new(false),
                 ficha,
+                tarefa: OnceLock::new(),
             }
         })
     }
@@ -317,7 +325,10 @@ impl Drop for Chamada<'_> {
             ficha.acabar(Resultado::Parado);
         } else if std::thread::panicking() {
             ficha.acabar(Resultado::Travou);
+        } else {
+            return;
         }
+        self.dentro.esquecer();
     }
 }
 
@@ -389,7 +400,7 @@ impl Cerebro {
     ) -> Result<Arc<TarefaEmAndamento>, ErroCerebro> {
         let ficha = Ficha::nova(anotacao, pedido.clone());
         let condutor = Arc::new(self.condutor(ficha.usos.medidor(false))?);
-        Ok(Arc::new(TarefaEmAndamento {
+        let tarefa = Arc::new(TarefaEmAndamento {
             dentro: tokio::sync::Mutex::new(Dentro {
                 mascara: Mascara::default(),
                 parou: None,
@@ -407,7 +418,9 @@ impl Cerebro {
             citados: Mutex::default(),
             controle: Controle::novo(ficha),
             inicio: Instant::now(),
-        }))
+        });
+        let _ = tarefa.controle.tarefa.set(Arc::downgrade(&tarefa));
+        Ok(tarefa)
     }
 }
 
@@ -512,7 +525,9 @@ impl TarefaEmAndamento {
                     let identidade = tela.identidade.as_deref();
                     self.controle.ficha.passou_por(identidade);
                     rotulo_no_nome(&mut tela.elementos);
-                    match dentro.tarefa.proximo(&tela, lida, resposta).await {
+                    let mut rever = |antigo: Antigo| dentro.mascara.rever(antigo);
+                    let rumo = dentro.tarefa.proximo(&tela, lida, resposta, &mut rever);
+                    match rumo.await {
                         Ok(rumo) => Ok(dentro.mostrar(rumo, &tela, &self.controle).await),
                         Err(falha) => Err(falha),
                     }
@@ -568,12 +583,22 @@ impl Dentro {
             self.tarefa = Conducao::nova(condutor, self.pedido.clone());
         }
         self.parou.clone().map_or(Ok(()), Err)?;
-        let titulo = self.mascara.titulo(&tela);
         let tela = self.mascara.tela(tela);
         if let Ok((tela, _)) = &tela {
-            self.tarefa.identificar_o_titulo(titulo, &tela.janela);
+            self.tarefa
+                .identificar_a_leitura(self.mascara.esta.clone(), &tela.janela);
+        }
+        if self.acabou.is_some() {
+            self.esquecer();
         }
         tela.map_err(Into::into)
+    }
+
+    /// O texto das telas e os resumos do que foi escondido só vivem enquanto a tarefa dura.
+    fn esquecer(&mut self) {
+        self.tarefa.esquecer();
+        self.mascara = Mascara::default();
+        self.vista = None;
     }
 
     /// Cada pergunta vale até a próxima leitura da tela.
@@ -622,7 +647,8 @@ impl Dentro {
             Rumo::Conferir { assentou } => {
                 // Uma tela que ainda muda não prova o fim.
                 let tela = assentou.then_some(tela);
-                let provados = self.tarefa.provados();
+                let mut rever = |antigo: Antigo| self.mascara.rever(antigo);
+                let provados = &self.tarefa.provados(&mut rever);
                 let fim = self
                     .conferencia
                     .conferir(&self.pedido, provados, tela)

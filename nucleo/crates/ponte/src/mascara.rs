@@ -15,7 +15,7 @@ use std::ops::Range;
 use interacoes::{
     cita_segredo, fala_de_frase, fala_de_segredo, formatos, rotula_segredo, segredos, trocar,
 };
-use plano::{AppAberto, Decisor, Elemento, Proposta, Risco, SemAvaliacao};
+use plano::{Antigo, AppAberto, Decisor, Elemento, Origem, Proposta, Risco, SemAvaliacao};
 use risco::Regras;
 
 use crate::tarefa::Tela;
@@ -39,7 +39,7 @@ fn esta_em(um: &str, lista: &str) -> bool {
     lista.split('|').any(|outro| outro == um)
 }
 
-/// Em bytes, para os nomes e, à parte, para o conteúdo. É conferido antes da busca por segredos.
+/// Em bytes, para os nomes e, à parte, para o conteúdo, que acima dele não é examinado.
 /// Também é o máximo de conteúdo de campos que se procura no resto da tela.
 const TETO: usize = 64 * 1024;
 /// Quantas palavras seguidas a procura do conteúdo de um campo compara.
@@ -63,17 +63,18 @@ const INCOMPLETA: &str = "Não consegui ler esta janela até o fim, então não 
 pub(crate) struct Mascara {
     resumo: RandomState,
     numeros: HashMap<u64, usize>,
-    /// O app, a identidade dele e o título de cada janela que já falou de segredo nesta tarefa.
-    ligadas: HashSet<(String, String, String)>,
+    /// Cada leitura em que uma janela, ou uma mensagem dela, falou de segredo. Só a janela (`true`)
+    /// conta como quem fala até o fim da tarefa.
+    falaram: Vec<(Origem, bool)>,
+    /// O que os campos desta tarefa já esconderam por ser segredo, em qualquer leitura.
+    dos_campos: DosCampos,
+    /// O que os campos da última leitura escondem só porque ela veio cortada ou grande.
+    da_leitura: DosCampos,
+    /// A última leitura, também se foi recusada.
+    pub esta: Origem,
 }
 
 impl Mascara {
-    /// O resumo do título como foi lido. A mesma janela pode sair daqui com outro título. O app é
-    /// comparado à parte.
-    pub fn titulo(&self, lida: &Tela) -> u64 {
-        self.resumo.hash_one(&lida.janela)
-    }
-
     /// Vazio se o pedido não pode ir. "Revisa o código da PR" vai: numa tela, ficaria a dúvida.
     pub fn pedido(&mut self, pedido: &str) -> Option<String> {
         fora_da_tela();
@@ -90,6 +91,13 @@ impl Mascara {
         lida: Tela,
     ) -> Result<(plano::Tela, Option<&'static str>), &'static str> {
         fora_da_tela();
+        self.esta = Origem {
+            app: lida.app.clone(),
+            identidade: lida.identidade.clone().filter(|um| !um.trim().is_empty()),
+            titulo: self.resumo.hash_one(&lida.janela),
+            leitura: self.esta.leitura + 1,
+            escondida: false,
+        };
         let app = lida.app.to_lowercase();
         let identidade = lida.identidade.as_deref().unwrap_or_default();
         let identidade = identidade.trim().to_lowercase();
@@ -128,9 +136,6 @@ impl Mascara {
                 &mut conteudo
             }) += um.nome.len();
         }
-        if nomes > TETO {
-            return Err(DEMAIS);
-        }
         let grande = conteudo > TETO;
         // Só vale nesta leitura. A seguinte, inteira, volta a mostrar o texto.
         let sem_texto = grande || lida.incompleta;
@@ -156,22 +161,21 @@ impl Mascara {
             }
         }
         // Uma mensagem com a frase some inteira.
-        if com_frase[0] {
-            return Err(FRASE);
+        let recusa = (nomes > TETO).then_some(DEMAIS);
+        let recusa = recusa.or(com_frase[0].then_some(FRASE));
+        let mut janelas = self.falaram.iter().filter(|(_, janela)| *janela);
+        let desde = janelas.find_map(|(um, _)| um.mesma_janela(&self.esta).then_some(um.leitura));
+        if falam.contains(&true) {
+            let janela = falam[0] && recusa.is_none();
+            self.falaram.push((self.esta.clone(), janela));
         }
-        // Como na caixa `plano`, se falta uma das identidades, decide o nome do app.
-        falam[0] |= self.ligadas.iter().any(|(nome, outra, janela)| {
-            let falta_uma = outra.is_empty() || identidade.is_empty();
-            let mesmo_app = if falta_uma {
-                *nome == app
-            } else {
-                *outra == identidade
-            };
-            mesmo_app && *janela == lida.janela
-        });
-        if falam[0] {
-            self.ligadas.insert((app, identidade, lida.janela.clone()));
+        if let Some(leitura) = desde.filter(|_| recusa.is_none()) {
+            // O app pode vir depois com a identidade, ou com outro nome.
+            let esta = self.esta.clone();
+            self.falaram.push((Origem { leitura, ..esta }, true));
         }
+        falam[0] |= desde.is_some();
+        self.esta.escondida = falam[0] && !separa;
         let ligada = |um: &Elemento| {
             let mut dele = partes_de(um).iter();
             dele.find(|parte| sem_texto || falam[**parte]).copied()
@@ -190,10 +194,17 @@ impl Mascara {
         });
         let mut campos: Vec<_> = campos.collect();
         campos.sort_by_key(|(ordem, _)| *ordem);
-        let mut do_campo = DosCampos::default();
+        let mut do_campo = DosCampos::com(&self.resumo);
+        let mut segredo = DosCampos::com(&self.resumo);
         for (ordem, um) in campos {
             do_campo.guardar(&um.nome, ordem < 2);
+            if ordem < 2 || partes_de(um).iter().any(|parte| falam[*parte]) {
+                segredo.guardar(&um.nome, ordem < 2);
+            }
         }
+        self.dos_campos.juntar(segredo);
+        // Só aqui: numa prévia, a tarefa segue depois da recusa, e já sabe o que ela mostrou.
+        recusa.map_or(Ok(()), Err)?;
         let mut escondeu = vec![false; textos.len()];
         for um in &mut elementos {
             let parte = ligada(um);
@@ -251,7 +262,41 @@ impl Mascara {
             texto: textos.join("\n"),
             incompleta: lida.incompleta,
         };
+        do_campo.valores.retain(|_| sem_texto);
+        self.da_leitura = do_campo;
         Ok((tela, aviso))
+    }
+
+    /// Um texto de uma tela anterior, sem o que se soube depois que é segredo: o que um campo
+    /// escondeu e, se a janela dele passou a falar de segredo, o que ela mostrou, com o título.
+    pub fn rever(&mut self, antigo: Antigo) -> String {
+        let (texto, origem) = (antigo.texto, antigo.origem);
+        let falou = self.falaram.iter().any(|(um, _)| {
+            // Sem a identidade de uma delas, basta o título: o app pode ter vindo com outro nome.
+            let falta = um.identidade.is_none() || origem.identidade.is_none();
+            let mesma = um.mesma_janela(origem) || falta && um.titulo == origem.titulo;
+            um.leitura > origem.leitura && mesma
+        });
+        let passou_a_falar = falou && !origem.escondida;
+        if passou_a_falar && antigo.corte.is_some() {
+            return self.tudo(texto);
+        }
+        // O que vem depois do corte só serve para reconhecer um segredo, e nunca vai.
+        let letras = antigo.corte.unwrap_or(usize::MAX);
+        let corte = texto.char_indices().nth(letras);
+        let corte = corte.map_or(texto.len(), |(onde, _)| onde);
+        let sobra = palavras(&texto[corte..]).nth(SEGUIDAS);
+        let texto = sobra.map_or(texto, |onde| &texto[..corte + onde.start]);
+        let mut trechos = self.dos_campos.repetidos(texto);
+        trechos.extend(self.da_leitura.repetidos(texto));
+        if passou_a_falar {
+            // Uma marca de antes tem algarismo, e pareceria uma senha.
+            let com_jeito = com_jeito_de_senha(texto).into_iter();
+            trechos.extend(com_jeito.filter(|onde| !tem_marca(&texto[onde.clone()])));
+        }
+        trechos.retain(|onde| onde.start < corte);
+        let fim = trechos.iter().fold(corte, |fim, onde| fim.max(onde.end));
+        self.esconder(&texto[..fim], trechos)
     }
 
     /// O nome ou o texto que vai, sem os formatos conhecidos nem o que saiu de um campo. Com a
@@ -345,13 +390,27 @@ fn diz_o_segredo(texto: &str) -> bool {
 /// sejam quantos forem os campos.
 #[derive(Default)]
 struct DosCampos {
-    /// Com um espaço depois de cada palavra.
-    valores: HashSet<String>,
+    /// O resumo de cada um, com um espaço depois de cada palavra.
+    valores: HashSet<u64>,
+    resumo: RandomState,
     maior: usize,
     guardado: usize,
 }
 
 impl DosCampos {
+    fn com(resumo: &RandomState) -> Self {
+        Self {
+            resumo: resumo.clone(),
+            ..Self::default()
+        }
+    }
+
+    fn juntar(&mut self, outros: Self) {
+        self.valores.extend(outros.valores);
+        self.resumo = outros.resumo;
+        self.maior = self.maior.max(outros.maior);
+    }
+
     /// `cada_palavra` diz se uma palavra sozinha do conteúdo já pode ser o segredo.
     fn guardar(&mut self, conteudo: &str, cada_palavra: bool) {
         if self.guardado + conteudo.len() > TETO {
@@ -366,7 +425,8 @@ impl DosCampos {
             // Até duas letras, apagaria nomes à toa.
             if valor.iter().map(|uma| uma.chars().count()).sum::<usize>() > 2 {
                 self.maior = self.maior.max(valor.len());
-                self.valores.insert(valor.join(" ") + " ");
+                self.valores
+                    .insert(self.resumo.hash_one(valor.join(" ") + " "));
             }
         }
     }
@@ -380,7 +440,7 @@ impl DosCampos {
             for onde in todas[qual..].iter().take(self.maior) {
                 junto += &texto[onde.clone()].to_lowercase();
                 junto.push(' ');
-                if self.valores.contains(&junto) {
+                if self.valores.contains(&self.resumo.hash_one(&junto)) {
                     achados.push(primeira.start..onde.end);
                 }
             }

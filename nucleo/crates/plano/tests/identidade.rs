@@ -341,7 +341,7 @@ async fn outro_app_de_mesmo_nome_nao_faz_a_acao_sem_efeito_passar_por_feita() {
                 }
                 assert_eq!(cena.seguir(&sem).await, "agir: clicar no 1");
                 while cena.ler(resultado, 100, Nenhuma).await == "esperar" {}
-                assert!(cena.conducao.provados().is_empty(), "{no_meio}");
+                assert!(cena.conducao.provados(&mut igual).is_empty(), "{no_meio}");
                 assert_eq!(cena.seguir(&mail).await, rumo, "{no_meio}");
             }
         }
@@ -379,7 +379,7 @@ async fn outro_app_de_mesmo_nome_nao_faz_o_endereco_passar_por_aberto() {
             }
             let sem = em(("Mail", ""), "Entrada", "");
             while cena.ler(&sem, 100, Nenhuma).await == "esperar" {}
-            assert!(cena.conducao.provados().is_empty(), "{no_meio}");
+            assert!(cena.conducao.provados(&mut igual).is_empty(), "{no_meio}");
             let rumo = cena.seguir(&mail).await;
             let espera = match com_sim {
                 true => "parar: Fiz isto e não vi o resultado",
@@ -459,7 +459,7 @@ async fn abrir_so_se_prova_com_a_identidade_lida_depois_da_acao() {
                 }
                 let fim = em(sem, "Entrada", texto);
                 while cena.ler(&fim, 100, Nenhuma).await == "esperar" {}
-                let provados = cena.conducao.provados().len();
+                let provados = cena.conducao.provados(&mut igual).len();
                 assert_eq!(provados, usize::from(abriu), "{caso} {vazia}");
                 if !abriu && !endereco {
                     let espera = match intencao {
@@ -486,7 +486,7 @@ async fn a_identidade_da_acao_anterior_nao_prova_a_abertura() {
         abrir_em(&mut cena, &pronto, intencao).await;
         let depois = em(("Mail", ""), "Entrada", "Página");
         while cena.ler(&depois, 100, Nenhuma).await == "esperar" {}
-        let provados = cena.conducao.provados().len();
+        let provados = cena.conducao.provados(&mut igual).len();
         assert_eq!(provados, 1, "{citado} {intencao}");
     }
 }

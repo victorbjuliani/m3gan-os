@@ -263,13 +263,13 @@ async fn seguir(
             conducao.identificar(&citado, app_de(&citado));
         }
         let tela = cena.ver();
-        let rumo = conducao.proximo(&tela, agora, resposta).await;
+        let rumo = conducao.proximo(&tela, agora, resposta, &mut igual).await;
         let sim = matches!(
             std::mem::replace(&mut resposta, Resposta::Nenhuma),
             Resposta::Sim
         );
         // Uma ação só é provada depois de feita, e antes de sair outra.
-        if conducao.provados().len() > previstos.len() {
+        if conducao.provados(&mut igual).len() > previstos.len() {
             previstos.push(ultimo.take());
         }
         parou = Ok(match rumo {
@@ -318,7 +318,7 @@ async fn seguir(
                 feito.visto = espiao.tomar();
                 let terminou = cena.mundo.terminou();
                 let como = (terminou, assentou);
-                let provados = conducao.provados();
+                let provados = &conducao.provados(&mut igual);
                 feito.conferida = conferir(espiao, caso, como, provados, &previstos, &tela).await?;
                 if terminou { TERMINOU } else { CEDO }
             }
@@ -335,7 +335,7 @@ async fn seguir(
         feito.visto = espiao.tomar();
     }
     feito.espera = conducao.tempo_de_espera();
-    feito.sem_prova = feito.feitos - conducao.provados().len();
+    feito.sem_prova = feito.feitos - conducao.provados(&mut igual).len();
     parou
 }
 
@@ -404,4 +404,9 @@ async fn conferir(
         apareceu,
         previsto,
     }))
+}
+
+/// As telas são inventadas, e não há o que esconder.
+pub fn igual(antigo: plano::Antigo) -> String {
+    antigo.texto.to_owned()
 }

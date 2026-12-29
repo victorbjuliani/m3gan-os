@@ -10,8 +10,8 @@ use modelo::{
     Tarifa,
 };
 use plano::{
-    AppAberto, Conducao, Condutor, ConfiguracaoDaConducao, Decisor, Duvida, Elemento, Proposta,
-    Resposta, Risco, Rumo, SemAvaliacao, Tela,
+    Antigo, AppAberto, Conducao, Condutor, ConfiguracaoDaConducao, Decisor, Duvida, Elemento,
+    Proposta, Resposta, Risco, Rumo, SemAvaliacao, Tela,
 };
 use serde_json::Value;
 
@@ -216,11 +216,20 @@ pub fn contar(rumo: Result<Rumo, Falha>) -> String {
     }
 }
 
+/// Quem não esconde nada.
+pub fn igual(antigo: Antigo) -> String {
+    antigo.texto.to_owned()
+}
+
 impl Cena {
     /// Uma leitura só, tantos milissegundos depois da anterior.
     pub async fn ler(&mut self, tela: &Tela, depois: u64, resposta: Resposta) -> String {
         self.agora += Duration::from_millis(depois);
-        contar(self.conducao.proximo(tela, self.agora, resposta).await)
+        contar(
+            self.conducao
+                .proximo(tela, self.agora, resposta, &mut igual)
+                .await,
+        )
     }
 
     /// Lê a mesma tela até a condução pedir algo além de olhar ou esperar.
