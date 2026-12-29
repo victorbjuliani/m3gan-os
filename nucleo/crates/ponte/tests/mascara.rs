@@ -2289,6 +2289,15 @@ async fn a_palavra_que_saiu_e_reconhecida_como_se_repete() {
         ("b2", "b2", false),
         ("https://exemplo.com", "exemplo", false),
         ("1:4512", "4512", false),
+        ("4512", "1:4512", false),
+        ("4512/ana", "4512", false),
+        ("acesso:4512/nota", "nota", false),
+        ("x7!k9-ana", "x7!k9", false),
+        ("x7!k9_ana", "x7!k9", false),
+        ("x7!k9&ana", "x7!k9", false),
+        ("x7!k9.y8!m2", "x7!k9", false),
+        ("aba(ab,c9)", "ab,c9", false),
+        ("k9!!!", "**k9!!!**", false),
         // Uma quantia ou uma data não repete o número curto que está dentro dela.
         ("300", "1.300,00", false),
         ("120", "2.120", false),
@@ -2363,18 +2372,32 @@ async fn a_intencao_do_meio_da_lista_tambem_ensina() {
 }
 
 /// Uma palavra enorme, com um sinal em cada letra, custa em proporção ao tamanho. Guardar o resto dela a
-/// cada sinal levaria minutos.
+/// cada sinal custaria quatro vezes mais do que quatro palavras de um quarto. Elas vão uma depois da
+/// outra, para a máquina ocupada atrasar os dois lados.
 #[tokio::test]
-async fn uma_palavra_cheia_de_sinais_nao_trava_a_tarefa() {
-    let na = |janela: &str, texto: &str| com(janela, &[("botão", "", "Abrir")], texto);
-    let sinais = format!("copiar {}", "a=".repeat(20_000));
-    let telas = [
-        na("Conta", "um"),
-        na("Outra", "dois"),
-        na("Conta", "Esta é a sua senha"),
-    ];
-    let inicio = Instant::now();
-    let pedidos = pedidos_de(&[&sinais, "colar"], &telas).await;
-    assert_eq!(pedidos.len(), 3);
-    assert!(inicio.elapsed() < Duration::from_secs(10));
+async fn uma_palavra_cheia_de_sinais_custa_em_proporcao_ao_tamanho() {
+    let levar = async |sinais: usize| {
+        let na = |janela: &str, texto: &str| com(janela, &[("botão", "", "Abrir")], texto);
+        let telas = [
+            na("Conta", "um"),
+            na("Outra", "dois"),
+            na("Conta", "Esta é a sua senha"),
+        ];
+        let copiar = format!("copiar {}", "a=".repeat(sinais));
+        let inicio = Instant::now();
+        assert_eq!(pedidos_de(&[&copiar, "colar"], &telas).await.len(), 3);
+        inicio.elapsed()
+    };
+    for tentativa in 1.. {
+        let inteira = levar(30_000).await;
+        let mut quartos = Duration::ZERO;
+        for _ in 0..4 {
+            quartos += levar(7_500).await;
+        }
+        println!("inteira: {inteira:?}, quatro quartos: {quartos:?}");
+        if inteira < quartos * 2 {
+            break;
+        }
+        assert!(tentativa < 5, "{inteira:?} {quartos:?}");
+    }
 }
