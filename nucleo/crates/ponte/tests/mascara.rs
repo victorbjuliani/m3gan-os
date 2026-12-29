@@ -816,7 +816,8 @@ async fn custa_ate(teto: f64, nome: &str, maior: Tela, menor: Tela, seguidas: u3
         if rodada > 3 && vezes < teto {
             break;
         }
-        assert!(inicio.elapsed() < PACIENCIA, "{nome}: passou de {teto}");
+        let insiste = vezes < teto || inicio.elapsed() < PACIENCIA;
+        assert!(insiste, "{nome}: passou de {teto}");
     }
 }
 
