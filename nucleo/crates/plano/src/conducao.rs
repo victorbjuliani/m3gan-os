@@ -307,7 +307,6 @@ impl Conducao {
     /// As ações que mudaram a tela, em ordem, cada uma com o que apareceu depois dela. É o que a
     /// conferência do fim recebe. O efeito saiu da tela, e não do que o modelo esperava ver.
     pub fn provados(&self, esconder: &mut Esconder<'_>) -> Vec<Passo> {
-        self.ensinar(esconder);
         let provados = self.provados.iter();
         provados.map(|provado| provado.passo(esconder)).collect()
     }
@@ -505,19 +504,15 @@ impl Conducao {
         }
     }
 
-    /// Quem esconde pode aprender com uma intenção o que tirar de outra, também de uma que vem antes.
-    fn ensinar(&self, esconder: &mut Esconder<'_>) {
-        for feito in &self.feitos {
-            feito.texto(esconder);
-        }
-    }
-
     async fn decidir(&self, tela: &Tela, esconder: &mut Esconder<'_>) -> Result<Decisao, Falha> {
         let raciocinio = match self.parado {
             0 => Raciocinio::Desligado,
             _ => Raciocinio::Baixo,
         };
-        self.ensinar(esconder);
+        // Quem esconde pode aprender com uma intenção o que tirar de outra, também de uma que vem antes.
+        self.feitos
+            .iter()
+            .for_each(|feito| drop(feito.texto(esconder)));
         let feitos = self.feitos.iter().map(|feito| feito.texto(esconder));
         let feitos: Vec<_> = feitos.collect();
         let pedido = pedir_decisao(&self.pedido, tela, &feitos, raciocinio);

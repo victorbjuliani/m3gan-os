@@ -68,8 +68,8 @@ pub(crate) struct Mascara {
     falaram: Vec<(Origem, bool)>,
     /// O que os campos desta tarefa já esconderam por ser segredo, em qualquer leitura.
     dos_campos: DosCampos,
-    /// As palavras que saíram de uma intenção porque a janela dela passou a falar.
-    das_intencoes: DosCampos,
+    /// O resumo de cada palavra que saiu de uma intenção porque a janela dela passou a falar.
+    das_intencoes: HashSet<u64>,
     /// O resumo de cada palavra deles, e de cada duas seguidas. Só vale ao lado de uma marca.
     pares: HashSet<u64>,
     /// O que os campos da última leitura escondem só porque ela veio cortada ou grande.
@@ -332,16 +332,17 @@ impl Mascara {
         if passou_a_falar {
             // Uma marca de antes tem algarismo, e pareceria uma senha.
             let com_jeito = com_jeito_de_senha(texto).into_iter();
-            let com_jeito = com_jeito.filter(|onde| !tem_marca(&texto[onde.clone()]));
-            let mut palavras = DosCampos::com(&self.resumo);
-            for onde in com_jeito {
-                palavras.guardar(&texto[onde.clone()], false);
+            for onde in com_jeito.filter(|onde| !tem_marca(&texto[onde.clone()])) {
+                let formas = formas_de(&texto[onde.clone()], true);
+                (self.das_intencoes).extend(formas.iter().map(|uma| self.resumo.hash_one(uma)));
                 trechos.push(onde);
             }
-            self.das_intencoes.juntar(palavras);
         }
         // O modelo pode repetir uma delas numa intenção de outra janela, e escrevê-la lá.
-        trechos.extend(self.das_intencoes.repetidos(texto));
+        trechos.extend(separadas(texto).filter(|onde| {
+            let saiu = |uma: &String| self.das_intencoes.contains(&self.resumo.hash_one(uma));
+            formas_de(&texto[onde.clone()], false).iter().any(saiu)
+        }));
         trechos.retain(|onde| onde.start < corte);
         let fim = trechos.iter().fold(corte, |fim, onde| fim.max(onde.end));
         self.esconder(&texto[..fim], trechos)
@@ -544,13 +545,40 @@ fn palavras(texto: &str) -> impl Iterator<Item = Range<usize>> {
 /// apóstrofo.
 fn com_jeito_de_senha(texto: &str) -> Vec<Range<usize>> {
     let de_palavra = |letra: char| letra.is_alphabetic() || "-/'’".contains(letra);
-    let palavras = texto.split_whitespace().filter(|uma| {
-        let miolo = uma.trim_matches(|letra: char| ".,:;!?…\"“”‘()[]*&+›»".contains(letra));
-        !miolo.chars().all(de_palavra)
-    });
-    let onde = |uma: &str| uma.as_ptr() as usize - texto.as_ptr() as usize;
-    let onde = palavras.map(|uma| onde(uma)..onde(uma) + uma.len());
-    onde.collect()
+    let com_jeito = |onde: &Range<usize>| !miolo(&texto[onde.clone()]).chars().all(de_palavra);
+    separadas(texto).filter(com_jeito).collect()
+}
+
+fn miolo(palavra: &str) -> &str {
+    palavra.trim_matches(|letra: char| ".,:;!?…\"“”‘()[]*&+›»".contains(letra))
+}
+
+fn separadas(texto: &str) -> impl Iterator<Item = Range<usize>> {
+    texto.split_whitespace().map(|uma| {
+        let inicio = uma.as_ptr() as usize - texto.as_ptr() as usize;
+        inicio..inicio + uma.len()
+    })
+}
+
+/// Como uma palavra que saiu pode se repetir: igual, sem os símbolos das pontas ou só o valor, sem o
+/// rótulo grudado nele. Para `guardar`, sem o que apagaria uma palavra ou um número comum: "geral" de
+/// "#geral", "30" de "10:30" e "2026" de "jan/2026".
+fn formas_de(palavra: &str, guardar: bool) -> Vec<String> {
+    let letras = |uma: &str| uma.contains(char::is_alphabetic);
+    let mista = |uma: &str| !guardar || letras(uma) && !uma.chars().all(char::is_alphabetic);
+    let mut formas = vec![miolo(palavra)];
+    for (onde, qual) in palavra.match_indices([':', '=', '/']) {
+        let (rotulo, valor) = (&palavra[..onde], miolo(&palavra[onde + 1..]));
+        if !guardar || letras(rotulo) && (qual != "/" || mista(valor)) {
+            formas.push(valor);
+        }
+    }
+    for qual in 0..formas.len() {
+        let nua = formas[qual].trim_matches(|letra: char| !letra.is_alphanumeric());
+        formas.extend(mista(nua).then_some(nua));
+    }
+    formas.retain(|uma| uma.chars().count() > 2);
+    formas.iter().map(|uma| uma.to_lowercase()).collect()
 }
 
 /// O texto para a pessoa, que nunca vê uma marca. O original também não volta: a pergunta pode ser
