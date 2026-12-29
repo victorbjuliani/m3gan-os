@@ -1272,6 +1272,26 @@ fn numero_repetido_ou_fora_de_ordem_nao_impede_de_apagar_tudo() {
     }
 }
 
+/// Procurar pelo número numa tabela fora de ordem pode não achar o pedido que está nela.
+#[test]
+fn numero_fora_de_ordem_nao_solta_a_correcao() {
+    let pasta = Pasta::nova();
+    let canal = pasta.abrir();
+    for _ in 0..8 {
+        canal.registrar(canal.marcar(), Meio::Voz, "girassol".into(), dados());
+    }
+    drop(canal);
+    mexer(&pasta, "UPDATE interacoes SET corrige = 6 WHERE id = 2");
+    let mut bytes = fs::read(pasta.arquivo()).unwrap();
+    // A busca começa pelo quarto, e o 9 a manda para o lado errado.
+    trocar_o_numero(&mut bytes, pagina(&pasta, "interacoes"), 4, 9);
+    fs::write(pasta.arquivo(), bytes).unwrap();
+    let lista = CanalDaPessoa::abrir(&pasta.0).unwrap().listar().unwrap();
+    assert!(lista.len() == 8 && lista.iter().any(|um| um.id == Id(6)));
+    let corrige = lista.iter().find(|um| um.id == Id(2)).unwrap().corrige;
+    assert_eq!(corrige, Some(Id(6)));
+}
+
 /// Com os números trocados, o SQLite pode apagar a linha errada. O prazo só muda se saiu exatamente o
 /// que venceu. Se não, nada sai, e o erro não manda perguntar de novo.
 #[test]

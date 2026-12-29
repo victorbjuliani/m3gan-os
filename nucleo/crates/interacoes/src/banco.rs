@@ -610,7 +610,7 @@ fn consertar(
     mover(&transacao, "totais", repetidos, "")?;
     transacao.execute_batch(
         "DELETE FROM estranhas WHERE typeof(linha) = 'null';
-         UPDATE interacoes SET corrige = NULL WHERE corrige NOT IN (SELECT id FROM interacoes);
+         UPDATE interacoes SET corrige = NULL WHERE corrige NOT IN (SELECT +id FROM interacoes);
          CREATE INDEX interacoes_corrige ON interacoes (corrige);
          CREATE UNIQUE INDEX totais_chave ON totais (mes, origem, resultado);",
     )?;
