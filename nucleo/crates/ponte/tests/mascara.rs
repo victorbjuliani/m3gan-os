@@ -2227,6 +2227,11 @@ async fn a_palavra_que_saiu_e_reconhecida_como_se_repete() {
         ("x7!k9", "chave=x7!k9", true),
         ("chave=4512", "4512", true),
         ("ana/45123", "45123", true),
+        ("acesso:(45123)", "45123", true),
+        ("b2c", "b2c", true),
+        // Duas na mesma intenção.
+        ("x7!k9 e y8!m2", "x7!k9", true),
+        ("x7!k9 e y8!m2", "y8!m2", true),
         ("ana/@#$%", "@#$%", true),
         ("ana/v1.geral", "geral", false),
         ("7/geral", "geral", false),
