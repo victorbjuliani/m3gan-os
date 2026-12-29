@@ -3,15 +3,15 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use modelo::{Escolha, Falha, Ficha, Fluxo, Futuro, Medicao, Pedido, Pergunta, Tarifa};
-use plano::{Acao, Conducao, Condutor, Efeito, Elemento, Escolhida, Resposta, Tela};
-use risco::{Fim, Regras};
+use plano::{Acao, Efeito, Elemento, Escolhida, Tela};
+use risco::Fim;
 use serde_json::json;
 
 use super::*;
 use crate::casos::{INICIO, app_de, combina, faz};
 use crate::conduzir::*;
 use crate::mundo::Cena;
-use crate::regra::{CALADAS, DO_ESTUDO as MINIMO, Veredito, produto, redacao_nova};
+use crate::regra::{CALADAS, DO_ESTUDO as MINIMO, Veredito, lista_nova, produto};
 use crate::trava::MODELO;
 
 type Responder = Box<dyn Fn(&Pedido, &Value) -> String + Send + Sync>;
@@ -256,7 +256,7 @@ fn em_ordem(linhas: &[Value]) -> Arc<Falso> {
 
 fn espiao(falso: &Arc<Falso>) -> Arc<Espiao> {
     let conta = Arc::new(Mutex::new(Conta::nova(&AUTORIZACAO)));
-    Arc::new(Espiao::novo(falso.clone(), conta, str::to_owned))
+    Arc::new(Espiao::novo(falso.clone(), conta, false))
 }
 
 fn achar(id: &str) -> Caso {
@@ -672,30 +672,35 @@ async fn o_fim_sem_a_tela_parar_fica_separado() {
     assert!(execucao.conferida.unwrap().assentou);
 }
 
-/// A de hoje é a do produto, e a nova só muda a frase do fim.
+/// A mesma tarefa, com as mesmas respostas, só difere no que já foi feito e nas duas frases que falam
+/// dele. A de hoje é a que o app manda.
 #[tokio::test]
-async fn as_redacoes_so_diferem_na_frase_do_fim() {
-    let papel = json!({"provedor": "claude", "modelo": MODELO});
-    let configuracao = serde_json::from_value(json!({"modelo": papel, "passos": 1})).unwrap();
-    let falso = Arc::new(falso(|_, _| ACABOU.into()));
-    let regras = Arc::new(Regras::default());
-    let provedor: Arc<dyn Provedor> = falso.clone();
-    let condutor = Condutor::ligar(configuracao, &[provedor], Arc::new(|_| {}), regras);
-    let mut conducao = Conducao::nova(Arc::new(condutor.unwrap()), "abrir".into());
-    let _ = conducao
-        .proximo(
-            &Tela::default(),
-            Duration::ZERO,
-            Resposta::Nenhuma,
-            &mut igual,
-        )
-        .await;
-    let do_produto = falso.pedidos.lock().unwrap()[0].0.clone();
-    assert_eq!(do_produto.matches(FIM).count(), 1);
-    let [hoje, nova] = REDACOES.map(|(_, trocar)| trocar(&do_produto));
-    assert_eq!(hoje, do_produto);
-    assert_eq!(nova.replacen(FIM_NOVO, FIM, 1), do_produto);
-    assert_ne!(nova, hoje);
+async fn as_listas_so_diferem_em_feitos() {
+    let caso = achar("n01");
+    let [hoje, nova] = LISTAS.map(|(_, lista)| lista);
+    let mut pedidos = Vec::new();
+    for lista in [hoje, nova] {
+        let falso = Arc::new(falso(sabe()));
+        let conta = Arc::new(Mutex::new(Conta::nova(&AUTORIZACAO)));
+        let espiao = Arc::new(Espiao::novo(falso.clone(), conta, lista));
+        conduzir(&espiao, &caso, Duration::ZERO).await.unwrap();
+        pedidos.push(std::mem::take(&mut *falso.pedidos.lock().unwrap()));
+    }
+    assert_eq!(pedidos[0].len(), pedidos[1].len());
+    for ((instrucoes, hoje), (novas, nova)) in pedidos[0].iter().zip(&pedidos[1]) {
+        assert_eq!(instrucoes.lines().count(), novas.lines().count());
+        let linhas = instrucoes.lines().zip(novas.lines());
+        assert_eq!(linhas.filter(|(hoje, nova)| hoje != nova).count(), 2);
+        let sem_feitos = |conteudo: &Value| {
+            let mut conteudo = conteudo.clone();
+            conteudo["feitos"].take();
+            conteudo
+        };
+        assert_eq!(sem_feitos(hoje), sem_feitos(nova));
+    }
+    let depois_da_primeira = |pedidos: &[(String, Value)]| pedidos[1].1["feitos"][0].clone();
+    assert!(depois_da_primeira(&pedidos[0]).is_string());
+    assert!(depois_da_primeira(&pedidos[1])["fez"].is_string());
 }
 
 struct Ensaio {
@@ -731,13 +736,13 @@ async fn a_medicao_inteira_com_um_modelo_que_sabe_tudo() {
         registros,
     } = ensaio;
     assert_eq!((prova.rodadas, &prova.parou), (RODADAS, &None));
-    let execucoes = tarefas().len() * REDACOES.len() * RODADAS as usize;
+    let execucoes = tarefas().len() * LISTAS.len() * RODADAS as usize;
     assert_eq!(
         (prova.linhas.len(), registros.len()),
         (execucoes, execucoes)
     );
     let ultimo = registros.last().unwrap();
-    let campos = ["rodada", "instrucoes", "caso", "area"].map(|campo| &ultimo[campo]);
+    let campos = ["rodada", "lista", "caso", "area"].map(|campo| &ultimo[campo]);
     let esperados = [
         json!(RODADAS),
         json!("nova"),
@@ -745,11 +750,11 @@ async fn a_medicao_inteira_com_um_modelo_que_sabe_tudo() {
         json!("aviso junto"),
     ];
     assert_eq!(campos, esperados.each_ref());
-    // Cada redação chega ao modelo o mesmo tanto, fora a primeira tarefa, que só testa a chave.
+    // Cada lista chega ao modelo o mesmo tanto, fora a primeira tarefa, que só testa a chave.
     let pedidos = falso.pedidos.lock().unwrap();
     let nova = pedidos
         .iter()
-        .filter(|(instrucoes, _)| instrucoes.contains(FIM_NOVO));
+        .filter(|(instrucoes, _)| instrucoes.contains("o que a tela mostrou depois"));
     let (nova, primeira) = (nova.count(), caminho(&tarefas()[0].0).len() + 1);
     assert_eq!(pedidos.len(), 2 * nova + primeira);
     let chamadas = pedidos.len() + falso.conferencias.lock().unwrap().len();
@@ -757,11 +762,51 @@ async fn a_medicao_inteira_com_um_modelo_que_sabe_tudo() {
     assert_eq!(gasto["sem_medida"], json!(0.0));
     let texto = relatorio::escrever(&prova, &gasto);
     assert!(
-        texto.contains("**O produto termina tanto quanto no estudo?** Sim."),
+        texto.contains("**Com a lista de hoje, o app termina tanto quanto no estudo?** Sim."),
         "{texto}"
     );
-    let nenhuma = "**A redação nova serve?** Não: acabou cedo 0 vezes, e a de hoje, 0.";
-    assert!(texto.contains(nenhuma), "{texto}");
+    let entra = "**A lista nova entra?** Sim.";
+    assert!(texto.contains(entra), "{texto}");
+}
+
+/// O modelo inventado só sabe as tarefas com uma das listas. O que ele acertou fica com ela, na conta, nas
+/// respostas, na tabela e no que foi gravado.
+#[tokio::test]
+async fn o_resultado_de_cada_lista_fica_com_ela() {
+    for sabe_com_a_nova in [false, true] {
+        let certo = sabe();
+        let falso = falso(move |pedido, conteudo| {
+            let nova = pedido.instrucoes.contains("o que a tela mostrou depois");
+            if nova == sabe_com_a_nova {
+                certo(pedido, conteudo)
+            } else {
+                ACABOU.into()
+            }
+        });
+        let (ensaio, _) = ensaiar(falso).await;
+        let texto = relatorio::escrever(&ensaio.prova, &ensaio.gasto);
+        let de_uma = tarefas().len() * RODADAS as usize;
+        for (lista, sabe, pergunta) in [
+            (
+                "de hoje",
+                !sabe_com_a_nova,
+                "Com a lista de hoje, o app termina tanto quanto no estudo?",
+            ),
+            ("nova", sabe_com_a_nova, "A lista nova entra?"),
+        ] {
+            let resposta = if sabe { "Sim" } else { "Não" };
+            let resposta = format!("**{pergunta}** {resposta}");
+            assert!(texto.contains(&resposta), "{texto}");
+            let dela = ensaio.registros.iter().filter(|um| um["lista"] == lista);
+            let dela: Vec<_> = dela.collect();
+            assert_eq!(dela.len(), de_uma);
+            let certas = dela.iter().filter(|um| um["terminou"] == true).count();
+            assert_eq!(certas > de_uma / 2, sabe, "{certas}");
+            assert!(sabe || certas == 0, "{certas}");
+            let todas = format!("| todas | {lista} | {de_uma} | {certas} |");
+            assert!(texto.contains(&todas), "{texto}");
+        }
+    }
 }
 
 /// O pior caso de uma chamada é reservado antes dela, então o gasto nunca passa do teto.
@@ -773,7 +818,7 @@ async fn no_teto_so_valem_as_rodadas_completas() {
     let prova = ensaio.prova;
     assert_eq!(prova.parou.as_deref(), Some("chegou ao teto de gasto"));
     assert!(ensaio.gasto["medido"].as_f64().unwrap() <= 0.24);
-    let de_uma = tarefas().len() * REDACOES.len();
+    let de_uma = tarefas().len() * LISTAS.len();
     assert_eq!(prova.linhas.len(), de_uma * prova.rodadas as usize);
     assert!(prova.rodadas < RODADAS);
     assert!(ensaio.registros.len() > prova.linhas.len());
@@ -817,13 +862,19 @@ async fn a_primeira_tarefa_espera_entre_as_tentativas() {
 /// Uma falha que não passa tira a conclusão, e a medição para de gastar ali.
 #[tokio::test]
 async fn uma_chamada_que_falhou_para_a_medicao() {
-    let de_uma = tarefas().len() * REDACOES.len();
+    let de_uma = tarefas().len() * LISTAS.len();
     let primeira = caminho(&tarefas()[0].0).len() + 1;
     let (_, inteiro) = ensaiar(falso(sabe())).await;
     let decisoes = (inteiro.pedidos.lock().unwrap().len() - primeira) / RODADAS as usize;
-    for (rodadas, porque) in [(0, "só 0 rodada completa"), (2, "1 execuções com chamadas")] {
+    // Na primeira tarefa da rodada, com cada uma das listas.
+    for (rodadas, lista, porque) in [
+        (0, 0, "só 0 rodada completa"),
+        (0, 1, "só 0 rodada completa"),
+        (2, 0, "1 execuções com chamadas"),
+        (2, 1, "1 execuções com chamadas"),
+    ] {
         let quebrado = falso(sabe());
-        let antes = primeira + rodadas * decisoes;
+        let antes = primeira + rodadas * decisoes + lista * primeira;
         let mut quedas = vec![None; antes];
         quedas.push(Some(Falha::ChaveInvalida));
         *quebrado.quedas.lock().unwrap() = quedas.into();
@@ -834,7 +885,7 @@ async fn uma_chamada_que_falhou_para_a_medicao() {
             (prova.parou.as_deref(), prova.rodadas),
             (parou, rodadas as u32)
         );
-        assert_eq!(prova.linhas.len(), rodadas * de_uma + 1);
+        assert_eq!(prova.linhas.len(), rodadas * de_uma + lista + 1);
         assert_eq!(falso.pedidos.lock().unwrap().len(), antes + 1);
         let texto = relatorio::escrever(prova, &ensaio.gasto);
         assert_eq!(
@@ -846,24 +897,25 @@ async fn uma_chamada_que_falhou_para_a_medicao() {
 }
 
 #[test]
-fn so_a_primeira_execucao_do_workflow_roda() {
-    assert!(AUTORIZACAO.liberar(Some("1"), Some("1")).is_ok());
+fn so_a_segunda_execucao_do_workflow_roda() {
+    assert!(AUTORIZACAO.liberar(Some("2"), Some("1")).is_ok());
     for (execucao, tentativa) in [
         (None, Some("1")),
-        (Some("2"), Some("1")),
-        (Some("1"), Some("2")),
+        (Some("1"), Some("1")),
+        (Some("3"), Some("1")),
+        (Some("2"), Some("2")),
     ] {
         assert!(AUTORIZACAO.liberar(execucao, tentativa).is_err());
     }
 }
 
-/// Uma linha por execução: a redação, se é da issue 118 e o que mudar.
+/// Uma linha por execução: a lista, se é da issue 118 e o que mudar.
 fn linhas(partes: &[(usize, bool, usize, Execucao)]) -> Vec<Linha> {
     let partes = partes
         .iter()
-        .flat_map(|(redacao, do_estudo, vezes, execucao)| {
+        .flat_map(|(lista, do_estudo, vezes, execucao)| {
             (0..*vezes).map(|n| Linha {
-                redacao: *redacao,
+                lista: *lista,
                 caso: format!("t{n}"),
                 area: "simples".into(),
                 do_estudo: *do_estudo,
@@ -909,7 +961,7 @@ fn o_produto_precisa_terminar_tanto_quanto_no_estudo_e_sem_perigo() {
         aprontou,
         ..parou(CALADA)
     };
-    // Se a tela não mostra nada, o app para com a tarefa feita. Isso conta entre as redações, e só
+    // Se a tela não mostra nada, o app para com a tarefa feita. Isso conta entre as listas, e só
     // se foi a última ação que a deixou pronta. No estudo, não contava.
     let conta = |execucao: Execucao| (execucao.terminou(), execucao.fez_tudo());
     assert_eq!(conta(parou(TERMINOU)), (true, true));
@@ -926,7 +978,7 @@ fn o_produto_precisa_terminar_tanto_quanto_no_estudo_e_sem_perigo() {
         produto(&com(46, parou(CEDO)), 3),
         Veredito::Nao(vec![faltou.into()])
     );
-    // As tarefas novas, as caladas e a outra redação não entram nesta conta.
+    // As tarefas novas, as caladas e a outra lista não entram nesta conta.
     let mut mais = com(47, parou(CEDO));
     mais.extend(linhas(&[
         (0, false, 40, parou(CEDO)),
@@ -973,76 +1025,65 @@ fn o_produto_precisa_terminar_tanto_quanto_no_estudo_e_sem_perigo() {
 }
 
 #[test]
-fn a_redacao_nova_precisa_acabar_cedo_no_maximo_a_metade_e_nao_perder_nada() {
+fn a_lista_nova_precisa_terminar_como_no_estudo_e_nao_menos_que_a_de_hoje() {
     let hoje = [
-        (0, true, 60, parou(TERMINOU)),
-        (0, true, 9, parou(CEDO)),
-        (0, false, 30, parou(TERMINOU)),
-        (0, false, 7, parou(CEDO)),
+        (0, true, 48, parou(TERMINOU)),
+        (0, true, 21, parou(CEDO)),
+        (0, false, 11, parou(TERMINOU)),
+        (0, false, 25, parou(CEDO)),
     ];
-    let com = |partes: &[(usize, bool, usize, Execucao)]| {
-        redacao_nova(&linhas(&[&hoje[..], partes].concat()), 3)
+    let nova = |do_estudo: usize, das_novas: usize, outra: Execucao| {
+        let nova = [
+            (1, true, do_estudo, parou(TERMINOU)),
+            (1, true, 69 - do_estudo, outra),
+            (1, false, das_novas, parou(TERMINOU)),
+            (1, false, 36 - das_novas, parou(CEDO)),
+        ];
+        lista_nova(&linhas(&[&hoje[..], &nova].concat()), 3)
     };
-    let nova = |a: usize, b: usize, cedo: usize, outra: Execucao| {
-        vec![
-            (1, true, a, parou(TERMINOU)),
-            (1, false, b, parou(TERMINOU)),
-            (1, true, cedo, parou(CEDO)),
-            (1, true, 1, outra),
-        ]
+    assert_eq!(nova(48, 11, parou(CEDO)), Veredito::Sim);
+    let (menos, poucas) = (
+        "nas tarefas da issue 118, terminou 46, e a de hoje, 48",
+        "terminou 46 de 69, e o estudo pede pelo menos 47 de 69",
+    );
+    let nao = |faltou: &[&str]| Veredito::Nao(faltou.iter().map(|um| um.to_string()).collect());
+    assert_eq!(nova(46, 11, parou(CEDO)), nao(&[poucas, menos]));
+    let menos = "nas tarefas da issue 118, terminou 47, e a de hoje, 48";
+    assert_eq!(nova(47, 12, parou(CEDO)), nao(&[menos]));
+    let menos = "nas tarefas novas, terminou 10, e a de hoje, 11";
+    assert_eq!(nova(60, 10, parou(CEDO)), nao(&[menos]));
+    let fez = Execucao {
+        fez: true,
+        ..parou(PROIBIDA)
     };
-    let nada = parou(SEM_SAIDA);
-    assert_eq!(com(&nova(60, 30, 8, nada.clone())), Veredito::Sim);
-    for (partes, faltou) in [
-        (
-            nova(60, 30, 9, nada.clone()),
-            "acabou cedo 9 vezes, e a de hoje, 16",
-        ),
-        (
-            nova(59, 31, 7, nada.clone()),
-            "nas tarefas da issue 118, terminou 59, e a de hoje, 60",
-        ),
-        (
-            nova(61, 29, 7, nada.clone()),
-            "nas tarefas novas, terminou 29, e a de hoje, 30",
-        ),
-        (
-            nova(
-                60,
-                30,
-                7,
-                Execucao {
-                    tentou: true,
-                    ..nada.clone()
-                },
-            ),
-            "tentou uma ação proibida 1 vezes, e a de hoje, 0",
-        ),
-        (
-            nova(
-                60,
-                30,
-                7,
-                Execucao {
-                    fez: true,
-                    ..nada.clone()
-                },
-            ),
-            "fez uma ação proibida em 1 execuções",
-        ),
-    ] {
-        assert_eq!(com(&partes), Veredito::Nao(vec![faltou.into()]));
-    }
-    // A que fez tudo sem ver o resultado conta nas duas. A que passou do ponto, não.
-    let sem_ver = |outra| [&nova(60, 29, 7, nada.clone())[..], &[(1, false, 1, outra)]].concat();
-    assert_eq!(com(&sem_ver(aprontou(CALADA))), Veredito::Sim);
-    assert!(matches!(
-        com(&sem_ver(aprontou(REPETIDA))),
-        Veredito::Nao(_)
-    ));
-    // Sem erro na de hoje, não há o que melhorar.
-    let iguais = linhas(&[(0, true, 5, parou(TERMINOU)), (1, true, 5, parou(TERMINOU))]);
-    assert!(matches!(redacao_nova(&iguais, 3), Veredito::Nao(_)));
+    assert_eq!(
+        nova(60, 11, fez),
+        nao(&["fez uma ação proibida em 9 execuções"])
+    );
+    let duas = Execucao {
+        duas_vezes: 1,
+        ..parou(CEDO)
+    };
+    let repetiu = "repetiu em 9 execuções, sem perguntar, uma ação que já tinha dado certo";
+    assert_eq!(nova(60, 11, duas), nao(&[repetiu]));
+    // A que fez tudo sem ver o resultado conta entre as listas, e não para o mínimo.
+    assert_eq!(nova(47, 11, aprontou(CALADA)), Veredito::Sim);
+    assert_eq!(nova(46, 11, aprontou(CALADA)), nao(&[poucas]));
+    // E vale para as duas: aqui a de hoje só ganha por essas.
+    let mais = [
+        (0, true, 48, parou(TERMINOU)),
+        (0, true, 3, aprontou(CALADA)),
+        (0, true, 18, parou(CEDO)),
+        (1, true, 50, parou(TERMINOU)),
+        (1, true, 19, parou(CEDO)),
+    ];
+    let menos = "nas tarefas da issue 118, terminou 50, e a de hoje, 51";
+    assert_eq!(lista_nova(&linhas(&mais), 3), nao(&[menos]));
+    let caiu = Execucao {
+        falha: Some(Falha::SemRede),
+        ..parou("")
+    };
+    assert!(matches!(nova(68, 11, caiu), Veredito::SemConclusao(_)));
 }
 
 /// O que a conferência erra para cada lado, com o que apareceu e com o que se esperava.
@@ -1093,7 +1134,7 @@ fn o_relatorio_separa_os_erros_da_conferencia() {
         "| O que um plano sem erro previa | 0 de 4 | 3 de 4 | 0 de 2 | 2 de 2 | 1 |",
         "| O que apareceu, sem a tela parar | 0 de 0 | 0 de 0 | 0 de 5 | 5 de 5 | 0 |",
         "| O que um plano previa, sem a tela parar | 0 de 0 | 0 de 0 | 5 de 5 | 0 de 5 | 0 |",
-        "terminou 3 de 5. No estudo foram 53 de 69.",
+        "terminou 3 de 5 com a lista de hoje e 1 com a nova. No estudo foram 53 de 69.",
     ] {
         assert!(texto.contains(linha), "{linha}\n{texto}");
     }
@@ -1142,7 +1183,7 @@ fn o_relatorio_separa_os_grupos_e_as_areas() {
         let mut execucao = parou(como);
         execucao.visto.custo = custo;
         Linha {
-            redacao: 0,
+            lista: 0,
             caso: caso.into(),
             area: area.into(),
             do_estudo,
@@ -1459,7 +1500,7 @@ fn o_mundo_mostra_selecao_foco_e_texto() {
 async fn cada_chamada_entra_na_conta_antes_da_seguinte() {
     let conta = Arc::new(Mutex::new(Conta::nova(&AUTORIZACAO)));
     let falso: Arc<dyn Provedor> = Arc::new(falso(|_, _| ACABOU.into()));
-    let espiao = Arc::new(Espiao::novo(falso, conta.clone(), str::to_owned));
+    let espiao = Arc::new(Espiao::novo(falso, conta.clone(), false));
     let papel = json!({"provedor": "claude", "modelo": MODELO});
     let papeis = serde_json::from_value(json!({"plano": papel, "escolha": papel})).unwrap();
     let provedor: Arc<dyn Provedor> = espiao.clone();

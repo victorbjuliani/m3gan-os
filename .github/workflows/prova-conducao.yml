@@ -1,8 +1,9 @@
 name: Prova da decisão a cada tela
 
 # Só à mão, só na main. A chave fica no ambiente prova-modelos, que só aceita a main.
-# O teste só aceita a execução 1, sem repetição, que é da issue 160. O teto dela é de US$ 0,24, e
-# cada tarefa é medida três vezes. Todo disparo conta, também o que falha ou sai de outra branch.
+# O teste só aceita a execução 2, sem repetição, que é da issue 263. A 1 foi a da issue 160. O teto
+# dela é de US$ 0,24, e cada tarefa é medida três vezes. Todo disparo conta, também o que falha ou
+# sai de outra branch.
 on:
   workflow_dispatch:
 

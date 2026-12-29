@@ -1,4 +1,4 @@
-//! O que fica entre o produto e o modelo: troca as instruções, reserva o gasto de cada chamada e
+//! O que fica entre o produto e o modelo: diz qual lista usar, reserva o gasto de cada chamada e
 //! anota o que foi visto.
 
 use std::sync::{Arc, Mutex};
@@ -6,7 +6,6 @@ use std::time::Duration;
 
 use modelo::{Escolha, Falha, Ficha, Fluxo, Futuro, Medicao, Medidor, Pedido, Pergunta, Provedor};
 
-use crate::Trocar;
 use crate::trava::{Conta, tamanho};
 
 /// O que foi visto desde a última vez que alguém perguntou.
@@ -25,18 +24,19 @@ pub struct Visto {
 pub struct Espiao {
     dentro: Arc<dyn Provedor>,
     conta: Arc<Mutex<Conta>>,
-    trocar: Trocar,
+    /// Se a condução manda a lista nova do que já foi feito.
+    pub lista_nova: bool,
     /// O pior caso das chamadas que ainda não foram fechadas na conta.
     abertas: Mutex<Vec<u64>>,
     visto: Arc<Mutex<Visto>>,
 }
 
 impl Espiao {
-    pub fn novo(dentro: Arc<dyn Provedor>, conta: Arc<Mutex<Conta>>, trocar: Trocar) -> Self {
+    pub fn novo(dentro: Arc<dyn Provedor>, conta: Arc<Mutex<Conta>>, lista_nova: bool) -> Self {
         Self {
             dentro,
             conta,
-            trocar,
+            lista_nova,
             abertas: Mutex::default(),
             visto: Arc::default(),
         }
@@ -112,14 +112,9 @@ impl Provedor for Espiao {
 
     fn planejar<'a>(&'a self, modelo: &'a str, pedido: &'a Pedido) -> Futuro<'a, Box<dyn Fluxo>> {
         Box::pin(async move {
-            let pedido = Pedido {
-                instrucoes: (self.trocar)(&pedido.instrucoes),
-                conteudo: pedido.conteudo.clone(),
-                raciocinio: pedido.raciocinio,
-            };
             self.reservar(pedido.instrucoes.len() + pedido.conteudo.len())?;
             self.visto.lock().unwrap().decisoes += 1;
-            let fluxo = self.dentro.planejar(modelo, &pedido).await?;
+            let fluxo = self.dentro.planejar(modelo, pedido).await?;
             Ok(Box::new(Anotado(fluxo, self.visto.clone())) as Box<dyn Fluxo>)
         })
     }
