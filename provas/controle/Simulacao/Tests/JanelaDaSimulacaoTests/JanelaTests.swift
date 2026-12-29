@@ -454,6 +454,7 @@ struct JanelaTests {
         #expect(try await comecar(outlook, "segunda").botoes.first?.acao == .tentarDeNovo)
         for _ in 0..<400 where antigo != nil { try await Task.sleep(for: .milliseconds(5)) }
         #expect(antigo == nil)
+        weak var daVolta: Simulador?
         for chave in ["primeira", "terceira"] {
             for app in [outlook, agenda] {
                 let previa = try await comecar(app, chave)
@@ -461,7 +462,14 @@ struct JanelaTests {
             }
             let notas = AppDoMac(nome: "Notas", identidade: "com.exemplo.notas")
             #expect(try await comecar(notas, chave).lado == "Ainda não enviei")
+            if chave == "primeira" {
+                daVolta = contas.simulador
+                #expect(daVolta != nil)
+            }
         }
+        // A troca que dá certo também solta o anterior, e fica só o novo.
+        for _ in 0..<400 where daVolta != nil { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(daVolta == nil && contas.simulador != nil)
         #expect(contas.chaves == ["primeira", "primeira", "terceira"])
     }
 
