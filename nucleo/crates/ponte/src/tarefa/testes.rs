@@ -776,3 +776,154 @@ fn o_campo_com_um_numero_nao_apaga_o_que_nao_repete() {
         assert_eq!(visto, "Um rosa • azul e fim");
     });
 }
+
+/// Uma leitura do Mail ou de um app comum, com o texto na janela, numa mensagem ou num campo de uma
+/// das duas, e mais um campo sem rótulo de segredo ao lado dele.
+fn com_texto_em(correio: bool, onde: usize, texto: &str, campo: &str) -> Tela {
+    let em = |qual| if onde == qual { texto } else { "" };
+    let mensagem = crate::tarefa::Mensagem {
+        // Os campos, quando o texto é da mensagem ou está num campo dela.
+        elementos: if onde % 2 == 1 { vec![2, 3] } else { vec![] },
+        texto: em(1).into(),
+    };
+    let (app, identidade) = match correio {
+        true => ("Mail", "com.apple.mail"),
+        false => ("Notas", "com.exemplo.notas"),
+    };
+    Tela {
+        app: app.into(),
+        identidade: Some(identidade.into()),
+        janela: "Entrada".into(),
+        elementos: botao_e(&[
+            ("campo", "Nota", &[em(2), em(3)].concat()),
+            ("campo", "Nome", campo),
+        ]),
+        texto: em(0).into(),
+        mensagens: vec![mensagem],
+        incompleta: false,
+    }
+}
+
+/// O texto acima do teto não vai. Se é nele que a janela, ou uma mensagem, fala de senha, o que ela
+/// mostrou antes também sai, e o que os campos dela têm vira segredo até o fim da tarefa. A tela
+/// seguinte continua como era.
+#[test]
+fn a_senha_num_texto_grande_tambem_esconde_o_que_a_janela_mostrou() {
+    na_ponte(|| {
+        let grande = "oi ".repeat(23_000);
+        let com_senha = format!("{grande}\nEsta é a sua senha");
+        let com_frase = format!("{grande}\nAs 12 palavras da carteira");
+        let casos = [(&com_senha, true), (&com_frase, true), (&grande, false)];
+        let lugares = [false, true]
+            .into_iter()
+            .flat_map(|correio| (0..4).map(move |onde| (correio, onde)));
+        for ((enorme, esconde), (correio, onde)) in casos
+            .into_iter()
+            .flat_map(|caso| lugares.clone().map(move |lugar| (caso, lugar)))
+        {
+            let caso = format!("{correio} {onde} {esconde}");
+            let mut mascara = Mascara::default();
+            let ler = |mascara: &mut Mascara, texto: &str, campo: &str| {
+                let tela = mascara.tela(com_texto_em(correio, onde, texto, campo));
+                let tela = tela.unwrap().0;
+                [tela.texto.as_str(), &tela.elementos[1].nome].concat()
+            };
+            let texto = ler(&mut mascara, "margarida", "");
+            let mostrado = Mostrado(texto, mascara.esta.clone());
+            assert!(ainda_vai(&mut mascara, &mostrado), "{caso}");
+            let agora = ler(&mut mascara, enorme, "girassol");
+            assert!(!agora.contains("oi"), "{caso}");
+            assert_eq!(ainda_vai(&mut mascara, &mostrado), !esconde, "{caso}");
+            // A leitura seguinte vai como ia, e o campo daquela já não vai na intenção que o cita.
+            let agora = ler(&mut mascara, "margarida", "");
+            assert_eq!(agora.trim(), "margarida", "{caso}");
+            let outra = plano::Origem::default();
+            let intencao = mascara.rever(Antigo {
+                texto: "ver girassol",
+                origem: &outra,
+                corte: None,
+            });
+            assert_eq!(intencao.contains("girassol"), !esconde, "{caso}");
+        }
+    });
+}
+
+/// Recusada por ter nomes demais, a leitura grande que fala conta do mesmo jeito. E o que uma leitura
+/// grande que fala mostrou, como o nome de um botão, não sai por causa da seguinte.
+#[test]
+fn a_leitura_grande_que_fala_conta_tambem_recusada_e_nao_apaga_a_anterior() {
+    na_ponte(|| {
+        let enorme = "oi ".repeat(23_000) + "\nEsta é a sua senha";
+        let ler = |mascara: &mut Mascara, texto: &str, botao: &str| {
+            let mut tela = com_texto_em(false, 0, texto, "");
+            tela.elementos
+                .extend(botao_e(&[("botão", "", botao)]).pop());
+            mascara.tela(tela).is_ok()
+        };
+        let mut mascara = Mascara::default();
+        assert!(ler(&mut mascara, "margarida", ""));
+        let mostrado = Mostrado("margarida".into(), mascara.esta.clone());
+        assert!(!ler(&mut mascara, &enorme, &"x".repeat(70 * 1024)));
+        assert!(!ainda_vai(&mut mascara, &mostrado));
+
+        let mut mascara = Mascara::default();
+        assert!(ler(&mut mascara, &enorme, "Ver margarida"));
+        let mostrado = Mostrado("botão: Ver margarida".into(), mascara.esta.clone());
+        assert!(ler(&mut mascara, &enorme, "Fechar"));
+        assert!(ainda_vai(&mut mascara, &mostrado));
+    });
+}
+
+/// O que se guardou de um texto grande só vale para ele, e diz o mesmo que um exame novo.
+#[test]
+fn o_exame_guardado_de_um_texto_grande_nao_vale_para_outro() {
+    na_ponte(|| {
+        let comum = "oi ".repeat(23_000) + "\nEsta é a sua janela";
+        let fala = "oi ".repeat(23_000) + "\nEsta é a sua senha.";
+        assert_eq!(comum.len(), fala.len());
+        for correio in [false, true] {
+            let mut mascara = Mascara::default();
+            let antes = com_texto_em(correio, 0, "margarida", "");
+            mascara.tela(antes).unwrap();
+            let mostrado = Mostrado("margarida".into(), mascara.esta.clone());
+            for (texto, vai) in [(&comum, true), (&comum, true), (&fala, false)] {
+                let tela = com_texto_em(correio, 0, texto, "");
+                mascara.tela(tela).unwrap();
+                assert_eq!(ainda_vai(&mut mascara, &mostrado), vai, "{correio}");
+            }
+
+            // O mesmo texto que fala, com um campo que mudou.
+            let mut mascara = Mascara::default();
+            for (texto, campo) in [(&*fala, ""), (&fala, "girassol"), ("Um aviso", "")] {
+                let tela = com_texto_em(correio, 0, texto, campo);
+                mascara.tela(tela).unwrap();
+            }
+            let visto = mascara.rever(Antigo {
+                texto: "ver girassol",
+                origem: &plano::Origem::default(),
+                corte: None,
+            });
+            assert!(!visto.contains("girassol"), "{correio}");
+        }
+    });
+}
+
+/// Enquanto a tela não muda, o texto grande não é examinado de novo.
+#[test]
+fn o_mesmo_texto_grande_so_e_examinado_uma_vez() {
+    na_ponte(|| {
+        let enorme = "uma linha comum de um texto\n".repeat(2_600);
+        let [mut primeira, mut segunda] = [Duration::MAX; 2];
+        for _ in 0..3 {
+            let mut mascara = Mascara::default();
+            for menor in [&mut primeira, &mut segunda] {
+                let tela = com_texto_em(false, 0, &enorme, "");
+                let inicio = Instant::now();
+                mascara.tela(tela).unwrap();
+                *menor = inicio.elapsed().min(*menor);
+            }
+        }
+        println!("primeira leitura: {primeira:?}, segunda: {segunda:?}");
+        assert!(segunda * 3 < primeira, "{primeira:?} {segunda:?}");
+    });
+}
