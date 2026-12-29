@@ -527,8 +527,6 @@ impl Conducao {
             0 => Raciocinio::Desligado,
             _ => Raciocinio::Baixo,
         };
-        // Antes, uma vez: quem esconde pode aprender com uma intenção o que tirar de outra que vem antes.
-        let _: Vec<_> = (self.feitos.iter().map(|feito| feito.linha(false, esconder))).collect();
         let nova = self.condutor.lista_nova;
         let feitos = self.feitos.iter().map(|feito| feito.linha(nova, esconder));
         let feitos: Vec<_> = feitos.collect();

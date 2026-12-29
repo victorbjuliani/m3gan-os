@@ -16,6 +16,12 @@ on:
 permissions:
   contents: read
 
+# Numa PR, um commit novo cancela a execução do anterior. Na `main` e à mão, cada execução tem o
+# próprio grupo: no mesmo grupo, o GitHub cancela a que está na fila, mesmo sem `cancel-in-progress`.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 defaults:
   run:
     working-directory: provas/voz

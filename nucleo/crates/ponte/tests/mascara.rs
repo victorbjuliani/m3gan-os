@@ -440,13 +440,15 @@ async fn o_que_saiu_de_um_campo_sai_dos_nomes_e_do_titulo() {
         let vista = previa(com("Conta", &itens, "")).await;
         assert_eq!(nomes(&vista)[2], "Copiar [oculto2]", "{cheio_de}, {rotulo}");
     }
-    // A soma vai até 64 KB. O campo que não cabe não gasta o espaço dos seguintes.
+    // Os de uma janela que fala de senha somam até 1 MB. Os que só saem porque a leitura é grande, até
+    // 64 KB, e o que não cabe não gasta o espaço dos seguintes.
     let cabe = 64 * 1024 - FLOR.len();
-    for (rotulo, tamanhos, sai) in [
-        ("Notas", [cabe, 0], true),
-        ("Notas", [cabe, 1], false),
-        ("Notas", [70_000, cabe], true),
-        ("Token", [70_000, 70_000], true),
+    for (rotulo, tamanhos, botao, sai) in [
+        ("Notas", [cabe, 1], "Senha", true),
+        ("Notas", [70_000, 70_000], "Senha", true),
+        ("Notas", [cabe, 1], "Ok", false),
+        ("Notas", [70_000, cabe], "Ok", true),
+        ("Token", [70_000, 70_000], "Ok", true),
     ] {
         let cheios = tamanhos.map(|bytes| "x".repeat(bytes));
         let itens = [
@@ -458,13 +460,13 @@ async fn o_que_saiu_de_um_campo_sai_dos_nomes_e_do_titulo() {
                 FLOR,
             ),
             ("botão", "", "Copiar margarida"),
-            ("botão", "", "Senha"),
+            ("botão", "", botao),
         ];
         let vista = previa(com("Conta", &itens, "")).await;
         assert_eq!(
             nomes(&vista)[3] != "Copiar margarida",
             sai,
-            "{rotulo} {tamanhos:?}"
+            "{rotulo} {tamanhos:?} {botao}"
         );
     }
     // Um conteúdo de até duas letras apagaria nomes à toa.
@@ -868,12 +870,11 @@ async fn quatro_vezes_mais_tela_custa_no_maximo_seis_vezes_mais() {
     custa_ate(6.0, "um texto acima do teto", texto(4), texto(1)).await;
 }
 
-/// O que não cabe não é procurado, só examinado para saber se fala de senha. Com oito vezes mais
-/// texto, hoje custa perto do dobro.
+/// O que não vai ao modelo, por passar de 64 KB, ainda é procurado nos textos antigos.
 #[tokio::test]
-async fn um_campo_acima_do_teto_custa_no_maximo_tres_vezes_um_que_cabe() {
-    let (maior, menor) = (um_campo_enorme(100_000, 200), um_campo_enorme(12_000, 200));
-    custa_ate(3.0, "um campo acima do teto", maior, menor).await;
+async fn um_campo_grande_custa_em_proporcao_ao_que_tem() {
+    let (maior, menor) = (um_campo_enorme(100_000, 200), um_campo_enorme(25_000, 200));
+    custa_ate(6.0, "um campo acima do teto", maior, menor).await;
 }
 
 /// A mesma tela escondida, lida de novo, não é o resultado de uma ação. Outra senha no campo é.
@@ -1381,8 +1382,8 @@ async fn um_texto_antigo_perde_o_que_um_campo_da_previa_esconde() {
     assert!(pedido.contains("ver a [oculto"), "{pedido}");
 }
 
-/// A mesma janela passa a falar de senha. O que era conteúdo dela sai, e da intenção, só a palavra
-/// com jeito de senha. O que foi lido com a regra já ligada veio escondido, e o resto fica.
+/// A mesma janela passa a falar de senha. O que era conteúdo dela sai. Se foi outra que falou, ele
+/// fica. Da intenção, nos dois casos, só sai a palavra com jeito de senha.
 #[tokio::test]
 async fn um_texto_antigo_perde_o_conteudo_da_janela_que_passa_a_falar_de_senha() {
     let conta = |itens: &[(&str, &str, &str)], texto: &str| com("Conta", itens, texto);
@@ -1404,8 +1405,8 @@ async fn um_texto_antigo_perde_o_conteudo_da_janela_que_passa_a_falar_de_senha()
             let [pedido, fim] = enviados("ver x7!k9 aqui", &passos).await;
             assert_eq!(fim.contains(FLOR), !esconde, "{fim}");
             for enviado in [&pedido, &fim] {
-                assert_eq!(enviado.contains("x7!k9"), !esconde, "{enviado}");
-                assert_eq!(enviado.contains("ver [oculto"), esconde, "{enviado}");
+                assert!(!enviado.contains("x7!k9"), "{enviado}");
+                assert!(enviado.contains("ver [oculto"), "{enviado}");
                 assert!(!enviado.contains("[["), "{enviado}");
             }
         }
@@ -1414,9 +1415,9 @@ async fn um_texto_antigo_perde_o_conteudo_da_janela_que_passa_a_falar_de_senha()
     let com_menu = conta(&[botao, ("botão", "", "Continuar")], "Esta é a sua senha");
     let [_, fim] = enviados("abrir", &[&[&fala], &[&com_menu], &[&fala]]).await;
     assert!(fim.contains(r#"{"aparece":"botão: Continuar"}"#), "{fim}");
-    // A intenção escrita já com ela ligada também fica como está.
-    let [pedido, _] = enviados("ver a 2a aba", &[&[&fala], &[&com_menu], &[&fala]]).await;
-    assert!(!pedido.contains("ver a [oculto"), "{pedido}");
+    // Na intenção escrita já com ela ligada, um número curto também continua.
+    let [pedido, _] = enviados("ver a aba 2", &[&[&fala], &[&com_menu], &[&fala]]).await;
+    assert!(pedido.contains("ver a aba 2"), "{pedido}");
     let [_, fim] = enviados("abrir", &[&[&abrir], &[&com_menu], &[&fala]]).await;
     assert!(fim.contains("botão: Continuar"), "{fim}");
     let [_, fim] = enviados("abrir", &[&[&com_menu], &[&fala], &[&outra]]).await;
@@ -1440,6 +1441,98 @@ async fn um_texto_antigo_perde_o_conteudo_da_janela_que_passa_a_falar_de_senha()
     let telas = [correio(""), correio(FLOR), correio("Esta é a sua senha")];
     let [_, fim] = enviados("abrir", &[&[&telas[0]], &[&telas[1]], &[&telas[2]]]).await;
     assert!(!fim.contains(FLOR), "{fim}");
+}
+
+/// O modelo leva a palavra de uma janela para outra, e a escreve do jeito dele. Depois que qualquer
+/// janela da tarefa fala de senha, nenhum texto antigo leva palavra com algarismo ou símbolo, seja de
+/// antes ou de depois da fala. Fica o número do dia a dia. Sem nenhuma que fale, nada muda.
+#[tokio::test]
+async fn depois_que_uma_janela_fala_nenhum_texto_antigo_leva_palavra_com_jeito_de_senha() {
+    let botao = ("botão", "", "Abrir");
+    let vazia = com("Conta", &[botao], "");
+    let fala = com("Outra", &[botao], "Esta é a sua senha");
+    let nao_fala = com("Outra", &[botao], "Um aviso");
+    // A palavra some inteira, com o que estiver colado nela.
+    for (escrita, fica) in [
+        ("x7!k9", "•"),
+        ("acesso:x7!k9.", "•"),
+        ("“x7!k9”", "•"),
+        ("usuario=ana,acesso=x7!k9", "•"),
+        ("acesso:/margarida", "•"),
+        ("margarida@lilas", "•"),
+        ("k9", "•"),
+        ("4512", "•"),
+        ("45 12", "• •"),
+        ("1:4512", "•"),
+        ("#4512", "•"),
+        ("48213,45123", "•"),
+        ("ab,c9", "•"),
+        ("ab_c9", "•"),
+        ("k9!!!", "•"),
+        ("10:20, 30:40", "• •"),
+        ("529.982.247-25b2c", "•"),
+        ("margarida", "margarida"),
+        ("guarda-chuva", "guarda-chuva"),
+        ("a página 12", "a página 12"),
+        ("o dia 3/4 às 14h30", "o dia 3/4 às 14h30"),
+        ("R$ 1.234,56", "R$ 1.234,56"),
+    ] {
+        let com_ela = com("Conta", &[botao], escrita);
+        let citada = format!("ver {escrita} aqui");
+        let outras: [(&[&[&Tela]], bool); 3] = [
+            (&[&[&vazia], &[&com_ela], &[&fala]], true),
+            (&[&[&fala], &[&vazia], &[&com_ela], &[&nao_fala]], true),
+            (&[&[&vazia], &[&com_ela], &[&nao_fala]], false),
+        ];
+        for (passos, falou) in outras {
+            for enviado in enviados(&citada, passos).await {
+                let visto = sem_numero_nas_marcas(&enviado);
+                let fica = if falou { fica } else { escrita };
+                let esperado = format!("ver {fica} aqui");
+                assert!(visto.contains(&esperado), "{escrita} {falou}: {enviado}");
+                if falou && fica.contains('•') {
+                    assert!(!visto.contains(escrita), "{enviado}");
+                }
+            }
+        }
+    }
+    // Também se só o título, um item ou o que apareceu depois de uma ação a mostrou.
+    let no_item = com("Conta", &[botao, ("linha", "", "x7!k9")], "");
+    for mostra in [com("Conta x7!k9", &[botao], ""), no_item] {
+        let [_, fim] = enviados("ver", &[&[&vazia], &[&mostra], &[&nao_fala]]).await;
+        assert!(fim.contains("x7!k9"), "{fim}");
+        let [_, fim] = enviados("ver", &[&[&vazia], &[&mostra], &[&fala]]).await;
+        assert!(!fim.contains("x7!k9"), "{fim}");
+    }
+    // O começo de uma marca, sem o fim, é uma palavra como as outras.
+    let com_menu = com("Conta", &[botao, ("botão", "", "Continuar")], "");
+    let passos: &[&[&Tela]] = &[&[&vazia], &[&com_menu], &[&fala]];
+    for (citada, sai) in [
+        ("ver [ocultox7!k9 aqui", "k9"),
+        ("ver [oculto4512 aqui", "4512"),
+        ("4512] aqui", "4512"),
+    ] {
+        for enviado in enviados(citada, passos).await {
+            assert!(!enviado.contains(sai), "{enviado}");
+        }
+    }
+    // Na janela que passa a falar, sai também o número do dia a dia.
+    let que_fala = com("Conta", &[botao], "Esta é a sua senha");
+    let [pedido, _] = enviados("ver a aba 12", &[&[&vazia], &[&com_menu], &[&que_fala]]).await;
+    assert!(!pedido.contains("ver a aba 12"), "{pedido}");
+    // A tela de agora e o pedido da pessoa seguem as regras deles.
+    let agora = com("Conta", &[botao], "O arquivo contas2026.pdf");
+    let [pedido, _] = enviados("ver", &[&[&vazia], &[&fala], &[&agora]]).await;
+    assert!(pedido.contains("O arquivo contas2026.pdf"), "{pedido}");
+}
+
+/// O texto com um ponto no lugar de cada marca.
+fn sem_numero_nas_marcas(texto: &str) -> String {
+    let mut partes = texto.split("[oculto");
+    let primeira = partes.next().unwrap().to_owned();
+    partes.fold(primeira, |junto, parte| {
+        junto + "•" + parte.split_once(']').unwrap().1
+    })
 }
 
 /// Lê uma vez, espera a decisão e lê a outra tela, em que a ação sai. Devolve o que [`enviados`] devolve.
@@ -2122,213 +2215,4 @@ async fn passo_que_escreve_ou_abre_algo_escondido_para_a_tarefa() {
     assert_eq!(modelo.pedidos.lock().unwrap().len(), 1);
     let depois = tarefa.previa(comum()).await.unwrap();
     assert!(depois.elementos.is_empty() && depois.aviso.unwrap().starts_with("Parei"));
-}
-
-/// O modelo lê a lista e pode repetir, numa intenção escrita em outra janela, uma palavra que veio da
-/// primeira, e escrevê-la lá. Quando a primeira fala de senha, a palavra sai das duas, em qualquer
-/// ordem, e do que a outra janela mostrou.
-#[tokio::test]
-async fn a_palavra_que_sai_de_uma_intencao_sai_das_que_a_repetem() {
-    let botao = ("botão", "", "Abrir");
-    let na = |janela: &str, texto: &str| com(janela, &[botao], texto);
-    let fala = na("Conta", "Esta é a sua senha");
-    let volta = na("Conta", "outro texto comum");
-    let colou = na("Outra", "x7!k9 colado");
-    // As intenções de cada passo e a terceira tela. A primeira é da janela que passa a falar, a segunda
-    // é da outra, e a terceira é de onde a terceira tela estiver.
-    for (intencoes, terceira, esconde) in [
-        (
-            ["copiar x7!k9", "colar x7!k9 na aba 2026", "abrir"],
-            &volta,
-            true,
-        ),
-        (
-            ["voltar", "colar x7!k9 na aba 2026", "copiar x7!k9"],
-            &volta,
-            true,
-        ),
-        (
-            ["copiar x7!k9", "colar x7!k9 na aba 2026", "abrir"],
-            &colou,
-            true,
-        ),
-        (
-            ["voltar", "colar x7!k9 na aba 2026", "abrir"],
-            &volta,
-            false,
-        ),
-        (
-            ["copiar b2", "colar b2 na aba 2026", "abrir"],
-            &volta,
-            false,
-        ),
-    ] {
-        let telas = [
-            na("Conta", "um texto comum"),
-            na("Outra", "um texto comum"),
-            terceira.clone(),
-            fala.clone(),
-            com("Outra", &[("botão", "", "Sair")], ""),
-        ];
-        let decisoes = intencoes.map(|intencao| {
-            let acao = r#"{"clicar": 1}"#;
-            diz(&format!(r#"{{"intencao": "{intencao}", "acao": {acao}}}"#))
-        });
-        let ver = r#"{"intencao": "fechar", "acao": {"clicar": 1}}"#;
-        let decisoes = decisoes.into_iter().chain([diz(ver), diz(FIM)]).collect();
-        let (tarefa, modelo) = tarefa_com("abre", decisoes, &[Resposta::Diz(2, 0.99)]);
-        for tela in &telas {
-            let andamento = seguir(&tarefa, tela, None).await;
-            if let Agora::Agir { liberado, .. } = andamento.agora {
-                liberado.tirar_se(false).unwrap();
-            }
-        }
-        let pedidos = modelo.pedidos.lock().unwrap();
-        let conferencias = modelo.conferencias.lock().unwrap();
-        // Na decisão da leitura que fala, na seguinte e na conferência do fim.
-        let depois = pedidos[3..].iter().chain(conferencias.iter());
-        assert_eq!(depois.clone().count(), 3);
-        for enviado in depois {
-            assert!(!esconde || !enviado.contains("x7!k9"), "{enviado}");
-            assert_eq!(enviado.contains("colar [oculto"), esconde, "{enviado}");
-            // Um número que não saiu de nenhuma continua.
-            assert!(enviado.contains(" na aba 2026"), "{enviado}");
-            // A janela que fala perde também a palavra curta, e só ela.
-            let curtas = ["copiar", "colar"].map(|verbo| enviado.contains(&format!("{verbo} b2")));
-            assert_eq!(curtas, [false, intencoes[0] == "copiar b2"], "{enviado}");
-        }
-    }
-}
-
-/// Uma tarefa que clica numa tela de cada vez, com uma intenção em cada, e termina. Devolve os pedidos
-/// de decisão. O item de "voltar" é outro, para a ação não ser a repetida.
-async fn pedidos_de(intencoes: &[&str], telas: &[Tela]) -> Vec<String> {
-    let decisoes = intencoes.iter().map(|intencao| {
-        let item = 1 + u8::from(*intencao == "voltar");
-        diz(&serde_json::json!({"intencao": intencao, "acao": {"clicar": item}}).to_string())
-    });
-    let decisoes = decisoes.chain([diz(FIM)]).collect();
-    let (tarefa, modelo) = tarefa_com("abre", decisoes, &[Resposta::Diz(2, 0.99)]);
-    for tela in telas {
-        if let Agora::Agir { liberado, .. } = seguir(&tarefa, tela, None).await.agora {
-            liberado.tirar_se(false).unwrap();
-        }
-    }
-    modelo.pedidos.lock().unwrap().clone()
-}
-
-/// A palavra pode vir grudada a um rótulo, ter símbolos nas pontas ou ser só de símbolos. Um pedaço que
-/// é uma palavra ou um número comum não apaga nada.
-#[tokio::test]
-async fn a_palavra_que_saiu_e_reconhecida_como_se_repete() {
-    let na = |janela: &str, texto: &str| com(janela, &[("botão", "", "Abrir")], texto);
-    for (sai, repete, some) in [
-        ("acesso:x7!k9", "x7!k9", true),
-        ("x7!k9", "chave=x7!k9", true),
-        ("chave=4512", "4512", true),
-        ("ana/45123", "45123", true),
-        ("acesso:(45123)", "45123", true),
-        ("b2c", "b2c", true),
-        // Duas na mesma intenção.
-        ("x7!k9 e y8!m2", "x7!k9", true),
-        ("x7!k9 e y8!m2", "y8!m2", true),
-        ("ana/@#$%", "@#$%", true),
-        ("ana/v1.geral", "geral", false),
-        ("ata.docx", "ata", false),
-        ("7/geral", "geral", false),
-        ("v1/geral", "geral", false),
-        ("nota/x7!k9", "(x7!k9)", true),
-        ("a:b:x7!k9", "X7!K9,", true),
-        ("«x7!k9»", "‹x7!k9›", true),
-        ("#@$%^~|a", "#@$%^~|a", true),
-        ("$@#%^~|", "\"$@#%^~|\"", true),
-        ("x7k9$%", "x7k9$%", true),
-        ("x7k9$%", "x7k9", true),
-        ("4512", "'4512'", true),
-        // Poucas letras e muita pontuação, igual ou entre aspas.
-        ("k9!!!", "k9!!!", true),
-        ("9$!!&&*!", "'9$!!&&*!'", true),
-        ("k9!!!.", "k9!!!", true),
-        ("'48213'", "48213", true),
-        ("'4512'", "4512", true),
-        ("4512!", "4512", true),
-        ("<{[]}>", "<{[]}>", true),
-        // O rótulo pode ser um número, e o valor pode vir antes, ter um separador ou estar entre sinais.
-        ("1:x7!k9", "x7!k9", true),
-        ("x7!k9", "1:x7!k9", true),
-        ("acesso:'x7!k9'", "x7!k9", true),
-        ("acesso:margarida", "margarida", true),
-        ("acesso:'margarida'", "margarida", true),
-        ("acesso:margarida!", "margarida", true),
-        ("acesso:<{[]}>", "<{[]}>", true),
-        ("ab/c=9!", "chave=ab/c=9!", true),
-        ("x7!k9/ana", "x7!k9", true),
-        ("x7!k9", "aba(x7!k9)", true),
-        ("x7!k9,y8!m2", "y8!m2", true),
-        ("x7!k9.y8!m2", "x7!k9", true),
-        ("q8.w7", "aba(q8.w7)", true),
-        ("aba(q8.w7)", "q8.w7", true),
-        ("#bem-vindo", "bem-vindo", false),
-        ("«Salvar»", "Salvar", false),
-        ("v1/bem-vindo", "bem-vindo", false),
-        ("#geral", "geral", false),
-        ("#120", "120", false),
-        ("10:300", "300", false),
-        ("jan/2026", "2026", false),
-        ("28/12/2026", "2026", false),
-        ("b2", "b2", false),
-        ("x7!k9", "x7!k98", false),
-    ] {
-        let telas = [
-            na("Conta", "um"),
-            na("Outra", "um"),
-            na("Conta", "Esta é a sua senha"),
-        ];
-        let intencoes = [&*format!("copiar {sai}"), &format!("colar {repete} na aba")];
-        let pedidos = pedidos_de(&intencoes, &telas).await;
-        assert_eq!(pedidos.len(), 3);
-        let visto = &pedidos[2];
-        let texto = serde_json::json!(format!("colar {repete} na aba")).to_string();
-        assert_eq!(!visto.contains(&texto), some, "{sai} {repete}: {visto}");
-        assert!(
-            !some || visto.contains("\"colar [oculto") && visto.contains("] na aba\""),
-            "{visto}"
-        );
-        assert!(visto.contains("\"copiar [oculto"), "{visto}");
-    }
-    // Também na janela que fala, onde uma palavra comum não sai sozinha.
-    let telas = [
-        na("Conta", "um"),
-        na("Conta", "dois"),
-        na("Conta", "Esta é a sua senha"),
-    ];
-    let intencoes = ["copiar acesso:margarida", "colar margarida na aba"];
-    let visto = &pedidos_de(&intencoes, &telas).await[2];
-    assert!(!visto.contains("margarida"), "{visto}");
-    assert!(visto.contains("] na aba"), "{visto}");
-}
-
-/// Quem ensina pode estar no meio da lista, também quando não deu para ver o resultado dela.
-#[tokio::test]
-async fn a_intencao_do_meio_da_lista_tambem_ensina() {
-    for sem_resultado in [false, true] {
-        let itens = [("botão", "", "Abrir"), ("botão", "", "Mais")];
-        let na = |janela: &str, texto: &str| com(janela, &itens, texto);
-        let depois = match sem_resultado {
-            false => na("Outra", "dois"),
-            true => cortada(na("Conta", "dois")),
-        };
-        let telas = [
-            na("Outra", "um"),
-            na("Conta", "um"),
-            depois,
-            na("Conta", "Esta é a sua senha"),
-        ];
-        let intencoes = ["colar x7!k9", "copiar x7!k9", "voltar", "fechar"];
-        let pedidos = pedidos_de(&intencoes, &telas).await;
-        assert!(pedidos[2].contains("copiar x7!k9"));
-        assert_eq!(pedidos[2].contains("(não deu para ler"), sem_resultado);
-        assert!(pedidos[3].contains("\"colar [oculto"), "{}", pedidos[3]);
-        assert!(!pedidos[3].contains("x7!k9"), "{}", pedidos[3]);
-    }
 }
