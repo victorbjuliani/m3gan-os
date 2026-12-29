@@ -2290,6 +2290,7 @@ async fn a_palavra_que_saiu_e_reconhecida_como_se_repete() {
         ("https://exemplo.com", "exemplo", false),
         ("1:4512", "4512", false),
         ("4512", "1:4512", false),
+        ("4512", "#4512", false),
         ("4512/ana", "4512", false),
         ("acesso:4512/nota", "nota", false),
         ("x7!k9-ana", "x7!k9", false),
