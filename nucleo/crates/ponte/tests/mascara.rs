@@ -2234,6 +2234,7 @@ async fn a_palavra_que_saiu_e_reconhecida_como_se_repete() {
         ("x7!k9 e y8!m2", "y8!m2", true),
         ("ana/@#$%", "@#$%", true),
         ("ana/v1.geral", "geral", false),
+        ("ata.docx", "ata", false),
         ("7/geral", "geral", false),
         ("v1/geral", "geral", false),
         ("nota/x7!k9", "(x7!k9)", true),
@@ -2244,6 +2245,32 @@ async fn a_palavra_que_saiu_e_reconhecida_como_se_repete() {
         ("x7k9$%", "x7k9$%", true),
         ("x7k9$%", "x7k9", true),
         ("4512", "'4512'", true),
+        // Poucas letras e muita pontuação, igual ou entre aspas.
+        ("k9!!!", "k9!!!", true),
+        ("9$!!&&*!", "'9$!!&&*!'", true),
+        ("k9!!!.", "k9!!!", true),
+        ("'48213'", "48213", true),
+        ("'4512'", "4512", true),
+        ("4512!", "4512", true),
+        ("<{[]}>", "<{[]}>", true),
+        // O rótulo pode ser um número, e o valor pode vir antes, ter um separador ou estar entre sinais.
+        ("1:x7!k9", "x7!k9", true),
+        ("x7!k9", "1:x7!k9", true),
+        ("acesso:'x7!k9'", "x7!k9", true),
+        ("acesso:margarida", "margarida", true),
+        ("acesso:'margarida'", "margarida", true),
+        ("acesso:margarida!", "margarida", true),
+        ("acesso:<{[]}>", "<{[]}>", true),
+        ("ab/c=9!", "chave=ab/c=9!", true),
+        ("x7!k9/ana", "x7!k9", true),
+        ("x7!k9", "aba(x7!k9)", true),
+        ("x7!k9,y8!m2", "y8!m2", true),
+        ("x7!k9.y8!m2", "x7!k9", true),
+        ("q8.w7", "aba(q8.w7)", true),
+        ("aba(q8.w7)", "q8.w7", true),
+        ("#bem-vindo", "bem-vindo", false),
+        ("«Salvar»", "Salvar", false),
+        ("v1/bem-vindo", "bem-vindo", false),
         ("#geral", "geral", false),
         ("#120", "120", false),
         ("10:300", "300", false),
@@ -2269,6 +2296,16 @@ async fn a_palavra_que_saiu_e_reconhecida_como_se_repete() {
         );
         assert!(visto.contains("\"copiar [oculto"), "{visto}");
     }
+    // Também na janela que fala, onde uma palavra comum não sai sozinha.
+    let telas = [
+        na("Conta", "um"),
+        na("Conta", "dois"),
+        na("Conta", "Esta é a sua senha"),
+    ];
+    let intencoes = ["copiar acesso:margarida", "colar margarida na aba"];
+    let visto = &pedidos_de(&intencoes, &telas).await[2];
+    assert!(!visto.contains("margarida"), "{visto}");
+    assert!(visto.contains("] na aba"), "{visto}");
 }
 
 /// Quem ensina pode estar no meio da lista, também quando não deu para ver o resultado dela.

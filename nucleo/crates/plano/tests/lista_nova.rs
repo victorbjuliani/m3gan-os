@@ -153,6 +153,23 @@ async fn sem_o_que_citar_a_lista_diz_o_que_se_sabe() {
             cortada(&["Mais", "Busca"], ""),
             "não deu para ler a tela até o fim",
         ),
+        // Também se só a de antes veio cortada.
+        (
+            escrever,
+            cortada(&["Mais", "Busca"], ""),
+            com_rosa.clone(),
+            "não deu para ler a tela até o fim",
+        ),
+        // Uma janela nova mudou a tela, mesmo que a leitura dela venha cortada.
+        (
+            clicar,
+            nota(&["Mais"], ""),
+            Tela {
+                incompleta: true,
+                ..tela("", &["Sair"], "")
+            },
+            "a tela mudou",
+        ),
         (
             escrever,
             com_rosa.clone(),
@@ -195,6 +212,31 @@ async fn o_que_a_acao_cita_sem_item_tambem_tem_teto() {
         cena.seguir(&tela("Outra", &["Ok"], "")).await;
         let feitos = cena.feitos().0;
         assert!(feitos[0].starts_with(&format!("{fez} > ")), "{feitos:?}");
+    }
+    // Cortada antes, a palavra em cima da letra 300 não seria reconhecida, e um pedaço dela iria.
+    let comeco = "a".repeat(298);
+    for (acao_, verbo) in [
+        (json!({ "abrir": format!("{comeco}rosa") }), "abrir"),
+        (json!({ "apertar": [format!("{comeco}rosa")] }), "apertar"),
+    ] {
+        let mut cena = cena_da_lista_nova(&[acao("seguir", &acao_.to_string()), fim()], 40);
+        let mut leitura = 0;
+        for tela in [documentos(&["Abrir"], ""), tela("Outra", &["Ok"], "")] {
+            for _ in 0..100 {
+                leitura += 1;
+                let agora = Duration::from_millis(100 * leitura);
+                let mut esconder = |antigo: Antigo| antigo.texto.replace("rosa", "•");
+                let conducao = &mut cena.conducao;
+                let rumo = conducao.proximo(&tela, agora, Resposta::Nenhuma, &mut esconder);
+                let rumo = rumo.await.ok().unwrap();
+                if !matches!(rumo, Rumo::OlharDeNovo | Rumo::Esperar) {
+                    break;
+                }
+            }
+        }
+        let feitos = cena.feitos().0;
+        let fez = format!("{verbo} {comeco}• > ");
+        assert!(feitos[0].starts_with(&fez), "{feitos:?}");
     }
 }
 
