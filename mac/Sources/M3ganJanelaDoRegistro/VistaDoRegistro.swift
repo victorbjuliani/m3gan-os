@@ -36,9 +36,13 @@
         @State private var resposta: Resposta?
         /// Quando os botões que estão na tela chegaram, ou a conta da pergunta mudou.
         @State private var trocou = -TimeInterval.infinity
-        /// O segundo toque de um clique duplo não responde à pergunta que o primeiro abriu, nem volta
-        /// a guardar.
+        /// Quando o botão da pausa apareceu, trocou de nome ou saiu de baixo do painel de salvar.
+        @State private var chegou = -TimeInterval.infinity
+        /// O segundo toque de um clique duplo não responde à pergunta que o primeiro abriu, não volta a
+        /// guardar nem pausa.
         var cliqueDuplo = NSEvent.doubleClickInterval
+        /// Só avança, ao contrário da hora do dia. Nos testes, quem o avança é o teste.
+        var relogio: @MainActor () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
         /// Por onde os testes veem para onde o VoiceOver vai.
         var voz: @MainActor (Foco?) -> Foco? = { $0 }
         /// Fala com quem usa o VoiceOver, sem mexer no foco.
@@ -90,6 +94,11 @@
             .foregroundStyle(Tom.tinta)
             .background(Tom.janela)
             .onChange(of: Self.momento(janela)) { segue($0) }
+            .onChange(of: janela.registro.pausado) { _ in chegou = agora }
+            // O painel some antes de a cópia estar gravada, e deixa os botões embaixo do cursor.
+            .onReceive(NotificationCenter.default.publisher(for: NSWindow.didEndSheetNotification)) {
+                _ in chegou = agora
+            }
             .onChange(of: janela.faixa.titulo) { anuncia($0) }
             .onChange(of: janela.aviso?.texto) { if let texto = $0 { anuncia(texto) } }
             .onChange(of: janela.registro.falhas) { _ in
@@ -107,9 +116,17 @@
             Momento(tela: janela.tela, pergunta: janela.pergunta)
         }
 
+        /// Com a pergunta de apagar um, a lista e os botões dela continuam na tela.
+        private static func temPausa(_ em: Momento) -> Bool {
+            guard em.tela == .aberta else { return false }
+            if case .apagar = em.pergunta { return true }
+            return em.pergunta == nil
+        }
+
         private func segue(_ novo: Momento) {
             if let novos = Self.focos(de: antes, para: novo, por: resposta) { leva(novos) }
             trocou = agora
+            if Self.temPausa(novo), !Self.temPausa(antes) { chegou = agora }
             antes = novo
         }
 
@@ -390,8 +407,8 @@
             // Um botão só, que troca de nome, para o foco ficar nele.
             let pausado = janela.registro.pausado
             Button(pausado ? "Voltar a guardar" : "Pausar o registro") {
-                if pausado, cedo { return }
-                trocou = agora
+                // O toque repetido não desfaz o que a pessoa acabou de escolher, e recomeça a espera.
+                if agora - chegou < cliqueDuplo { return chegou = agora }
                 larga { pausado ? await janela.voltaAGuardar() : await janela.pausa() }
             }
         }
@@ -410,8 +427,7 @@
                 .focused($foco, equals: .nao).accessibilityFocused($lido, equals: .nao)
         }
 
-        /// Só avança, ao contrário da hora do dia.
-        private var agora: TimeInterval { ProcessInfo.processInfo.systemUptime }
+        private var agora: TimeInterval { relogio() }
         private var cedo: Bool { agora - trocou < cliqueDuplo }
 
         private func sim() {
@@ -426,10 +442,7 @@
             if cedo { return }
             age(respondendo: .sim) {
                 if let copia = await janela.confirma() {
-                    let salvou = await salva(copia)
-                    // O painel some e deixa os botões do registro embaixo do cursor.
-                    trocou = agora
-                    switch salvou {
+                    switch await salva(copia) {
                     case .em(let arquivo): janela.salvou(arquivo)
                     case .falhou: janela.salvou(nil)
                     case .desistiu: break
