@@ -56,7 +56,19 @@ fn nova_fase() -> u64 {
 }
 
 impl Banco {
+    /// O SQLite diz que está danificado o arquivo que o disco não deixou ler. Por isso, antes de sair um
+    /// dano, ele é lido inteiro, já solto, e aberto mais uma vez.
     pub(crate) fn abrir(pasta: &Path) -> Result<Self, Erro> {
+        match Self::abrir_uma_vez(pasta) {
+            Err(erro) if erro.danificado() => {
+                fs::read(pasta.join(ARQUIVO))?;
+                Self::abrir_uma_vez(pasta)
+            }
+            aberto => aberto,
+        }
+    }
+
+    fn abrir_uma_vez(pasta: &Path) -> Result<Self, Erro> {
         let arquivo = pasta.join(ARQUIVO);
         criar_so_para_o_dono(&arquivo)?;
         let mut conexao = Connection::open(arquivo)?;

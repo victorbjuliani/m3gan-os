@@ -11,6 +11,9 @@ use crate::banco::{ARQUIVO, Banco, PASSOS, do_arquivo, do_sqlite, lido, migrar, 
 use crate::canal::Ordem;
 use crate::*;
 
+#[cfg(unix)]
+mod disco_ruim;
+
 /// Pasta própria de cada teste, apagada no fim.
 pub(super) struct Pasta(pub(super) PathBuf);
 
@@ -2554,6 +2557,43 @@ fn so_o_que_esta_escrito_no_arquivo_e_dano() {
         assert!(do_sqlite(codigo).danificado(), "{codigo}");
     }
     assert!(!Erro::VersaoMaisNova.danificado());
+}
+
+/// Quando o disco não deixa ler, o SQLite responde que o arquivo está danificado. Um registro bom não pode
+/// ser oferecido para apagar por isso.
+#[cfg(unix)]
+#[test]
+fn leitura_que_falha_no_disco_nao_e_dano() {
+    let bom = que_nao_abre(|_, _| {});
+    let bytes = fs::read(bom.arquivo()).unwrap();
+    let (mut resolvidas, mut recusadas) = (0, 0);
+    for onde in (0..bytes.len()).step_by(4096) {
+        let mut conferir = |vezes, fecha: Option<PathBuf>| {
+            fs::write(bom.arquivo(), &bytes).unwrap();
+            disco_ruim::falhar(onde, vezes, fecha.clone());
+            // Um índice que não se lê é refeito, e o registro abre.
+            match Banco::abrir(&bom.0).map(drop) {
+                Ok(()) => resolvidas += 1,
+                Err(erro) => {
+                    recusadas += 1;
+                    assert!(!erro.danificado(), "{onde}, {vezes}: {erro}");
+                }
+            }
+            assert!(disco_ruim::faltam() < vezes, "{onde} não foi lida");
+            disco_ruim::falhar(onde, vezes, fecha);
+            let erro = Banco::recomecar_fechado(&bom.0).unwrap_err();
+            assert!(!erro.danificado(), "{onde}, {vezes}: {erro}");
+            disco_ruim::falhar(0, 0, None);
+            let canal = CanalDaPessoa::abrir(&bom.0).unwrap();
+            assert_eq!(pedidos(&canal).len(), 120, "{onde}, {vezes}");
+        };
+        // O disco volta a ler depois de poucas falhas, e abrir de novo resolve.
+        conferir(1, None);
+        conferir(2, None);
+        // O disco não lê mais a página, nem fora do SQLite.
+        conferir(u32::MAX, Some(bom.arquivo()));
+    }
+    assert!(resolvidas > 0 && recusadas > 0);
 }
 
 /// Só o dano deixa recomeçar. O arquivo bom, preso, sem permissão ou de versão mais nova fica como está.
