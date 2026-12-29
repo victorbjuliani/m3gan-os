@@ -1,5 +1,5 @@
 use crate::{
-    LIMITE, MARCA, cita_segredo, fala_de_frase, fala_de_segredo, formatos, mascarar,
+    LIMITE, MARCA, cita_segredo, fala_de_frase, fala_de_segredo, formatos, mascarar, numero_comum,
     rotula_segredo, segredos, trocar,
 };
 
@@ -949,4 +949,117 @@ fn acha_os_formatos_em_qualquer_ponto_de_um_texto_longo() {
         (trocado.as_str(), vistos.join(",").as_str()),
         ("a 1 2", "bc,d")
     );
+}
+
+#[test]
+fn numero_do_dia_a_dia_e_comum_so_quando_esta_sozinho() {
+    let e_comum = |texto: &str, palavra: &str| {
+        let inicio = texto.find(palavra).unwrap();
+        numero_comum(texto, inicio..inicio + palavra.len())
+    };
+    for comum in [
+        "5",
+        "12",
+        "5.",
+        "(12)",
+        "[3],",
+        "2?!",
+        "3/4",
+        "03/04",
+        "31/12",
+        "3/4/26",
+        "03/04/2026,",
+        "9h",
+        "09h",
+        "16h,",
+        "6h30",
+        "14h30.",
+        "23h59",
+        "0:45",
+        "14:30",
+        "14:30:05;",
+        "R$",
+        "0,50",
+        "12,90",
+        "123,45",
+        "1.234,56",
+        "12.345.678,90",
+        "R$12,90",
+        "(R$9,99).",
+    ] {
+        assert!(e_comum(comum, comum), "{comum}");
+        let frase = format!("O dia {comum} é bom");
+        assert!(e_comum(&frase, comum), "{frase}");
+    }
+    for outro in [
+        "",
+        "123",
+        "2468",
+        "a5",
+        "5a",
+        "½",
+        "12%",
+        "#12",
+        "+12",
+        "((12",
+        "“12”",
+        "0/4",
+        "32/4",
+        "3/0",
+        "3/13",
+        "3/4/2",
+        "3/4/026",
+        "3/4/20267",
+        "3/",
+        "/4",
+        "24h",
+        "14h3",
+        "14h60",
+        "14h305",
+        "h30",
+        "24:00",
+        "14:60",
+        "14:3",
+        "14:30:60",
+        "1:20:30:40",
+        ":30",
+        "1234,56",
+        "12,9",
+        "12,905",
+        "1.23",
+        "1.2345",
+        "1.234.56",
+        "1.23,45",
+        "1.234",
+        "123.456",
+        "R$1.234",
+        "1.234.567,8",
+        ",90",
+        "R$12",
+        "R$",
+        "$12,90",
+        "US$12,90",
+        "12-30",
+        "3/4-5/4",
+    ] {
+        assert_eq!(e_comum(outro, outro), outro == "R$", "{outro}");
+    }
+    // Ao lado de outro número, com qualquer sinal ou linha no meio, pode ser um pedaço de um código.
+    for (texto, palavra) in [
+        ("12 34", "12"),
+        ("12 34", "34"),
+        ("12, 34", "12"),
+        ("12 - 34", "34"),
+        ("12\n34", "34"),
+        ("k9 34", "34"),
+        ("34 9k", "34"),
+        ("14:30 15:40", "15:40"),
+        ("R$ 5,00 7,00", "5,00"),
+        ("½ 34", "34"),
+    ] {
+        assert!(!e_comum(texto, palavra), "{texto}: {palavra}");
+    }
+    for palavra in ["12", "R$", "3,40"] {
+        assert!(e_comum("de 12 a R$ 3,40", palavra), "{palavra}");
+    }
 }

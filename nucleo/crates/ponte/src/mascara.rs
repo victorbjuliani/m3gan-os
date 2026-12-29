@@ -13,7 +13,8 @@ use std::hash::{BuildHasher, RandomState};
 use std::ops::Range;
 
 use interacoes::{
-    cita_segredo, fala_de_frase, fala_de_segredo, formatos, rotula_segredo, segredos, trocar,
+    cita_segredo, fala_de_frase, fala_de_segredo, formatos, numero_comum, rotula_segredo, segredos,
+    trocar,
 };
 use plano::{Antigo, AppAberto, Decisor, Elemento, Origem, Proposta, Risco, SemAvaliacao};
 use risco::Regras;
@@ -325,10 +326,13 @@ impl Mascara {
         let mut trechos = self.dos_campos.repetidos(texto);
         trechos.extend(self.da_leitura.repetidos(texto));
         trechos.extend(self.ao_lado_das_marcas(texto));
-        if passou_a_falar {
-            // Uma marca de antes tem algarismo, e pareceria uma senha.
-            let com_jeito = com_jeito_de_senha(texto).into_iter();
-            trechos.extend(com_jeito.filter(|onde| !tem_marca(&texto[onde.clone()])));
+        // O modelo pode ter levado a palavra para outra janela, e escrito de outro jeito. Depois que uma
+        // fala, nenhum texto antigo da tarefa leva palavra com jeito de senha.
+        if !self.falaram.is_empty() {
+            let com_jeito = com_jeito_fora_das_marcas(texto).into_iter();
+            trechos.extend(
+                com_jeito.filter(|onde| passou_a_falar || !numero_comum(texto, onde.clone())),
+            );
         }
         trechos.retain(|onde| onde.start < corte);
         let fim = trechos.iter().fold(corte, |fim, onde| fim.max(onde.end));
@@ -541,6 +545,23 @@ fn com_jeito_de_senha(texto: &str) -> Vec<Range<usize>> {
     let onde = |uma: &str| uma.as_ptr() as usize - texto.as_ptr() as usize;
     let onde = palavras.map(|uma| onde(uma)..onde(uma) + uma.len());
     onde.collect()
+}
+
+/// Como [`com_jeito_de_senha`], num texto que já tem marcas. Uma marca tem algarismo e pareceria uma
+/// senha, e o que está colado nela é conferido à parte.
+fn com_jeito_fora_das_marcas(texto: &str) -> Vec<Range<usize>> {
+    let mut partes = texto.split(MARCA);
+    let primeira = partes.next();
+    let depois = partes.map(|parte| {
+        let resto = parte.trim_start_matches(|letra: char| letra.is_ascii_digit());
+        resto.strip_prefix(']').unwrap_or(parte)
+    });
+    let achados = primeira.into_iter().chain(depois).flat_map(|parte| {
+        let inicio = parte.as_ptr() as usize - texto.as_ptr() as usize;
+        let achados = com_jeito_de_senha(parte).into_iter();
+        achados.map(move |onde| inicio + onde.start..inicio + onde.end)
+    });
+    achados.collect()
 }
 
 /// O texto para a pessoa, que nunca vê uma marca. O original também não volta: a pergunta pode ser

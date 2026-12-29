@@ -1381,8 +1381,8 @@ async fn um_texto_antigo_perde_o_que_um_campo_da_previa_esconde() {
     assert!(pedido.contains("ver a [oculto"), "{pedido}");
 }
 
-/// A mesma janela passa a falar de senha. O que era conteúdo dela sai, e da intenção, só a palavra
-/// com jeito de senha. O que foi lido com a regra já ligada veio escondido, e o resto fica.
+/// A mesma janela passa a falar de senha. O que era conteúdo dela sai. Se foi outra que falou, ele
+/// fica. Da intenção, nos dois casos, só sai a palavra com jeito de senha.
 #[tokio::test]
 async fn um_texto_antigo_perde_o_conteudo_da_janela_que_passa_a_falar_de_senha() {
     let conta = |itens: &[(&str, &str, &str)], texto: &str| com("Conta", itens, texto);
@@ -1404,8 +1404,8 @@ async fn um_texto_antigo_perde_o_conteudo_da_janela_que_passa_a_falar_de_senha()
             let [pedido, fim] = enviados("ver x7!k9 aqui", &passos).await;
             assert_eq!(fim.contains(FLOR), !esconde, "{fim}");
             for enviado in [&pedido, &fim] {
-                assert_eq!(enviado.contains("x7!k9"), !esconde, "{enviado}");
-                assert_eq!(enviado.contains("ver [oculto"), esconde, "{enviado}");
+                assert!(!enviado.contains("x7!k9"), "{enviado}");
+                assert!(enviado.contains("ver [oculto"), "{enviado}");
                 assert!(!enviado.contains("[["), "{enviado}");
             }
         }
@@ -1414,9 +1414,9 @@ async fn um_texto_antigo_perde_o_conteudo_da_janela_que_passa_a_falar_de_senha()
     let com_menu = conta(&[botao, ("botão", "", "Continuar")], "Esta é a sua senha");
     let [_, fim] = enviados("abrir", &[&[&fala], &[&com_menu], &[&fala]]).await;
     assert!(fim.contains(r#"{"aparece":"botão: Continuar"}"#), "{fim}");
-    // A intenção escrita já com ela ligada também fica como está.
-    let [pedido, _] = enviados("ver a 2a aba", &[&[&fala], &[&com_menu], &[&fala]]).await;
-    assert!(!pedido.contains("ver a [oculto"), "{pedido}");
+    // Na intenção escrita já com ela ligada, um número curto também continua.
+    let [pedido, _] = enviados("ver a aba 2", &[&[&fala], &[&com_menu], &[&fala]]).await;
+    assert!(pedido.contains("ver a aba 2"), "{pedido}");
     let [_, fim] = enviados("abrir", &[&[&abrir], &[&com_menu], &[&fala]]).await;
     assert!(fim.contains("botão: Continuar"), "{fim}");
     let [_, fim] = enviados("abrir", &[&[&com_menu], &[&fala], &[&outra]]).await;
@@ -1440,6 +1440,98 @@ async fn um_texto_antigo_perde_o_conteudo_da_janela_que_passa_a_falar_de_senha()
     let telas = [correio(""), correio(FLOR), correio("Esta é a sua senha")];
     let [_, fim] = enviados("abrir", &[&[&telas[0]], &[&telas[1]], &[&telas[2]]]).await;
     assert!(!fim.contains(FLOR), "{fim}");
+}
+
+/// O modelo leva a palavra de uma janela para outra, e a escreve do jeito dele. Depois que qualquer
+/// janela da tarefa fala de senha, nenhum texto antigo leva palavra com algarismo ou símbolo, seja de
+/// antes ou de depois da fala. Fica o número do dia a dia. Sem nenhuma que fale, nada muda.
+#[tokio::test]
+async fn depois_que_uma_janela_fala_nenhum_texto_antigo_leva_palavra_com_jeito_de_senha() {
+    let botao = ("botão", "", "Abrir");
+    let vazia = com("Conta", &[botao], "");
+    let fala = com("Outra", &[botao], "Esta é a sua senha");
+    let nao_fala = com("Outra", &[botao], "Um aviso");
+    // A palavra some inteira, com o que estiver colado nela.
+    for (escrita, fica) in [
+        ("x7!k9", "•"),
+        ("acesso:x7!k9.", "•"),
+        ("“x7!k9”", "•"),
+        ("usuario=ana,acesso=x7!k9", "•"),
+        ("acesso:/margarida", "•"),
+        ("margarida@lilas", "•"),
+        ("k9", "•"),
+        ("4512", "•"),
+        ("45 12", "• •"),
+        ("1:4512", "•"),
+        ("#4512", "•"),
+        ("48213,45123", "•"),
+        ("ab,c9", "•"),
+        ("ab_c9", "•"),
+        ("k9!!!", "•"),
+        ("10:20, 30:40", "• •"),
+        ("529.982.247-25b2c", "•"),
+        ("margarida", "margarida"),
+        ("guarda-chuva", "guarda-chuva"),
+        ("a página 12", "a página 12"),
+        ("o dia 3/4 às 14h30", "o dia 3/4 às 14h30"),
+        ("R$ 1.234,56", "R$ 1.234,56"),
+    ] {
+        let com_ela = com("Conta", &[botao], escrita);
+        let citada = format!("ver {escrita} aqui");
+        let outras: [(&[&[&Tela]], bool); 3] = [
+            (&[&[&vazia], &[&com_ela], &[&fala]], true),
+            (&[&[&fala], &[&vazia], &[&com_ela], &[&nao_fala]], true),
+            (&[&[&vazia], &[&com_ela], &[&nao_fala]], false),
+        ];
+        for (passos, falou) in outras {
+            for enviado in enviados(&citada, passos).await {
+                let visto = sem_numero_nas_marcas(&enviado);
+                let fica = if falou { fica } else { escrita };
+                let esperado = format!("ver {fica} aqui");
+                assert!(visto.contains(&esperado), "{escrita} {falou}: {enviado}");
+                if falou && fica.contains('•') {
+                    assert!(!visto.contains(escrita), "{enviado}");
+                }
+            }
+        }
+    }
+    // Também se só o título, um item ou o que apareceu depois de uma ação a mostrou.
+    let no_item = com("Conta", &[botao, ("linha", "", "x7!k9")], "");
+    for mostra in [com("Conta x7!k9", &[botao], ""), no_item] {
+        let [_, fim] = enviados("ver", &[&[&vazia], &[&mostra], &[&nao_fala]]).await;
+        assert!(fim.contains("x7!k9"), "{fim}");
+        let [_, fim] = enviados("ver", &[&[&vazia], &[&mostra], &[&fala]]).await;
+        assert!(!fim.contains("x7!k9"), "{fim}");
+    }
+    // O começo de uma marca, sem o fim, é uma palavra como as outras.
+    let com_menu = com("Conta", &[botao, ("botão", "", "Continuar")], "");
+    let passos: &[&[&Tela]] = &[&[&vazia], &[&com_menu], &[&fala]];
+    for (citada, sai) in [
+        ("ver [ocultox7!k9 aqui", "k9"),
+        ("ver [oculto4512 aqui", "4512"),
+        ("4512] aqui", "4512"),
+    ] {
+        for enviado in enviados(citada, passos).await {
+            assert!(!enviado.contains(sai), "{enviado}");
+        }
+    }
+    // Na janela que passa a falar, sai também o número do dia a dia.
+    let que_fala = com("Conta", &[botao], "Esta é a sua senha");
+    let [pedido, _] = enviados("ver a aba 12", &[&[&vazia], &[&com_menu], &[&que_fala]]).await;
+    assert!(!pedido.contains("ver a aba 12"), "{pedido}");
+    // A tela de agora e o pedido da pessoa seguem as regras deles.
+    let agora = com("Conta", &[botao], "O arquivo contas2026.pdf");
+    let [pedido, _] = enviados("ver", &[&[&vazia], &[&fala], &[&agora]]).await;
+    assert!(pedido.contains("O arquivo contas2026.pdf"), "{pedido}");
+}
+
+/// O texto com um ponto no lugar de cada marca.
+fn sem_numero_nas_marcas(texto: &str) -> String {
+    let mut partes = texto.split("[oculto");
+    let primeira = partes.next().unwrap().to_owned();
+    partes.fold(primeira, |junto, parte| {
+        junto + "•" + parte.split_once(']').unwrap().1
+    })
 }
 
 /// Lê uma vez, espera a decisão e lê a outra tela, em que a ação sai. Devolve o que [`enviados`] devolve.

@@ -659,11 +659,11 @@ fn o_campo_com_um_numero_no_meio_e_reconhecido_no_texto_antigo() {
             ("rosa azul\n529.982.247-25\nlilás", "•\n•\n•"),
         ] {
             for rotulo in ["Endereço", "Senha"] {
-                let antigo = format!("Um aviso {repetido}, e fim");
+                let antigo = format!("Um aviso {repetido} e fim");
                 let campos = [("campo", rotulo, repetido)];
                 for como in ["inteira", "recusada"] {
                     // O que não é do campo continua.
-                    let esperado = format!("Um aviso {fica}, e fim");
+                    let esperado = format!("Um aviso {fica} e fim");
                     let visto = depois_dos_campos(&antigo, &campos, como);
                     assert_eq!(visto, esperado, "{rotulo} {como}");
                 }
@@ -707,14 +707,14 @@ fn o_campo_com_um_numero_nao_apaga_o_que_nao_repete() {
             ("Ver 529.982.247-25 hoje", "Uma nota comum", "Ver • hoje"),
             // A palavra escrita na tela, sem ser uma marca.
             (
-                "rosa “oculto1” azul",
+                "rosa “oculto” azul",
                 "rosa 529.982.247-25 azul",
-                "rosa “oculto1” azul",
+                "rosa “oculto” azul",
             ),
             (
-                "rosa [outro1] azul",
+                "rosa [outro] azul",
                 "rosa 529.982.247-25 azul",
-                "rosa [outro1] azul",
+                "rosa [outro] azul",
             ),
             (
                 "Pagar hoje 529.982.247-25 para a Ana",
@@ -744,14 +744,14 @@ fn o_campo_com_um_numero_nao_apaga_o_que_nao_repete() {
                 "rosa oculto2 azul",
                 "Ver • • • fim",
             ),
-            // O resto colado numa marca só sai se for de uma palavra do campo com um número.
+            // O resto colado numa marca só sai se for de uma palavra do campo com um número, ou se
+            // tiver jeito de senha.
             (
-                "fim 529.982.247-254b2c lilás",
+                "fim 529.982.247-25verde lilás",
                 "529.982.247-25 rosa",
-                "fim •b2c lilás",
+                "fim •verde lilás",
             ),
-            // Todos os pedaços dele precisam ser do campo.
-            ("fim 529.982.247-25b2c", "529.982.247-25b7", "fim •b2c"),
+            ("fim 529.982.247-25b2c", "529.982.247-25b7", "fim ••"),
             (
                 "fim margarida12345678",
                 "margarida 529.982.247-25",
