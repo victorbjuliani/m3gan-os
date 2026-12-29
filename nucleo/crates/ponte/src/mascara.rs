@@ -565,20 +565,22 @@ fn separadas(texto: &str) -> impl Iterator<Item = Range<usize>> {
 /// "#geral", "30" de "10:30" e "2026" de "jan/2026".
 fn formas_de(palavra: &str, guardar: bool) -> Vec<String> {
     let cortes = |letra: char| ":=/.,;|\"'`“”‘’«»‹›<>()[]{}".contains(letra);
+    let jeito = |uma: &&str| !guardar || !com_jeito_de_senha(uma).is_empty();
     let curto = |uma: &str| uma.len() < 5 && uma.bytes().all(|um| um.is_ascii_digit());
-    let vale = |uma: &&str| !guardar || !curto(uma) && !com_jeito_de_senha(uma).is_empty();
-    let rotulada = palavra.split_once([':', '=']);
-    let rotulada = rotulada.filter(|(rotulo, _)| rotulo.contains(char::is_alphabetic));
-    let inteiras = [Some(palavra), rotulada.map(|(_, valor)| valor)];
-    let inteiras = inteiras.into_iter().flatten();
-    let inteiras = inteiras.flat_map(|uma| [uma, uma.trim_matches(cortes), miolo(uma)]);
     let pedacos = palavra.split(cortes).flat_map(|uma| {
         let nua = uma.trim_matches(|letra: char| !letra.is_alphanumeric());
         [uma, nua]
     });
-    let formas = inteiras.chain(pedacos.filter(vale));
-    let formas = formas.filter(|uma| uma.chars().count() > 2);
-    formas.map(str::to_lowercase).collect()
+    let pedacos = pedacos.filter(|uma| !guardar || !curto(uma));
+    let inteiras = [palavra, palavra.trim_matches(cortes), miolo(palavra)];
+    let mut formas: Vec<_> = pedacos.chain(inteiras).filter(jeito).collect();
+    // Depois de um rótulo, qualquer palavra pode ser a senha.
+    let rotulada = palavra.split_once([':', '=']);
+    if let Some((_, valor)) = rotulada.filter(|(rotulo, _)| rotulo.contains(char::is_alphabetic)) {
+        formas.extend([valor, valor.trim_matches(cortes), miolo(valor)]);
+    }
+    formas.retain(|uma| uma.chars().count() > 2);
+    formas.iter().map(|uma| uma.to_lowercase()).collect()
 }
 
 /// O texto para a pessoa, que nunca vê uma marca. O original também não volta: a pergunta pode ser
