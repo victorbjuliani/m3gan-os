@@ -40,7 +40,7 @@ async fn pedidos() -> String {
                 mensagem(""),
                 mensagem("2 mensagens\nOi, \"Ana\""),
                 entrada("Lida"),
-                escrita,
+                escrita.clone(),
                 mensagem("Salva"),
             ],
         ),
@@ -60,6 +60,19 @@ async fn pedidos() -> String {
         (
             vec![clicar(1), rolar(), fim()],
             vec![mensagem(""), cortada, entrada("")],
+        ),
+        // Deu certo, sem nada de novo para citar: o campo já tinha o texto, e saiu um de dois itens iguais.
+        (
+            vec![escrever(), rolar(), fim()],
+            vec![escrita.clone(), escrita.clone(), mensagem("")],
+        ),
+        (
+            vec![clicar(1), rolar(), fim()],
+            vec![
+                tela("Entrada", &["Apagar", "Ata", "Ata"], ""),
+                tela("Entrada", &["Apagar", "Ata"], ""),
+                mensagem(""),
+            ],
         ),
         // A conferência não aceitou o fim.
         (
