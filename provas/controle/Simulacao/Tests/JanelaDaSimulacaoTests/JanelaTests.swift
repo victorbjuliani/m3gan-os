@@ -93,7 +93,7 @@ final class Contas {
             throw CocoaError(.fileWriteOutOfSpace)
         }
         chaves.append(chave)
-        let nova = try aberta(rolar).simulador
+        let nova = try aberta(rolar, rolar).simulador
         simulador = nova
         return (nova, { await self.encerrar() })
     }
@@ -403,7 +403,7 @@ struct JanelaTests {
         #expect(contas.chaves == ["chave-inventada", "outra"] && contas.encerradas == 1)
     }
 
-    @Test("Trocar a chave não faz esquecer o que já foi, nem quando a nova demora a abrir")
+    @Test("Trocar a chave não faz esquecer o que já foi. Fechar o app faz")
     func chaveNovaLembra() async throws {
         let contas = Contas()
         let modelo = novoModelo { try contas.abrir($0) }
@@ -430,6 +430,39 @@ struct JanelaTests {
         (modelo.app, modelo.chave) = (outlook, "outra")
         await modelo.fazer(.comecar)
         #expect(try await parada(modelo).lado == "Ainda não enviei")
+    }
+
+    @Test("Depois de uma troca que falhou, de voltar à primeira chave e de outra troca, lembra todos os apps e solta o simulador antigo")
+    func trocasSeguidas() async throws {
+        let contas = Contas()
+        let modelo = novoModelo { try contas.abrir($0) }
+        func comecar(_ app: AppDoMac, _ chave: String) async throws -> Quadro {
+            await modelo.fazer(.novoComando)
+            (modelo.app, modelo.chave) = (app, chave)
+            await modelo.fazer(.comecar)
+            return try await parada(modelo)
+        }
+        for app in [outlook, agenda] {
+            #expect(try await comecar(app, "primeira").lado == "Ainda não enviei")
+            try await aceitar(modelo)
+            #expect(try await parada(modelo).passo != nil)
+        }
+        // O simulador segura a ponte, e a ponte, a chave.
+        weak var antigo = contas.simulador
+        #expect(antigo != nil)
+        contas.falhas = 1
+        #expect(try await comecar(outlook, "segunda").botoes.first?.acao == .tentarDeNovo)
+        for _ in 0..<400 where antigo != nil { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(antigo == nil)
+        for chave in ["primeira", "terceira"] {
+            for app in [outlook, agenda] {
+                let previa = try await comecar(app, chave)
+                #expect(previa.previa != nil && previa.lado == nil, "\(chave) \(app.nome)")
+            }
+            let notas = AppDoMac(nome: "Notas", identidade: "com.exemplo.notas")
+            #expect(try await comecar(notas, chave).lado == "Ainda não enviei")
+        }
+        #expect(contas.chaves == ["primeira", "primeira", "terceira"])
     }
 
     /// O AppKit às vezes para o laço em que está. Se for o principal, que o Swift Testing usa, o processo sai

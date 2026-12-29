@@ -172,9 +172,10 @@ struct SimuladorTests {
         #expect(depois.simulador.estado == .naoEnviou(agenda, jaFoi: true))
         depois.simulador.comecar("cuida da mensagem", em: correio)
         #expect(try await depois.previa().jaFoi && depois.simulador.relatorio.chamadas.isEmpty)
-        // Lembrar de novo não apaga o que este já tinha.
-        depois.simulador.lembrar([])
-        #expect(depois.simulador.sairam == [correio])
+        // Lembra todos, também o que só tem o nome, e não apaga o que este já tinha.
+        let fotos = AppDoMac(nome: "Fotos", identidade: nil)
+        depois.simulador.lembrar([agenda, fotos])
+        #expect(depois.simulador.sairam == [correio, agenda, fotos])
     }
 
     @Test("Mesmo com um limite para a conferência, nunca diz que terminou")

@@ -42,7 +42,7 @@ public enum Momento: Equatable, Sendable {
     /// A primeira janela deste app foi para o modelo, que ainda não respondeu.
     case enviou(AppDoMac)
     /// A pessoa não aceitou. `tentarDeNovo()` mostra outra prévia. `jaFoi` diz se alguma janela já
-    /// pode ter saído do Mac desde que o simulador abriu.
+    /// pode ter saído do Mac, por este simulador ou por um anterior que ele lembra.
     case naoEnviou(AppDoMac, jaFoi: Bool)
     /// Desta janela, nada pode ir ao modelo.
     case nadaVai(motivo: String, jaFoi: Bool)
