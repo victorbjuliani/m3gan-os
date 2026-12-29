@@ -750,6 +750,8 @@ fn o_campo_com_um_numero_nao_apaga_o_que_nao_repete() {
                 "529.982.247-25 rosa",
                 "fim •b2c lilás",
             ),
+            // Todos os pedaços dele precisam ser do campo.
+            ("fim 529.982.247-25b2c", "529.982.247-25b7", "fim •b2c"),
             (
                 "fim margarida12345678",
                 "margarida 529.982.247-25",
