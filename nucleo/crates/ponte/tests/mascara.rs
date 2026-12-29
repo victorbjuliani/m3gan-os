@@ -1469,10 +1469,12 @@ async fn depois_que_uma_janela_fala_nenhum_texto_antigo_leva_palavra_com_jeito_d
         ("ab,c9", "•"),
         ("ab_c9", "•"),
         ("k9!!!", "•"),
+        ("margarida*", "•"),
+        ("48 e 29", "• e •"),
         ("10:20, 30:40", "• •"),
         ("529.982.247-25b2c", "•"),
-        ("margarida", "margarida"),
-        ("guarda-chuva", "guarda-chuva"),
+        ("Margarida!", "Margarida!"),
+        ("guarda-chuva – marc\u{327}o", "guarda-chuva – marc\u{327}o"),
         ("a página 12", "a página 12"),
         ("o dia 3/4 às 14h30", "o dia 3/4 às 14h30"),
         ("R$ 1.234,56", "R$ 1.234,56"),
@@ -1510,6 +1512,15 @@ async fn depois_que_uma_janela_fala_nenhum_texto_antigo_leva_palavra_com_jeito_d
     for (citada, sai) in [
         ("ver [ocultox7!k9 aqui", "k9"),
         ("ver [oculto4512 aqui", "4512"),
+        // Nem a que nunca foi dada.
+        ("ver [oculto4512] aqui", "4512"),
+        ("ver [oculto01] aqui", "01"),
+        // Nem a que acaba com o texto, sem fechar.
+        ("ver aqui [oculto1", "[oculto1\""),
+        // Ao lado de uma, o número pode ser o resto do que ela levou.
+        ("ver [oculto1] 12 aqui", "12"),
+        ("ver 12 [oculto1] aqui", "12"),
+        ("ver 14:30![oculto1] aqui", "14:30"),
         ("4512] aqui", "4512"),
     ] {
         for enviado in enviados(citada, passos).await {
