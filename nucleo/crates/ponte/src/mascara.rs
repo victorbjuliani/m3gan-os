@@ -13,8 +13,8 @@ use std::hash::{BuildHasher, RandomState};
 use std::ops::Range;
 
 use interacoes::{
-    cita_segredo, fala_de_frase, fala_de_segredo, formatos, numero_comum, rotula_segredo, segredos,
-    trocar,
+    cita_segredo, fala_de_frase, fala_de_segredo, formatos, palavra_comum, rotula_segredo,
+    segredos, trocar,
 };
 use plano::{Antigo, AppAberto, Decisor, Elemento, Origem, Proposta, Risco, SemAvaliacao};
 use risco::Regras;
@@ -326,17 +326,32 @@ impl Mascara {
         let mut trechos = self.dos_campos.repetidos(texto);
         trechos.extend(self.da_leitura.repetidos(texto));
         trechos.extend(self.ao_lado_das_marcas(texto));
-        // O modelo pode ter levado a palavra para outra janela, e escrito de outro jeito. Depois que uma
-        // fala, nenhum texto antigo da tarefa leva palavra com jeito de senha.
+        // O modelo pode ter levado a palavra para outra janela da tarefa, e escrito de outro jeito.
         if !self.falaram.is_empty() {
-            let com_jeito = com_jeito_fora_das_marcas(texto).into_iter();
-            trechos.extend(
-                com_jeito.filter(|onde| passou_a_falar || !numero_comum(texto, onde.clone())),
-            );
+            let livre = self.sem_as_marcas(texto);
+            let palavras = livre.split_whitespace().map(|uma| {
+                let inicio = uma.as_ptr() as usize - livre.as_ptr() as usize;
+                inicio..inicio + uma.len()
+            });
+            trechos.extend(palavras.filter(|um| !palavra_comum(texto, um, !passou_a_falar)));
         }
         trechos.retain(|onde| onde.start < corte);
         let fim = trechos.iter().fold(corte, |fim, onde| fim.max(onde.end));
         self.esconder(&texto[..fim], trechos)
+    }
+
+    /// O texto com espaços no lugar das marcas. Se o número de uma nunca foi dado, pode ser um código.
+    fn sem_as_marcas(&self, texto: &str) -> String {
+        let mut livre = texto.to_owned();
+        for (onde, _) in texto.match_indices(MARCA) {
+            let numero = texto[onde + MARCA.len()..].split(']').next().unwrap_or("");
+            let dada = |um: usize| um <= self.numeros.len() && um.to_string() == numero;
+            let marca = MARCA.len() + numero.len() + 1;
+            if numero.parse().is_ok_and(dada) && onde + marca <= texto.len() {
+                livre.replace_range(onde..onde + marca, &" ".repeat(marca));
+            }
+        }
+        livre
     }
 
     /// Um texto antigo já veio com uma marca no lugar de cada número ou chave, e o campo que o repete
@@ -545,23 +560,6 @@ fn com_jeito_de_senha(texto: &str) -> Vec<Range<usize>> {
     let onde = |uma: &str| uma.as_ptr() as usize - texto.as_ptr() as usize;
     let onde = palavras.map(|uma| onde(uma)..onde(uma) + uma.len());
     onde.collect()
-}
-
-/// Como [`com_jeito_de_senha`], num texto que já tem marcas. Uma marca tem algarismo e pareceria uma
-/// senha, e o que está colado nela é conferido à parte.
-fn com_jeito_fora_das_marcas(texto: &str) -> Vec<Range<usize>> {
-    let mut partes = texto.split(MARCA);
-    let primeira = partes.next();
-    let depois = partes.map(|parte| {
-        let resto = parte.trim_start_matches(|letra: char| letra.is_ascii_digit());
-        resto.strip_prefix(']').unwrap_or(parte)
-    });
-    let achados = primeira.into_iter().chain(depois).flat_map(|parte| {
-        let inicio = parte.as_ptr() as usize - texto.as_ptr() as usize;
-        let achados = com_jeito_de_senha(parte).into_iter();
-        achados.map(move |onde| inicio + onde.start..inicio + onde.end)
-    });
-    achados.collect()
 }
 
 /// O texto para a pessoa, que nunca vê uma marca. O original também não volta: a pergunta pode ser
