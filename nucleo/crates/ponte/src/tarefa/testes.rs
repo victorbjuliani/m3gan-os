@@ -581,8 +581,9 @@ fn o_efeito_enorme_nao_e_examinado_inteiro() {
 }
 
 /// O que sai de um texto antigo de "Conta" depois que uma janela que fala de senha mostra os campos. Um
-/// ponto fica no lugar de cada marca. A última leitura pode ser recusada.
-fn depois_dos_campos(antigo: &str, campos: &[(&str, &str, &str)], recusada: bool) -> String {
+/// ponto fica no lugar de cada marca. A leitura dos campos pode ser recusada, ou vir cortada e sem fala.
+fn depois_dos_campos(antigo: &str, campos: &[(&str, &str, &str)], como: &str) -> String {
+    let (recusada, cortada) = (como == "recusada", como == "cortada");
     let ler = |mascara: &mut Mascara, janela: &str, itens: &[_], texto: &str| {
         let tela = Tela {
             app: "Notas".into(),
@@ -591,23 +592,30 @@ fn depois_dos_campos(antigo: &str, campos: &[(&str, &str, &str)], recusada: bool
             elementos: botao_e(itens),
             texto: texto.into(),
             mensagens: vec![],
-            incompleta: false,
+            incompleta: cortada && !itens.is_empty(),
         };
         mascara.tela(tela).map(|(tela, _)| tela.texto)
     };
     let mut mascara = Mascara::default();
     let texto = ler(&mut mascara, "Conta", &[], antigo).unwrap();
     let origem = mascara.esta.clone();
-    let fala = match recusada {
-        true => "Esta é a sua frase de recuperação",
-        false => "Esta é a sua senha",
+    let fala = match como {
+        "recusada" => "Esta é a sua frase de recuperação",
+        "cortada" => "Esta é a sua lista",
+        _ => "Esta é a sua senha",
     };
     assert_eq!(ler(&mut mascara, "Outra", campos, fala).is_err(), recusada);
-    let visto = mascara.rever(Antigo {
-        texto: &texto,
-        origem: &origem,
-        corte: Some(300),
-    });
+    let rever = |mascara: &mut Mascara| {
+        mascara.rever(Antigo {
+            texto: &texto,
+            origem: &origem,
+            corte: Some(300),
+        })
+    };
+    let visto = rever(&mut mascara);
+    // Vale até o fim da tarefa.
+    ler(&mut mascara, "Outra coisa", &[], "Um texto comum").unwrap();
+    assert_eq!(rever(&mut mascara), visto);
     let mut partes = visto.split("[oculto");
     let primeira = partes.next().unwrap().to_owned();
     partes.fold(primeira, |junto, parte| {
@@ -630,6 +638,10 @@ fn o_campo_com_um_numero_no_meio_e_reconhecido_no_texto_antigo() {
             // Pontuação grudada no número.
             ("margarida,529.982.247-25;lilás", "•,•;•"),
             ("rosa 529.982.247-254b2c lilás", "• ••"),
+            // Uma palavra só, com o número colado nela.
+            ("margarida12345678", "••"),
+            ("margarida77 529.982.247-25", "••"),
+            ("529.982.247-25lilás", "••"),
             // Uma chave só de letras e um número por extenso.
             ("rosa azul QWERTYUIOPASDFGHJKLZX lilás", "• • •"),
             ("rosa cinco dois nove nove oito dois lilás", "• • •"),
@@ -643,17 +655,17 @@ fn o_campo_com_um_numero_no_meio_e_reconhecido_no_texto_antigo() {
             for rotulo in ["Endereço", "Senha"] {
                 let antigo = format!("Um aviso {repetido}, e fim");
                 let campos = [("campo", rotulo, repetido)];
-                for recusada in [false, true] {
+                for como in ["inteira", "recusada"] {
                     // O que não é do campo continua.
                     let esperado = format!("Um aviso {fica}, e fim");
-                    let visto = depois_dos_campos(&antigo, &campos, recusada);
-                    assert_eq!(visto, esperado, "{rotulo} {recusada}");
+                    let visto = depois_dos_campos(&antigo, &campos, como);
+                    assert_eq!(visto, esperado, "{rotulo} {como}");
                 }
             }
         }
         // Perto de "cartão", a tela esconde um número mais curto, e o campo não tem a palavra.
         let campos = [("campo", "Nota", "rosa,4512,azul")];
-        let visto = depois_dos_campos("O cartão rosa,4512,azul e fim", &campos, false);
+        let visto = depois_dos_campos("O cartão rosa,4512,azul e fim", &campos, "inteira");
         assert_eq!(visto, "O cartão •,•,• e fim");
         // Um campo grande não toma o lugar de outro, nem deixa de ser reconhecido.
         let grande = "um texto comum 4512 ".repeat(5_000) + "azul 529.982.247-25";
@@ -664,7 +676,7 @@ fn o_campo_com_um_numero_no_meio_e_reconhecido_no_texto_antigo() {
         ];
         for cor in ["rosa", "azul", "verde"] {
             let antigo = format!("Uma {cor} 529.982.247-25 e fim");
-            let visto = depois_dos_campos(&antigo, &campos, false);
+            let visto = depois_dos_campos(&antigo, &campos, "inteira");
             assert_eq!(visto, "Uma • • e fim", "{cor}");
         }
     });
@@ -714,15 +726,31 @@ fn o_campo_com_um_numero_nao_apaga_o_que_nao_repete() {
                 "529.982.247-25 rosa azul",
                 "fim • • rosa",
             ),
-            // O resto colado numa marca só sai junto com a palavra seguinte.
+            // Uma marca não é uma palavra do campo, mesmo que ele traga o nome dela.
+            (
+                "Ver 529.982.247-25 rosa 111.444.777-35 fim",
+                "rosa oculto2 azul",
+                "Ver • • • fim",
+            ),
+            // O resto colado numa marca só sai se for de uma palavra do campo com um número.
             (
                 "fim 529.982.247-254b2c lilás",
                 "529.982.247-25 rosa",
                 "fim •b2c lilás",
             ),
+            (
+                "fim margarida12345678",
+                "margarida 529.982.247-25",
+                "fim margarida•",
+            ),
         ] {
             let campos = [("campo", "Nota", campo)];
-            assert_eq!(depois_dos_campos(antigo, &campos, false), fica);
+            assert_eq!(depois_dos_campos(antigo, &campos, "inteira"), fica);
         }
+        // O campo escondido só porque a leitura veio cortada não é segredo nas seguintes.
+        let campos = [("campo", "Nota", "rosa 529.982.247-25 azul")];
+        let antigo = "Um rosa 529.982.247-25 azul e fim";
+        let visto = depois_dos_campos(antigo, &campos, "cortada");
+        assert_eq!(visto, "Um rosa • azul e fim");
     });
 }
