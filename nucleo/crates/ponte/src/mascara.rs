@@ -349,6 +349,11 @@ impl Mascara {
         self.esconder(&texto[..fim], trechos)
     }
 
+    #[cfg(test)]
+    pub fn guardados(&self) -> usize {
+        self.pares.len()
+    }
+
     /// O texto com espaços no lugar das marcas. Se o número de uma nunca foi dado, pode ser um código.
     fn sem_as_marcas(&self, texto: &str) -> String {
         let mut livre = texto.to_owned();
