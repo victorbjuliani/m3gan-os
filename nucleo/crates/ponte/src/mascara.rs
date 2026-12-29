@@ -230,8 +230,15 @@ impl Mascara {
                 let baixo = um.nome.to_lowercase();
                 let todas: Vec<_> = palavras(&baixo).map(|onde| &baixo[onde]).collect();
                 let pares = todas.chunks(1).chain(todas.windows(2));
-                let pares = pares.map(|par| self.resumo.hash_one(par.join(" ")));
-                self.pares.extend(pares);
+                // O que pode sobrar de uma palavra com número, de um lado ou do outro da marca.
+                let restos = todas.iter().filter(|uma| uma.len() <= 256).flat_map(|uma| {
+                    let numeros = uma.match_indices(char::is_numeric);
+                    numeros.flat_map(|(onde, um)| [&uma[..onde], &uma[onde + um.len()..]])
+                });
+                let restos = restos.map(|resto| resto.to_owned() + "[");
+                let todos = pares.map(|par| par.join(" ")).chain(restos);
+                let todos = todos.map(|um| self.resumo.hash_one(um));
+                self.pares.extend(todos);
             }
         }
         self.dos_campos.juntar(segredo);
@@ -344,36 +351,30 @@ impl Mascara {
     /// não é igual a ele. Dos dois lados da marca, sai o que o campo tem na mesma ordem.
     fn ao_lado_das_marcas(&self, texto: &str) -> Vec<Range<usize>> {
         let todas: Vec<_> = palavras(texto).collect();
-        let tem = |quais: &[Range<usize>]| {
-            let par = quais.iter().map(|onde| texto[onde.clone()].to_lowercase());
-            let par = par.collect::<Vec<_>>().join(" ");
-            self.pares.contains(&self.resumo.hash_one(par))
+        let e_marca = |um: &Range<usize>| {
+            texto[..um.start].ends_with('[') && texto[um.clone()].starts_with(&MARCA[1..])
         };
         let mut achados = Vec::new();
-        for (qual, marca) in todas.iter().enumerate() {
-            let palavra = texto[marca.clone()].strip_prefix(&MARCA[1..]);
-            if palavra.is_none() || !texto[..marca.start].ends_with('[') {
-                continue;
-            }
-            // O que está colado nela é o resto de uma palavra que ela levou.
-            let colada = |outra: &&Range<usize>| {
-                outra.end + 1 == marca.start || marca.end + 1 == outra.start
-            };
-            let borda = qual - todas[..qual].last().filter(colada).iter().count();
-            let mut de = borda;
-            while de > 0 && tem(&todas[de - 1..borda.min(de + 1)]) {
-                de -= 1;
-            }
-            if de < borda {
-                achados.push(todas[de].start..todas[qual - 1].end);
-            }
-            let borda = qual + 1 + todas.get(qual + 1).filter(colada).iter().count();
-            let mut ate = borda;
-            while ate < todas.len() && tem(&todas[borda.max(ate - 1)..=ate]) {
-                ate += 1;
-            }
-            if ate > borda {
-                achados.push(todas[qual + 1].start..todas[ate - 1].end);
+        for (marca, qual) in todas.iter().zip(0..).filter(|(um, _)| e_marca(um)) {
+            for lado in [-1, 1] {
+                let (mut trecho, mut antes) = (None::<Range<usize>>, String::new());
+                for onde in (1..).map_while(|longe| todas.get((qual + lado * longe) as usize)) {
+                    let nova = texto[onde.clone()].to_lowercase();
+                    // O que está colado na marca é o resto de uma palavra que ela levou.
+                    let colada = onde.end + 1 == marca.start || marca.end + 1 == onde.start;
+                    let par = match lado {
+                        _ if colada => format!("{nova}["),
+                        1 => format!("{antes} {nova}"),
+                        _ => format!("{nova} {antes}"),
+                    };
+                    if e_marca(onde) || !self.pares.contains(&self.resumo.hash_one(par.trim())) {
+                        break;
+                    }
+                    antes = if colada { String::new() } else { nova };
+                    let ja = trecho.unwrap_or(onde.clone());
+                    trecho = Some(ja.start.min(onde.start)..ja.end.max(onde.end));
+                }
+                achados.extend(trecho);
             }
         }
         achados
