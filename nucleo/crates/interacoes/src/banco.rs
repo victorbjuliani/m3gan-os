@@ -451,11 +451,11 @@ fn trocar_por_totais(transacao: &Transaction<'_>, agora: SystemTime) -> Result<(
     // regravar a que a corrige. Só vale se ficou exatamente o que não venceu, e a hora distingue as
     // duas mesmo com o número igual. Não é `Mudou`: perguntar de novo daria no mesmo.
     let linhas = |de: &str| -> rusqlite::Result<Vec<(i64, i64)>> {
-        let mut consulta = transacao.prepare(&format!("SELECT {de} ORDER BY 1, 2"))?;
+        let mut consulta = transacao.prepare(&format!("SELECT {de}"))?;
         let ler = |linha: &Row<'_>| Ok((linha.get(0)?, linha.get(1)?));
         consulta.query_map(agora, ler)?.collect()
     };
-    let quando = "+quando, id FROM interacoes WHERE ?1 = ?1";
+    let quando = "quando, id FROM interacoes WHERE ?1 = ?1";
     let achada = format!("{ACHADA}, rowid FROM estranhas WHERE ?1 = ?1");
     let ficam = (
         linhas(&format!("{quando} AND NOT ({VENCIDAS})"))?,
@@ -531,8 +531,7 @@ fn separar_uma_vez(conexao: &mut Connection) -> Result<bool, Erro> {
     // página de outra, com os pedidos dentro.
     let inteiro = "SELECT integrity_check = 'ok' AND NOT EXISTS (
             SELECT 1 FROM interacoes WHERE corrige NOT IN (SELECT id FROM interacoes))
-            AND NOT EXISTS (SELECT 1 FROM sqlite_sequence
-                WHERE name IS NOT 'interacoes' OR typeof(seq) <> 'integer')
+            AND NOT EXISTS (SELECT 1 FROM sqlite_sequence WHERE name IS NOT 'interacoes')
         FROM pragma_integrity_check(1)";
     let inteiro = conexao.query_row(inteiro, [], |linha| linha.get(0));
     let inteiro: bool = inteiro.unwrap_or(false);
@@ -604,12 +603,14 @@ fn consertar(
             &linhas,
         )?;
     }
-    // Uma letra estragada pode deixar dois totais com a mesma chave. Fica o primeiro.
+    // Uma letra estragada pode deixar dois totais com a mesma chave. Fica o primeiro. E uma contagem
+    // estragada na página inventa itens ilegíveis sem nada dentro.
     let repetidos = "SELECT rowid FROM totais WHERE ?1 = ?1 AND rowid NOT IN (
         SELECT min(rowid) FROM totais GROUP BY mes, origem, resultado)";
     mover(&transacao, "totais", repetidos, "")?;
     transacao.execute_batch(
-        "UPDATE interacoes SET corrige = NULL WHERE corrige NOT IN (SELECT id FROM interacoes);
+        "DELETE FROM estranhas WHERE typeof(linha) = 'null';
+         UPDATE interacoes SET corrige = NULL WHERE corrige NOT IN (SELECT id FROM interacoes);
          CREATE INDEX interacoes_corrige ON interacoes (corrige);
          CREATE UNIQUE INDEX totais_chave ON totais (mes, origem, resultado);",
     )?;

@@ -726,12 +726,25 @@ fn correcao_de_um_pedido_que_nao_existe_perde_a_ligacao() {
 /// O conserto é recusado, mas tudo dá para ler.
 #[test]
 fn sem_conseguir_consertar_o_que_se_le_continua_aberto() {
-    let (_pasta, canal) = com_uma_estragada(
-        "corrige = 777; CREATE TRIGGER t BEFORE UPDATE ON interacoes
-            BEGIN SELECT RAISE(ABORT, 't'); END; SELECT 1 FROM interacoes",
-    );
+    let abrir = || {
+        com_uma_estragada(
+            "corrige = 777; CREATE TRIGGER t BEFORE UPDATE ON interacoes
+                BEGIN SELECT RAISE(ABORT, 't'); END; SELECT 1 FROM interacoes",
+        )
+    };
+    let (_pasta, canal) = abrir();
     assert_eq!(canal.ler().unwrap().interacoes.len(), 3);
     apagar_tudo(&canal).unwrap();
+
+    // Os índices continuam valendo depois do conserto que se desfez.
+    let (pasta, canal) = abrir();
+    canal.corrigir(Id(1), canal.marcar(), Meio::Voz, "nova".into(), dados());
+    assert_eq!(canal.ler().unwrap().interacoes.len(), 4);
+    drop(canal);
+    let direto = Connection::open(pasta.arquivo()).unwrap();
+    let sql = "SELECT integrity_check FROM pragma_integrity_check(1)";
+    let conferido = direto.query_row(sql, [], |linha| linha.get::<_, String>(0));
+    assert_eq!(conferido.unwrap(), "ok");
 }
 
 /// Em alguns estragos no índice, a conferência do SQLite devolve erro em vez de dizer o problema.
@@ -1915,13 +1928,22 @@ fn com_dois_velhos(estragar: impl Fn(&Pasta, &mut [u8])) -> (Pasta, CanalDaPesso
 #[test]
 fn prazo_num_arquivo_danificado_nao_deixa_texto_do_que_venceu() {
     type Estrago = fn(&Pasta, &mut [u8]);
-    let estragos: [(&str, Estrago); 4] = [
+    let estragos: [(&str, Estrago); 7] = [
         ("uma linha a menos na conta da página", |pasta, bytes| {
             bytes[pagina(pasta, "interacoes") + 4] -= 1;
         }),
         ("pedidos no lugar da numeração", |pasta, bytes| {
             let pedidos = pagina(pasta, "interacoes");
             bytes.copy_within(pedidos..pedidos + 4096, pagina(pasta, "sqlite_sequence"));
+        }),
+        ("numeração na página dos ajustes", |_, bytes| {
+            dividir_a_pagina(bytes, "sqlite_sequence", "ajustes");
+        }),
+        ("numeração na página dos pedidos", |_, bytes| {
+            dividir_a_pagina(bytes, "sqlite_sequence", "interacoes");
+        }),
+        ("itens ilegíveis que não existem", |pasta, bytes| {
+            bytes[pagina(pasta, "estranhas") + 3] = 1;
         }),
         ("endereço estragado na numeração", |pasta, bytes| {
             bytes[pagina(pasta, "sqlite_sequence") + 8] ^= 1;
@@ -1966,17 +1988,52 @@ fn arquivo_sem_conserto_nao_vence_nem_diz_que_venceu() {
     }
 }
 
-/// O apagar tudo que não recomeça o arquivo também deixa o prazo valer de novo.
+/// Se o esquema não deixa somar o que venceu, o registro abre mesmo assim e conta uma falha só.
 #[test]
 fn sem_a_coluna_dos_totais_o_registro_abre_e_nada_vence() {
-    let (_pasta, canal) = com_dois_velhos(|_, bytes| {
+    let (pasta, canal) = com_dois_velhos(|_, bytes| {
         let onde = bytes[..4096].windows(9).position(|t| t == b"sem_custo");
         bytes[onde.unwrap()] = b'c';
     });
     assert!(!vencer_em_trinta(&canal, true));
     drop(canal);
-    let canal = CanalDaPessoa::abrir(&_pasta.0).unwrap();
-    assert_eq!((canal.listar().unwrap().len(), canal.falhas()), (3, 1));
+    let canal = CanalDaPessoa::abrir(&pasta.0).unwrap();
+    for _ in 0..3 {
+        assert_eq!((canal.listar().unwrap().len(), canal.falhas()), (3, 1));
+    }
+}
+
+/// Depois de um dano sem conserto, o prazo só volta a valer com o registro vazio.
+#[test]
+fn sem_conserto_o_prazo_espera_apagar_tudo() {
+    let (_pasta, canal) = com_dois_velhos(|_, _| {});
+    let marcar = |banco: &mut Banco| {
+        banco.inteiro = false;
+        Ok(())
+    };
+    canal.porta.pedir(marcar).unwrap();
+    assert!(!vencer_em_trinta(&canal, false));
+    assert_eq!(canal.listar().unwrap().len(), 3);
+    assert_eq!(canal.ajustes().unwrap().prazo_em_dias, 90);
+    apagar_tudo(&canal).unwrap();
+    assert!(vencer_em_trinta(&canal, false));
+}
+
+/// Escrever o arquivo de novo deixaria para trás a tabela com o tipo estragado.
+#[test]
+fn conserto_nao_perde_a_tabela_com_o_tipo_estragado() {
+    for tabela in ["tableajustes", "tableestranhas", "tablesqlite_sequence"] {
+        let (pasta, canal) = com_dois_velhos(|pasta, bytes| {
+            bytes[pagina(pasta, "interacoes_corrige")] = 0;
+            trocar_o_tipo(bytes, tabela);
+        });
+        assert_eq!(pedidos(&canal), ["tulipa", "girassol", "hortelã"]);
+        assert!(canal.ajustes().unwrap().respondeu, "{tabela}");
+        drop(canal);
+        let canal = CanalDaPessoa::abrir(&pasta.0).unwrap();
+        assert_eq!(pedidos(&canal), ["tulipa", "girassol", "hortelã"]);
+        assert!(canal.ler().unwrap().ajustes.respondeu, "{tabela}");
+    }
 }
 
 /// Se apagar um vencido leva outro junto, nada vence, nem sozinho.

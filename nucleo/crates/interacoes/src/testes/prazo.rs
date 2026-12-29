@@ -394,7 +394,11 @@ fn sem_conseguir_gravar_vale_a_pausa() {
         canal.porta.pedir(feito).unwrap();
     };
     canal.registrar(canal.marcar(), Meio::Voz, "velha".into(), dados());
-    rodar("UPDATE interacoes SET quando = 0; PRAGMA query_only = ON;");
+    // Sem nada vencido, não há o que gravar nem falha a contar.
+    rodar("PRAGMA query_only = ON");
+    canal.ler().unwrap();
+    assert_eq!(canal.falhas(), 0);
+    rodar("PRAGMA query_only = OFF; UPDATE interacoes SET quando = 0; PRAGMA query_only = ON;");
     assert!(matches!(canal.pausar(), Err(Erro::Banco(_))));
     let ajustes = canal.ajustes().unwrap();
     assert!(ajustes.pausado && ajustes.pausa_so_ate_fechar);
