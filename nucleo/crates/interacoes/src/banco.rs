@@ -88,8 +88,7 @@ impl Banco {
     /// Esvazia o arquivo danificado que nem abre. O próximo sim da pessoa vale como o primeiro. Se
     /// ele abrir, ou se a falha for outra, nada muda.
     pub(crate) fn recomecar_fechado(pasta: &Path) -> Result<(), Erro> {
-        // Sem a numeração, o registro também não abre.
-        match Self::abrir(pasta).and_then(|banco| banco.proximo_id()) {
+        match Self::abrir(pasta) {
             Ok(_) => return Err(Erro::Mudou),
             Err(erro) if erro.danificado() => {}
             Err(erro) => return Err(erro),
@@ -336,7 +335,7 @@ impl Banco {
         ilegiveis: u32,
     ) -> Result<(), Erro> {
         if !self.inteiro {
-            return Err(corrompido());
+            return Err(do_sqlite(ffi::SQLITE_CORRUPT));
         }
         let transacao = self.conexao.transaction()?;
         transacao.execute("UPDATE ajustes SET prazo_em_dias = ?1", [dias])?;
@@ -526,15 +525,23 @@ const TETO: i64 = 1 << 53;
 ///
 /// Devolve se o arquivo está inteiro. O danificado é escrito de novo, só com o que ainda se lê. Se não
 /// der, ele fica como está, menos o que não se lê.
-fn separar(conexao: &mut Connection) -> Result<bool, Erro> {
+pub(crate) fn separar(conexao: &mut Connection) -> Result<bool, Erro> {
     let exame = examinar(conexao);
     if exame.as_ref().is_ok_and(Exame::bom) {
         return Ok(true);
     }
     let ajustes_bons = exame.as_ref().is_ok_and(|exame| exame.ajustes_bons);
-    if refazer(conexao, ajustes_bons).is_ok() {
+    let Err(refeito) = refazer(conexao, ajustes_bons) else {
         return Ok(true);
+    };
+    match separar_no_lugar(conexao, exame) {
+        // Com o disco cheio ou o arquivo preso, ele ainda pode ter conserto. Não é dano.
+        Err(_) if !refeito.danificado() => Err(refeito),
+        feito => feito.map(|()| false),
     }
+}
+
+fn separar_no_lugar(conexao: &mut Connection, exame: Result<Exame, Erro>) -> Result<(), Erro> {
     let exame = exame?;
     // Apagar um pedido regrava as correções dele, e uma correção com o tipo errado recusaria.
     conexao.pragma_update(None, "foreign_keys", false)?;
@@ -544,7 +551,9 @@ fn separar(conexao: &mut Connection) -> Result<bool, Erro> {
     if !exame.legivel() {
         feito?;
     }
-    Ok(false)
+    // Sem a numeração, ele não abre.
+    ultimo_id(conexao)?;
+    Ok(())
 }
 
 struct Exame {
@@ -624,7 +633,8 @@ pub(crate) fn refazer(velho: &mut Connection, ajustes_bons: bool) -> Result<(), 
     debug_assert!(examinar(&novo).is_ok_and(|exame| exame.bom()));
     match Backup::new(&novo, velho)?.step(-1)? {
         StepResult::Done => Ok(()),
-        _ => Err(corrompido()),
+        // Outra conexão o prende.
+        _ => Err(do_sqlite(ffi::SQLITE_BUSY)),
     }
 }
 
@@ -668,8 +678,8 @@ fn copiar(velho: &Connection, novo: &Connection, tabela: &str) -> Result<(), Err
     Ok(())
 }
 
-fn corrompido() -> Erro {
-    rusqlite::Error::SqliteFailure(ffi::Error::new(ffi::SQLITE_CORRUPT), None).into()
+pub(crate) fn do_sqlite(codigo: i32) -> Erro {
+    rusqlite::Error::SqliteFailure(ffi::Error::new(codigo), None).into()
 }
 
 /// Com o esquema danificado, duas tabelas podem dividir a mesma página, e uma mostra as linhas da outra.

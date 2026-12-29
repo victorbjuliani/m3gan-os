@@ -7,7 +7,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use rusqlite::Connection;
 
-use crate::banco::{ARQUIVO, Banco, PASSOS, do_arquivo, lido, migrar, refazer};
+use crate::banco::{ARQUIVO, Banco, PASSOS, do_arquivo, do_sqlite, lido, migrar, refazer, separar};
 use crate::canal::Ordem;
 use crate::*;
 
@@ -2493,6 +2493,67 @@ fn arquivo_que_nem_abre_da_para_apagar_e_recomeca_sem_resposta() {
         drop(canal);
         assert_eq!(pedidos(&pasta.abrir()), ["depois"], "{nome}");
     }
+}
+
+/// O arquivo tem conserto, mas a gravação dele falha. Chamar isso de dano ofereceria apagar o que volta
+/// inteiro na próxima abertura.
+#[test]
+fn conserto_que_nao_grava_nao_vira_dano() {
+    for tabela in ["ajustes", "sqlite_sequence"] {
+        let pasta = que_nao_abre(|pasta, bytes| {
+            let pagina = pagina(pasta, tabela);
+            bytes[pagina] = 0;
+        });
+        let mut conexao = Connection::open(pasta.arquivo()).unwrap();
+        conexao.busy_timeout(Duration::ZERO).unwrap();
+        // Quem está lendo não deixa gravar.
+        let outra = Connection::open(pasta.arquivo()).unwrap();
+        let ler = "BEGIN; SELECT count(*) FROM sqlite_schema;";
+        outra.execute_batch(ler).unwrap();
+        let erro = separar(&mut conexao).unwrap_err();
+        assert!(!erro.danificado(), "{tabela}: {erro}");
+        drop(outra);
+        assert!(separar(&mut conexao).unwrap(), "{tabela}");
+        drop(conexao);
+        let canal = CanalDaPessoa::abrir(&pasta.0).unwrap();
+        assert_eq!(canal.listar().unwrap().len(), 120, "{tabela}");
+    }
+}
+
+/// Com pedidos repetidos ele não é refeito, mas ainda abriria se desse para gravar nele.
+#[test]
+fn arquivo_que_so_nao_deixa_gravar_nao_e_dano() {
+    let pasta = sem_conserto_nenhum("UPDATE ajustes SET respondeu = 7");
+    let mut conexao = Connection::open(pasta.arquivo()).unwrap();
+    conexao.busy_timeout(Duration::ZERO).unwrap();
+    let outra = Connection::open(pasta.arquivo()).unwrap();
+    let ler = "BEGIN; SELECT count(*) FROM sqlite_schema;";
+    outra.execute_batch(ler).unwrap();
+    assert!(!separar(&mut conexao).unwrap_err().danificado());
+    drop(outra);
+    assert!(!separar(&mut conexao).unwrap());
+}
+
+/// O disco que falha, a falta de espaço e o arquivo preso não são dano.
+#[test]
+fn so_o_que_esta_escrito_no_arquivo_e_dano() {
+    use rusqlite::ffi::*;
+    for codigo in [
+        SQLITE_FULL,
+        SQLITE_IOERR,
+        SQLITE_NOMEM,
+        SQLITE_BUSY,
+        SQLITE_LOCKED,
+        SQLITE_READONLY,
+        SQLITE_CANTOPEN,
+        SQLITE_PERM,
+    ] {
+        assert!(!do_sqlite(codigo).danificado(), "{codigo}");
+    }
+    for codigo in [SQLITE_CORRUPT, SQLITE_NOTADB] {
+        assert!(do_sqlite(codigo).danificado(), "{codigo}");
+    }
+    assert!(!Erro::VersaoMaisNova.danificado());
 }
 
 /// Só o dano deixa recomeçar. O arquivo bom, preso, sem permissão ou de versão mais nova fica como está.

@@ -409,6 +409,8 @@ struct RegistroNoDiscoTests {
             await janela.pede(.apagarTudo)
             #expect(janela.quadro?.titulo == "Apagar o registro sem ver a lista?")
             #expect(janela.quadro?.pontos.first?.hasPrefix("Falta a sua resposta") == true)
+            #expect(
+                janela.quadro?.paragrafos.first?.contains("com os totais dos meses antigos") == true)
             await janela.desiste()
             #expect(try Data(contentsOf: lugar) == arquivo)
             await janela.pede(.apagarTudo)
