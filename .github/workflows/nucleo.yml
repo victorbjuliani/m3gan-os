@@ -25,7 +25,7 @@ jobs:
   linux:
     name: Testes no Linux
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: nucleo
@@ -37,6 +37,13 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets --all-features -- -D warnings
       - run: cargo test --locked
+      # Conta instruções em vez de medir tempo, porque a máquina ocupada não muda a conta.
+      - name: Custo da máscara de segredos
+        timeout-minutes: 10
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq valgrind
+          python3 crates/ponte/tests/custo_da_mascara.py
       # Os tetos de tempo só valem com otimização. Os dois testes pulados medem os textos de
       # 2.000 caracteres em milissegundos, e parte destas máquinas é lenta demais para eles.
       # Aqui valem as proporções entre os textos.
