@@ -39,6 +39,9 @@ final class Modelo {
     private var disseSim: ProximoPasso?
     private var disseNao: String?
     private var aberta: Aberta?
+    /// Os apps de que alguma janela já pode ter saído, por qualquer simulação aberta desde que este app abriu.
+    /// Só os apps: a chave de cada uma não fica aqui.
+    private var sairam: Set<AppDoMac> = []
     private var chaveAberta = ""
     private(set) var abrindo = false
     /// No primeiro segundo de cada prévia: um clique dado para o que havia ali antes não envia.
@@ -115,9 +118,13 @@ final class Modelo {
         defer { abrindo = false }
         do {
             if aberta == nil || chaveAberta != chave {
-                await aberta?.encerrar()
+                if let aberta {
+                    await aberta.encerrar()
+                    sairam = aberta.simulador.sairam
+                }
                 aberta = nil
                 let nova = try await abrir(chave)
+                nova.simulador.lembrar(sairam)
                 nova.simulador.aoMudar = { [weak self] in self?.mostrar($0) }
                 (aberta, chaveAberta) = (nova, chave)
             }
@@ -156,6 +163,6 @@ final class Modelo {
     /// Antes de fechar o app: para tudo e desfaz o ajuste nos outros apps.
     func encerrar() async {
         await aberta?.encerrar()
-        (aberta, chave, chaveAberta) = (nil, "", "")
+        (aberta, chave, chaveAberta, sairam) = (nil, "", "", [])
     }
 }

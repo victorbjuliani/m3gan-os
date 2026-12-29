@@ -334,11 +334,10 @@ async fn cada_parte_da_lista_passa_por_quem_esconde() {
             }
         }
         assert_eq!(cena.feitos().0, [esperado]);
-        // A intenção passa antes, para ensinar o que tirar das outras linhas. Depois, o item, da leitura
-        // em que foi escolhido, e o efeito.
-        let passaram: Vec<_> = vistos.iter().map(|um| (um.0, um.1)).take(3).collect();
-        assert_eq!(passaram, [(None, 1), (Some(300), 1), (Some(300), visto)]);
-        assert!(vistos[1].2 == 1 && vistos[2].2 > 1);
+        // Primeiro o item, da leitura em que foi escolhido, e depois o efeito. A intenção não vai.
+        let passaram: Vec<_> = vistos.iter().map(|um| (um.0, um.1)).take(2).collect();
+        assert_eq!(passaram, [(Some(300), 1), (Some(300), visto)]);
+        assert!(vistos[0].2 == 1 && vistos[1].2 > 1);
     }
 }
 
@@ -391,13 +390,12 @@ async fn cada_texto_da_lista_leva_a_leitura_de_onde_veio() {
     ];
     let vistos = passaram(&mut cena, &leituras).await;
     assert!(cena.feitos().0[1].contains("(não repetido"));
-    let [um, dois, .., item_do_um, item_do_dois] = vistos[..] else {
+    let [um, dois] = vistos[..] else {
         panic!("{vistos:?}")
     };
-    assert_eq!((um.0, dois.0), (None, None));
-    assert_eq!((item_do_um.0, item_do_dois.0), (Some(300), Some(300)));
-    assert_eq!((item_do_um.2, item_do_dois.2), (um.2, dois.2));
-    assert!(um.2 < dois.2);
+    assert_eq!((um.0, dois.0), (Some(300), Some(300)));
+    // A primeira escolha é da primeira leitura, e a segunda, de outra mais nova.
+    assert!(um.2 == 1 && dois.2 > 1);
 
     let abrir = acao("abrir as notas", r#"{"abrir": "Notas"}"#);
     let mut cena = cena_da_lista_nova(&[abrir, fim()], 40);
@@ -411,7 +409,7 @@ async fn cada_texto_da_lista_leva_a_leitura_de_onde_veio() {
         feitos[0].contains("> janela: Outra (a tela mudou, mas"),
         "{feitos:?}"
     );
-    let [_, item, janela] = vistos[..] else {
+    let [item, janela] = vistos[..] else {
         panic!("{vistos:?}")
     };
     assert_eq!((item.0, item.1), (None, 1));
@@ -428,6 +426,7 @@ fn as_instrucoes_da_lista_nova_mudam_em_duas_frases() {
         pedido.instrucoes
     });
     assert_eq!(hoje, include_str!("instrucoes_medidas.txt"));
+    assert_eq!(hoje.lines().count(), nova.lines().count());
     let mudaram: Vec<_> = hoje
         .lines()
         .zip(nova.lines())

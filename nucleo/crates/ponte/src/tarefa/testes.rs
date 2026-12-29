@@ -582,6 +582,7 @@ fn o_efeito_enorme_nao_e_examinado_inteiro() {
 
 /// O que sai de um texto antigo de "Conta" depois que uma janela que fala de senha mostra os campos. Um
 /// ponto fica no lugar de cada marca. A leitura dos campos pode ser recusada, ou vir cortada e sem fala.
+/// Calada, nenhuma janela fala, e só o rótulo do campo diz que ele guarda um segredo.
 fn depois_dos_campos(antigo: &str, campos: &[(&str, &str, &str)], como: &str) -> String {
     let (recusada, cortada) = (como == "recusada", como == "cortada");
     let ler = |mascara: &mut Mascara, janela: &str, itens: &[_], texto: &str| {
@@ -601,7 +602,7 @@ fn depois_dos_campos(antigo: &str, campos: &[(&str, &str, &str)], como: &str) ->
     let origem = mascara.esta.clone();
     let fala = match como {
         "recusada" => "Esta é a sua frase de recuperação",
-        "cortada" => "Esta é a sua lista",
+        "cortada" | "calada" => "Esta é a sua lista",
         _ => "Esta é a sua senha",
     };
     assert_eq!(ler(&mut mascara, "Outra", campos, fala).is_err(), recusada);
@@ -648,6 +649,11 @@ fn o_campo_com_um_numero_no_meio_e_reconhecido_no_texto_antigo() {
             ("azul 123456rosa654321 lilás", "• ••• •"),
             // Um algarismo pode ter mais de um byte.
             ("margarida٤٥١٢٤٥١٢", "••"),
+            ("123456b٢c654321", "•••"),
+            // O resto pode ter mais de um algarismo, ou um sinal de número que o formato não leva.
+            ("123456b22c654321", "•••"),
+            ("lilás²QWERTYUIOPASDFGHJKLZX", "••"),
+            ("QWERTYUIOPASDFGHJKLZX½lilás", "••"),
             // Uma chave só de letras e um número por extenso.
             ("rosa azul QWERTYUIOPASDFGHJKLZX lilás", "• • •"),
             ("rosa cinco dois nove nove oito dois lilás", "• • •"),
@@ -658,12 +664,16 @@ fn o_campo_com_um_numero_no_meio_e_reconhecido_no_texto_antigo() {
             ),
             ("rosa azul\n529.982.247-25\nlilás", "•\n•\n•"),
         ] {
-            for rotulo in ["Endereço", "Senha"] {
-                let antigo = format!("Um aviso {repetido}, e fim");
+            for (rotulo, jeitos) in [
+                ("Endereço", &["inteira", "recusada"][..]),
+                ("Senha", &["inteira", "recusada"]),
+                ("Código", &["calada"]),
+            ] {
+                let antigo = format!("Um aviso {repetido} e fim");
                 let campos = [("campo", rotulo, repetido)];
-                for como in ["inteira", "recusada"] {
+                for como in jeitos {
                     // O que não é do campo continua.
-                    let esperado = format!("Um aviso {fica}, e fim");
+                    let esperado = format!("Um aviso {fica} e fim");
                     let visto = depois_dos_campos(&antigo, &campos, como);
                     assert_eq!(visto, esperado, "{rotulo} {como}");
                 }
@@ -688,6 +698,70 @@ fn o_campo_com_um_numero_no_meio_e_reconhecido_no_texto_antigo() {
     });
 }
 
+/// Os campos de segredo de uma leitura podem somar mais do que os 64 KB que vão ao modelo, e o que passa
+/// disso também é reconhecido. Se passam de 1 MB, não dá para conferir tudo, e nenhum texto antigo vai.
+#[test]
+fn o_campo_que_passa_do_limite_e_reconhecido_num_texto_antigo() {
+    na_ponte(|| {
+        let grande = "um texto comum ".repeat(4_700);
+        let pedaco = "outra palavra comum e mais uma ".repeat(35);
+        let enorme = "um texto comum ".repeat(70_000);
+        let longo: String = (0..40).map(|n| format!("flor{n} ")).collect();
+        let longo = longo.trim_end();
+        let no_grande = format!("{grande}{longo} {grande}");
+        let nome = ("campo", "Nome", "rosa azul");
+        let muitos = vec![("campo", "Nota", &*pedaco); 70];
+        let fala = |valor| ("campo", "Nota", valor);
+        let senha = |valor| ("campo", "Senha", valor);
+        for (campos, antigo, fica) in [
+            (
+                vec![fala(&*grande), nome],
+                "Ver rosa azul e fim",
+                "Ver • e fim",
+            ),
+            (
+                vec![senha(&*grande), senha("lilás")],
+                "Ver lilás e fim",
+                "Ver • e fim",
+            ),
+            (
+                [muitos, vec![nome]].concat(),
+                "Ver rosa azul e fim",
+                "Ver • e fim",
+            ),
+            (vec![fala(&*no_grande)], longo, "•"),
+            // O que nenhum campo repete continua.
+            (
+                vec![fala(&*grande), nome],
+                "Ver rosa verde e fim",
+                "Ver rosa verde e fim",
+            ),
+            // Acima do teto, nem o que não se repete vai.
+            (vec![fala(&*enorme), nome], "Ver rosa verde e fim", "•"),
+        ] {
+            assert_eq!(
+                depois_dos_campos(antigo, &campos, "inteira"),
+                fica,
+                "{antigo}"
+            );
+        }
+        // Nem a intenção, que vai sem corte, numa leitura em que nenhum texto antigo repete nada.
+        let mut mascara = Mascara::default();
+        let origem = mascara.esta.clone();
+        for (valor, vai) in [(&grande, true), (&enorme, false)] {
+            let mut tela = com_texto_em(false, 0, "Esta é a sua senha", "");
+            tela.elementos = botao_e(&[("campo", "Nota", valor)]);
+            mascara.tela(tela).unwrap();
+            let visto = mascara.rever(Antigo {
+                texto: "abrir a pasta",
+                origem: &origem,
+                corte: None,
+            });
+            assert_eq!(visto == "abrir a pasta", vai, "{visto}");
+        }
+    });
+}
+
 /// Longe de uma marca, uma palavra do campo é só uma palavra. Ao lado dela, sai o que segue a mesma
 /// ordem do campo, e mais nada.
 #[test]
@@ -707,14 +781,14 @@ fn o_campo_com_um_numero_nao_apaga_o_que_nao_repete() {
             ("Ver 529.982.247-25 hoje", "Uma nota comum", "Ver • hoje"),
             // A palavra escrita na tela, sem ser uma marca.
             (
-                "rosa “oculto1” azul",
+                "rosa “oculto” azul",
                 "rosa 529.982.247-25 azul",
-                "rosa “oculto1” azul",
+                "rosa “oculto” azul",
             ),
             (
-                "rosa [outro1] azul",
+                "rosa [outro] azul",
                 "rosa 529.982.247-25 azul",
-                "rosa [outro1] azul",
+                "rosa [outro] azul",
             ),
             (
                 "Pagar hoje 529.982.247-25 para a Ana",
@@ -744,14 +818,6 @@ fn o_campo_com_um_numero_nao_apaga_o_que_nao_repete() {
                 "rosa oculto2 azul",
                 "Ver • • • fim",
             ),
-            // O resto colado numa marca só sai se for de uma palavra do campo com um número.
-            (
-                "fim 529.982.247-254b2c lilás",
-                "529.982.247-25 rosa",
-                "fim •b2c lilás",
-            ),
-            // Todos os pedaços dele precisam ser do campo.
-            ("fim 529.982.247-25b2c", "529.982.247-25b7", "fim •b2c"),
             (
                 "fim margarida12345678",
                 "margarida 529.982.247-25",
@@ -760,6 +826,20 @@ fn o_campo_com_um_numero_nao_apaga_o_que_nao_repete() {
         ] {
             let campos = [("campo", "Nota", campo)];
             assert_eq!(depois_dos_campos(antigo, &campos, "inteira"), fica);
+        }
+        // O resto colado numa marca só sai se for de uma palavra do campo com um número, com todos os
+        // pedaços dele. Se uma janela falou, sai também o que tem jeito de senha.
+        for (antigo, campo, calada, falou) in [
+            ("fim 529.982.247-254b2c", "rosa", "fim •b2c", "fim ••"),
+            ("fim 529.982.247-25b2c", "b7", "fim •b2c", "fim ••"),
+            ("fim 529.982.247-25b2c", "z7c", "fim •b2c", "fim ••"),
+            ("fim 529.982.247-25b2c", "b7c", "fim ••", "fim ••"),
+            ("fim 529.982.247-25verde", "b7", "fim •verde", "fim •verde"),
+        ] {
+            let campo = format!("529.982.247-25{campo}");
+            let campos = [("campo", "Código", &*campo)];
+            assert_eq!(depois_dos_campos(antigo, &campos, "calada"), calada);
+            assert_eq!(depois_dos_campos(antigo, &campos, "inteira"), falou);
         }
         // O campo escondido só porque a leitura veio cortada não é segredo nas seguintes.
         let campos = [("campo", "Nota", "rosa 529.982.247-25 azul")];

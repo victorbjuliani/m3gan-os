@@ -13,7 +13,8 @@ use std::hash::{BuildHasher, RandomState};
 use std::ops::Range;
 
 use interacoes::{
-    cita_segredo, fala_de_frase, fala_de_segredo, formatos, rotula_segredo, segredos, trocar,
+    cita_segredo, fala_de_frase, fala_de_segredo, formatos, numero_comum, rotula_segredo, segredos,
+    trocar,
 };
 use plano::{Antigo, AppAberto, Decisor, Elemento, Origem, Proposta, Risco, SemAvaliacao};
 use risco::Regras;
@@ -40,8 +41,10 @@ fn esta_em(um: &str, lista: &str) -> bool {
 }
 
 /// Em bytes, para os nomes e, à parte, para o conteúdo, que acima dele não vai.
-/// Também é o máximo de conteúdo de campos que se procura no resto da tela.
+/// Também é o máximo que se procura dos campos escondidos só porque a leitura é grande ou cortada.
 const TETO: usize = 64 * 1024;
+/// O máximo que se procura dos campos de segredo de uma leitura.
+const TETO_DO_SEGREDO: usize = 1024 * 1024;
 /// Quantas palavras seguidas a procura do conteúdo de um campo compara.
 const SEGUIDAS: usize = 32;
 
@@ -68,12 +71,12 @@ pub(crate) struct Mascara {
     falaram: Vec<(Origem, bool)>,
     /// O que os campos desta tarefa já esconderam por ser segredo, em qualquer leitura.
     dos_campos: DosCampos,
-    /// O resumo de cada palavra que saiu de uma intenção porque a janela dela passou a falar.
-    das_intencoes: HashSet<u64>,
-    /// O resumo de cada palavra deles, e de cada duas seguidas. Só vale ao lado de uma marca.
+    /// O resumo de cada palavra deles, de cada duas seguidas e dos pedaços em volta de um número.
     pares: HashSet<u64>,
     /// O que os campos da última leitura escondem só porque ela veio cortada ou grande.
     da_leitura: DosCampos,
+    /// Os campos de segredo de uma leitura passaram do teto. Daí em diante nenhum texto antigo vai.
+    sem_conferir: bool,
     /// Os textos grandes da última leitura e se cada um fala. Examinar de novo levaria tempo.
     grandes: HashMap<u64, usize>,
     /// A última leitura, também se foi recusada.
@@ -223,23 +226,28 @@ impl Mascara {
         let mut do_campo = DosCampos::com(&self.resumo);
         let mut segredo = DosCampos::com(&self.resumo);
         for (ordem, um) in campos {
-            do_campo.guardar(&um.nome, ordem < 2);
             let fala = |parte: &usize| falam[*parte] || no_grande[*parte];
             if ordem < 2 || partes_de(um).iter().any(fala) {
-                segredo.guardar(&um.nome, ordem < 2);
+                if !segredo.guardar(&um.nome, ordem < 2, TETO_DO_SEGREDO) {
+                    self.sem_conferir = true;
+                    continue;
+                }
                 let baixo = um.nome.to_lowercase();
                 let todas: Vec<_> = palavras(&baixo).map(|onde| &baixo[onde]).collect();
                 let pares = todas.chunks(1).chain(todas.windows(2));
                 // O que pode sobrar de uma palavra com número, ao lado da marca ou entre duas.
                 let com_numero = todas.iter().filter(|uma| uma.contains(char::is_numeric));
-                let restos = com_numero.flat_map(|uma| uma.split(char::is_numeric));
+                let restos = com_numero.flat_map(|uma| uma.split(char::is_numeric).chain([""]));
                 let restos = restos.map(|resto| resto.to_owned() + "[");
                 let todos = pares.map(|par| par.join(" ")).chain(restos);
                 let todos = todos.map(|um| self.resumo.hash_one(um));
                 self.pares.extend(todos);
+            } else {
+                do_campo.guardar(&um.nome, false, TETO);
             }
         }
-        self.dos_campos.juntar(segredo);
+        do_campo.juntar(&segredo);
+        self.dos_campos.juntar(&segredo);
         // Só aqui: numa prévia, a tarefa segue depois da recusa, e já sabe o que ela mostrou.
         recusa.map_or(Ok(()), Err)?;
         let mut escondeu = vec![false; textos.len()];
@@ -315,7 +323,7 @@ impl Mascara {
             um.leitura > origem.leitura && mesma
         });
         let passou_a_falar = falou && !origem.escondida;
-        if passou_a_falar && antigo.corte.is_some() {
+        if self.sem_conferir || passou_a_falar && antigo.corte.is_some() {
             return self.tudo(texto);
         }
         // O que vem depois do corte só serve para reconhecer um segredo, e nunca vai.
@@ -327,20 +335,14 @@ impl Mascara {
         let mut trechos = self.dos_campos.repetidos(texto);
         trechos.extend(self.da_leitura.repetidos(texto));
         trechos.extend(self.ao_lado_das_marcas(texto));
-        if passou_a_falar {
-            // Uma marca de antes tem algarismo, e pareceria uma senha.
-            let com_jeito = com_jeito_de_senha(texto).into_iter();
-            for onde in com_jeito.filter(|onde| !tem_marca(&texto[onde.clone()])) {
-                let formas = formas_de(&texto[onde.clone()], true);
-                (self.das_intencoes).extend(formas.iter().map(|uma| self.resumo.hash_one(uma)));
-                trechos.push(onde);
-            }
+        // O modelo pode ter levado a palavra para outra janela, e escrito de outro jeito. Depois que uma
+        // fala, nenhum texto antigo da tarefa leva palavra com jeito de senha.
+        if !self.falaram.is_empty() {
+            let com_jeito = com_jeito_fora_das_marcas(texto).into_iter();
+            trechos.extend(
+                com_jeito.filter(|onde| passou_a_falar || !numero_comum(texto, onde.clone())),
+            );
         }
-        // O modelo pode repetir uma delas numa intenção de outra janela, e escrevê-la lá.
-        trechos.extend(separadas(texto).filter(|onde| {
-            let saiu = |uma: &String| self.das_intencoes.contains(&self.resumo.hash_one(uma));
-            formas_de(&texto[onde.clone()], false).iter().any(saiu)
-        }));
         trechos.retain(|onde| onde.start < corte);
         let fim = trechos.iter().fold(corte, |fim, onde| fim.max(onde.end));
         self.esconder(&texto[..fim], trechos)
@@ -487,16 +489,16 @@ impl DosCampos {
         }
     }
 
-    fn juntar(&mut self, outros: Self) {
-        self.valores.extend(outros.valores);
-        self.resumo = outros.resumo;
+    fn juntar(&mut self, outros: &Self) {
+        self.valores.extend(&outros.valores);
+        self.resumo = outros.resumo.clone();
         self.maior = self.maior.max(outros.maior);
     }
 
-    /// `cada_palavra` diz se uma palavra sozinha do conteúdo já pode ser o segredo.
-    fn guardar(&mut self, conteudo: &str, cada_palavra: bool) {
-        if self.guardado + conteudo.len() > TETO {
-            return;
+    /// `cada_palavra` diz se uma palavra sozinha do conteúdo já pode ser o segredo. Falso se não coube.
+    fn guardar(&mut self, conteudo: &str, cada_palavra: bool, teto: usize) -> bool {
+        if self.guardado + conteudo.len() > teto {
+            return false;
         }
         self.guardado += conteudo.len();
         let baixo = conteudo.to_lowercase();
@@ -511,6 +513,7 @@ impl DosCampos {
                     .insert(self.resumo.hash_one(valor.join(" ") + " "));
             }
         }
+        true
     }
 
     /// Onde o texto repete um deles, sem ser parte de outra palavra. A caixa não conta.
@@ -545,43 +548,30 @@ fn palavras(texto: &str) -> impl Iterator<Item = Range<usize>> {
 /// apóstrofo.
 fn com_jeito_de_senha(texto: &str) -> Vec<Range<usize>> {
     let de_palavra = |letra: char| letra.is_alphabetic() || "-/'’".contains(letra);
-    let com_jeito = |onde: &Range<usize>| !miolo(&texto[onde.clone()]).chars().all(de_palavra);
-    separadas(texto).filter(com_jeito).collect()
-}
-
-fn miolo(palavra: &str) -> &str {
-    palavra.trim_matches(|letra: char| ".,:;!?…\"“”‘()[]*&+›»".contains(letra))
-}
-
-fn separadas(texto: &str) -> impl Iterator<Item = Range<usize>> {
-    texto.split_whitespace().map(|uma| {
-        let inicio = uma.as_ptr() as usize - texto.as_ptr() as usize;
-        inicio..inicio + uma.len()
-    })
-}
-
-/// Como uma palavra que saiu pode se repetir: igual, sem os sinais das pontas, só o valor de um rótulo
-/// ou um pedaço dela. Para `guardar`, sem o que apagaria uma palavra ou um número comum: "geral" de
-/// "#geral", "30" de "10:30" e "2026" de "jan/2026".
-fn formas_de(palavra: &str, guardar: bool) -> Vec<String> {
-    let cortes = |letra: char| ":=/.,;|\"'`“”‘’«»‹›<>()[]{}".contains(letra);
-    let jeito = |uma: &&str| !guardar || !com_jeito_de_senha(uma).is_empty();
-    let curto = |uma: &str| uma.len() < 5 && uma.bytes().all(|um| um.is_ascii_digit());
-    let com_pontos = palavra.split(|letra| letra != '.' && cortes(letra));
-    let pedacos = palavra.split(cortes).chain(com_pontos).flat_map(|uma| {
-        let nua = uma.trim_matches(|letra: char| !letra.is_alphanumeric());
-        [uma, nua]
+    let palavras = texto.split_whitespace().filter(|uma| {
+        let miolo = uma.trim_matches(|letra: char| ".,:;!?…\"“”‘()[]*&+›»".contains(letra));
+        !miolo.chars().all(de_palavra)
     });
-    let pedacos = pedacos.filter(|uma| !guardar || !curto(uma));
-    let inteiras = [palavra.trim_matches(cortes), miolo(palavra)];
-    let mut formas: Vec<_> = pedacos.chain(inteiras).filter(jeito).collect();
-    // Depois de um rótulo, qualquer palavra pode ser a senha.
-    let rotulada = palavra.split_once([':', '=']);
-    if let Some((_, valor)) = rotulada.filter(|(rotulo, _)| rotulo.contains(char::is_alphabetic)) {
-        formas.extend([valor.trim_matches(cortes), miolo(valor)]);
-    }
-    formas.retain(|uma| uma.chars().count() > 2);
-    formas.iter().map(|uma| uma.to_lowercase()).collect()
+    let onde = |uma: &str| uma.as_ptr() as usize - texto.as_ptr() as usize;
+    let onde = palavras.map(|uma| onde(uma)..onde(uma) + uma.len());
+    onde.collect()
+}
+
+/// Como [`com_jeito_de_senha`], num texto que já tem marcas. Uma marca tem algarismo e pareceria uma
+/// senha, e o que está colado nela é conferido à parte.
+fn com_jeito_fora_das_marcas(texto: &str) -> Vec<Range<usize>> {
+    let mut partes = texto.split(MARCA);
+    let primeira = partes.next();
+    let depois = partes.map(|parte| {
+        let resto = parte.trim_start_matches(|letra: char| letra.is_ascii_digit());
+        resto.strip_prefix(']').unwrap_or(parte)
+    });
+    let achados = primeira.into_iter().chain(depois).flat_map(|parte| {
+        let inicio = parte.as_ptr() as usize - texto.as_ptr() as usize;
+        let achados = com_jeito_de_senha(parte).into_iter();
+        achados.map(move |onde| inicio + onde.start..inicio + onde.end)
+    });
+    achados.collect()
 }
 
 /// O texto para a pessoa, que nunca vê uma marca. O original também não volta: a pergunta pode ser
